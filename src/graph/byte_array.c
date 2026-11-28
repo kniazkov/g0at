@@ -22,7 +22,7 @@ typedef struct {
 } byte_literal_t;
 
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
-    return make_user_defined_object_element();
+    return make_byte_array_element();
 }
 
 static string_value_t generate_goat_code(const node_t *node) {

@@ -22,8 +22,23 @@ Edges show containment, with the broader domain above. ByteArray denotes any use
 
 Truthiness is EITHER, even for literals: a later alias can clear or fill the buffer. The domain carries no length, bytes, identity, freshness or method guarantees. Operator dispatch remains possible; pure C specialization is not added. Typed array diagnostics may display array<ByteArray>.
 
-This review checkpoint adds the domain and algebra only. Literal and builtin producers still use the existing conservative object/TOP results. Function specialization summaries widen to object; serialized metadata also exports object. Existing enum numbers remain unchanged. Module-scope values retain their distinct internal representation and are not ByteArray values.
+The first-half review checkpoint added the domain and algebra. The second-half changes are specified below. Function specialization summaries widen to object; serialized metadata also exports object. Existing enum numbers remain unchanged. Module-scope values retain their distinct internal representation and are not ByteArray values.
 
-The second half must connect producers, model allocation/return identity and mutation/alias invalidation, test unknown calls and inherited overrides, and coordinate richer export/import contracts with BA-11. No length/content refinement is authorized by this PR.
 
 core.byte_lattice checks the subtype, display, dispatch/truthiness, typed arrays and lattice laws over representative broad domains.
+
+## Second half: active conservative analysis
+
+Literal nodes now produce ByteArray. A zero-argument toUtf8 call on a proven immutable String receiver also produces ByteArray; shadowing the String global does not affect that method. Both represent mutable allocation, never a constant byte sequence.
+
+| Operation (unmodified builtin) | Runtime effect and return | Abstract result |
+|---|---|---|
+| literal / String.toUtf8 | fresh independent byte buffer | ByteArray |
+| append / resize / fill / clear / shrinkToFit / << | mutate receiver, return receiver | TOP, bindings invalidated |
+| copyTo | mutate target, return target | TOP, bindings invalidated |
+| slice | fresh plain ByteArray | TOP (member may be overridden) |
+| clone | independent bytes, usual prototype/field contract | TOP |
+| fromUtf8 | read bytes, fresh string snapshot | TOP |
+| length / indexing | observe current mutable state; handlers may run | TOP |
+
+The lattice tracks no per-object identity or byte facts. Freshness and return identity are runtime contracts tested across source/GBIN/native modes, not asserted as unsupported abstract facts. Unknown calls and index access invalidate bindings. For inherited/overridden methods and dynamic receivers, neither a return type nor absence of exceptions is inferred. Builtin argument/range failures remain runtime checks; no new unreachable path is inferred from them. Conservative exported object/TOP summaries remain unchanged until BA-11; precise alias regions, read-only effects, proven method targets and specializations are future precision work.
