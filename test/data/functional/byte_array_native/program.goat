@@ -1,0 +1,28 @@
+var state = { var calls = 0; };
+const identity = func(a) { return a; };
+const fresh = func() { return identity(#00FF); };
+const grow = func(a) {
+    state.calls++;
+    a.append(a);
+    a.resize(4096, 42);
+    return a;
+};
+const outer = func(a) { return grow(a); };
+var a = fresh();
+var b = fresh();
+var alias = outer(a);
+alias[0] = 7;
+if (a[0] != 7 || a.length != 4096 || b != #00FF) throw "alias/freshness";
+const copy = func(a) { a.copyTo(a, 0, 1, 3); return a.slice(0, 4); };
+if (copy(a) != #0707FF00) throw "overlap";
+const utf8 = func(s) { return String.fromUtf8(s.toUtf8()); };
+if (utf8("A\0Б") != "A\0Б") throw "utf8";
+const fail = func(a) { state.calls++; a.append(1); throw "expected"; };
+try { fail(a); } catch(e) { if(e != "expected") throw e; }
+if(state.calls != 2 || a.length != 4097) throw "replay";
+const invalid = func(a) { a.append(256); };
+try { invalid(a); throw "missing error"; }
+catch(e) { if(e != "INVALID_ARGUMENT") throw e; }
+var child = ByteArray -> { const append = func(x) { return x + 1; }; };
+if(child.append(41) != 42 || child.length != 0) throw "override";
+println("native bytes OK");
