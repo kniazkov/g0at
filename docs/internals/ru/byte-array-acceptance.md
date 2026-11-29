@@ -44,6 +44,6 @@ Native остаётся гибридным: [контракт](byte-array-native
 `ctest --test-dir build-asan -R '^core.byte_'`. Windows подтверждается Windows CI.
 
 API, returns, ошибки, наследование: [архитектура](byte-array-architecture.md).
-[Значения](../../byte-array-values.ru.md), [UTF-8](../../string-utf8.ru.md),
+[Значения](https://github.com/kniazkov/g0at/blob/master/docs/byte-array-values.ru.md), [UTF-8](https://github.com/kniazkov/g0at/blob/master/docs/string-utf8.ru.md),
 [совместимость модулей](byte-array-modules.md). Исполняемые примеры — functional
 byte_array_* fixtures. Локальный Linux-прогон не заменяет итоговый CI.

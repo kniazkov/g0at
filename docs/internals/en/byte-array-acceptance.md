@@ -55,8 +55,8 @@ come from Windows CI; a local Linux run is not a substitute.
 
 API/returns/errors and inheritance are specified in
 [architecture](byte-array-architecture.md); value notation/equality in
-[values](../../byte-array-values.md); encoding in
-[UTF-8](../../string-utf8.md); format policy in
+[values](https://github.com/kniazkov/g0at/blob/master/docs/byte-array-values.md); encoding in
+[UTF-8](https://github.com/kniazkov/g0at/blob/master/docs/string-utf8.md); format policy in
 [modules](byte-array-modules.md). Functional byte_array_* fixtures are executable
 examples. The checklist is complete only after this PR's required CI passes
 and the implementation is merged.
