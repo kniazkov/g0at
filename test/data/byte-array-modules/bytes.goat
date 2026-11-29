@@ -1,0 +1,6 @@
+external var shared = #00FF;
+external fresh = func() { return #00FF010203; };
+external empty = func() { return #; };
+external hiddenCheck = func() { return hidden[0]; };
+var hidden = #42;
+external fixed = #00FF010203;
