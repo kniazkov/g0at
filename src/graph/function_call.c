@@ -101,6 +101,14 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
         args[i] = calculate_expression(expr->args[i], state, arena);
     if (state->control_flow != FLOW_NORMAL)
         return make_bottom_element();
+    /* String values have immutable builtin methods. Unlike mutable user-object
+       members, this receiver proves the target even when String is shadowed. */
+    if (receiver && is_string_lattice_element(receiver) && expr->args_count == 0
+        && string_view_equals(((const member_access_t *)expr->func_object)->name,
+                              VALUE_TO_VIEW(STATIC_STRING(U"toUtf8")))) {
+        forget_abstract_values(state);
+        return make_byte_array_element();
+    }
     if (method && (receiver->type == LATTICE_STRING || receiver->type == LATTICE_STRING_CONSTANT)) {
         for (size_t i = expr->args_count; i > 0; i--)
             args[i] = args[i - 1];
