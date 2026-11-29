@@ -42,3 +42,5 @@ Literal nodes now produce ByteArray. A zero-argument toUtf8 call on a proven imm
 | length / indexing | observe current mutable state; handlers may run | TOP |
 
 The lattice tracks no per-object identity or byte facts. Freshness and return identity are runtime contracts tested across source/GBIN/native modes, not asserted as unsupported abstract facts. Unknown calls and index access invalidate bindings. For inherited/overridden methods and dynamic receivers, neither a return type nor absence of exceptions is inferred. Builtin argument/range failures remain runtime checks; no new unreachable path is inferred from them. Conservative exported object/TOP summaries remain unchanged until BA-11; precise alias regions, read-only effects, proven method targets and specializations are future precision work.
+
+[Module metadata and compatibility](byte-array-modules.md).

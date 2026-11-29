@@ -746,3 +746,10 @@ target_link_libraries(byte_lattice_testing PRIVATE core)
 add_dependencies(unit_testing byte_lattice_testing)
 add_test(NAME core.byte_lattice COMMAND byte_lattice_testing)
 set_tests_properties(core.byte_lattice PROPERTIES LABELS "core;byte-array;analysis" TIMEOUT 30)
+
+add_test(NAME integration.byte_array_modules COMMAND "${CMAKE_COMMAND}"
+  -DGOAT=$<TARGET_FILE:goat> -DINSPECT=$<TARGET_FILE:goat-inspect> -DMERGE=$<TARGET_FILE:goat-merge>
+  -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data/byte-array-modules
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/byte-array-modules
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/byte_array_modules.cmake")
+set_tests_properties(integration.byte_array_modules PROPERTIES LABELS "integration;byte-array" TIMEOUT 180)

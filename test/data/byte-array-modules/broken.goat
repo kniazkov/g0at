@@ -1,0 +1,2 @@
+external var bytes = #00FF;
+throw "byte module failed";

@@ -1,0 +1,21 @@
+const check = func(ok) { if (!ok) throw "module bytes failed"; };
+var m = import "bytes@1";
+var again = import "bytes@1";
+check(m.fixed == #00FF010203);
+var a = m.fresh();
+var b = m.fresh();
+a[0] = 42;
+check(b == #00FF010203 && a == #2AFF010203);
+check(m.empty() == #);
+m.shared[0] = 7;
+check(again.shared == #07FF);
+check(m.hiddenCheck() == 66);
+var denied = false;
+try { m.hidden; } catch(e) { denied = true; }
+check(denied);
+for (var i = 0; i < 2; i++) {
+    var failed = false;
+    try { import "broken@1"; } catch(e) { failed = e == "byte module failed"; }
+    check(failed);
+}
+println("module bytes OK");
