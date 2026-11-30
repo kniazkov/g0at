@@ -224,6 +224,7 @@ jobs:
         run: |
           cmake --build build/${{ matrix.compiler }} --parallel 4 --target gc_acceptance_runners
           cmake -DBUILD_DIR=build/${{ matrix.compiler }} -P scripts/check_gc_acceptance.cmake
+          ctest --test-dir build/${{ matrix.compiler }} --output-on-failure -L resource-finalization
       - name: Preserve GC acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -421,6 +422,7 @@ jobs:
         run: |
           cmake --build build/release-${{ matrix.compiler }} --parallel 4 --target gc_acceptance_runners
           cmake -DBUILD_DIR=build/release-${{ matrix.compiler }} -P scripts/check_gc_acceptance.cmake
+          ctest --test-dir build/release-${{ matrix.compiler }} --output-on-failure -L resource-finalization
       - name: Preserve GC acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -641,6 +643,7 @@ jobs:
         run: |
           cmake --build build --parallel 4 --target gc_acceptance_runners
           cmake -DBUILD_DIR=build -P scripts/check_gc_acceptance.cmake
+          ctest --test-dir build --output-on-failure -L resource-finalization
       - name: Preserve GC acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -846,6 +849,7 @@ jobs:
         run: |
           cmake --build build/release --parallel 4 --target gc_acceptance_runners
           cmake -DBUILD_DIR=build/release -P scripts/check_gc_acceptance.cmake
+          ctest --test-dir build/release --output-on-failure -L resource-finalization
       - name: Preserve GC acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -973,7 +977,9 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: cmake -DBUILD_DIR=build/gc-sanitizers -P scripts/check_gc_acceptance.cmake
+        run: |
+          cmake -DBUILD_DIR=build/gc-sanitizers -P scripts/check_gc_acceptance.cmake
+          ctest --test-dir build/gc-sanitizers --output-on-failure -L resource-finalization
       - name: Preserve acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4

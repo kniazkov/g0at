@@ -40,3 +40,5 @@ bash scripts/check_docs.sh
 связи между компонентами. Историческая
 [книга реализации](https://github.com/kniazkov/g0at/blob/master/docs/book/ru/index.md)
 описывает явно указанные в её главах ревизии, а не автоматически текущий код.
+
+[Исследование финализации внешних ресурсов](resource-finalization.md).

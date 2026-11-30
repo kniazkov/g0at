@@ -44,3 +44,5 @@ is registered in the analysis suite; it does not execute that suite. The
 Comments beside the implementation explain contracts and non-obvious decisions.
 The guides explain how those pieces fit together; they do not replace the code
 or promise analysis capabilities that have not been implemented.
+
+[External resource finalization investigation](resource-finalization.md).
