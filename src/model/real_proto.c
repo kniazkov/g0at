@@ -74,6 +74,6 @@ static object_vtbl_t real_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The real number prototype object. */
 static object_t real_proto = {.vtbl = &real_proto_vtbl};
 
-object_t *get_real_proto() {
+object_t *get_real_proto(void) {
     return &real_proto;
 }

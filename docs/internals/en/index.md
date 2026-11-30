@@ -46,3 +46,5 @@ The guides explain how those pieces fit together; they do not replace the code
 or promise analysis capabilities that have not been implemented.
 
 [External resource finalization investigation](resource-finalization.md).
+
+[ByteArray concurrency and snapshots](byte-array-concurrency.md).

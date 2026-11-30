@@ -763,3 +763,13 @@ foreach(path decref return exception cycle shutdown)
   set_tests_properties(core.resource_finalization.${path} PROPERTIES
     LABELS "core;resource-finalization" TIMEOUT 30)
 endforeach()
+
+add_executable(byte_array_concurrency_testing src/component/byte_array_concurrency_testing.c
+  src/unit/analysis_test_support.c)
+target_link_libraries(byte_array_concurrency_testing PRIVATE core m)
+add_dependencies(unit_testing byte_array_concurrency_testing)
+foreach(mode fill resize pair self vm)
+  add_test(NAME core.byte_array_concurrency.${mode} COMMAND byte_array_concurrency_testing ${mode})
+  set_tests_properties(core.byte_array_concurrency.${mode} PROPERTIES
+    LABELS "core;byte-array;byte-array-concurrency" TIMEOUT 60)
+endforeach()

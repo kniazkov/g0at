@@ -42,3 +42,5 @@ bash scripts/check_docs.sh
 описывает явно указанные в её главах ревизии, а не автоматически текущий код.
 
 [Исследование финализации внешних ресурсов](resource-finalization.md).
+
+[Параллельный доступ к ByteArray и снимки](byte-array-concurrency.md).

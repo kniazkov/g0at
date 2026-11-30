@@ -53,6 +53,6 @@ static object_vtbl_t character_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The character prototype object. */
 static object_t character_proto = {.vtbl = &character_proto_vtbl};
 
-object_t *get_character_proto() {
+object_t *get_character_proto(void) {
     return &character_proto;
 }

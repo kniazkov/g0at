@@ -53,6 +53,6 @@ static object_vtbl_t boolean_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The boolean prototype object. */
 static object_t boolean_proto = {.vtbl = &boolean_proto_vtbl};
 
-object_t *get_boolean_proto() {
+object_t *get_boolean_proto(void) {
     return &boolean_proto;
 }

@@ -583,19 +583,19 @@ typedef object_t *(*static_object_getter_t)(void);
  * The root object has no prototype of its own and defines the base methods and properties shared by
  * all other objects.
  */
-object_t *get_root_object();
+object_t *get_root_object(void);
 
 /** @brief Gets the immutable namespace of built-in exception strings. */
-object_t *get_exceptions_object();
+object_t *get_exceptions_object(void);
 
 /**
  * @brief Retrieves the singleton instance of the `null` object.
  * @return A pointer to the singleton `null` object.
  */
-object_t *get_null_object();
+object_t *get_null_object(void);
 
 /** @brief Retrieves the boolean prototype object. */
-object_t *get_boolean_proto();
+object_t *get_boolean_proto(void);
 
 /**
  * @brief Retrieves the singleton instance for a given boolean value.
@@ -610,13 +610,13 @@ object_t *get_boolean_object(bool value);
 #define MAX_STATIC_INTEGER 127
 
 /** @brief Retrieves the prototype for numeric objects (integer and float). */
-object_t *get_numeric_proto();
+object_t *get_numeric_proto(void);
 
 /** @brief Retrieves the integer prototype object. */
-object_t *get_integer_proto();
+object_t *get_integer_proto(void);
 
 /** @brief Retrieves the real number prototype object. */
-object_t *get_real_proto();
+object_t *get_real_proto(void);
 
 /**
  * @brief Retrieves a static integer object.
@@ -644,16 +644,16 @@ object_t *create_character_object(process_t *process, uint32_t value);
 bool is_character_object(const object_t *obj);
 
 /** @brief Gets the singleton instance of the Pi constant object. */
-object_t *get_pi_object();
+object_t *get_pi_object(void);
 
 /** @brief Creates a real number object. */
 object_t *create_real_number_object(process_t *process, double value);
 
 /** @brief Retrieves the string prototype object. */
-object_t *get_string_proto();
+object_t *get_string_proto(void);
 
 /** @brief Retrieves the character prototype object. */
-object_t *get_character_proto();
+object_t *get_character_proto(void);
 
 /** @brief Caller-owned permanent storage for an immutable string singleton. */
 typedef struct {
@@ -718,7 +718,7 @@ DECLARE_STATIC_OBJECT(string_sqrt)
 DECLARE_STATIC_OBJECT(string_trim)
 
 /** @brief Retrieves the function prototype object. */
-object_t *get_function_proto();
+object_t *get_function_proto(void);
 
 object_t *get_function_atan(void);
 object_t *get_function_instance_of(void);
