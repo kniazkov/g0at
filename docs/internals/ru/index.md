@@ -46,3 +46,5 @@ bash scripts/check_docs.sh
 [Параллельный доступ к ByteArray и снимки](byte-array-concurrency.md).
 
 [Нативные пакеты очистки](resource-cleanup-batches.md).
+
+[Общая нативная запись ресурса](resource-control.md).

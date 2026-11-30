@@ -50,3 +50,5 @@ or promise analysis capabilities that have not been implemented.
 [ByteArray concurrency and snapshots](byte-array-concurrency.md).
 
 [Native cleanup batches](resource-cleanup-batches.md).
+
+[Shared native resource control](resource-control.md).
