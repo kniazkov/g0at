@@ -753,3 +753,13 @@ add_test(NAME integration.byte_array_modules COMMAND "${CMAKE_COMMAND}"
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/byte-array-modules
   -P "${CMAKE_CURRENT_SOURCE_DIR}/byte_array_modules.cmake")
 set_tests_properties(integration.byte_array_modules PROPERTIES LABELS "integration;byte-array" TIMEOUT 180)
+
+add_executable(resource_finalization_testing src/component/resource_finalization_testing.c
+  src/unit/analysis_test_support.c)
+target_link_libraries(resource_finalization_testing PRIVATE goat_validation m)
+add_dependencies(unit_testing resource_finalization_testing)
+foreach(path decref return exception cycle shutdown)
+  add_test(NAME core.resource_finalization.${path} COMMAND resource_finalization_testing ${path})
+  set_tests_properties(core.resource_finalization.${path} PROPERTIES
+    LABELS "core;resource-finalization" TIMEOUT 30)
+endforeach()
