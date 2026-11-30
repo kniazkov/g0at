@@ -90,7 +90,7 @@ Startup status and elapsed time are now printed. Follow-up blocker: [#659](https
 A single immutable `cleanup_start_diagnostic_t` is recorded by the existing
 one-attempt startup. `cleanup_service_startup_diagnostic` copies it under the
 service lock; before any attempt it returns false. Observation never polls or
-waits for the child and does not extend the 1000 ms startup deadline. Repeated
+waits for the child and does not extend the 5000 ms startup deadline. Repeated
 ensure/finish calls do not overwrite the evidence. Compiler probe, native
 preparation and module loading failures include the bounded formatted evidence.
 No executable path, environment, output or READY directory is printed.

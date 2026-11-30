@@ -255,8 +255,11 @@ run_cleanup_process(cleanup_service_t *s, const child_options_t *options, child_
     if (status == CLEANUP_OK && s->broken)
         status = CLEANUP_CONNECTION_LOST;
     if (status == CLEANUP_OK) {
-        channel_status_t sent =
-            send_frame(s->channel, MESSAGE_RUN, data, size, child_deadline_after(CLEANUP_START_MS));
+        channel_status_t sent = send_frame(s->channel,
+                                           MESSAGE_RUN,
+                                           data,
+                                           size,
+                                           child_deadline_after(CLEANUP_COMMAND_MS));
         void *reply = NULL;
         unsigned type = 0;
         size_t bytes = 0;

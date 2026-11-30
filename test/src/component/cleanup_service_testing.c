@@ -340,6 +340,11 @@ static int fixture_main(int argc, char **argv) {
         const char *fault = getenv("GOAT_TEST_CLEANER_FAULT");
         if (fault && !strcmp(fault, "exit"))
             return 3;
+        if (fault && !strcmp(fault, "delayed")) {
+            /* Healthy startup beyond the old one-second budget. */
+            process_pause(1500);
+            fault = NULL;
+        }
         if (fault) {
             uintptr_t watch = (uintptr_t)strtoull(argv[2], NULL, 10);
             uintptr_t channel = (uintptr_t)strtoull(argv[3], NULL, 10);

@@ -12,7 +12,10 @@
 #include "lib/process/child_process.h"
 
 #define CLEANUP_SERVICE_ARGUMENT "--goat-cleanup-service"
-#define CLEANUP_START_MS 1000
+/** @brief Includes OS process creation and READY/ACK under parallel host load. */
+#define CLEANUP_START_MS 5000
+/** @brief Transport budget once the service is already running. */
+#define CLEANUP_COMMAND_MS 1000
 #define CLEANUP_WAIT_MS 5000
 #define CLEANUP_RETRY_MS 30000
 
@@ -70,7 +73,7 @@ bool cleanup_service_startup_diagnostic(cleanup_service_t *service,
  * Copies executable; no service process or temporary directory yet. NULL on sync init failure.
  */
 cleanup_service_t *create_cleanup_service(const char *executable);
-/** @brief Concurrent first calls share one attempt and one 1 s monotonic deadline.
+/** @brief Concurrent first calls share one attempt and one 5 s monotonic deadline.
  * A failed attempt is permanent. Readiness remains confirmed even if the cleaner later dies.
  */
 cleanup_status_t ensure_cleanup_service(cleanup_service_t *service);
