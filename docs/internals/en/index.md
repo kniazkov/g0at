@@ -48,3 +48,5 @@ or promise analysis capabilities that have not been implemented.
 [External resource finalization investigation](resource-finalization.md).
 
 [ByteArray concurrency and snapshots](byte-array-concurrency.md).
+
+[Native cleanup batches](resource-cleanup-batches.md).

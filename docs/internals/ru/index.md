@@ -44,3 +44,5 @@ bash scripts/check_docs.sh
 [Исследование финализации внешних ресурсов](resource-finalization.md).
 
 [Параллельный доступ к ByteArray и снимки](byte-array-concurrency.md).
+
+[Нативные пакеты очистки](resource-cleanup-batches.md).
