@@ -320,6 +320,6 @@ static object_vtbl_t string_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The prototype string object. */
 static object_t string_proto = {.vtbl = &string_proto_vtbl};
 
-object_t *get_string_proto() {
+object_t *get_string_proto(void) {
     return &string_proto;
 }

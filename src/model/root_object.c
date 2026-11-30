@@ -92,6 +92,6 @@ static object_vtbl_t vtbl = {.type = TYPE_OTHER,
 /** @brief The singleton instance of root object. */
 static object_t root_object = {.vtbl = &vtbl};
 
-object_t *get_root_object() {
+object_t *get_root_object(void) {
     return &root_object;
 }

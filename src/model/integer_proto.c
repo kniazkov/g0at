@@ -74,6 +74,6 @@ static object_vtbl_t integer_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The integer prototype object. */
 static object_t integer_proto = {.vtbl = &integer_proto_vtbl};
 
-object_t *get_integer_proto() {
+object_t *get_integer_proto(void) {
     return &integer_proto;
 }

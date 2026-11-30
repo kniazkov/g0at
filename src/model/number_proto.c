@@ -65,6 +65,6 @@ static object_vtbl_t numeric_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The numeric prototype object. */
 static object_t numeric_proto = {.vtbl = &numeric_proto_vtbl};
 
-object_t *get_numeric_proto() {
+object_t *get_numeric_proto(void) {
     return &numeric_proto;
 }

@@ -85,6 +85,6 @@ static object_vtbl_t vtbl = {.type = TYPE_OTHER,
 /** @brief Process-independent namespace; properties cannot be added or replaced. */
 static object_t exceptions = {.vtbl = &vtbl};
 
-object_t *get_exceptions_object() {
+object_t *get_exceptions_object(void) {
     return &exceptions;
 }

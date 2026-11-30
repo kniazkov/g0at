@@ -214,8 +214,11 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 static void vm_workers(void) {
     size_t baseline = get_allocated_memory_size();
     process_t *p = create_process();
+    /* Exercise every root getter through the production indirect-call table. */
     string_value_t source =
-        STATIC_STRING(U"var a=#41414141414141414141414141414141;var b=a.clone();"
+        STATIC_STRING(U"var roots=[Array,Boolean,ByteArray,Character,Function,Integer,Null,Number,"
+                      U"Object,Real,String,StringBuilder,Exceptions,pi];"
+                      U"var a=#41414141414141414141414141414141;var b=a.clone();"
                       U"var work=func(x,y){var i=0;while(i<100){"
                       U"x.resize(32,65);x.fill(65);x[0]=65;"
                       U"x.copyTo(y,0,0,16);x.append(y,0,16);x.shrinkToFit();"

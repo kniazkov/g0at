@@ -67,6 +67,6 @@ static object_vtbl_t array_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The array prototype object. */
 static object_t array_proto = {.vtbl = &array_proto_vtbl};
 
-object_t *get_array_proto() {
+object_t *get_array_proto(void) {
     return &array_proto;
 }

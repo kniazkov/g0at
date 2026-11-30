@@ -81,6 +81,6 @@ static object_vtbl_t vtbl = {.type = TYPE_OTHER,
 /** @brief The singleton instance representing the `null` object. */
 static object_t null_object = {.vtbl = &vtbl};
 
-object_t *get_null_object() {
+object_t *get_null_object(void) {
     return &null_object;
 }

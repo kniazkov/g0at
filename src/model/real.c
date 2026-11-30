@@ -293,7 +293,7 @@ static object_vtbl_t static_vtbl = {.type = TYPE_NUMBER,
 /** @brief Static real number object representing the mathematical constant π (Pi). */
 static object_static_real_t pi_object = {.base = {.vtbl = &static_vtbl}, .value = M_PI};
 
-object_t *get_pi_object() {
+object_t *get_pi_object(void) {
     return &pi_object.base;
 }
 

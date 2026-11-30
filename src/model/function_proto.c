@@ -53,6 +53,6 @@ static object_vtbl_t function_proto_vtbl = {.type = TYPE_OTHER,
 /** @brief The prototype function object. */
 static object_t function_proto = {.vtbl = &function_proto_vtbl};
 
-object_t *get_function_proto() {
+object_t *get_function_proto(void) {
     return &function_proto;
 }
