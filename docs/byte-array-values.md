@@ -7,3 +7,10 @@
 Empty ByteArray is false; every nonempty ByteArray is true, including `#00`. Inherited ByteArray payloads follow the same rules. Hex output checks multiplication, prefix and terminator space before allocating; overflow uses the existing fatal allocation policy.
 
 Tests cover all 256 bytes through snapshot/parser roundtrip, nested array rendering, comparison with other types, inherited overrides, mutation, truthiness, identity comparison and size arithmetic boundaries. The language fixture runs from source and GBIN with optimization/native modes.
+
+Each builtin byte operation is atomic with respect to other accesses to that
+array, including resize/reallocation, copies and conversions. Separate calls are
+not a transaction: a concurrent resize can invalidate an index obtained from an
+earlier length. Self-append and overlapping copy preserve the original source
+bytes. The runtime uses the shared process lock; internal native clients must
+follow the [storage and snapshot contract](internals/en/byte-array-concurrency.md).

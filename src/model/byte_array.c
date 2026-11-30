@@ -17,6 +17,27 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool snapshot_byte_array_range(const object_t *source,
+                               size_t offset,
+                               const size_t *length,
+                               byte_buffer_t *output) {
+    if (!source || !source->process || !output)
+        return false;
+    process_t *process = source->process;
+    process_execution_enter(process);
+    const byte_buffer_t *buffer = get_byte_array_storage(source);
+    bool valid = buffer && output != buffer && !output->data && !output->length && !output->capacity
+                 && offset <= buffer->length;
+    if (valid) {
+        size_t count = length ? *length : buffer->length - offset;
+        valid = count <= buffer->length - offset;
+        if (valid)
+            valid = byte_buffer_append(output, buffer, offset, count);
+    }
+    process_execution_leave(process);
+    return valid;
+}
+
 bool byte_array_hex_size(size_t count, size_t *bytes) {
     if (count > (SIZE_MAX / sizeof(gchar_t) - 2) / 2)
         return false;
