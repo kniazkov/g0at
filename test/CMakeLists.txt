@@ -784,3 +784,14 @@ foreach(mode ownership errors arrivals parallel)
   set_tests_properties(core.resource_cleanup.${mode} PROPERTIES
     LABELS "core;resource-cleanup" TIMEOUT 30)
 endforeach()
+
+add_executable(resource_control_testing src/component/resource_control_testing.c)
+target_link_libraries(resource_control_testing PRIVATE goat_common)
+add_dependencies(unit_testing resource_control_testing)
+foreach(mode lifetime operation race active_close)
+  add_test(NAME core.resource_control.${mode} COMMAND "${CMAKE_COMMAND}"
+    -DPROGRAM=$<TARGET_FILE:resource_control_testing> -DMODE=${mode}
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+  set_tests_properties(core.resource_control.${mode} PROPERTIES
+    LABELS "core;resource-control" TIMEOUT 30)
+endforeach()
