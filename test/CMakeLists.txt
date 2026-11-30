@@ -773,3 +773,14 @@ foreach(mode fill resize pair self vm)
   set_tests_properties(core.byte_array_concurrency.${mode} PROPERTIES
     LABELS "core;byte-array;byte-array-concurrency" TIMEOUT 60)
 endforeach()
+
+add_executable(resource_cleanup_testing src/component/resource_cleanup_testing.c)
+target_link_libraries(resource_cleanup_testing PRIVATE goat_common)
+add_dependencies(unit_testing resource_cleanup_testing)
+foreach(mode ownership errors arrivals parallel)
+  add_test(NAME core.resource_cleanup.${mode} COMMAND "${CMAKE_COMMAND}"
+    -DPROGRAM=$<TARGET_FILE:resource_cleanup_testing> -DMODE=${mode}
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+  set_tests_properties(core.resource_cleanup.${mode} PROPERTIES
+    LABELS "core;resource-cleanup" TIMEOUT 30)
+endforeach()
