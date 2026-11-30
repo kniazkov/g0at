@@ -52,3 +52,5 @@ or promise analysis capabilities that have not been implemented.
 [Native cleanup batches](resource-cleanup-batches.md).
 
 [Shared native resource control](resource-control.md).
+
+[Native cleanup at a bytecode boundary](resource-bytecode-boundary.md).
