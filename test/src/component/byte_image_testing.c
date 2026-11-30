@@ -47,6 +47,19 @@ int main(void) {
         bytes[corrupt[i]] = 255;
         assert(!decode_bytecode_image(bytes, sizeof(bytes)));
     }
+    /* Bounded mutation corpus: accepted mutations are legal too; never execute them. */
+    for (size_t offset = 0; offset < sizeof(golden); ++offset) {
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            uint8_t bytes[sizeof(golden)];
+            memcpy(bytes, golden, sizeof(bytes));
+            bytes[offset] ^= (uint8_t)(1u << bit);
+            size_t before = get_allocated_memory_size();
+            bytecode_t *mutant = decode_bytecode_image(bytes, sizeof(bytes));
+            if (mutant)
+                free_bytecode(mutant);
+            assert(get_allocated_memory_size() == before);
+        }
+    }
     process_t *processes[2];
     object_t *values[2];
     for (size_t i = 0; i < 2; ++i) {

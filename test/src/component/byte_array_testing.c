@@ -138,6 +138,16 @@ int main(void) {
     slices(p);
     object_t *a = make(p, get_byte_array_proto());
     gc_root_handle_t root = register_gc_root(p, a);
+    size_t object_count = p->objects.size;
+    size_t allocated = get_allocated_memory_size();
+    byte_buffer_t *storage = get_byte_array_storage(a);
+    assert(byte_buffer_resize(storage, 65536, 0));
+    assert(p->objects.size == object_count);
+    size_t growth = get_allocated_memory_size() - allocated;
+    assert(growth >= storage->capacity && growth < storage->capacity + 1024);
+    byte_buffer_clear(storage);
+    byte_buffer_shrink(storage);
+    assert(get_allocated_memory_size() == allocated);
     assert(!get_object_boolean_value(a));
     populate(a);
     assert(get_object_boolean_value(a));

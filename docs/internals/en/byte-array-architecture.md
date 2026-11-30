@@ -311,3 +311,5 @@ core.byte_image uses a hand-authored 147-byte wire image (BYTELOAD 0; THROW; END
 ## ByteArray admission regression
 
 The admission fixture checks ByteArray alias changes to length, bytes and truthiness across calls; exact side-effect counts through explicit and invalid-byte exceptions; independent literal allocations; and ordinary object/Array/StringBuilder controls. It runs through the existing source/GBIN, optimize none/all and native off/auto/required matrix. The numeric seed proves native execution is enabled, not native specialization of ByteArray. BYTELOAD nodes remain non-pure and cannot directly lower to C; receiver proof rejects unlisted opcodes. function.c terminates after native exceptions, with resource retries restricted to the existing safe contract. Detailed native specialization and alias precision remain BA-10/BA-12.
+
+[Acceptance map and reproducible tests](byte-array-acceptance.md).

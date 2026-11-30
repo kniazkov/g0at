@@ -19,8 +19,73 @@ static void expect(const byte_buffer_t *b, const uint8_t *data, size_t size) {
         assert(!memcmp(b->data, data, size));
 }
 
+/** @brief Fixed-seed bounded state machine against independent snapshot arrays. */
+static void model_sequence(void) {
+    byte_buffer_t buffers[2] = {{0}, {0}};
+    uint8_t model[2][256] = {{0}}, snapshot[256];
+    size_t lengths[2] = {0};
+    uint32_t seed = 0xBA13571u;
+    for (size_t step = 0; step < 20000; ++step) {
+        seed = seed * 1664525u + 1013904223u;
+        size_t dst = (seed >> 8) & 1, src = (seed >> 9) & 1;
+        size_t n = (seed >> 16) % 257;
+        uint8_t fill = (uint8_t)(seed >> 24);
+        size_t start = (seed >> 10) % (lengths[src] + 1);
+        size_t count = (seed >> 18) % (lengths[src] - start + 1);
+        memcpy(snapshot, model[src] + start, count);
+        switch (seed % 7) {
+            case 0:
+                assert(byte_buffer_resize(&buffers[dst], n, fill));
+                for (size_t i = lengths[dst]; i < n; ++i)
+                    model[dst][i] = fill;
+                lengths[dst] = n;
+                break;
+            case 1:
+                if (lengths[dst] + count > 256)
+                    break;
+                assert(byte_buffer_append(&buffers[dst], &buffers[src], start, count));
+                memcpy(model[dst] + lengths[dst], snapshot, count);
+                lengths[dst] += count;
+                break;
+            case 2: {
+                size_t offset = (seed >> 12) % (lengths[dst] + 1);
+                if (count > lengths[dst] - offset)
+                    count = lengths[dst] - offset;
+                assert(byte_buffer_copy_range(&buffers[dst], offset, &buffers[src], start, count));
+                memcpy(model[dst] + offset, snapshot, count);
+                break;
+            }
+            case 3:
+                byte_buffer_clear(&buffers[dst]);
+                lengths[dst] = 0;
+                break;
+            case 4:
+                byte_buffer_shrink(&buffers[dst]);
+                assert(buffers[dst].capacity == lengths[dst]);
+                break;
+            case 5:
+                assert(byte_buffer_copy(&buffers[dst], &buffers[src]));
+                if (src != dst)
+                    memcpy(model[dst], model[src], lengths[src]);
+                lengths[dst] = lengths[src];
+                break;
+            default:
+                assert(!byte_buffer_append(&buffers[dst], &buffers[src], lengths[src] + 1, 0));
+                assert(
+                    !byte_buffer_copy_range(&buffers[dst], lengths[dst] + 1, &buffers[src], 0, 0));
+                break;
+        }
+        for (size_t i = 0; i < 2; ++i)
+            expect(&buffers[i], model[i], lengths[i]);
+    }
+    byte_buffer_destroy(&buffers[0]);
+    byte_buffer_destroy(&buffers[1]);
+}
+
 int main(void) {
     size_t baseline = get_allocated_memory_size();
+    model_sequence();
+    assert(get_allocated_memory_size() == baseline);
     byte_buffer_t a = {0}, b = {0};
     assert(byte_buffer_resize(&a, 0, 255));
     assert(byte_buffer_append(&a, &a, 0, 0));

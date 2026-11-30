@@ -303,3 +303,5 @@ core.byte_image использует вручную заданный wire-обр
 ## ByteArray admission regression
 
 Сценарий admission проверяет изменение length, байтов и truthiness через alias и вызовы; точное число побочных эффектов при явном исключении и неверном байте; независимость литералов; контроль обычного объекта, Array и StringBuilder. Он включён в матрицу source/GBIN, optimize none/all и native off/auto/required. Числовой seed доказывает включённое native-исполнение, а не специализацию ByteArray. Узлы BYTELOAD не pure и не преобразуются напрямую в C; receiver proof отклоняет неизвестные opcodes. function.c завершает вызов после native exception, разрешая ресурсные повторы только по существующему безопасному контракту. Точная специализация и анализ aliases остаются BA-10/BA-12.
+
+[Карта приёмки и воспроизводимые проверки](byte-array-acceptance.md).
