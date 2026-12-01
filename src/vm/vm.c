@@ -47,7 +47,8 @@ typedef struct {
     /** @brief Nonzero if an instruction failed. */
     int status;
     gc_participant_t *gc_participant;
-    size_t gc_extra_lock_depth; /**< Reviewed direct module initializer wrapper only. */
+    bool cleanup_driver_excluded; /**< Native entry lacking reviewed outer CALL ownership. */
+    size_t gc_extra_lock_depth;   /**< Reviewed direct module initializer wrapper only. */
 #ifdef GOAT_TEST_GC_DISPATCH
     gc_dispatch_test_t *gc_test;
     context_t *gc_entry_context;
@@ -2144,7 +2145,8 @@ bool vm_run_native_continuation(thread_t *thread, const goat_native_continuation
         return false;
     }
     native_continuation_t state = {
-        .runtime = {.entry_code = thread->process->execution->entry_code},
+        .runtime = {.entry_code = thread->process->execution->entry_code,
+                    .cleanup_driver_excluded = true},
         .thread = thread,
         .frame = frame,
         .entry = entry,
@@ -2161,7 +2163,18 @@ bool vm_run_native_continuation(thread_t *thread, const goat_native_continuation
         state.runtime.gc_participant = participant;
         state.runtime.gc_extra_lock_depth = thread->gc_call_extra_lock_depth;
     }
+    /* dynamic_call_impl has rooted the callable, captured actual arguments and
+       installed the receiver/frame in the traced context chain. CALL/CALLM also
+       root their C owners. Only this reviewed driver may suspend an empty outer
+       cleanup scope; arbitrary reentry retains its exclusion. */
+    resource_release_scope_t *outer_cleanup = NULL;
+    if (state.runtime.gc_participant && !thread->initialization_depth
+        && !state.runtime.gc_extra_lock_depth
+        && os_mutex_depth(thread->process->execution_mutex) == 1)
+        outer_cleanup = pause_resource_release_scope(thread->process);
+    state.runtime.cleanup_driver_excluded = !outer_cleanup;
     uint32_t outcome = entry->invoke(&context, entry->first_instruction);
+    resume_resource_release_scope(outer_cleanup);
     if (state.runtime.gc_participant && !gc_participant_block(participant))
         abort();
     if (outcome == GOAT_NATIVE_COMPLETE && state.stopped && state.outcome == GOAT_NATIVE_COMPLETE
@@ -2341,11 +2354,11 @@ static void test_post_array_gc(runtime_t *runtime,
 static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, instruction_t instr) {
     gc_participant_t *participant = runtime->gc_participant;
     process_t *process = thread->process;
-    /* This first resource boundary covers ordinary bytecode only. Nested/native
-       and initializer frames remain excluded until their separate ownership audit.
+    /* Ordinary bytecode and reviewed native CALL drivers may own cleanup scopes.
+       Other reentry and initializer frames remain excluded.
        TLS scopes cannot be stolen by a worker while this executor releases the lock. */
-    bool cleanup_admitted = process->resource_cleanup_enabled && participant
-                            && !participant->blocked && !runtime->status
+    bool cleanup_admitted = !runtime->cleanup_driver_excluded && process->resource_cleanup_enabled
+                            && participant && !participant->blocked && !runtime->status
                             && !thread->initialization_depth && !runtime->gc_extra_lock_depth
                             && os_mutex_depth(process->execution_mutex) == 1;
     resource_release_scope_t cleanup_scope = {0};

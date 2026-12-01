@@ -5,8 +5,8 @@
 This implements the ordinary bytecode part of #711, on top of
 [shared native resource control](resource-control.md). The resource owner is a
 **test-only** instrumented model array. No stream prototype or public resource API
-is enabled. Native execution, nested builtin/host calls and initialization remain
-#712; sweep, process teardown and dependency cascades remain #708.
+is enabled. Reviewed native CALL drivers are covered below; other native paths, nested
+builtin/host calls and initialization remain #712; sweep, process teardown and dependency cascades remain #708.
 
 ## Where cleanup happens
 
@@ -14,8 +14,8 @@ is enabled. Native execution, nested builtin/host calls and initialization remai
 calling an opcode executor. The current scope is OS-thread-local: a different
 worker cannot append to it when the first worker releases the model lock. Every
 instruction creates a scope, including excluded entries, so an unreviewed nested
-executor cannot borrow its enclosing executor's permission. Nested scopes are not
-admitted yet. The process pointer only validates scope ownership; no process-global
+executor cannot borrow its enclosing executor's permission. Nested scopes are excluded unless the reviewed native driver explicitly suspends
+its empty outer scope. The process pointer only validates scope ownership; no process-global
 cleanup queue is used.
 
 The test owner's last-reference destructor calls `release_model_resource`. It
@@ -64,8 +64,8 @@ change collection thresholds or policy, and does not add forced collections.
 Explicit requests can still be serviced while cleanup waits. The existing final
 end-of-run collection is unchanged.
 
-The owner remains test-only. Native transitions, startup/nested builtin calls,
-recursive host frames and initializer lock ownership still require #716–#718;
+The owner remains test-only. Backend failures and other native entries, startup/nested builtin calls,
+recursive host frames and initializer lock ownership still require #721/#717/#718;
 sweep/teardown remains #708. Enabling the protocol does not admit those paths.
 Unsupported owner sweep/teardown is asserted in the fixture. The legacy standalone
 GC-dispatch probe continues to own its independent session and does not enable
@@ -95,3 +95,32 @@ Debug/Release and sanitizer jobs.
 ```sh
 ctest --test-dir build --output-on-failure -L resource-boundary
 ```
+
+## Reviewed native CALL drivers (#720)
+
+Before invoking a continuation, `dynamic_call_impl` has registered the callable as
+an explicit root, captured actual arguments in the installed frame, and retained
+the receiver through that frame. CALL/CALLM also register their C owners. The
+driver itself holds only scalar instruction/status values; its frame is in the
+traced context chain until return/unwind.
+
+Only with an unblocked participant, no initializer, one execution-lock level and
+an admitted **empty** enclosing scope may the driver pause that scope. Inner VM
+instructions then own independent batches, using the same publication/drain barrier.
+This covers native-to-native and native-to-VM helpers. The outer scope is restored
+immediately after the driver returns, before frame teardown or exception propagation.
+Nested arbitrary host/builtin entries cannot borrow this permission. An outer batch
+already containing tasks is not moved or drained early; that entry stays excluded.
+
+This is not admission of backend failure/cancellation, invalid descriptors or PCs,
+premature driver exits, or scalar fallback/retry. Their cleanup ownership and worker
+liveness remain #721. Startup and module initialization remain #717/#718. Resource
+owners are still test-only and these unsupported paths must not be used with them.
+
+Forty additional tests bind real continuation ABI drivers: ten scenarios in native
+and mixed VM/native modes, with forced or explicitly requested GC. Besides the eight
+cases above, method calls retain receiver/argument data and an operation lease outlives
+the model owner. Every case verifies native entry counters, delayed close, peer progress,
+independent peer cleanup and single close/dispose. These are ABI fixture drivers,
+not generated machine-code artifacts. Existing native continuation regressions
+are run separately to check frame and GC protocol behavior.

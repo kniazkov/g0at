@@ -11,6 +11,7 @@
 #include "model/array_internal.h"
 #include "model/builtin_function.h"
 #include "model/context.h"
+#include "model/native_library.h"
 #include "model/resource_release.h"
 #include "unit/analysis_test_support.h"
 #include "vm/gc_protocol.h"
@@ -25,7 +26,9 @@ static process_t *process;
 static os_mutex_t *gate;
 static os_condition_t *changed;
 static bool entered, permitted;
-static bool forced_gc, manual_gc;
+static bool forced_gc, manual_gc, native_mode, mixed_mode;
+static size_t native_entries;
+static resource_operation_t operation;
 static atomic_uint closes[2], disposals[2];
 static uint64_t parked_collections;
 static object_vtbl_t original, instrumented;
@@ -175,6 +178,59 @@ static operation_result_t permit_cleanup(object_t **args, uint16_t count, thread
     return operation_success(get_null_object());
 }
 
+static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_continuation_context_t *context,
+                                        uint32_t pc) {
+    ++native_entries; /* Only the main thread's functions are bound in this fixture. */
+    for (;;) {
+        uint32_t next;
+        uint32_t status = context->step(context->state, pc, &next);
+        if (status != GOAT_NATIVE_CONTINUE)
+            return status;
+        pc = next;
+    }
+}
+
+static void bind_drivers(bytecode_t *code) {
+    if (!native_mode && !mixed_mode)
+        return;
+    assert(code->function_count > 2);
+    /* The first two functions belong to the independent VM peer. In mixed mode
+       only the final main function is native, so its earlier helper stays VM. */
+    for (size_t i = mixed_mode ? code->function_count - 1 : 2; i < code->function_count; ++i) {
+        const bytecode_function_t *f = &code->functions[i];
+        uint32_t end = (uint32_t)code->instructions_count;
+        for (size_t j = 0; j < code->function_count; ++j)
+            if (code->functions[j].body > f->body && code->functions[j].body < end)
+                end = code->functions[j].body;
+        goat_native_continuation_entry_t entry = {.function_id = f->id,
+                                                  .function_instruction = f->instruction,
+                                                  .first_instruction = f->body,
+                                                  .instruction_count = end - f->body,
+                                                  .invoke = invoke};
+        native_function_descriptor_t *descriptor =
+            create_native_continuation_descriptor(&entry, NULL, NULL);
+        assert(descriptor && bind_bytecode_native_function(code, f->instruction, descriptor));
+        release_native_function_descriptor(descriptor);
+    }
+}
+
+static operation_result_t begin_operation(object_t **args, uint16_t count, thread_t *thread) {
+    (void)thread;
+    assert(count == 1 && args[0] == owners[0].object);
+    size_t depth = process_execution_suspend(process);
+    assert(begin_resource_operation(owners[0].control, &operation));
+    process_execution_resume(process, depth);
+    return operation_success(get_null_object());
+}
+
+static operation_result_t end_operation(object_t **args, uint16_t count, thread_t *thread) {
+    (void)args;
+    (void)thread;
+    assert(!count && !owners[0].object && operation.control && !atomic_load(&closes[0]));
+    end_resource_operation(&operation, model_resource_cleanup_batch(process));
+    return operation_success(get_null_object());
+}
+
 static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data) {
     if (node->vtbl->type == NODE_FUNCTION_OBJECT)
         generate_deferred_bytecode_from_node(node, builder, data);
@@ -184,12 +240,17 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 
 int main(int argc, char **argv) {
     assert(argc == 2);
-    const char *mode = strchr(argv[1], '-');
+    const char *selection = argv[1];
+    native_mode = !strncmp(selection, "native-", 7);
+    mixed_mode = !strncmp(selection, "mixed-", 6);
+    if (native_mode || mixed_mode)
+        selection += native_mode ? 7 : 6;
+    const char *mode = strchr(selection, '-');
     assert(mode);
     ++mode;
-    forced_gc = !strncmp(argv[1], "forced-", 7);
-    manual_gc = !strncmp(argv[1], "manual-", 7);
-    assert(forced_gc || manual_gc || !strncmp(argv[1], "passive-", 8));
+    forced_gc = !strncmp(selection, "forced-", 7);
+    manual_gc = !strncmp(selection, "manual-", 7);
+    assert(forced_gc || manual_gc || !strncmp(selection, "passive-", 8));
     size_t baseline = get_allocated_memory_size();
     process = create_process();
     assert(process);
@@ -217,10 +278,12 @@ int main(int argc, char **argv) {
         {.name = U"checkClosed", .execute = check_closed},
         {.name = U"awaitCleanup", .execute = await_cleanup},
         {.name = U"permitCleanup", .execute = permit_cleanup},
-        {.name = U"requestGC", .execute = request_gc}};
-    builtin_function_object_t storage[7] = {0};
-    object_static_string_t keys[7] = {0};
-    for (size_t i = 0; i < 7; ++i)
+        {.name = U"requestGC", .execute = request_gc},
+        {.name = U"beginOperation", .execute = begin_operation, .min_args = 1},
+        {.name = U"endOperation", .execute = end_operation}};
+    builtin_function_object_t storage[9] = {0};
+    object_static_string_t keys[9] = {0};
+    for (size_t i = 0; i < 9; ++i)
         assert(create_object_property(process->main_thread->context->data,
                                       get_static_string_object(&keys[i], functions[i].name),
                                       get_builtin_function_object(&storage[i], &functions[i]),
@@ -242,8 +305,15 @@ int main(int argc, char **argv) {
                U"f=func(){kept=resource();};f();checkOpen();kept=null;checkClosed();";
     else if (!strcmp(mode, "explicit"))
         body = U"var "
+               U"f=func(){var "
                U"kept=resource();closeResource(kept);checkClosed();closeResource(kept);kept=null;"
-               U"checkClosed();";
+               U"checkClosed();};f();";
+    else if (!strcmp(mode, "method"))
+        body = U"var obj={var value=[41];var f=func(arg){var r=resource();return "
+               U"[this.value[0]+arg[0]];};};var v=obj.f([1]);checkClosed();if(v[0]!=42)throw 1;";
+    else if (!strcmp(mode, "operation"))
+        body = U"var f=func(){var r=resource();beginOperation(r);r=null;endOperation();return "
+               U"[42];};var v=f();checkClosed();if(v[0]!=42)throw 1;";
     else if (uncaught)
         body = U"var g=func(){throw [42];};var f=func(){var r=resource();g();};f();";
     else {
@@ -275,7 +345,12 @@ int main(int argc, char **argv) {
     destroy_data_builder(data);
     destroy_arena(arena);
     FREE_STRING(source);
+    bind_drivers(code);
     assert(run(process, code) == (uncaught ? 1 : 0));
+    assert(native_entries == process->main_thread->native_attempts);
+    if (native_mode || mixed_mode)
+        assert(native_entries > 0);
+    assert(!operation.control);
     if (uncaught) {
         assert(process->main_thread->exception.value);
         string_value_t value = process->main_thread->exception.value->vtbl->to_string_notation(
