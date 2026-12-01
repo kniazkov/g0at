@@ -491,7 +491,7 @@ foreach(kind canonical hash)
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/schema-source.json")
 endforeach()
 # Original/C parity confirmed on all target configurations before Python removal (#376).
-set(cleanup_service_cases channel retry lazy startup-missing startup-exit startup-silent startup-late normal owner-quit owner-exit detached-client invalid-native-name killed-owner dead-cleaner-0 dead-cleaner-23 active-compiler child-deadline cleanup-race-00 cleanup-race-01 cleanup-race-02 cleanup-race-03 cleanup-race-04 cleanup-race-05 cleanup-race-06 cleanup-race-07 launch-race-00 launch-race-01 launch-race-02 launch-race-03 launch-race-04 launch-race-05 launch-race-06 launch-race-07 busy permanently-busy parallel-lifetime)
+set(cleanup_service_cases channel retry lazy startup-missing startup-exit startup-silent startup-late startup-delayed normal owner-quit owner-exit detached-client invalid-native-name killed-owner dead-cleaner-0 dead-cleaner-23 active-compiler child-deadline cleanup-race-00 cleanup-race-01 cleanup-race-02 cleanup-race-03 cleanup-race-04 cleanup-race-05 cleanup-race-06 cleanup-race-07 launch-race-00 launch-race-01 launch-race-02 launch-race-03 launch-race-04 launch-race-05 launch-race-06 launch-race-07 busy permanently-busy parallel-lifetime)
 foreach(cleanup_service_case IN LISTS cleanup_service_cases)
   goat_scenario(integration.cleanup_service.${cleanup_service_case} "integration;process;cleanup-service-migration" TIMEOUT 180 COMMAND
     "$<TARGET_FILE:cleanup_service_scenarios>" "integration.cleanup_service.${cleanup_service_case}"
@@ -742,7 +742,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1928 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1929 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

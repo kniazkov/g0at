@@ -473,11 +473,19 @@ static void body(scenario_run_t *r, void *arg) {
         ended(o, 0);
         if (!strcmp(kind, "lazy"))
             REQUIRE(!exists(r, o->pid) && run_count(o) == 0);
+    } else if (!strcmp(kind, "startup-delayed")) {
+        owner_t *o = start(&s, "owner", "delayed");
+        ready(o);
+        send_command(o, "finish\n");
+        expect(o, "finished 0", 10000);
+        cleaned(o);
+        send_command(o, "quit\n");
+        ended(o, 0);
     } else if (!strncmp(kind, "startup-", 8)) {
         const char *fault = kind + 8;
         bool missing = !strcmp(fault, "missing");
         owner_t *o = start(&s, missing ? "missing" : "failure", missing ? NULL : fault);
-        REQUIRE(!strncmp(line(o, 4000), "failed ", 7));
+        REQUIRE(!strncmp(line(o, 10000), "failed ", 7));
         REQUIRE(run_count(o) == 0);
         if (!strcmp(fault, "silent") || !strcmp(fault, "late"))
             o->cleaner = pin(o, o->pid);
@@ -552,6 +560,7 @@ int main(int argc, char **argv) {
                                "startup-exit",
                                "startup-silent",
                                "startup-late",
+                               "startup-delayed",
                                "normal",
                                "owner-quit",
                                "owner-exit",

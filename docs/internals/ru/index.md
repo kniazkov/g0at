@@ -48,3 +48,5 @@ bash scripts/check_docs.sh
 [Нативные пакеты очистки](resource-cleanup-batches.md).
 
 [Общая нативная запись ресурса](resource-control.md).
+
+[Очистка нативного ресурса на границе байткода](resource-bytecode-boundary.md).

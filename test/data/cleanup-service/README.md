@@ -5,7 +5,7 @@ Runner: `test/src/functional/cleanup_service_scenarios.c`. Fixture remains
 Release validation. No production behavior or policy changed.
 
 Each expanded suffix below is a stable `integration.cleanup_service.<suffix>` ID
-(36 IDs). The original serial acceptance script was removed after the strict original/C
+(37 IDs). The original serial acceptance script was removed after the strict original/C
 CI gate passed for all 18 target configurations.
 
 | CTest suffix | Original checks retained |
@@ -14,6 +14,7 @@ CI gate passed for all 18 target configurations.
 | `retry` | deterministic 30-second retry policy: immediate/retry/saturation |
 | `lazy` | no cleaner PID or goat-run directory |
 | `startup-{missing,exit,silent,late}` | four startup failures: shared sticky state, no native files, ack then owner exit; silent/late cleaner handle exit |
+| `startup-delayed` | healthy READY after 1.5 seconds, one shared startup, successful cleanup |
 | `normal` | eight initial callers; short result/output, explicit idempotent finish, saved/old bytes preserved |
 | `owner-{quit,exit}` | ordinary/23 exit triggers independent cleanup |
 | `detached-client` | channel release not owner death; touch still works |
@@ -104,3 +105,5 @@ Debug/Release on four glibc compiler/architecture pairs, both musl architectures
 and all three Windows targets. Only then was the original script and temporary
 validation registration removed. C runner, shared transport and fixture remain
 unchanged from this validated head. Final CI links are recorded in the PR.
+
+Startup has one shared five-second monotonic deadline, including process creation and READY/ACK. The former one-second budget rejected live Windows cleaners under parallel CI load. This does not extend DLL probe deadlines or the one-second MESSAGE_RUN transport budget. Silent and late-READY fixtures still verify permanent failure and no admitted work.

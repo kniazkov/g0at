@@ -11,6 +11,7 @@
 #include "gc.h"
 #include "gc_protocol.h"
 #include "model/byte_array.h"
+#include "model/resource_release.h"
 #ifdef GOAT_TEST_GC_DISPATCH
 #    include "gc_admission.h"
 #    include "gc_admission_testing.h"
@@ -2339,12 +2340,37 @@ static void test_post_array_gc(runtime_t *runtime,
 
 static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, instruction_t instr) {
     gc_participant_t *participant = runtime->gc_participant;
+    process_t *process = thread->process;
+    /* This first resource boundary covers ordinary bytecode only. Nested/native
+       and initializer frames remain excluded until their separate ownership audit.
+       TLS scopes cannot be stolen by a worker while this executor releases the lock. */
+    bool cleanup_admitted = participant && !participant->blocked && !runtime->status
+                            && !thread->initialization_depth && !runtime->gc_extra_lock_depth
+                            && os_mutex_depth(process->execution_mutex) == 1;
+    resource_release_scope_t cleanup_scope = {0};
+    enter_resource_release_scope(&cleanup_scope, process, cleanup_admitted);
     if (participant && !gc_participant_block(participant))
         abort();
     bool flag = executors[instr.opcode](runtime, instr, thread);
+    resource_cleanup_batch_t cleanup = leave_resource_release_scope(&cleanup_scope);
     if (participant) {
         if (!gc_participant_unblock(participant))
             abort();
+        if (cleanup.head) {
+            /* RETURN/THROW/FINALLY have already transferred all surviving values
+               to the stack, contexts or thread exception. No executor C locals
+               survive this call. Publish before dropping the execution lock. */
+            if (!cleanup_admitted || participant->blocked || thread->initialization_depth
+                || os_mutex_depth(process->execution_mutex) != 1
+                || (runtime->status && !thread->exception.value) || process->native_failed
+                || process->gc_collecting || !gc_participant_publish(participant))
+                abort();
+            size_t depth = process_execution_suspend(process);
+            drain_resource_cleanup_batch(&cleanup);
+            process_execution_resume(process, depth);
+            if (!gc_participant_withdraw(participant))
+                abort();
+        }
         /* An enclosing executor owns any untraced C locals during reentry.
            Only explicitly reviewed module frames adjust the exclusion and lock
            depth; arbitrary reentry and recursive host frames stay excluded. */
