@@ -15,6 +15,12 @@ struct resource_release_scope_t {
     bool admitted;                      /**< This frame has a reviewed completion boundary. */
 };
 
+/** Enable resource root publication independently of collection policy, while idle
+ * under the execution lock. Enabling promises exclusive host ownership on every run:
+ * all external managed references must be registered roots. Does not request GC or
+ * enable automatic/forced collections. Default off; partial internal API only. */
+bool configure_resource_cleanup(process_t *process, bool enabled, bool exclusive_host);
+
 /** Enter even excluded frames to mask enclosing scopes. Zero-initialized, unique,
  * stack-owned scope; enter/leave on the same OS thread under the model lock. */
 void enter_resource_release_scope(resource_release_scope_t *scope,
