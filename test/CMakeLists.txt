@@ -809,3 +809,15 @@ foreach(policy forced manual passive)
       LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
 endforeach()
+
+foreach(backend native mixed)
+  foreach(policy forced manual)
+    foreach(mode return nested retained external explicit exception finally uncaught method operation)
+      add_test(NAME core.resource_boundary.${backend}.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+        -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=${backend}-${policy}-${mode}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+      set_tests_properties(core.resource_boundary.${backend}.${mode}.${policy} PROPERTIES
+        LABELS "core;resource-boundary" TIMEOUT 30)
+    endforeach()
+  endforeach()
+endforeach()

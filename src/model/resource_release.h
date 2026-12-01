@@ -26,6 +26,13 @@ bool configure_resource_cleanup(process_t *process, bool enabled, bool exclusive
 void enter_resource_release_scope(resource_release_scope_t *scope,
                                   process_t *process,
                                   bool admitted);
+/** Suspend an admitted empty outer CALL scope for a reviewed native driver whose
+ * managed C values already have traced owners. NULL refuses suspension. The VM
+ * must separately prove participant/lock/initializer state. Never drains or moves
+ * the outer batch. Resume on the same OS thread before destroying native frames. */
+resource_release_scope_t *pause_resource_release_scope(process_t *process);
+void resume_resource_release_scope(resource_release_scope_t *scope);
+
 /** Detach only after the full instruction and last-reference cascade have returned.
  * Restores the enclosing scope before any model lock is suspended. */
 resource_cleanup_batch_t leave_resource_release_scope(resource_release_scope_t *scope);

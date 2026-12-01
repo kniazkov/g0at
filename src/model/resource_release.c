@@ -30,6 +30,23 @@ void enter_resource_release_scope(resource_release_scope_t *scope,
     current = scope;
 }
 
+resource_release_scope_t *pause_resource_release_scope(process_t *process) {
+    if (!model_resource_cleanup_batch(process) || current->batch.head || current->batch.tail
+        || process->draining_releases || process->pending_releases)
+        return NULL;
+    resource_release_scope_t *scope = current;
+    current = NULL;
+    return scope;
+}
+
+void resume_resource_release_scope(resource_release_scope_t *scope) {
+    if (!scope)
+        return;
+    if (current || !scope->admitted || !os_mutex_depth(scope->process->execution_mutex))
+        abort();
+    current = scope;
+}
+
 resource_cleanup_batch_t leave_resource_release_scope(resource_release_scope_t *scope) {
     if (current != scope || !os_mutex_depth(scope->process->execution_mutex)
         || scope->process->draining_releases || scope->process->pending_releases)
