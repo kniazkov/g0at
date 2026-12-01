@@ -10,6 +10,15 @@
 
 static _Thread_local resource_release_scope_t *current;
 
+bool configure_resource_cleanup(process_t *process, bool enabled, bool exclusive_host) {
+    if (!process || !os_mutex_depth(process->execution_mutex) || process->execution
+        || process->gc_session || process->destroying || process->gc_collecting
+        || process->draining_releases || process->pending_releases || (enabled && !exclusive_host))
+        return false;
+    process->resource_cleanup_enabled = enabled;
+    return true;
+}
+
 void enter_resource_release_scope(resource_release_scope_t *scope,
                                   process_t *process,
                                   bool admitted) {

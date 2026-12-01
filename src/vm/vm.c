@@ -2344,7 +2344,8 @@ static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, in
     /* This first resource boundary covers ordinary bytecode only. Nested/native
        and initializer frames remain excluded until their separate ownership audit.
        TLS scopes cannot be stolen by a worker while this executor releases the lock. */
-    bool cleanup_admitted = participant && !participant->blocked && !runtime->status
+    bool cleanup_admitted = process->resource_cleanup_enabled && participant
+                            && !participant->blocked && !runtime->status
                             && !thread->initialization_depth && !runtime->gc_extra_lock_depth
                             && os_mutex_depth(process->execution_mutex) == 1;
     resource_release_scope_t cleanup_scope = {0};
@@ -2674,7 +2675,8 @@ int run(process_t *proc, bytecode_t *code) {
         return 1;
     }
     struct vm_execution_t execution = {.entry_code = code};
-    bool runtime_gc = proc->gc_force_boundaries || proc->gc_policy.enabled;
+    bool runtime_gc =
+        proc->gc_force_boundaries || proc->gc_policy.enabled || proc->resource_cleanup_enabled;
 #ifdef GOAT_TEST_GC_DISPATCH
     if (request)
         runtime_gc = false; /* Legacy probe owns its independent run-scoped request. */
@@ -2772,8 +2774,9 @@ int run_module_file(process_t *proc, module_file_t *file) {
     }
     bytecode_t *code = module_file_bytecode(file);
     struct vm_execution_t program = {.entry_code = code,
-                                     .gc_runtime =
-                                         proc->gc_force_boundaries || proc->gc_policy.enabled};
+                                     .gc_runtime = proc->gc_force_boundaries
+                                                   || proc->gc_policy.enabled
+                                                   || proc->resource_cleanup_enabled};
     if (program.gc_runtime) {
         if (!gc_session_begin(&program.gc_session, proc, true)
             || !gc_participant_enter(&program.gc_session, proc->main_thread, &program.gc_main))
