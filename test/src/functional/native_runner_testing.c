@@ -648,6 +648,21 @@ int main(int argc, char **argv) {
                 clear_fs_error(&e);
                 if (!available && selected_ok) {
                     available = create_fs_directory(build, &e);
+                    /* Another CTest process may have created the shared directory
+                     * after our inspection. Accept only an actual directory. */
+                    if (!available && e.status == FS_EXISTS) {
+                        clear_fs_error(&e);
+                        available =
+                            inspect_fs_path(build, true, &info, &e) && info.kind == FS_DIRECTORY;
+                    }
+                    if (!available)
+                        fprintf(stderr,
+                                "Cannot prepare native runner directory '%s': "
+                                "operation=%s, status=%d, native=%lu\n",
+                                build,
+                                e.operation ? e.operation : "check directory type",
+                                (int)e.status,
+                                e.native_code);
                     clear_fs_error(&e);
                 }
                 if (available && selected_ok) {
