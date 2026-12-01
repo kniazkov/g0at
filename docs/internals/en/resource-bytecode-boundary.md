@@ -64,8 +64,8 @@ change collection thresholds or policy, and does not add forced collections.
 Explicit requests can still be serviced while cleanup waits. The existing final
 end-of-run collection is unchanged.
 
-The owner remains test-only. Startup/nested builtin calls,
-recursive host frames and initializer lock ownership still require #717/#718;
+The owner remains test-only. Nested builtin calls, recursive host frames and initializer lock ownership
+still require #728/#718;
 sweep/teardown remains #708. Enabling the protocol does not admit those paths.
 Unsupported owner sweep/teardown is asserted in the fixture. The legacy standalone
 GC-dispatch probe continues to own its independent session and does not enable
@@ -113,7 +113,7 @@ Nested arbitrary host/builtin entries cannot borrow this permission. An outer ba
 already containing tasks is neither moved nor drained early; it remains owned by
 the suspended CALL until that executor returns.
 
-Terminal failures, pending outer packages and scalar fallback/retry are covered below. Startup and module initialization remain #717/#718. Resource
+Terminal failures, pending outer packages and scalar fallback/retry are covered below. Worker startup is covered below; nested builtin and module initialization remain #728/#718. Resource
 owners are still test-only and these unsupported paths must not be used with them.
 
 Forty additional tests bind real continuation ABI drivers: ten scenarios in native
@@ -189,7 +189,8 @@ rejection with the independent OS observer.
 | Scalar incompatible array or method receiver | Adapter is not entered; original arguments go to VM | Resource-mode fallback-array/fallback-method: zero native entries, one VM body |
 | Module native FALLBACK | Missing binding/guard, incompatible actual value, optional unavailable native or pre-entry stack refusal selects VM | `module_native.c`; existing module-dispatch non-scalar fallback and actual-vector cases |
 | Module native RETRY / ERROR | Only PURE_RETRY with a matching purity proof and no host exception/stop may retry; post-entry errors never replay | `module_native.c`; module-dispatch pure-retry-once/effects and status cases |
-| Startup, builtin/host reentry, initialization | No new admission from this change | #717/#718 |
+| Worker startup CALL | Own scope through callback return, argument/callable release, before VM continuation/completion | #727, startup tests below |
+| Nested builtin/host reentry, initialization | No new admission from this change | #728/#718 |
 | Owner sweep, stopped worker frames, process teardown, cascades | Still unsupported for the test model owner | #708 |
 
 Scalar and module ABIs have scalar/string representations, not stream/array resource
@@ -200,3 +201,30 @@ native-only cleanup through a private test probe while the admitted CALL is susp
 this is instrumentation, not a new ABI host service. Two fallback tests verify argument
 and receiver rejection. Module fallback/retry policy is audited and regression-tested,
 not widened. Model resources remain test-only until #717/#718/#708 are complete.
+
+## Worker startup CALL boundary (#727)
+
+`program_thread_entry` now owns a resource scope before the first instruction. It
+requires the explicit resource opt-in, an unblocked runtime participant, no initializer
+and exactly one execution-lock level. This scope encloses the full bootstrap
+`call_with_gc_scope` and the final release of the startup callable. A native driver
+may suspend it under the same reviewed root proof as an ordinary CALL.
+
+For a builtin, `static_call` has returned before the scope detaches: its C argument
+array and temporary roots have been released, and the result is on the thread stack
+or the exception belongs to the thread. After unblocking its participant, bootstrap
+uses the same publication/drain helper as the instruction executor. Its detached
+package finishes before executing the VM body or marking the worker finished. Thus
+join cannot observe completion before cleanup. Pending C locals inside an arbitrary
+builtin still receive no permission to run nested cleanup; that audit remains #728.
+
+Twenty-seven startup tests cover seven builtin cases (return, exception, released
+argument, argument/exception, external owner, active operation, repeated explicit close)
+and native return/exception, each with forced, manually requested, or passive GC.
+An independent Goat peer runs and closes its own resource during the delayed close.
+The resource worker remains unfinished until close completes; values survive and
+call scopes/root counts are restored. An explicitly registered external test owner
+survives worker completion and is later released at an ordinary builtin boundary.
+The tests neither discard worker completion ownership early nor enable model-owner
+sweep/teardown. Abandoned startup arguments or resources still held by stopped worker
+frames remain the teardown work in #708. Module/recursive host entry remains #718.

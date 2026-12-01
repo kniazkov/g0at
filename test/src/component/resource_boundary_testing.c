@@ -28,6 +28,11 @@ static os_condition_t *changed;
 static bool entered, permitted;
 static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
 static bool outer_unwind, outer_later_owner;
+static bool startup_mode;
+static const char *startup_case;
+static thread_t *resource_worker;
+static object_t *saved_owner;
+static gc_root_handle_t saved_owner_root;
 static resource_cleanup_task_t *pending_task;
 static resource_cleanup_batch_t *outer_batch;
 static unsigned outer_closes, outer_disposals;
@@ -48,6 +53,8 @@ static owner_t owners[2];
 
 static int native_close(void *data) {
     unsigned id = *(unsigned *)data;
+    if (startup_mode && !id && strcmp(startup_case, "external"))
+        assert(resource_worker && !resource_worker->finished);
     if (pending_mode) {
         assert(outer_closes == ((outer_unwind || outer_later_owner) ? 1u : 0u));
         if (!outer_unwind && !outer_later_owner)
@@ -100,7 +107,7 @@ static operation_result_t make_resource(object_t **args, uint16_t count, thread_
     assert(!count && model_resource_cleanup_batch(process));
     assert(!configure_resource_cleanup(process, false, true));
     assert(process->resource_cleanup_enabled);
-    unsigned id = thread->program_worker ? 1 : 0;
+    unsigned id = thread->program_worker && thread != resource_worker ? 1 : 0;
     assert(!owners[id].object && !atomic_load(&closes[id]));
     unsigned *payload = ALLOC(sizeof(*payload));
     *payload = id;
@@ -238,7 +245,13 @@ static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_continuation_context_t
         assert(outer_batch && outer_batch->head && !pending_task && !outer_closes);
         assert(!model_resource_cleanup_batch(process));
     }
-    ++native_entries; /* Only the main thread's functions are bound in this fixture. */
+    if (startup_mode) {
+        for (thread_t *t = process->main_thread->next; t != process->main_thread; t = t->next)
+            if (t->native_attempts)
+                resource_worker = t;
+        assert(resource_worker && resource_worker->program_worker);
+    }
+    ++native_entries; /* Only the resource producer's functions are bound. */
     for (;;) {
         uint32_t next;
         uint32_t status = context->step(context->state, pc, &next);
@@ -289,6 +302,52 @@ static operation_result_t end_operation(object_t **args, uint16_t count, thread_
     return operation_success(get_null_object());
 }
 
+static operation_result_t startup_builtin(object_t **args, uint16_t count, thread_t *thread) {
+    assert(startup_mode && thread->program_worker && model_resource_cleanup_batch(process));
+    resource_worker = thread;
+    object_t *r;
+    if (count) {
+        assert(count == 1 && args[0] == owners[0].object);
+        r = args[0]; /* static_call, not this callback, owns the argument. */
+    } else {
+        r = make_resource(NULL, 0, thread).value;
+    }
+    if (!strcmp(startup_case, "external")) {
+        saved_owner = r;
+        INCREF(r);
+        saved_owner_root = register_gc_root(process, r);
+        assert(saved_owner_root.serial);
+    }
+    if (!strcmp(startup_case, "operation"))
+        begin_operation(&r, 1, thread);
+    if (!strcmp(startup_case, "explicit")) {
+        explicit_close(&r, 1, thread);
+        explicit_close(&r, 1, thread);
+    }
+    if (!count)
+        DECREF(r);
+    if (!strcmp(startup_case, "operation"))
+        end_operation(NULL, 0, thread);
+    assert(!atomic_load(&closes[0])); /* No I/O while callback C locals are live. */
+    object_t *value = create_integer_object(process, 42);
+    object_t *result = create_array_object(process, (object_array_t){&value, 1});
+    DECREF(value);
+    return !strcmp(startup_case, "exception") || !strcmp(startup_case, "argument-exception")
+               ? operation_exception(result)
+               : operation_success(result);
+}
+
+static operation_result_t release_saved_owner(object_t **args, uint16_t count, thread_t *thread) {
+    (void)args;
+    (void)thread;
+    assert(!count && saved_owner && saved_owner_root.serial);
+    assert(unregister_gc_root(process, saved_owner_root));
+    DECREF(saved_owner);
+    saved_owner = NULL;
+    saved_owner_root = (gc_root_handle_t){0};
+    return operation_success(get_null_object());
+}
+
 static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data) {
     if (node->vtbl->type == NODE_FUNCTION_OBJECT)
         generate_deferred_bytecode_from_node(node, builder, data);
@@ -299,6 +358,9 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *selection = argv[1];
+    startup_mode = !strncmp(selection, "startup-", 8);
+    if (startup_mode)
+        selection += 8;
     pending_mode = !strncmp(selection, "pending-", 8);
     if (pending_mode)
         selection += 8;
@@ -342,10 +404,12 @@ int main(int argc, char **argv) {
         {.name = U"requestGC", .execute = request_gc},
         {.name = U"beginOperation", .execute = begin_operation, .min_args = 1},
         {.name = U"endOperation", .execute = end_operation},
-        {.name = U"pendingArgument", .execute = pending_argument}};
-    builtin_function_object_t storage[10] = {0};
-    object_static_string_t keys[10] = {0};
-    for (size_t i = 0; i < 10; ++i)
+        {.name = U"pendingArgument", .execute = pending_argument},
+        {.name = U"startup", .execute = startup_builtin},
+        {.name = U"releaseSaved", .execute = release_saved_owner}};
+    builtin_function_object_t storage[12] = {0};
+    object_static_string_t keys[12] = {0};
+    for (size_t i = 0; i < 12; ++i)
         assert(create_object_property(process->main_thread->context->data,
                                       get_static_string_object(&keys[i], functions[i].name),
                                       get_builtin_function_object(&storage[i], &functions[i]),
@@ -353,9 +417,32 @@ int main(int argc, char **argv) {
                == MSTAT_OK);
     const gchar_t *body;
     bool uncaught = !strcmp(mode, "uncaught") || !strcmp(mode, "direct-uncaught");
+    startup_case = mode;
     outer_unwind = !strncmp(mode, "direct-", 7);
     outer_later_owner = !strcmp(mode, "retained") || !strcmp(mode, "external");
-    if (pending_mode) {
+    if (startup_mode) {
+        if (native_mode)
+            body = !strcmp(mode, "return")
+                       ? U"var f=func(){var r=resource();return [42];};var u=spawn(f);"
+                         U"var v=join(u);checkClosed();if(v[0]!=42)throw 1;"
+                       : U"var f=func(){var r=resource();throw [42];};var u=spawn(f);"
+                         U"var caught=false;try{join(u);}catch(e){checkClosed();"
+                         U"if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;";
+        else if (!strcmp(mode, "external"))
+            body = U"var u=spawn(startup);var v=join(u);checkOpen();releaseSaved();"
+                   U"checkClosed();if(v[0]!=42)throw 1;";
+        else if (!strcmp(mode, "exception") || !strcmp(mode, "argument-exception"))
+            body = !strcmp(mode, "exception")
+                       ? U"var u=spawn(startup);var caught=false;try{join(u);}catch(e){"
+                         U"checkClosed();if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;"
+                       : U"var u=spawn(startup,resource());var caught=false;try{join(u);}catch(e){"
+                         U"checkClosed();if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;";
+        else
+            body = !strcmp(mode, "argument")
+                       ? U"var u=spawn(startup,resource());var "
+                         U"v=join(u);checkClosed();if(v[0]!=42)throw 1;"
+                       : U"var u=spawn(startup);var v=join(u);checkClosed();if(v[0]!=42)throw 1;";
+    } else if (pending_mode) {
         assert(native_mode || mixed_mode);
         if (!strcmp(mode, "return"))
             body = U"var f=func(arg){var r=resource();return arg;};"
@@ -445,7 +532,17 @@ int main(int argc, char **argv) {
     FREE_STRING(source);
     bind_drivers(code);
     assert(run(process, code) == (uncaught ? 1 : 0));
-    assert(native_entries == process->main_thread->native_attempts);
+    assert(
+        native_entries
+        == (startup_mode && native_mode ? resource_worker : process->main_thread)->native_attempts);
+    assert(!saved_owner && !saved_owner_root.serial);
+    assert(!process->gc_roots_size);
+    for (thread_t *t = process->main_thread;;) {
+        assert(!t->gc_call_participant && !t->gc_call_extra_lock_depth);
+        t = t->next;
+        if (t == process->main_thread)
+            break;
+    }
     if (native_mode || mixed_mode)
         assert(native_entries > 0);
     assert(!operation.control);

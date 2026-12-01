@@ -2351,6 +2351,31 @@ static void test_post_array_gc(runtime_t *runtime,
 }
 #endif
 
+/** Drain only after a full instruction/bootstrap call has relinquished C-owned values.
+ * Results and exceptions already have traced thread owners. Terminal failure does
+ * not invalidate that ownership, but still stops workers and defers GC: cleanup
+ * must not rely on further instructions in a stopped Goat process. */
+static void finish_resource_cleanup(runtime_t *runtime,
+                                    thread_t *thread,
+                                    resource_cleanup_batch_t *cleanup,
+                                    bool admitted) {
+    if (!cleanup->head)
+        return;
+    process_t *process = thread->process;
+    gc_participant_t *participant = runtime->gc_participant;
+    if (!admitted || !participant || participant->blocked || thread->initialization_depth
+        || os_mutex_depth(process->execution_mutex) != 1
+        || (runtime->status && !thread->exception.value && !process->native_failed
+            && !process->exit_requested)
+        || process->gc_collecting || !gc_participant_publish(participant))
+        abort();
+    size_t depth = process_execution_suspend(process);
+    drain_resource_cleanup_batch(cleanup);
+    process_execution_resume(process, depth);
+    if (!gc_participant_withdraw(participant))
+        abort();
+}
+
 static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, instruction_t instr) {
     gc_participant_t *participant = runtime->gc_participant;
     process_t *process = thread->process;
@@ -2370,25 +2395,7 @@ static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, in
     if (participant) {
         if (!gc_participant_unblock(participant))
             abort();
-        if (cleanup.head) {
-            /* RETURN/THROW/FINALLY have already transferred all surviving values
-               to the stack, contexts or thread exception. No executor C locals
-               survive this call. Native failure/cancellation also reaches this boundary
-               after frame teardown; its status is not a root-safety test. Keep
-               terminal GC refusal and worker shutdown unchanged. Cleanup must
-               not depend on progress by a stopped Goat worker. */
-            if (!cleanup_admitted || participant->blocked || thread->initialization_depth
-                || os_mutex_depth(process->execution_mutex) != 1
-                || (runtime->status && !thread->exception.value && !process->native_failed
-                    && !process->exit_requested)
-                || process->gc_collecting || !gc_participant_publish(participant))
-                abort();
-            size_t depth = process_execution_suspend(process);
-            drain_resource_cleanup_batch(&cleanup);
-            process_execution_resume(process, depth);
-            if (!gc_participant_withdraw(participant))
-                abort();
-        }
+        finish_resource_cleanup(runtime, thread, &cleanup, cleanup_admitted);
         /* An enclosing executor owns any untraced C locals during reentry.
            Only explicitly reviewed module frames adjust the exclusion and lock
            depth; arbitrary reentry and recursive host frames stay excluded. */
@@ -2505,18 +2512,29 @@ static void *program_thread_entry(void *data) {
     /* Bootstrap is a complete call scope even before the first VM instruction.
        The function root outlives native callbacks; arguments remain stack roots
        or are independently rooted by the reviewed builtin implementation. */
+    bool cleanup_admitted = process->resource_cleanup_enabled && runtime.gc_participant
+                            && !participant.blocked && !thread->initialization_depth
+                            && os_mutex_depth(process->execution_mutex) == 1;
+    resource_release_scope_t cleanup_scope = {0};
+    enter_resource_release_scope(&cleanup_scope, process, cleanup_admitted);
     if (runtime.gc_participant && !gc_participant_block(&participant))
         abort();
     bool started =
         !process->exit_requested && !process->native_failed
         && call_with_gc_scope(&runtime, thread, function, NULL, thread->start_argument_count, true);
     DECREF(function);
+    resource_cleanup_batch_t cleanup = leave_resource_release_scope(&cleanup_scope);
     if (runtime.gc_participant && !gc_participant_unblock(&participant))
         abort();
     if (thread->native_status) {
         process->native_failed = true;
         broadcast_os_condition(process->threads_changed);
     }
+    /* static_call has released every C argument and put its result/exception in
+       thread roots. The startup callable is gone too. Complete this private batch
+       before starting VM code or publishing worker completion to join(). Native
+       drivers use the same reviewed CALL ownership as instruction dispatch. */
+    finish_resource_cleanup(&runtime, thread, &cleanup, cleanup_admitted);
     if (started)
         execute_instructions(&runtime, thread, false);
     else if (!process->exit_requested) {
