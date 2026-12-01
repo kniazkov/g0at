@@ -821,3 +821,17 @@ foreach(backend native mixed)
     endforeach()
   endforeach()
 endforeach()
+
+add_executable(resource_native_failure_testing src/component/resource_native_failure_testing.c
+  src/unit/analysis_test_support.c)
+target_link_libraries(resource_native_failure_testing PRIVATE goat_validation m)
+add_dependencies(unit_testing resource_native_failure_testing)
+foreach(ownership local owner operation)
+  foreach(mode failed bad-request pc null-next complete outcome exception cancel cancel-backend descriptor)
+    add_test(NAME core.resource_boundary.failure.${ownership}.${mode} COMMAND "${CMAKE_COMMAND}"
+      -DPROGRAM=$<TARGET_FILE:resource_native_failure_testing> -DMODE=${ownership}-${mode}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+    set_tests_properties(core.resource_boundary.failure.${ownership}.${mode} PROPERTIES
+      LABELS "core;resource-boundary" TIMEOUT 30)
+  endforeach()
+endforeach()

@@ -34,8 +34,8 @@ records, never model pointers.
 
 Before draining a nonempty batch, the VM verifies an admitted outer instruction,
 zero initializer depth, one execution-lock level and an unblocked GC participant.
-A nonzero runtime status is admitted here only with a published thread exception;
-backend failure is excluded. It publishes that participant, suspends the execution
+A nonzero runtime status is admitted with a traced thread exception or a terminal
+native failure/cancellation, after the executor and its frame teardown have returned. It publishes that participant, suspends the execution
 lock, drains **only this detached batch**, reacquires the same lock depth and
 withdraws publication. Only then can the caller's/handler's next instruction execute.
 There is no scan for local streams and no file-specific close in RETURN.
@@ -64,8 +64,8 @@ change collection thresholds or policy, and does not add forced collections.
 Explicit requests can still be serviced while cleanup waits. The existing final
 end-of-run collection is unchanged.
 
-The owner remains test-only. Backend failures and other native entries, startup/nested builtin calls,
-recursive host frames and initializer lock ownership still require #721/#717/#718;
+The owner remains test-only. Other native entries and pending outer packages, startup/nested builtin calls,
+recursive host frames and initializer lock ownership still require #724/#717/#718;
 sweep/teardown remains #708. Enabling the protocol does not admit those paths.
 Unsupported owner sweep/teardown is asserted in the fixture. The legacy standalone
 GC-dispatch probe continues to own its independent session and does not enable
@@ -112,9 +112,8 @@ immediately after the driver returns, before frame teardown or exception propaga
 Nested arbitrary host/builtin entries cannot borrow this permission. An outer batch
 already containing tasks is not moved or drained early; that entry stays excluded.
 
-This is not admission of backend failure/cancellation, invalid descriptors or PCs,
-premature driver exits, or scalar fallback/retry. Their cleanup ownership and worker
-liveness remain #721. Startup and module initialization remain #717/#718. Resource
+Terminal continuation failures are covered below. Nonempty outer packages and
+scalar fallback/retry still require #724. Startup and module initialization remain #717/#718. Resource
 owners are still test-only and these unsupported paths must not be used with them.
 
 Forty additional tests bind real continuation ABI drivers: ten scenarios in native
@@ -124,3 +123,31 @@ the model owner. Every case verifies native entry counters, delayed close, peer 
 independent peer cleanup and single close/dispose. These are ABI fixture drivers,
 not generated machine-code artifacts. Existing native continuation regressions
 are run separately to check frame and GC protocol behavior.
+
+## Terminal continuation cleanup (#723)
+
+A native failure or host cancellation can destroy a live continuation frame and
+queue its resource in the restored outer CALL scope. Once that full executor
+returns, the same admitted boundary now drains this package even with `native_failed`
+or `exit_requested` set. It publishes roots and releases the execution mutex exactly
+as for an ordinary return. Nested failed drivers restore their scopes before frame
+teardown. Cleanup never replays the body, clears terminal status, or replaces an
+existing exception/exit code with the close callback's error.
+
+Global stop remains global stop: Goat workers stop executing and the GC protocol
+continues to defer collection. Publication is still required; stop is not a reason
+to infer root safety. Native cleanup may wait for an external device/OS peer and
+has no time bound. It must not depend on another instruction in this stopped Goat
+process. Cleanup does not restart workers or add a background shutdown service.
+Resources still owned by stopped worker frames are part of the separate teardown
+work (#708), not evidence that arbitrary process shutdown is already supported.
+
+Thirty tests in `resource_native_failure_testing.c` cover ten failures with a local
+owner, a registered external model owner, or a retained native operation. They include
+FAILED, BAD_REQUEST, invalid PC/next/outcome, premature COMPLETE, a pending exception,
+host cancellation with/without backend failure, and a descriptor fault injected after
+binding. Nested frames unwind once; an independent OS observer obtains the model
+lock during delayed close and verifies publication and terminal GC refusal. Kept
+owners/operations defer their last release until after run; the fixture explicitly
+releases them outside the run, without enabling general host reentry. Root counts,
+context, call scopes, status, silent one-shot close/dispose and memory balance are checked.

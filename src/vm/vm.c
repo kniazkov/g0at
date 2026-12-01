@@ -2373,10 +2373,14 @@ static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, in
         if (cleanup.head) {
             /* RETURN/THROW/FINALLY have already transferred all surviving values
                to the stack, contexts or thread exception. No executor C locals
-               survive this call. Publish before dropping the execution lock. */
+               survive this call. Native failure/cancellation also reaches this boundary
+               after frame teardown; its status is not a root-safety test. Keep
+               terminal GC refusal and worker shutdown unchanged. Cleanup must
+               not depend on progress by a stopped Goat worker. */
             if (!cleanup_admitted || participant->blocked || thread->initialization_depth
                 || os_mutex_depth(process->execution_mutex) != 1
-                || (runtime->status && !thread->exception.value) || process->native_failed
+                || (runtime->status && !thread->exception.value && !process->native_failed
+                    && !process->exit_requested)
                 || process->gc_collecting || !gc_participant_publish(participant))
                 abort();
             size_t depth = process_execution_suspend(process);
