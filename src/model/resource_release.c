@@ -31,8 +31,8 @@ void enter_resource_release_scope(resource_release_scope_t *scope,
 }
 
 resource_release_scope_t *pause_resource_release_scope(process_t *process) {
-    if (!model_resource_cleanup_batch(process) || current->batch.head || current->batch.tail
-        || process->draining_releases || process->pending_releases)
+    if (!model_resource_cleanup_batch(process) || process->draining_releases
+        || process->pending_releases)
         return NULL;
     resource_release_scope_t *scope = current;
     current = NULL;

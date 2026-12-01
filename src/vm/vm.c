@@ -2165,7 +2165,7 @@ bool vm_run_native_continuation(thread_t *thread, const goat_native_continuation
     }
     /* dynamic_call_impl has rooted the callable, captured actual arguments and
        installed the receiver/frame in the traced context chain. CALL/CALLM also
-       root their C owners. Only this reviewed driver may suspend an empty outer
+       root their C owners. Only this reviewed driver may suspend its outer
        cleanup scope; arbitrary reentry retains its exclusion. */
     resource_release_scope_t *outer_cleanup = NULL;
     if (state.runtime.gc_participant && !thread->initialization_depth

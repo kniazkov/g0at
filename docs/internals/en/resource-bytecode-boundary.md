@@ -15,7 +15,7 @@ calling an opcode executor. The current scope is OS-thread-local: a different
 worker cannot append to it when the first worker releases the model lock. Every
 instruction creates a scope, including excluded entries, so an unreviewed nested
 executor cannot borrow its enclosing executor's permission. Nested scopes are excluded unless the reviewed native driver explicitly suspends
-its empty outer scope. The process pointer only validates scope ownership; no process-global
+its outer scope. The process pointer only validates scope ownership; no process-global
 cleanup queue is used.
 
 The test owner's last-reference destructor calls `release_model_resource`. It
@@ -64,8 +64,8 @@ change collection thresholds or policy, and does not add forced collections.
 Explicit requests can still be serviced while cleanup waits. The existing final
 end-of-run collection is unchanged.
 
-The owner remains test-only. Other native entries and pending outer packages, startup/nested builtin calls,
-recursive host frames and initializer lock ownership still require #724/#717/#718;
+The owner remains test-only. Startup/nested builtin calls,
+recursive host frames and initializer lock ownership still require #717/#718;
 sweep/teardown remains #708. Enabling the protocol does not admit those paths.
 Unsupported owner sweep/teardown is asserted in the fixture. The legacy standalone
 GC-dispatch probe continues to own its independent session and does not enable
@@ -105,15 +105,15 @@ driver itself holds only scalar instruction/status values; its frame is in the
 traced context chain until return/unwind.
 
 Only with an unblocked participant, no initializer, one execution-lock level and
-an admitted **empty** enclosing scope may the driver pause that scope. Inner VM
+an admitted enclosing scope may the driver pause that scope. Inner VM
 instructions then own independent batches, using the same publication/drain barrier.
 This covers native-to-native and native-to-VM helpers. The outer scope is restored
 immediately after the driver returns, before frame teardown or exception propagation.
 Nested arbitrary host/builtin entries cannot borrow this permission. An outer batch
-already containing tasks is not moved or drained early; that entry stays excluded.
+already containing tasks is neither moved nor drained early; it remains owned by
+the suspended CALL until that executor returns.
 
-Terminal continuation failures are covered below. Nonempty outer packages and
-scalar fallback/retry still require #724. Startup and module initialization remain #717/#718. Resource
+Terminal failures, pending outer packages and scalar fallback/retry are covered below. Startup and module initialization remain #717/#718. Resource
 owners are still test-only and these unsupported paths must not be used with them.
 
 Forty additional tests bind real continuation ABI drivers: ten scenarios in native
@@ -151,3 +151,52 @@ lock during delayed close and verifies publication and terminal GC refusal. Kept
 owners/operations defer their last release until after run; the fixture explicitly
 releases them outside the run, without enabling general host reentry. Root counts,
 context, call scopes, status, silent one-shot close/dispose and memory balance are checked.
+
+## Pending outer CALL packages and scalar audit (#724)
+
+Pausing a scope changes only the OS-thread-local current pointer. A pending package
+contains native records, so retaining it in the suspended C frame adds no hidden GC
+roots. The reviewed CALL already roots its managed callable/receiver/actual arguments.
+Inner instructions cannot borrow, append to or drain this package. Each completes its
+own package before its dependent caller/handler proceeds. On resumption, releases
+from native frame teardown append to the restored outer package; only after the full
+outer executor returns is that package detached and drained, before its caller resumes.
+
+This defines two distinct orders. A resource released by an inner RETURN or nested
+CALL completes before the pending outer package. A resource released while dismantling
+the outer native frame after an exception belongs to that restored package and follows
+its earlier tasks in FIFO order. No early drain is inserted into argument capture or
+frame creation. A retained model owner or native operation delays its own last native
+reference as before. Stop/error paths use the same ownership rule and #723 semantics.
+
+The 18 pending-package tests inject a preallocated obligation from a test argument's
+reference increment during real `dynamic_call_impl` argument capture. They preserve
+the actual function vtable and CALL root wrapper. Return, method receiver, active
+operation, returned/external owner, nested/direct exception and uncaught exception check both orders under
+forced/manual GC while a Goat peer drains an independent resource. Four more pending
+cases cover terminal failure, cancellation, cancellation/backend failure and descriptor
+rejection with the independent OS observer.
+
+### Native-path audit
+
+| Path | Ownership and replay rule | Evidence / remaining boundary |
+| --- | --- | --- |
+| Reviewed CALL/CALLM continuation, including pending package | Rooted frame/arguments; independent inner scopes; restored outer FIFO | `resource_boundary_testing`, including pending methods and exceptions |
+| Failed/invalid/early continuation, host cancellation | Frame teardown queues into restored scope; stop does not restart workers | `resource_native_failure_testing`, including pending packages |
+| Scalar v2 success and result aliases | Adapter owns ABI data, no model resource value; outer CALL owns cleanup | `gc_scalar_native_testing` resource mode: alias, substring, copy |
+| Scalar terminal status / host exception | Adapter/body is never replayed; pending package completes once | Resource-mode failure, host-exception, host-bad-status; native/body counters |
+| Scalar pure RESOURCE_LIMIT retry | One entered adapter, then one VM body; CALL package completes before VM body | Resource-mode retry counts adapter/body/close; descendants remain native-disabled |
+| Scalar incompatible array or method receiver | Adapter is not entered; original arguments go to VM | Resource-mode fallback-array/fallback-method: zero native entries, one VM body |
+| Module native FALLBACK | Missing binding/guard, incompatible actual value, optional unavailable native or pre-entry stack refusal selects VM | `module_native.c`; existing module-dispatch non-scalar fallback and actual-vector cases |
+| Module native RETRY / ERROR | Only PURE_RETRY with a matching purity proof and no host exception/stop may retry; post-entry errors never replay | `module_native.c`; module-dispatch pure-retry-once/effects and status cases |
+| Startup, builtin/host reentry, initialization | No new admission from this change | #717/#718 |
+| Owner sweep, stopped worker frames, process teardown, cascades | Still unsupported for the test model owner | #708 |
+
+Scalar and module ABIs have scalar/string representations, not stream/array resource
+handles. Converting unsupported managed arguments falls back before entry; it does
+not transfer resource ownership to an adapter. Native string allocations and decoded
+results keep their existing call-local ownership. Seven scalar resource tests enqueue
+native-only cleanup through a private test probe while the admitted CALL is suspended;
+this is instrumentation, not a new ABI host service. Two fallback tests verify argument
+and receiver rejection. Module fallback/retry policy is audited and regression-tested,
+not widened. Model resources remain test-only until #717/#718/#708 are complete.

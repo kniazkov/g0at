@@ -835,3 +835,27 @@ foreach(ownership local owner operation)
       LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
 endforeach()
+
+foreach(policy forced manual)
+  foreach(mode return method operation retained external exception uncaught direct-exception direct-uncaught)
+    add_test(NAME core.resource_boundary.pending.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=pending-native-${policy}-${mode}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+    set_tests_properties(core.resource_boundary.pending.${mode}.${policy} PROPERTIES
+      LABELS "core;resource-boundary" TIMEOUT 30)
+  endforeach()
+endforeach()
+foreach(mode alias substring copy failure retry host-exception host-bad-status fallback-array fallback-method)
+  add_test(NAME core.resource_boundary.scalar.${mode}
+    COMMAND gc_scalar_native_testing "$<TARGET_FILE:gc_scalar_native_fixture>" ${mode} 0 runtime-resources)
+  set_tests_properties(core.resource_boundary.scalar.${mode} PROPERTIES
+    LABELS "core;resource-boundary" TIMEOUT 30)
+endforeach()
+
+foreach(mode failed cancel cancel-backend descriptor)
+  add_test(NAME core.resource_boundary.pending.failure.${mode} COMMAND "${CMAKE_COMMAND}"
+    -DPROGRAM=$<TARGET_FILE:resource_native_failure_testing> -DMODE=pending-local-${mode}
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+  set_tests_properties(core.resource_boundary.pending.failure.${mode} PROPERTIES
+    LABELS "core;resource-boundary" TIMEOUT 30)
+endforeach()
