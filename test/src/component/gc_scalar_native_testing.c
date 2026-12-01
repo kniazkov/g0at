@@ -13,6 +13,7 @@
 #include "model/builtin_function.h"
 #include "model/context.h"
 #include "model/native_library.h"
+#include "model/resource_release.h"
 #include "model/thread.h"
 #include "unit/analysis_test_support.h"
 #include "vm/gc.h"
@@ -27,7 +28,31 @@
 static process_t *process;
 static size_t probes;
 static bool expect_host_exception;
-static bool runtime_mode;
+static bool runtime_mode, resource_mode, fallback_array, fallback_method;
+static unsigned body_calls;
+static unsigned resource_closes, resource_disposals;
+
+static operation_result_t count_body(object_t **args, uint16_t count, thread_t *thread) {
+    (void)args;
+    (void)thread;
+    assert(!count && !body_calls++);
+    assert(resource_closes == (fallback_array || fallback_method ? 0u : 1u));
+    assert(resource_disposals == resource_closes);
+    return operation_success(get_null_object());
+}
+
+static int resource_close(void *payload) {
+    (void)payload;
+    assert(!os_mutex_depth(process->execution_mutex));
+    assert(!resource_closes++);
+    return -17;
+}
+
+static void resource_dispose(void *payload) {
+    (void)payload;
+    assert(resource_closes == 1 && !resource_disposals++);
+}
+
 static bool concurrent_mode;
 static bool startup_mode;
 static bool expect_publication;
@@ -98,6 +123,13 @@ static void GOAT_NATIVE_CALL collect_in_adapter(void) {
         }
         if (expect_host_exception)
             assert(main->thread->exception.value == get_exception_invalid_argument());
+        if (resource_mode) {
+            resource_control_t *control =
+                create_resource_control(NULL, resource_close, resource_dispose);
+            assert(control && model_resource_cleanup_batch(process));
+            release_model_resource(process, &control);
+            assert(!control && !resource_closes);
+        }
         ++probes;
         process_execution_leave(process);
         return;
@@ -122,7 +154,17 @@ static bytecode_t *compile(void) {
     parser_memory_t memory = {arena, arena, arena, arena};
     node_t *node = parse_analysis_test_program(
         &memory,
-        startup_mode
+        resource_mode
+            ? (fallback_array
+                   ? STATIC_STRING(U"var f=func(s){countBody();return s;};var result=f([42]);")
+               : fallback_method
+                   ? STATIC_STRING(
+                         U"var obj={var f=func(s){countBody();return s;};};"
+                         U"var result=obj.f(\"left\"+\"\U0001F980right\",\"extra\"+\"-value\");")
+                   : STATIC_STRING(
+                         U"var f=func(s){countBody();return s;};"
+                         U"var result=f(\"left\"+\"\U0001F980right\",\"extra\"+\"-value\");"))
+        : startup_mode
             ? STATIC_STRING(U"var t=spawn(func(s){return s;},"
                             U"\"left\"+\"\U0001F980right\",\"extra\"+\"-value\");"
                             U"awaitAdapter();var i=0;while(i<100){var a=[];a.push(a);i+=1;}"
@@ -155,12 +197,16 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 int main(int argc, char **argv) {
     assert(argc == 4 || argc == 5);
     runtime_mode = argc == 5;
+    resource_mode = runtime_mode && !strcmp(argv[4], "runtime-resources");
     startup_mode = runtime_mode && !strcmp(argv[4], "runtime-startup");
     concurrent_mode = startup_mode || (runtime_mode && !strcmp(argv[4], "runtime-workers"));
     const char *modes[] =
         {"alias", "substring", "copy", "failure", "retry", "host-exception", "host-bad-status"};
+    fallback_array = resource_mode && !strcmp(argv[2], "fallback-array");
+    fallback_method = resource_mode && !strcmp(argv[2], "fallback-method");
+    bool fallback = fallback_array || fallback_method;
     unsigned mode = 0;
-    while (mode < 7 && strcmp(argv[2], modes[mode]))
+    while (!fallback && mode < 7 && strcmp(argv[2], modes[mode]))
         ++mode;
     assert(mode < 7);
     size_t lock_depth = (size_t)strtoul(argv[3], NULL, 10);
@@ -181,10 +227,23 @@ int main(int argc, char **argv) {
     assert(image);
     memcpy(image, code->buffer, code->buffer_size);
     process = create_process();
+    static const builtin_function_t body_descriptor = {.name = U"countBody", .execute = count_body};
+    builtin_function_object_t body_storage = {0};
+    object_static_string_t body_key = {0};
+    if (resource_mode)
+        assert(create_object_property(process->main_thread->context->data,
+                                      get_static_string_object(&body_key, body_descriptor.name),
+                                      get_builtin_function_object(&body_storage, &body_descriptor),
+                                      true)
+               == MSTAT_OK);
     if (concurrent_mode)
         install_worker_functions();
     process_execution_enter(process);
     assert(configure_gc_boundaries(process, runtime_mode, true));
+    if (resource_mode) {
+        assert(lock_depth == 0);
+        assert(configure_resource_cleanup(process, true, true));
+    }
     process_execution_leave(process);
     gc_stats_t stats;
     assert(configure_gc_statistics(process, &stats));
@@ -203,15 +262,17 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < lock_depth; ++i)
         process_execution_leave(process);
     assert((status != 0) == (mode == 3 || mode >= 5));
-    assert(probes == 1 && stats.run_end_collections == 1 && !process->gc_session);
+    assert(probes == (fallback ? 0u : 1u) && stats.run_end_collections == 1
+           && !process->gc_session);
     if (runtime_mode)
         assert(lock_depth ? stats.explicit_collections == 0 : stats.explicit_collections > 1);
     else
         assert(stats.explicit_collections == 1);
     thread_t *thread = startup_mode ? process->main_thread->next : process->main_thread;
     assert(!startup_mode || thread->program_worker);
-    assert(thread->native_attempts == 1 && thread->native_retries == (mode == 4));
-    assert(thread->native_successes == (mode < 3));
+    assert(thread->native_attempts == (fallback ? 0u : 1u)
+           && thread->native_retries == (mode == 4));
+    assert(thread->native_successes == (!fallback && mode < 3));
     assert(thread->native_status
            == (mode == 3 || mode == 6 ? GOAT_NATIVE_BAD_REQUEST : GOAT_NATIVE_OK));
     if (expect_host_exception) {
@@ -223,13 +284,25 @@ int main(int argc, char **argv) {
         object_t *key = create_string_object(process, STATIC_STRING(U"result"));
         object_t *value = get_object_property(process->main_thread->context->data, key);
         DECREF(key);
-        assert(value && value->vtbl->type == TYPE_STRING);
-        string_value_t text = convert_object_to_string(value);
-        const gchar_t *expected = mode == 1 ? U"\U0001F980right" : U"left\U0001F980right";
-        assert(text.length == STRLEN(expected) && !MEMCMP(text.data, expected, text.length));
-        FREE_STRING(text);
+        assert(value);
+        if (fallback_array) {
+            string_value_t text = value->vtbl->to_string_notation(value);
+            assert(text.length == 4 && !MEMCMP(text.data, U"[42]", 4));
+            FREE_STRING(text);
+        } else {
+            assert(value->vtbl->type == TYPE_STRING);
+            string_value_t text = convert_object_to_string(value);
+            const gchar_t *expected = mode == 1 ? U"\U0001F980right" : U"left\U0001F980right";
+            assert(text.length == STRLEN(expected) && !MEMCMP(text.data, expected, text.length));
+            FREE_STRING(text);
+        }
     }
     assert(process->gc_roots_size == roots);
+    if (resource_mode) {
+        assert(resource_closes == (fallback ? 0u : 1u));
+        assert(resource_disposals == resource_closes);
+        assert(body_calls == (fallback || mode == 4 ? 1u : 0u));
+    }
     assert(!memcmp(image, code->buffer, code->buffer_size));
     free(image);
     gc_scalar_configure(0, NULL);

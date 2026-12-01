@@ -27,6 +27,47 @@ static os_condition_t *changed;
 static bool entered, permitted, armed, cancel_mode, backend_mode, exception_mode;
 static bool keep_owner, keep_operation, descriptor_mode;
 static const char *scenario;
+static bool pending_mode;
+static unsigned pending_closes, pending_disposals;
+static resource_cleanup_task_t *pending_task;
+static object_vtbl_t argument_vtbl;
+static void (*argument_inc_ref)(object_t *);
+
+static int close_pending(void *payload) {
+    (void)payload;
+    assert(!os_mutex_depth(process->execution_mutex));
+    assert(process->native_failed || process->exit_requested);
+    assert(!pending_closes++);
+    return -23;
+}
+
+static void dispose_pending(void *payload) {
+    (void)payload;
+    assert(pending_closes == 1 && !pending_disposals++);
+}
+
+static void capture_argument(object_t *argument) {
+    argument_inc_ref(argument);
+    if (pending_task && process->main_thread->gc_call_participant) {
+        resource_cleanup_batch_t *batch = model_resource_cleanup_batch(process);
+        assert(batch && !batch->head);
+        assert(enqueue_resource_cleanup(batch, &pending_task));
+    }
+}
+
+static operation_result_t pending_argument(object_t **args, uint16_t count, thread_t *thread) {
+    (void)args;
+    assert(!count && !thread->program_worker && !pending_task);
+    pending_task = create_resource_cleanup_task(NULL, close_pending, dispose_pending);
+    assert(pending_task);
+    object_t *argument = create_array_object(process, (object_array_t){0});
+    argument_vtbl = *argument->vtbl;
+    argument_inc_ref = argument_vtbl.inc_ref;
+    argument_vtbl.inc_ref = capture_argument;
+    argument->vtbl = &argument_vtbl;
+    return operation_success(argument);
+}
+
 static unsigned entries, effects;
 static atomic_uint closes, disposals;
 static object_t *owner, *saved;
@@ -185,11 +226,15 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 
 int main(int argc, char **argv) {
     assert(argc == 2);
-    scenario = strchr(argv[1], '-');
+    const char *selection = argv[1];
+    pending_mode = !strncmp(selection, "pending-", 8);
+    if (pending_mode)
+        selection += 8;
+    scenario = strchr(selection, '-');
     assert(scenario);
     ++scenario;
-    keep_owner = !strncmp(argv[1], "owner-", 6);
-    keep_operation = !strncmp(argv[1], "operation-", 10);
+    keep_owner = !strncmp(selection, "owner-", 6);
+    keep_operation = !strncmp(selection, "operation-", 10);
     descriptor_mode = !strcmp(scenario, "descriptor");
     cancel_mode = !strcmp(scenario, "cancel") || !strcmp(scenario, "cancel-backend");
     backend_mode = !strcmp(scenario, "cancel-backend");
@@ -203,11 +248,13 @@ int main(int argc, char **argv) {
     assert(configure_resource_cleanup(process, true, true));
     assert(configure_gc_boundaries(process, true, true));
     process_execution_leave(process);
-    static const builtin_function_t functions[] = {{.name = U"resource", .execute = resource},
-                                                   {.name = U"arm", .execute = arm}};
-    builtin_function_object_t storage[2] = {0};
-    object_static_string_t keys[2] = {0};
-    for (size_t i = 0; i < 2; ++i)
+    static const builtin_function_t functions[] = {
+        {.name = U"resource", .execute = resource},
+        {.name = U"arm", .execute = arm},
+        {.name = U"pendingArgument", .execute = pending_argument}};
+    builtin_function_object_t storage[3] = {0};
+    object_static_string_t keys[3] = {0};
+    for (size_t i = 0; i < 3; ++i)
         assert(create_object_property(process->main_thread->context->data,
                                       get_static_string_object(&keys[i], functions[i].name),
                                       get_builtin_function_object(&storage[i], &functions[i]),
@@ -216,9 +263,16 @@ int main(int argc, char **argv) {
     /* Two suspended native frames make terminal unwinding cross a nested CALL.
        Descriptor rejection instead destroys a frame owning its actual argument. */
     string_value_t source =
-        descriptor_mode ? STATIC_STRING(U"var f=func(r){throw 99;};f(resource());throw 100;")
-                        : STATIC_STRING(U"var g=func(){var r=resource();arm();throw [42];};"
-                                        U"var f=func(){g();throw 99;};f();throw 100;");
+        pending_mode
+            ? (descriptor_mode
+                   ? STATIC_STRING(
+                         U"var f=func(r,arg){throw 99;};f(resource(),pendingArgument());throw 100;")
+                   : STATIC_STRING(
+                         U"var g=func(){var r=resource();arm();throw [42];};"
+                         U"var f=func(arg){g();throw 99;};f(pendingArgument());throw 100;"))
+            : (descriptor_mode ? STATIC_STRING(U"var f=func(r){throw 99;};f(resource());throw 100;")
+                               : STATIC_STRING(U"var g=func(){var r=resource();arm();throw [42];};"
+                                               U"var f=func(){g();throw 99;};f();throw 100;"));
     arena_t *arena = create_arena(16);
     parser_memory_t memory = {arena, arena, arena, arena};
     node_t *node = parse_analysis_test_program(&memory, source);
@@ -260,6 +314,8 @@ int main(int argc, char **argv) {
     assert(run(process, code) == (cancel_mode && !backend_mode ? 7 : 1));
     assert(entries == (descriptor_mode ? 0u : 2u));
     assert(effects == (descriptor_mode ? 0u : 1u));
+    if (pending_mode)
+        assert(!pending_task && pending_closes == 1 && pending_disposals == 1);
     assert(process->main_thread->native_attempts == entries);
     assert(process->main_thread->native_retries == 0);
     assert(!process->gc_session && !process->execution);

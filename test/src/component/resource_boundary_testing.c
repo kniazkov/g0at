@@ -26,7 +26,13 @@ static process_t *process;
 static os_mutex_t *gate;
 static os_condition_t *changed;
 static bool entered, permitted;
-static bool forced_gc, manual_gc, native_mode, mixed_mode;
+static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
+static bool outer_unwind, outer_later_owner;
+static resource_cleanup_task_t *pending_task;
+static resource_cleanup_batch_t *outer_batch;
+static unsigned outer_closes, outer_disposals;
+static object_vtbl_t argument_vtbl;
+static void (*argument_inc_ref)(object_t *);
 static size_t native_entries;
 static resource_operation_t operation;
 static atomic_uint closes[2], disposals[2];
@@ -42,6 +48,11 @@ static owner_t owners[2];
 
 static int native_close(void *data) {
     unsigned id = *(unsigned *)data;
+    if (pending_mode) {
+        assert(outer_closes == ((outer_unwind || outer_later_owner) ? 1u : 0u));
+        if (!outer_unwind && !outer_later_owner)
+            assert(outer_batch && outer_batch->head);
+    }
     assert(!os_mutex_depth(process->execution_mutex));
     assert(atomic_fetch_add(&closes[id], 1) == 0);
     if (!id) {
@@ -122,6 +133,8 @@ static operation_result_t check_open(object_t **args, uint16_t count, thread_t *
     (void)args;
     (void)thread;
     assert(!count && owners[0].object && !atomic_load(&closes[0]));
+    if (pending_mode && outer_later_owner)
+        assert(outer_closes == 1 && outer_disposals == 1);
     return operation_success(get_null_object());
 }
 
@@ -178,8 +191,53 @@ static operation_result_t permit_cleanup(object_t **args, uint16_t count, thread
     return operation_success(get_null_object());
 }
 
+/* A test argument queues a preallocated native obligation during actual argument
+ * capture in dynamic_call_impl, before the driver suspends its outer CALL scope.
+ * It leaves the real dynamic function vtable and root-publication path intact. */
+static int close_outer(void *payload) {
+    (void)payload;
+    assert(!os_mutex_depth(process->execution_mutex));
+    assert(atomic_load(&closes[0]) == ((outer_unwind || outer_later_owner) ? 0u : 1u));
+    assert(atomic_load(&disposals[0]) == ((outer_unwind || outer_later_owner) ? 0u : 1u));
+    assert(!outer_closes++);
+    return -23;
+}
+
+static void dispose_outer(void *payload) {
+    (void)payload;
+    assert(outer_closes == 1 && !outer_disposals++);
+}
+
+static void capture_argument(object_t *argument) {
+    argument_inc_ref(argument);
+    if (pending_task && process->main_thread->gc_call_participant) {
+        outer_batch = model_resource_cleanup_batch(process);
+        assert(outer_batch && !outer_batch->head);
+        assert(enqueue_resource_cleanup(outer_batch, &pending_task));
+    }
+}
+
+static operation_result_t pending_argument(object_t **args, uint16_t count, thread_t *thread) {
+    (void)args;
+    assert(!count && !thread->program_worker && !pending_task);
+    pending_task = create_resource_cleanup_task(NULL, close_outer, dispose_outer);
+    assert(pending_task);
+    object_t *element = create_integer_object(process, 42);
+    object_t *argument = create_array_object(process, (object_array_t){&element, 1});
+    DECREF(element);
+    argument_vtbl = *argument->vtbl;
+    argument_inc_ref = argument_vtbl.inc_ref;
+    argument_vtbl.inc_ref = capture_argument;
+    argument->vtbl = &argument_vtbl;
+    return operation_success(argument);
+}
+
 static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_continuation_context_t *context,
                                         uint32_t pc) {
+    if (pending_mode) {
+        assert(outer_batch && outer_batch->head && !pending_task && !outer_closes);
+        assert(!model_resource_cleanup_batch(process));
+    }
     ++native_entries; /* Only the main thread's functions are bound in this fixture. */
     for (;;) {
         uint32_t next;
@@ -241,6 +299,9 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *selection = argv[1];
+    pending_mode = !strncmp(selection, "pending-", 8);
+    if (pending_mode)
+        selection += 8;
     native_mode = !strncmp(selection, "native-", 7);
     mixed_mode = !strncmp(selection, "mixed-", 6);
     if (native_mode || mixed_mode)
@@ -280,18 +341,55 @@ int main(int argc, char **argv) {
         {.name = U"permitCleanup", .execute = permit_cleanup},
         {.name = U"requestGC", .execute = request_gc},
         {.name = U"beginOperation", .execute = begin_operation, .min_args = 1},
-        {.name = U"endOperation", .execute = end_operation}};
-    builtin_function_object_t storage[9] = {0};
-    object_static_string_t keys[9] = {0};
-    for (size_t i = 0; i < 9; ++i)
+        {.name = U"endOperation", .execute = end_operation},
+        {.name = U"pendingArgument", .execute = pending_argument}};
+    builtin_function_object_t storage[10] = {0};
+    object_static_string_t keys[10] = {0};
+    for (size_t i = 0; i < 10; ++i)
         assert(create_object_property(process->main_thread->context->data,
                                       get_static_string_object(&keys[i], functions[i].name),
                                       get_builtin_function_object(&storage[i], &functions[i]),
                                       true)
                == MSTAT_OK);
     const gchar_t *body;
-    bool uncaught = !strcmp(mode, "uncaught");
-    if (!strcmp(mode, "return"))
+    bool uncaught = !strcmp(mode, "uncaught") || !strcmp(mode, "direct-uncaught");
+    outer_unwind = !strncmp(mode, "direct-", 7);
+    outer_later_owner = !strcmp(mode, "retained") || !strcmp(mode, "external");
+    if (pending_mode) {
+        assert(native_mode || mixed_mode);
+        if (!strcmp(mode, "return"))
+            body = U"var f=func(arg){var r=resource();return arg;};"
+                   U"var v=f(pendingArgument());checkClosed();if(v[0]!=42)throw 1;";
+        else if (!strcmp(mode, "operation"))
+            body = U"var f=func(arg){var r=resource();beginOperation(r);r=null;"
+                   U"endOperation();return arg;};var v=f(pendingArgument());"
+                   U"checkClosed();if(v[0]!=42)throw 1;";
+        else if (!strcmp(mode, "method"))
+            body = U"var obj={var value=[0];var f=func(arg){var r=resource();"
+                   U"return [this.value[0]+arg[0]];};};var v=obj.f(pendingArgument());"
+                   U"checkClosed();if(v[0]!=42)throw 1;";
+        else if (!strcmp(mode, "retained"))
+            body = U"var f=func(arg){return resource();};var kept=f(pendingArgument());"
+                   U"checkOpen();kept=null;checkClosed();";
+        else if (!strcmp(mode, "external"))
+            body = U"var kept=null;var f=func(arg){kept=resource();};f(pendingArgument());"
+                   U"checkOpen();kept=null;checkClosed();";
+        else if (outer_unwind && uncaught)
+            body = U"var f=func(arg){var r=resource();throw [42];};f(pendingArgument());";
+        else if (uncaught)
+            body = U"var g=func(){var r=resource();throw [42];};"
+                   U"var f=func(arg){g();};f(pendingArgument());";
+        else {
+            assert(!strcmp(mode, "exception") || !strcmp(mode, "direct-exception"));
+            body = outer_unwind
+                       ? U"var f=func(arg){var r=resource();throw [42];};var caught=false;"
+                         U"try{f(pendingArgument());}catch(e){checkClosed();"
+                         U"if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;"
+                       : U"var g=func(){var r=resource();throw [42];};var f=func(arg){g();};"
+                         U"var caught=false;try{f(pendingArgument());}catch(e){checkClosed();"
+                         U"if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;";
+        }
+    } else if (!strcmp(mode, "return"))
         body = U"var f=func(){var r=resource();return [42];};var "
                U"v=f();checkClosed();if(v[0]!=42)throw 1;";
     else if (!strcmp(mode, "nested"))
@@ -351,6 +449,8 @@ int main(int argc, char **argv) {
     if (native_mode || mixed_mode)
         assert(native_entries > 0);
     assert(!operation.control);
+    if (pending_mode)
+        assert(!pending_task && outer_closes == 1 && outer_disposals == 1);
     if (uncaught) {
         assert(process->main_thread->exception.value);
         string_value_t value = process->main_thread->exception.value->vtbl->to_string_notation(
