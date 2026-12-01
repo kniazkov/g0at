@@ -859,3 +859,20 @@ foreach(mode failed cancel cancel-backend descriptor)
   set_tests_properties(core.resource_boundary.pending.failure.${mode} PROPERTIES
     LABELS "core;resource-boundary" TIMEOUT 30)
 endforeach()
+
+foreach(policy forced manual passive)
+  foreach(mode return exception argument argument-exception external operation explicit)
+    add_test(NAME core.resource_boundary.startup.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=startup-${policy}-${mode}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+    set_tests_properties(core.resource_boundary.startup.${mode}.${policy} PROPERTIES
+      LABELS "core;resource-boundary" TIMEOUT 30)
+  endforeach()
+  foreach(mode return exception)
+    add_test(NAME core.resource_boundary.startup.native.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=startup-native-${policy}-${mode}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+    set_tests_properties(core.resource_boundary.startup.native.${mode}.${policy} PROPERTIES
+      LABELS "core;resource-boundary" TIMEOUT 30)
+  endforeach()
+endforeach()
