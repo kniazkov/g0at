@@ -53,3 +53,18 @@ operation_result_t join_program_thread(thread_t *caller, uint64_t id);
 
 /** @brief Execute an already-entered function using native PC dispatch. Never replays. */
 bool vm_run_native_continuation(thread_t *thread, const goat_native_continuation_entry_t *entry);
+
+/** @brief Internal synchronous callback. Only a reviewed builtin during an admitted CALL.
+ * Borrow callable/receiver/arguments/live C values; every managed C local of the
+ * caller must be included in live or independently rooted. Requires resource opt-in,
+ * one model lock, no initializer. Refusal leaves executor state unchanged.
+ * Success returns an owned value; failure returns NULL and an owned exception.
+ * Caller must clear failure (including trace). No recursive host run is enabled. */
+object_t *vm_call_callback(thread_t *thread,
+                           object_t *callable,
+                           object_t *receiver,
+                           object_t *const *arguments,
+                           uint16_t count,
+                           object_t *const *live,
+                           size_t live_count,
+                           exception_t *failure);

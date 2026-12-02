@@ -190,7 +190,8 @@ rejection with the independent OS observer.
 | Module native FALLBACK | Missing binding/guard, incompatible actual value, optional unavailable native or pre-entry stack refusal selects VM | `module_native.c`; existing module-dispatch non-scalar fallback and actual-vector cases |
 | Module native RETRY / ERROR | Only PURE_RETRY with a matching purity proof and no host exception/stop may retry; post-entry errors never replay | `module_native.c`; module-dispatch pure-retry-once/effects and status cases |
 | Worker startup CALL | Own scope through callback return, argument/callable release, before VM continuation/completion | #727, startup tests below |
-| Nested builtin/host reentry, initialization | No new admission from this change | #728/#718 |
+| Reviewed builtin callback | Explicit C roots, separate entry/instruction/final packages, preserved outer frame | #734 callback tests |
+| Unreviewed builtin, host reentry, initialization | No callback admission | #718 / fail-closed guards |
 | Owner sweep, stopped worker frames, process teardown, cascades | Still unsupported for the test model owner | #708 |
 
 Scalar and module ABIs have scalar/string representations, not stream/array resource
@@ -291,7 +292,46 @@ during collection. Allocation failure follows the existing fatal allocator polic
 `static_call` uses this scope for all actual arguments of reviewed builtins.
 Temporary values created by the builtin still need explicit registration. This is
 root ownership only: it does not publish a participant, release a lock, or permit
-nested execution. The synchronous executor and positive callback acceptance remain
-#734. Tests collect with only scoped ownership, then release one of two nested
+nested execution. The synchronous executor and positive callback acceptance are described below
+in #734. Tests collect with only scoped ownership, then release one of two nested
 scopes and collect again; duplicate/static roots, rollback on NULL/foreign values,
 repeat entry/leave and empty scopes are covered.
+
+## Synchronous reviewed builtin callbacks (#734)
+
+`vm_call_callback` is an internal synchronous bridge, not a reentrant `run`.
+A builtin descriptor must explicitly set `reviewed_callback`. CALL/CALLM/bootstrap
+then roots its callable, receiver and all actual arguments; `static_call` grants
+permission only for that builtin's dynamic extent. The builtin supplies every
+additional live managed C value to the bridge (or independently registers it).
+No production builtin opts in yet. Unreviewed callees cannot inherit permission.
+
+The bridge requires resource opt-in, an admitted outer cleanup scope, exactly one
+execution lock, an unpublished participant blocked exactly once, and no initializer.
+It roots the callback, receiver, arguments, extra C values and displaced exception
+before pausing the outer scope. It creates a separate entry package, invokes the
+ordinary call wrapper, and drives VM instructions until the original caller returns.
+Native/scalar dispatch follows the existing ordinary call rules. The VM callee's
+exception boundary prevents unwinding into the live external C frame; inner handlers
+and finally blocks retain their ordinary behavior. While pumping VM instructions,
+the external CALL participant is hidden from raw model/operator calls.
+
+Each inner instruction drains its own package before proceeding. The final package
+covers callback failure unwinding and operand cleanup. Returned value and exception
+are explicitly rooted during this drain. Caller context, PC, operand prefix, instruction
+arguments and previous exception are restored before returning; the original blocked
+state and outer package are restored, never merged or drained by the callback.
+The caller receives either an owned value or an owned exception (including trace).
+It must transfer/release that ownership. Failure/refusal is not a request to replay.
+Host cancellation and terminal native status retain the process stop semantics.
+
+Ninety callback tests cover ten cases across VM/native/mixed dispatch and
+forced/manual/passive GC: return, recursively nested callback, retained/external owner,
+explicit repeated close, exception, finally, uncaught exception, active operation and
+method receiver/actual argument. They keep a C-only array and a displaced exception
+alive, retain a pending outer native task, and assert restored context/PC/lock/block
+state. During a delayed resource close, a real Goat peer executes, requests GC and
+closes an independent resource. Close errors stay silent; native tasks close/dispose
+once; final root and memory counts balance. The unreviewed builtin fixture additionally
+checks bridge refusal. Startup admission remains #727; initializer/recursive host
+entry remains #718 and model owner sweep/teardown remains #708.
