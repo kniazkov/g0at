@@ -1897,7 +1897,22 @@ execute_module_file(module_file_t *file, context_t *frame, void *data, exception
         ++thread->gc_initialization_depth;
         ++runtime->gc_extra_lock_depth;
     }
+    /* Direct launch owns no initializer mutex. Remove only the gate's known
+       recursive execution-lock frame; arbitrary host recursion is not reviewed.
+       Caller/file scopes and the displaced exception already have tracing owners. */
+    bool direct_cleanup = thread->process->resource_cleanup_enabled && execution->direct_entry
+                          && !initializer && execution->gc_reviewed && saved_lock_depth == 1
+                          && os_mutex_depth(thread->process->execution_mutex) == 2
+                          && !os_mutex_depth(thread->process->initialization_mutex);
+    if (direct_cleanup) {
+        process_execution_leave(thread->process);
+        runtime->gc_extra_lock_depth = 0;
+    }
     execute_instructions(runtime, thread, false);
+    if (direct_cleanup) {
+        process_execution_enter(thread->process);
+        runtime->gc_extra_lock_depth = saved_lock_depth;
+    }
     if (reviewed) {
         runtime->gc_extra_lock_depth = saved_lock_depth;
         --thread->gc_initialization_depth;
