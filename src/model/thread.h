@@ -28,7 +28,8 @@ struct thread_t {
 
     /** @brief Owning process; provides access to shared objects. */
     process_t *process;
-    bool gc_join_ready; /**< Only the direct reviewed join builtin may publish its wait. */
+    bool callback_ready; /**< Scoped permission of the currently executing reviewed builtin. */
+    bool gc_join_ready;  /**< Only the direct reviewed join builtin may publish its wait. */
     size_t gc_call_extra_lock_depth; /**< Reviewed module lock frame inherited by a driver. */
     void *gc_call_participant;       /**< Reviewed rooted CALL/CALLM/bootstrap scope, model-lock
                                         protected. */

@@ -10,6 +10,7 @@
 #include "builtins/registry.h"
 #include "gc.h"
 #include "gc_protocol.h"
+#include "model/builtin_function.h"
 #include "model/byte_array.h"
 #include "model/resource_release.h"
 #ifdef GOAT_TEST_GC_DISPATCH
@@ -1304,7 +1305,8 @@ static bool call_with_gc_scope(runtime_t *runtime,
                 abort();
             thread->gc_join_ready = true;
         }
-        if (get_function_access(func) || thread->gc_join_ready || func == get_function_print()
+        if (get_function_access(func) || builtin_has_reviewed_callback(func)
+            || thread->gc_join_ready || func == get_function_print()
             || func == get_function_println() || func == get_function_input()
             || func == get_function_str() || func == get_function_format()
             || func == get_function_clone() || func == get_function_flat()
@@ -2450,6 +2452,126 @@ static void execute_instructions(runtime_t *runtime, thread_t *thread, bool sche
 #ifdef GOAT_TEST_GC_DISPATCH
     --runtime->gc_dispatch_depth;
 #endif
+}
+
+object_t *vm_call_callback(thread_t *thread,
+                           object_t *callable,
+                           object_t *receiver,
+                           object_t *const *arguments,
+                           uint16_t count,
+                           object_t *const *live,
+                           size_t live_count,
+                           exception_t *failure) {
+    process_t *p = thread->process;
+    gc_participant_t *participant = thread->gc_call_participant;
+    if (!failure || failure->value || failure->trace)
+        return NULL;
+    if (!thread->callback_ready || !p->execution || !p->resource_cleanup_enabled || !participant
+        || participant->blocked != 1 || participant->published || thread->initialization_depth
+        || thread->gc_call_extra_lock_depth || os_mutex_depth(p->execution_mutex) != 1
+        || !model_resource_cleanup_batch(p) || !callable || !is_function_object(callable)
+        || (count && !arguments) || (live_count && !live) || p->native_failed
+        || p->exit_requested) {
+        failure->value = get_exception_invalid_operation();
+        return NULL;
+    }
+    gc_root_scope_t owners = {0}, actual = {0}, locals = {0};
+    object_t *fixed[] = {callable,
+                         receiver ? receiver : get_null_object(),
+                         thread->exception.value ? thread->exception.value : get_null_object()};
+    if (!enter_gc_root_scope(&owners, p, fixed, 3)
+        || !enter_gc_root_scope(&actual, p, arguments, count)
+        || !enter_gc_root_scope(&locals, p, live, live_count)) {
+        leave_gc_root_scope(&locals);
+        leave_gc_root_scope(&actual);
+        leave_gc_root_scope(&owners);
+        failure->value = get_exception_invalid_argument();
+        return NULL;
+    }
+    context_t *caller = thread->context;
+    instr_index_t pc = thread->instr_id;
+    size_t stack_size = thread->data_stack->size;
+    uint32_t operands[ARGS_CAPACITY];
+    memcpy(operands, thread->args, sizeof(operands));
+    int operand_count = thread->args_count;
+    exception_t saved_exception = thread->exception;
+    thread->exception = (exception_t){0};
+    bool permission = thread->callback_ready;
+    thread->callback_ready = false;
+    resource_release_scope_t *outer = pause_resource_release_scope(p);
+    if (!outer || !gc_participant_unblock(participant))
+        abort();
+    runtime_t runtime = {.entry_code = p->execution->entry_code, .gc_participant = participant};
+    resource_release_scope_t entry = {0};
+    enter_resource_release_scope(&entry, p, true);
+    if (!gc_participant_block(participant))
+        abort();
+    for (size_t i = 0; i < count; ++i) {
+        INCREF(arguments[i]);
+        push_object_onto_stack(thread->data_stack, arguments[i]);
+    }
+    bool ok = call_with_gc_scope(&runtime, thread, callable, receiver, count, false);
+    if (thread->native_status) {
+        p->native_failed = true;
+        broadcast_os_condition(p->threads_changed);
+        ok = false;
+    }
+    if (thread->context != caller)
+        thread->context->native_context_boundary = true;
+    resource_cleanup_batch_t batch = leave_resource_release_scope(&entry);
+    if (!gc_participant_unblock(participant))
+        abort();
+    finish_resource_cleanup(&runtime, thread, &batch, true);
+    /* Outer builtin permission must not leak into raw operator/model calls in the pump. */
+    thread->gc_call_participant = NULL;
+    native_continuation_t pump = {.runtime = runtime, .thread = thread};
+    while (ok && thread->context != caller && !thread->exception.value && !p->native_failed
+           && !p->exit_requested)
+        ok = continuation_instruction(&pump);
+    resource_release_scope_t finish = {0};
+    enter_resource_release_scope(&finish, p, true);
+    if (!gc_participant_block(participant))
+        abort();
+    object_t *result = NULL;
+    if (ok && thread->context == caller && !thread->exception.value && !p->native_failed
+        && !p->exit_requested && thread->data_stack->size == stack_size + 1)
+        result = pop_object_from_stack(thread->data_stack);
+    else {
+        *failure = thread->exception;
+        thread->exception = (exception_t){0};
+        if (!failure->value)
+            failure->value = get_exception_invalid_operation();
+    }
+    object_t *results[] = {result ? result : get_null_object(),
+                           failure->value ? failure->value : get_null_object()};
+    gc_root_scope_t returned = {0};
+    if (!enter_gc_root_scope(&returned, p, results, 2))
+        abort();
+    while (thread->context != caller)
+        thread->context = destroy_context(thread->context);
+    while (thread->data_stack->size > stack_size) {
+        object_t *discarded = pop_object_from_stack(thread->data_stack);
+        DECREF(discarded);
+    }
+    thread->exception = saved_exception;
+    thread->instr_id = pc;
+    memcpy(thread->args, operands, sizeof(operands));
+    thread->args_count = operand_count;
+    batch = leave_resource_release_scope(&finish);
+    if (!gc_participant_unblock(participant))
+        abort();
+    runtime.status = 0;
+    finish_resource_cleanup(&runtime, thread, &batch, true);
+    if (!gc_participant_block(participant))
+        abort();
+    resume_resource_release_scope(outer);
+    thread->callback_ready = permission;
+    thread->gc_call_participant = participant;
+    leave_gc_root_scope(&returned);
+    leave_gc_root_scope(&locals);
+    leave_gc_root_scope(&actual);
+    leave_gc_root_scope(&owners);
+    return result;
 }
 
 /** @brief Completes one equal program thread, with the model lock held. */

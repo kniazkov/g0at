@@ -37,6 +37,11 @@ static void dispose_probe(void *payload) {
 static operation_result_t probe(object_t **args, uint16_t count, thread_t *thread) {
     assert(count == 1 && get_object_integer_value(args[0]).value == 42);
     assert(!thread->gc_call_participant && !gc_call_wait_begin(thread));
+    exception_t denied = {0};
+    assert(!vm_call_callback(thread, get_null_object(), NULL, NULL, 0, NULL, 0, &denied));
+    assert(denied.value == get_exception_invalid_operation());
+    clear_exception(&denied);
+    assert(!thread->exception.value && !thread->callback_ready);
     gc_session_t *session = process->gc_session;
     gc_participant_t *participant = session->participants;
     assert(participant && participant->thread == thread && participant->blocked == 1);

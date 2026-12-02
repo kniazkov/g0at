@@ -91,6 +91,8 @@ static bool static_call(object_t *obj, uint16_t arg_count, object_t *receiver, t
     if (thread->gc_call_participant
         && !enter_gc_root_scope(&roots, thread->process, args, arg_count))
         abort();
+    bool saved_callback = thread->callback_ready;
+    thread->callback_ready = descriptor->reviewed_callback && thread->gc_call_participant;
     operation_result_t result;
     if (arg_count < descriptor->min_args) {
         result = operation_exception(get_exception_invalid_argument());
@@ -99,6 +101,7 @@ static bool static_call(object_t *obj, uint16_t arg_count, object_t *receiver, t
     } else {
         result = descriptor->execute(args, arg_count, thread);
     }
+    thread->callback_ready = saved_callback;
     /* A builtin may forward the current exception's borrowed trace. Retain it before
        releasing any existing owner, including the pending exception below. */
     const exception_trace_t *trace =
@@ -169,6 +172,11 @@ object_t *get_builtin_function_object(builtin_function_object_t *storage,
         storage->descriptor = descriptor;
     }
     return &storage->base;
+}
+
+bool builtin_has_reviewed_callback(object_t *object) {
+    return object && object->vtbl == &static_vtbl
+           && ((builtin_function_object_t *)object)->descriptor->reviewed_callback;
 }
 
 /** @brief Function body address, argument names, and captured context. */

@@ -28,7 +28,8 @@ static os_condition_t *changed;
 static bool entered, permitted;
 static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
 static bool outer_unwind, outer_later_owner;
-static bool startup_mode;
+static bool startup_mode, callback_mode;
+static unsigned callbacks, callback_closed, callback_disposed;
 static const char *startup_case;
 static thread_t *resource_worker;
 static object_t *saved_owner;
@@ -348,6 +349,71 @@ static operation_result_t release_saved_owner(object_t **args, uint16_t count, t
     return operation_success(get_null_object());
 }
 
+static int callback_close(void *data) {
+    assert(!os_mutex_depth(process->execution_mutex));
+    ++callback_closed;
+    return -23;
+}
+
+static void callback_dispose(void *data) {
+    ++callback_disposed;
+}
+
+static operation_result_t callback_builtin(object_t **args, uint16_t count, thread_t *thread) {
+    assert(count == 1 || count == 3);
+    context_t *caller = thread->context;
+    instr_index_t pc = thread->instr_id;
+    size_t blocked = ((gc_participant_t *)thread->gc_call_participant)->blocked;
+    unsigned before = callback_closed;
+    resource_cleanup_batch_t *outer = model_resource_cleanup_batch(process);
+    resource_cleanup_task_t *task =
+        create_resource_cleanup_task(NULL, callback_close, callback_dispose);
+    assert(enqueue_resource_cleanup(outer, &task));
+    resource_cleanup_task_t *first = outer->head;
+    object_t *temporary = create_array_object(process, (object_array_t){0});
+    object_t *number = create_integer_object(process, 12345);
+    operation_result_t inserted = insert_array_elements(temporary, 0, &number, 1);
+    DECREF(number);
+    assert(!inserted.is_exception);
+    DECREF(inserted.value);
+    assert(!thread->exception.value);
+    object_t *saved_exception = create_array_object(process, (object_array_t){0});
+    thread->exception.value = saved_exception;
+    exception_t failure = {0};
+    object_t *result = vm_call_callback(thread,
+                                        args[0],
+                                        count == 3 ? args[1] : NULL,
+                                        count == 3 ? args + 2 : NULL,
+                                        count == 3 ? 1 : 0,
+                                        &temporary,
+                                        1,
+                                        &failure);
+    /* Last-owner cleanup must finish before this C frame resumes, not merely
+       before the following Goat instruction. Kept owners deliberately defer it. */
+    if (!owners[0].object)
+        assert(atomic_load(&closes[0]) == 1 && atomic_load(&disposals[0]) == 1);
+    assert(thread->exception.value == saved_exception);
+    clear_exception(&thread->exception);
+    /* Peer root registrations may change during cleanup; final run checks zero roots. */
+    assert(thread->context == caller && thread->instr_id == pc);
+    assert(((gc_participant_t *)thread->gc_call_participant)->blocked == blocked);
+    assert(os_mutex_depth(process->execution_mutex) == 1 && thread->callback_ready);
+    assert(model_resource_cleanup_batch(process) == outer && outer->head == first);
+    /* A nested callback can finish its package, but not this frame's task. */
+    assert(callback_closed >= before && callback_closed < callbacks + 1);
+    ++callbacks;
+    object_array_t values = get_array_elements(temporary);
+    assert(values.size == 1 && get_object_integer_value(values.items[0]).value == 12345);
+    DECREF(temporary);
+    if (result)
+        return operation_success(result);
+    assert(failure.value);
+    clear_exception(&thread->exception);
+    thread->exception = failure;
+    INCREF(failure.value);
+    return (operation_result_t){failure.value, true, failure.trace};
+}
+
 static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data) {
     if (node->vtbl->type == NODE_FUNCTION_OBJECT)
         generate_deferred_bytecode_from_node(node, builder, data);
@@ -358,6 +424,9 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *selection = argv[1];
+    callback_mode = !strncmp(selection, "callback-", 9);
+    if (callback_mode)
+        selection += 9;
     startup_mode = !strncmp(selection, "startup-", 8);
     if (startup_mode)
         selection += 8;
@@ -406,10 +475,11 @@ int main(int argc, char **argv) {
         {.name = U"endOperation", .execute = end_operation},
         {.name = U"pendingArgument", .execute = pending_argument},
         {.name = U"startup", .execute = startup_builtin},
-        {.name = U"releaseSaved", .execute = release_saved_owner}};
-    builtin_function_object_t storage[12] = {0};
-    object_static_string_t keys[12] = {0};
-    for (size_t i = 0; i < 12; ++i)
+        {.name = U"releaseSaved", .execute = release_saved_owner},
+        {.name = U"callback", .execute = callback_builtin, .reviewed_callback = true}};
+    builtin_function_object_t storage[13] = {0};
+    object_static_string_t keys[13] = {0};
+    for (size_t i = 0; i < 13; ++i)
         assert(create_object_property(process->main_thread->context->data,
                                       get_static_string_object(&keys[i], functions[i].name),
                                       get_builtin_function_object(&storage[i], &functions[i]),
@@ -511,12 +581,35 @@ int main(int argc, char **argv) {
                      U"caught=false;try{f();}catch(e){checkClosed();if(e[0]!=42)throw "
                      U"1;caught=true;}if(!caught)throw 2;";
     }
+    if (callback_mode && !strcmp(mode, "method"))
+        body = U"var obj={var value=[41];var f=func(arg){var r=resource();return "
+               U"[this.value[0]+arg[0]];};};var "
+               U"v=callback(obj.f,obj,[1]);checkClosed();if(v[0]!=42)throw 1;";
+    string_builder_t rewritten;
+    init_string_builder(&rewritten, 0);
+    if (callback_mode) {
+        for (size_t i = 0; body[i]; ++i) {
+            if ((body[i] == U'f' || body[i] == U'g') && body[i + 1] == U'('
+                && body[i + 2] == U')') {
+                if (body[i] == U'f')
+                    append_static_string(&rewritten, U"callback(f)");
+                else
+                    append_static_string(&rewritten, U"callback(g)");
+                i += 2;
+            } else {
+                gchar_t one[] = {body[i], 0};
+                append_static_string(&rewritten, one);
+            }
+        }
+        body = rewritten.data;
+    }
     string_value_t source =
         format_string(U"var peerResource=func(){var r=resource();};"
                       U"var t=spawn(func(){awaitCleanup();var i=0;while(i<100){var "
                       U"a=[];a.push(a);requestGC();i+=1;}peerResource();permitCleanup();});%s%s",
                       body,
                       uncaught ? U"" : U"join(t);");
+    FREE(rewritten.data);
     arena_t *arena = create_arena(16);
     parser_memory_t memory = {arena, arena, arena, arena};
     node_t *node = parse_analysis_test_program(&memory, source);
@@ -538,7 +631,7 @@ int main(int argc, char **argv) {
     assert(!saved_owner && !saved_owner_root.serial);
     assert(!process->gc_roots_size);
     for (thread_t *t = process->main_thread;;) {
-        assert(!t->gc_call_participant && !t->gc_call_extra_lock_depth);
+        assert(!t->gc_call_participant && !t->gc_call_extra_lock_depth && !t->callback_ready);
         t = t->next;
         if (t == process->main_thread)
             break;
@@ -546,6 +639,8 @@ int main(int argc, char **argv) {
     if (native_mode || mixed_mode)
         assert(native_entries > 0);
     assert(!operation.control);
+    if (callback_mode)
+        assert(callbacks && callback_closed == callbacks && callback_disposed == callbacks);
     if (pending_mode)
         assert(!pending_task && outer_closes == 1 && outer_disposals == 1);
     if (uncaught) {
