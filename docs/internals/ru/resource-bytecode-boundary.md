@@ -360,3 +360,41 @@ GC во время задержанного close; сохраняются рез
 итоговые execution/initializer depths, корни и память. Отдельный тест дополнительного
 host-lock видит depth=3 и отсутствие допущенного пакета; повторный `run_module_file`
 отказывает, сохраняя context/PC/roots, и исходная глубина host восстанавливается.
+
+## Временное освобождение initializer gate (#740)
+
+Раньше захват initializer mutex означал, что предшествующий чужой initializer уже
+опубликовал результат. Временно отпустить mutex для очистки без нового протокола
+нельзя: эта гарантия перестанет действовать. Теперь активный initializer может
+зарезервировать gate через noncopyable `module_initializer_pause_t`, принадлежащий
+его OS-потоку. Pause требует текущий included-file frame и model lock, отвергает
+прямой запуск, GC, teardown и release cascade, сохраняет полную рекурсию initializer
+mutex и освобождает его физически. File readiness и стек инициализации не меняются.
+Pause не публикует корни и не снимает model lock.
+
+Чужой observer и конкурирующий initializer используют общий цикл захвата gate.
+При активной reservation конкурент отпускает физический mutex и ждёт
+`threads_changed` под рекурсивным model mutex; ожидание снимает и восстанавливает
+всю execution-рекурсию. Действующие интервалы waiter/GC-observer охватывают как
+ожидание mutex, так и reservation. `initializer_park_waiters` учитывает второе
+подмножество для детерминированной диагностики, но не добавляет участников GC.
+
+Resume сначала снимает model lock, восстанавливает точную глубину initializer mutex,
+затем возвращает execution-рекурсию. Так сохраняется порядок блокировок: конкурент
+может держать физический gate, ожидая model lock. Только после восстановления mutex
+reservation снимается и выполняется broadcast. Initializer по-прежнему владеет gate
+и должен опубликовать INITIALIZED/FAILED до продолжения чужого reader/initializer.
+Waiter не сохраняет указатель на стековый token. Token должен жить до resume; владелец
+не может выполнять model reentry/callback, пока gate приостановлен. Перед снятием
+model lock в resume все живые модельные C-ссылки должны быть защищены.
+
+Четыре детерминированных OS-thread теста: observer/другой initializer × успех/ошибка.
+Конкурент доказывает, что физический mutex свободен, затем достигает учитываемого
+reservation wait, прежде чем владелец продолжит. Частичный результат недоступен,
+другой initializer не выполняется. Проверяются initializer depth=2, восстановление
+execution depth, отказ повторного pause, пустой resume, publication, сбалансированные
+waiter counters и отсутствие утечек. GC/module и direct-entry тесты служат регрессиями.
+VM resource cleanup ещё не вызывает этот API: интеграция, доказательство живых корней
+и итоговая матрица #738 остаются в #741. До этого initializer cleanup исключена;
+worker, зависящему от того же неопубликованного initializer, нельзя обещать завершение
+раньше публикации.

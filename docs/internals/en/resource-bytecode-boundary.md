@@ -366,3 +366,41 @@ are preserved. Final execution/initializer depths, roots and memory balance are
 checked. A separate host-recursion test enters with an extra model lock: the builtin
 observes depth three and no admitted cleanup batch, recursive `run_module_file`
 refuses without changing context/PC/roots, and the host's original depth is restored.
+
+## Parked initializer gate (#740)
+
+Initializer mutex acquisition used to imply that the preceding foreign initializer
+had published its result. Temporarily unlocking it for cleanup would invalidate that
+assumption. The model now has an explicit, process-local gate reservation represented
+by a noncopyable `module_initializer_pause_t` owned by the active initializer's OS
+thread. Parking requires its current included-file frame and the model lock, rejects
+direct launch/GC/teardown/release cascades, records the complete initializer recursion,
+and releases that physical mutex without changing file readiness or the initializer
+stack. It does not publish roots or suspend the model lock.
+
+Both foreign file observation and competing initialization use the same gate-acquire
+loop. If the owner is parked, a contender drops the physical gate and waits on
+`threads_changed` under the recursive model mutex. That wait releases/restores the
+whole execution recursion. Existing waiter/GC-observer intervals cover both physical
+mutex contention and reservation waits. `initializer_park_waiters` records the latter
+subset for deterministic diagnostics; it is not an additional GC participant count.
+
+Resume first releases the model lock, reacquires exactly the saved gate depth, then
+restores execution recursion. This preserves lock ordering against contenders which
+may hold the physical gate while waiting for the model. Only after reacquisition does
+it clear the reservation and broadcast. The initializer still owns the gate and must
+publish INITIALIZED/FAILED before other initializers/readers proceed. No borrowed
+pointer to the stack token survives in a waiter. Tokens must remain alive until resume;
+no model reentry or callbacks are allowed by the owner while parked. All managed C
+references must already be protected before resume's model-lock suspension.
+
+Four deterministic OS-thread tests cover observer/other-initializer × success/failure.
+The contender proves the physical mutex is free, then reaches a counted reservation
+wait before the owner can resume. It cannot observe an unfinished result or execute
+a new initializer. The tests verify two levels of initializer recursion, execution
+depth restoration, repeated-pause refusal, empty resume, publication, balanced waiter
+counts and no leaks. Existing GC/module and direct-entry tests remain regression checks.
+This PR does not yet invoke parking from VM resource cleanup: that integration, its
+live-root proof and the final #738 matrix remain #741. Initializer cleanup is still
+excluded until then; a worker depending on the same unpublished initializer cannot
+be promised progress before publication.

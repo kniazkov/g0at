@@ -12,6 +12,7 @@
 #include "process.h"
 
 #include <assert.h>
+#include <stdlib.h>
 
 struct module_file_t {
     module_files_t *owner;
@@ -331,6 +332,67 @@ process_t *module_file_process(const module_file_t *file) {
     return file ? file->owner->process : NULL;
 }
 
+/* A mutex acquisition alone is not publication while an owner has parked it.
+ * Keep the existing waiter/observer interval around both kinds of waiting. */
+static void acquire_initializer_gate(process_t *process) {
+    for (;;) {
+        size_t depth = process_execution_suspend(process);
+        if (lock_os_mutex(process->initialization_mutex) != OS_THREAD_OK)
+            abort();
+        process_execution_resume(process, depth);
+        if (!process->initializer_pause)
+            return;
+        if (unlock_os_mutex(process->initialization_mutex) != OS_THREAD_OK)
+            abort();
+        ++process->initializer_park_waiters;
+        broadcast_os_condition(process->threads_changed);
+        while (process->initializer_pause)
+            if (wait_os_condition(process->threads_changed, process->execution_mutex)
+                != OS_THREAD_OK)
+                abort();
+        --process->initializer_park_waiters;
+    }
+}
+
+bool pause_module_initializer(process_t *process, module_initializer_pause_t *token) {
+    if (!process || !token || token->process || token->file || token->depth
+        || !os_mutex_depth(process->execution_mutex) || process->initializer_pause
+        || !current_initializing_file || current_initializing_file->owner->process != process
+        || current_initializing_file->direct_entry
+        || process->initializing_file != current_initializing_file || process->destroying
+        || process->gc_collecting || process->draining_releases || process->pending_releases)
+        return false;
+    size_t depth = os_mutex_depth(process->initialization_mutex);
+    if (!depth)
+        return false;
+    *token = (module_initializer_pause_t){process, current_initializing_file, depth};
+    process->initializer_pause = token;
+    while (depth--)
+        if (unlock_os_mutex(process->initialization_mutex) != OS_THREAD_OK)
+            abort();
+    return true;
+}
+
+void resume_module_initializer(module_initializer_pause_t *token) {
+    if (!token || !token->process)
+        return;
+    process_t *process = token->process;
+    if (process->initializer_pause != token || current_initializing_file != token->file
+        || !os_mutex_depth(process->execution_mutex)
+        || os_mutex_depth(process->initialization_mutex))
+        abort();
+    /* Preserve lock ordering: a contender can hold the gate while acquiring model. */
+    size_t execution_depth = process_execution_suspend(process);
+    for (size_t i = 0; i < token->depth; ++i)
+        if (lock_os_mutex(process->initialization_mutex) != OS_THREAD_OK)
+            abort();
+    process_execution_resume(process, execution_depth);
+    process->initializer_pause = NULL;
+    *token = (module_initializer_pause_t){0};
+    if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
+        abort();
+}
+
 /** @brief Wait only for a foreign included initializer, never for ordinary direct main. */
 static void
 await_file_publication(const module_file_t *file, module_file_wait_observer_t wait, void *data) {
@@ -342,14 +404,11 @@ await_file_publication(const module_file_t *file, module_file_wait_observer_t wa
     broadcast_os_condition(process->threads_changed);
     if (wait)
         wait(data, true);
-    size_t depth = process_execution_suspend(process);
-    os_thread_status_t status = lock_os_mutex(process->initialization_mutex);
-    assert(status == OS_THREAD_OK);
-    process_execution_resume(process, depth);
+    acquire_initializer_gate(process);
     if (wait)
         wait(data, false);
     --process->initialization_waiters;
-    status = unlock_os_mutex(process->initialization_mutex);
+    os_thread_status_t status = unlock_os_mutex(process->initialization_mutex);
     assert(status == OS_THREAD_OK);
     (void)status;
 }
@@ -433,11 +492,7 @@ static module_initialize_status_t initialize_file(module_file_t *file,
             broadcast_os_condition(process->threads_changed);
             if (wait)
                 wait(data, true);
-            size_t depth = process_execution_suspend(process);
-            os_thread_status_t status = lock_os_mutex(process->initialization_mutex);
-            assert(status == OS_THREAD_OK);
-            (void)status;
-            process_execution_resume(process, depth);
+            acquire_initializer_gate(process);
             if (wait)
                 wait(data, false);
             --process->initialization_waiters;

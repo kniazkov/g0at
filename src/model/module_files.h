@@ -194,3 +194,19 @@ bool module_function_is_pure(const module_files_t *files,
                              uint32_t function_id,
                              size_t count,
                              const goat_module_value_v1 *arguments);
+
+/** @brief Noncopyable, zero-initialized token for a parked initializer gate.
+ * Owner OS thread only, with the model lock held; process/file must outlive it.
+ * Park preserves logical ownership and file state while releasing every physical
+ * initializer-mutex level. No model callbacks/reentry are permitted until resume.
+ * This API does not publish GC roots or release the execution lock. */
+typedef struct module_initializer_pause_t {
+    process_t *process;
+    module_file_t *file;
+    size_t depth;
+} module_initializer_pause_t;
+
+bool pause_module_initializer(process_t *process, module_initializer_pause_t *token);
+/** Restore exact initializer recursion, preserving execution recursion. May wait
+ * with the execution lock released; caller must protect all live C references. */
+void resume_module_initializer(module_initializer_pause_t *token);

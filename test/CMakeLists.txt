@@ -919,3 +919,14 @@ add_test(NAME core.resource_module_entry.host COMMAND "${CMAKE_COMMAND}"
   -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=module-host
   -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
 set_tests_properties(core.resource_module_entry.host PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
+
+add_executable(module_initializer_pause_testing src/component/module_initializer_pause_testing.c
+  src/component/resource_module_test_support.c)
+target_link_libraries(module_initializer_pause_testing PRIVATE goat_validation m)
+add_dependencies(unit_testing module_initializer_pause_testing)
+foreach(mode observer-success observer-failure initializer-success initializer-failure)
+  add_test(NAME core.module_initializer_pause.${mode} COMMAND "${CMAKE_COMMAND}"
+    -DPROGRAM=$<TARGET_FILE:module_initializer_pause_testing> -DMODE=${mode}
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+  set_tests_properties(core.module_initializer_pause.${mode} PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
+endforeach()
