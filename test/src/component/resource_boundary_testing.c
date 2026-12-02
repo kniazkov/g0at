@@ -22,13 +22,16 @@
 #include <stdatomic.h>
 #include <string.h>
 
+module_files_t *resource_test_module(process_t *process, string_value_t source, void **owner);
+void resource_test_module_free(void *owner);
+
 static process_t *process;
 static os_mutex_t *gate;
 static os_condition_t *changed;
 static bool entered, permitted;
 static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
 static bool outer_unwind, outer_later_owner;
-static bool startup_mode, callback_mode;
+static bool startup_mode, callback_mode, module_mode;
 static unsigned callbacks, callback_closed, callback_disposed;
 static const char *startup_case;
 static thread_t *resource_worker;
@@ -421,9 +424,66 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
         deferred(get_node_child(node, i), builder, data);
 }
 
+static module_file_t *host_file;
+static bool host_checked;
+
+static operation_result_t check_host(object_t **args, uint16_t count, thread_t *thread) {
+    process_t *p = thread->process;
+    assert(!count && os_mutex_depth(p->execution_mutex) == 3);
+    assert(!os_mutex_depth(p->initialization_mutex));
+    assert(!model_resource_cleanup_batch(p));
+    context_t *context = thread->context;
+    instr_index_t pc = thread->instr_id;
+    size_t roots = p->gc_roots_size;
+    assert(run_module_file(p, host_file) != 0);
+    assert(thread->context == context && thread->instr_id == pc && !thread->exception.value);
+    assert(os_mutex_depth(p->execution_mutex) == 3 && p->gc_roots_size == roots);
+    host_checked = true;
+    return operation_success(get_null_object());
+}
+
+static void recursive_host(void) {
+    size_t baseline = get_allocated_memory_size();
+    process_t *p = create_process();
+    void *owner = NULL;
+    static const gchar_t text[] = U"checkHost();";
+    module_files_t *files =
+        resource_test_module(p,
+                             (string_value_t){text, sizeof(text) / sizeof(*text) - 1, false},
+                             &owner);
+    host_file = module_files_main(files);
+    assert(prepare_process_launch(p, module_files_identity(files), 0, "/resource/main.goat"));
+    static const builtin_function_t descriptor = {.name = U"checkHost", .execute = check_host};
+    static builtin_function_object_t storage;
+    static object_static_string_t key;
+    assert(create_object_property(module_file_scope(host_file),
+                                  get_static_string_object(&key, descriptor.name),
+                                  get_builtin_function_object(&storage, &descriptor),
+                                  true)
+           == MSTAT_OK);
+    process_execution_enter(p);
+    assert(configure_resource_cleanup(p, true, true));
+    assert(configure_gc_boundaries(p, true, true));
+    assert(run_module_file(p, host_file) == 0 && host_checked);
+    assert(os_mutex_depth(p->execution_mutex) == 1 && !os_mutex_depth(p->initialization_mutex));
+    assert(!p->gc_session && !p->execution && !p->gc_roots_size);
+    assert(!model_resource_cleanup_batch(p));
+    process_execution_leave(p);
+    destroy_process(p);
+    resource_test_module_free(owner);
+    assert(get_allocated_memory_size() == baseline);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
+    if (!strcmp(argv[1], "module-host")) {
+        recursive_host();
+        return 0;
+    }
     const char *selection = argv[1];
+    module_mode = !strncmp(selection, "module-", 7);
+    if (module_mode)
+        selection += 7;
     callback_mode = !strncmp(selection, "callback-", 9);
     if (callback_mode)
         selection += 9;
@@ -622,9 +682,32 @@ int main(int argc, char **argv) {
     destroy_code_builder(builder);
     destroy_data_builder(data);
     destroy_arena(arena);
+    void *module_owner = NULL;
+    module_files_t *files = NULL;
+    if (module_mode) {
+        files = resource_test_module(process, source, &module_owner);
+        assert(files);
+        assert(prepare_process_launch(process,
+                                      module_files_identity(files),
+                                      0,
+                                      "/resource/main.goat"));
+        for (size_t i = 0; i < 13; ++i)
+            assert(create_object_property(module_file_scope(module_files_main(files)),
+                                          get_static_string_object(&keys[i], functions[i].name),
+                                          get_builtin_function_object(&storage[i], &functions[i]),
+                                          true)
+                   == MSTAT_OK);
+        free_bytecode(code);
+        code = module_file_bytecode(module_files_main(files));
+    }
     FREE_STRING(source);
     bind_drivers(code);
-    assert(run(process, code) == (uncaught ? 1 : 0));
+    assert((module_mode ? run_module_file(process, module_files_main(files)) : run(process, code))
+           == (uncaught ? 1 : 0));
+    assert(!os_mutex_depth(process->execution_mutex));
+    assert(!os_mutex_depth(process->initialization_mutex));
+    assert(!process->main_thread->initialization_depth);
+    assert(!process->main_thread->gc_initialization_depth);
     assert(
         native_entries
         == (startup_mode && native_mode ? resource_worker : process->main_thread)->native_attempts);
@@ -653,8 +736,10 @@ int main(int argc, char **argv) {
     assert(atomic_load(&closes[0]) == 1 && atomic_load(&closes[1]) == 1);
     assert(atomic_load(&disposals[0]) == 1 && atomic_load(&disposals[1]) == 1);
     assert(!owners[0].object && !owners[1].object);
-    free_bytecode(code);
+    if (!module_mode)
+        free_bytecode(code);
     destroy_process(process);
+    resource_test_module_free(module_owner);
     assert(destroy_os_condition(changed) == OS_THREAD_OK);
     assert(destroy_os_mutex(gate) == OS_THREAD_OK);
     assert(get_allocated_memory_size() == baseline);

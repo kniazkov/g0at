@@ -335,3 +335,34 @@ closes an independent resource. Close errors stay silent; native tasks close/dis
 once; final root and memory counts balance. The unreviewed builtin fixture additionally
 checks bridge refusal. Startup admission remains #727; initializer/recursive host
 entry remains #718 and model owner sweep/teardown remains #708.
+
+## Direct module entry (#737)
+
+The direct launch gate (`initialize_module_file_direct`) adds one execution-lock
+level but does not acquire the initializer mutex. Previously that extra level
+prevented ordinary resource cleanup even though direct launch is program execution.
+With resource cleanup opted in, `execute_module_file` now removes precisely this
+known recursion level for a reviewed direct entry, then restores it before returning
+to the gate. This is a decrement from depth two to one, not an unlock of the model.
+The ordinary instruction/native/callback protocol can subsequently publish roots
+and suspend the remaining lock during close.
+
+Admission requires direct launch, no initializer depth, the reviewed outer entry,
+exactly the expected depth two, runtime extra depth one, and no initializer mutex
+owned by this thread. The caller chain, registry file scopes and saved exception
+already have traced owners. Runtime extra depth becomes zero only for the body and
+is restored together with the recursion level on normal and exceptional exit.
+Additional host recursion is not normalized. Resource opt-out preserves the existing
+path. No permission is extended to include/import initialization: it owns a different
+gate and remains #738, together with the final host-entry audit/matrix for #718.
+
+The fixture compiles an immutable single-file module, retains its borrowed image
+until after process destruction, installs private test builtins into its scope and
+executes it with `run_module_file`. 180 cases cover ten ownership/control-flow cases
+across VM/native/mixed and reviewed callbacks, each with forced/manual/passive GC.
+A real peer runs and collects during delayed close; results, exceptions, external
+owners, active operations, silent close failure and independent pending packages
+are preserved. Final execution/initializer depths, roots and memory balance are
+checked. A separate host-recursion test enters with an extra model lock: the builtin
+observes depth three and no admitted cleanup batch, recursive `run_module_file`
+refuses without changing context/PC/roots, and the host's original depth is restored.

@@ -797,6 +797,7 @@ foreach(mode lifetime operation race active_close)
 endforeach()
 
 add_executable(resource_boundary_testing src/component/resource_boundary_testing.c
+  src/component/resource_module_test_support.c
   src/unit/analysis_test_support.c)
 target_link_libraries(resource_boundary_testing PRIVATE goat_validation m)
 add_dependencies(unit_testing resource_boundary_testing)
@@ -901,3 +902,20 @@ foreach(backend "" "native-" "mixed-")
     endforeach()
   endforeach()
 endforeach()
+
+foreach(backend "" "native-" "mixed-" "callback-" "callback-native-" "callback-mixed-")
+  foreach(policy forced manual passive)
+    foreach(mode return nested retained external explicit exception finally uncaught operation method)
+      add_test(NAME core.resource_module_entry.${backend}${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+        -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=module-${backend}${policy}-${mode}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+      set_tests_properties(core.resource_module_entry.${backend}${mode}.${policy} PROPERTIES
+        LABELS "core;resource-boundary" TIMEOUT 30)
+    endforeach()
+  endforeach()
+endforeach()
+
+add_test(NAME core.resource_module_entry.host COMMAND "${CMAKE_COMMAND}"
+  -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=module-host
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+set_tests_properties(core.resource_module_entry.host PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
