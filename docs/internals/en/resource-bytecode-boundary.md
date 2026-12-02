@@ -228,3 +228,54 @@ survives worker completion and is later released at an ordinary builtin boundary
 The tests neither discard worker completion ownership early nor enable model-owner
 sweep/teardown. Abandoned startup arguments or resources still held by stopped worker
 frames remain the teardown work in #708. Module/recursive host entry remains #718.
+
+## Builtin reentry audit (#728, #730)
+
+At the start of #728, there is **no general synchronous builtin-to-Goat callback
+bridge**. `call_object` is not such a bridge: a VM function installs a context for
+later dispatch, while a native continuation can complete synchronously. `run` and
+`run_module_file` reject an already active execution/session. Calling either from
+a builtin does not provide a nested executor. A new explicit bridge is tracked in
+#731; this audit does not enable one or complete #728/#717.
+
+The reviewed set is the explicit list in `call_with_gc_scope` in `src/vm/vm.c`.
+For every entry, that wrapper roots the callable and optional receiver. For a
+reviewed builtin, `static_call` in `src/model/function.c` additionally roots **all
+actual arguments**, including extras, after popping them from the operand stack.
+These roots do not cover arbitrary additional values created in a builtin's C frame.
+
+| Entry | Live C state and existing proof | Synchronous Goat callback? |
+| --- | --- | --- |
+| Dynamic function (function access record) | Captured arguments and context chain; callable root; continuation driver has no additional managed locals | Reviewed native PC driver only; ordinary VM entry installs a context |
+| `join` | One actual argument, explicit join root; result/exception belongs to worker until transferred | Waits for another worker, not nested execution on this C stack |
+| `print`, `println`, `input` | Rooted arguments; I/O wait protocol; native text buffers, input result created after wait | No |
+| `str`, `format`, Array `toString` | Rooted input graph; observation may wait for module state; C rendering runs under model lock | No user Goat `str` callback is dispatched by this path |
+| `clone`, `flat` | Rooted source during copy preflight; materialization under model lock | No |
+| StringBuilder `append` | Rooted receiver and input; storage reacquired after observation wait; native string snapshot | No |
+| Operator handler | VM scheduling or native function dispatch; builtin operator adapter roots receiver/arguments | Not a general builtin callback bridge |
+| Module observation/initialization | Separate reviewed module wait/initializer protocol | Initialization remains #718 |
+| Arbitrary builtin | No CALL wait participant; additional C values are not automatically roots | No new admission |
+
+An arbitrary builtin may enqueue native cleanup into its **enclosing instruction's**
+package. That does not grant permission to suspend that package or run an inner
+cleanup boundary. `enter_resource_release_scope` masks the outer scope, even if
+its caller requests admission. With the nested scope current, both batch borrowing
+and `pause_resource_release_scope` refuse. The outer pending package remains intact
+until the full instruction returns. Direct calls to low-level model APIs must not
+be mistaken for a reviewed nested executor: the scope API is internal, not an
+authorization mechanism for arbitrary C code.
+
+Six `core.resource_reentry` tests cover return/exception with forced, manually
+requested and passive GC. A real unreviewed builtin holds `[42]` only in C, queues
+a native close returning an error, then enters a nested scope and attempts recursive
+`run`. The tests require refusal, unchanged context/PC/operand stack, blocked count,
+lock depth and roots, no collection of the live C value, no stealing/draining the
+outer package, and the original `[42]` result/exception. Close/dispose happen once,
+without output, after the builtin returns and outside the execution lock. These are
+negative admission tests; delayed inner close with a running Goat peer, retained
+owners and active operations are the positive callback acceptance work in #731.
+
+The future bridge must explicitly protect every live external C value, preserve the
+caller context/PC/operands and pending exception, drive both VM and native callees
+to completion, and isolate inner cleanup from the suspended outer package. No
+builtin may inherit this permission merely because a surrounding CALL is reviewed.
