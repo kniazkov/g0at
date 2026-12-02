@@ -10,6 +10,7 @@
 #include "model/module_files.h"
 
 #include <assert.h>
+#include <string.h>
 
 module_files_t *resource_test_module(process_t *process, string_value_t source, void **owner) {
     char *utf8 = ALLOC(source.length + 1);
@@ -35,4 +36,57 @@ module_files_t *resource_test_module(process_t *process, string_value_t source, 
 
 void resource_test_module_free(void *owner) {
     free_module_compilation(owner);
+}
+
+/** Compile a real nested include chain; main owns the independent worker. */
+module_files_t *resource_test_initializer(process_t *process,
+                                          string_value_t main_source,
+                                          const gchar_t *body,
+                                          void **owner) {
+    string_value_t leaf = {.data = (gchar_t *)body, .length = 0};
+    while (body[leaf.length])
+        ++leaf.length;
+    string_value_t texts[] = {main_source, {0}, leaf};
+    const char *names[] = {"main.goat", "init.goat", "leaf.goat"};
+    module_source_t input[3] = {0};
+    size_t targets[] = {1, 2};
+    for (size_t i = 0; i < 3; ++i) {
+        char *source;
+        if (i == 1) {
+            const char *middle = "var held=[21];include \"leaf.goat\";if(held[0]!=21)throw 9;";
+            source = ALLOC(strlen(middle) + 1);
+            strcpy(source, middle);
+        } else {
+            source = ALLOC(texts[i].length + 1);
+            for (size_t j = 0; j < texts[i].length; ++j) {
+                assert(texts[i].data[j] < 128);
+                source[j] = (char)texts[i].data[j];
+            }
+            source[texts[i].length] = 0;
+        }
+        input[i] = (module_source_t){.path = (char *)names[i],
+                                     .name = (char *)names[i],
+                                     .source = source,
+                                     .length = strlen(source)};
+        source_include_error_t error = {0};
+        assert(parse_source_includes(input[i].path,
+                                     source,
+                                     input[i].length,
+                                     &input[i].includes,
+                                     &error));
+        if (i < 2)
+            input[i].targets = &targets[i];
+    }
+    module_sources_t sources = {.files = input, .count = 3};
+    module_compilation_t *compiled = NULL;
+    module_compilation_error_t error = {0};
+    assert(compile_module_sources(&sources, &compiled, &error));
+    for (size_t i = 0; i < 3; ++i) {
+        clear_source_includes(&input[i].includes);
+        FREE(input[i].source);
+    }
+    module_files_t *files = NULL;
+    assert(create_module_files_from_snapshot(process, compiled->metadata, compiled->code, &files));
+    *owner = compiled;
+    return files;
 }
