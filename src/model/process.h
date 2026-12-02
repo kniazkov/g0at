@@ -35,12 +35,15 @@ struct process_t {
     os_mutex_t *execution_mutex;
     /** @brief One recursive initializer lock for all files in this VM. */
     os_mutex_t *initialization_mutex;
+    struct module_initializer_pause_t
+        *initializer_pause; /**< Active parked gate, model-lock protected. */
     /** @brief Program-thread completion notification, guarded by execution_mutex. */
     os_condition_t *threads_changed;
     thread_t *finished_workers; /**< Completed workers whose OS handle needs reaping. */
     size_t active_threads;      /**< Unfinished program executions, including descendants. */
     /** @brief Loader waiters, guarded by execution_mutex, for lifecycle diagnostics. */
     size_t initialization_waiters;
+    size_t initializer_park_waiters;  /**< Gate reservation waiters, guarded by execution_mutex. */
     size_t initialization_count;      /**< Active included-file executors, under the model lock. */
     struct vm_execution_t *execution; /**< Borrowed while the VM owns execution. */
 
