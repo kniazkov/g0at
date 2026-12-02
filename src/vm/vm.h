@@ -57,7 +57,8 @@ bool vm_run_native_continuation(thread_t *thread, const goat_native_continuation
 /** @brief Internal synchronous callback. Only a reviewed builtin during an admitted CALL.
  * Borrow callable/receiver/arguments/live C values; every managed C local of the
  * caller must be included in live or independently rooted. Requires resource opt-in,
- * one model lock, no initializer. Refusal leaves executor state unchanged.
+ * one model lock plus exactly the reviewed initializer wrappers. Refusal leaves
+ * executor state unchanged.
  * Success returns an owned value; failure returns NULL and an owned exception.
  * Caller must clear failure (including trace). No recursive host run is enabled. */
 object_t *vm_call_callback(thread_t *thread,

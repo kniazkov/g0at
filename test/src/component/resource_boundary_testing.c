@@ -23,6 +23,7 @@
 #include <string.h>
 
 module_files_t *resource_test_module(process_t *process, string_value_t source, void **owner);
+module_files_t *resource_test_initializer(process_t *, string_value_t, const gchar_t *, void **);
 void resource_test_module_free(void *owner);
 
 static process_t *process;
@@ -31,7 +32,7 @@ static os_condition_t *changed;
 static bool entered, permitted;
 static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
 static bool outer_unwind, outer_later_owner;
-static bool startup_mode, callback_mode, module_mode;
+static bool startup_mode, callback_mode, module_mode, initializer_mode, snapshot_mode;
 static unsigned callbacks, callback_closed, callback_disposed;
 static const char *startup_case;
 static thread_t *resource_worker;
@@ -65,6 +66,7 @@ static int native_close(void *data) {
             assert(outer_batch && outer_batch->head);
     }
     assert(!os_mutex_depth(process->execution_mutex));
+    assert(!os_mutex_depth(process->initialization_mutex));
     assert(atomic_fetch_add(&closes[id], 1) == 0);
     if (!id) {
         assert(lock_os_mutex(gate) == OS_THREAD_OK);
@@ -168,6 +170,13 @@ static operation_result_t await_cleanup(object_t **args, uint16_t count, thread_
         assert(wait_os_condition(changed, gate) == OS_THREAD_OK);
     assert(unlock_os_mutex(gate) == OS_THREAD_OK);
     process_execution_resume(process, depth);
+    if (initializer_mode) {
+        assert(process->initializer_pause);
+        assert(process->initialization_count == 2);
+        assert(((gc_session_t *)process->gc_session)->initializers == 2);
+        assert(try_lock_os_mutex(process->initialization_mutex) == OS_THREAD_OK);
+        assert(unlock_os_mutex(process->initialization_mutex) == OS_THREAD_OK);
+    }
     parked_collections = process->gc_statistics->explicit_collections;
     if (!forced_gc) {
         assert(!process->gc_force_boundaries && !process->gc_policy.enabled);
@@ -270,8 +279,14 @@ static void bind_drivers(bytecode_t *code) {
         return;
     assert(code->function_count > 2);
     /* The first two functions belong to the independent VM peer. In mixed mode
-       only the final main function is native, so its earlier helper stays VM. */
-    for (size_t i = mixed_mode ? code->function_count - 1 : 2; i < code->function_count; ++i) {
+       only the final main function is native, so its earlier helper stays VM.
+       Snapshot fixtures bind only outer f: native constructor/operator admission
+       remains separate work (#744), while VM constructors retain the snapshot. */
+    for (size_t i = snapshot_mode ? 2
+                    : mixed_mode  ? code->function_count - 1
+                                  : 2;
+         i < (snapshot_mode ? 3 : code->function_count);
+         ++i) {
         const bytecode_function_t *f = &code->functions[i];
         uint32_t end = (uint32_t)code->instructions_count;
         for (size_t j = 0; j < code->function_count; ++j)
@@ -366,6 +381,8 @@ static operation_result_t callback_builtin(object_t **args, uint16_t count, thre
     assert(count == 1 || count == 3);
     context_t *caller = thread->context;
     instr_index_t pc = thread->instr_id;
+    size_t execution_depth = os_mutex_depth(process->execution_mutex);
+    size_t initializer_depth = os_mutex_depth(process->initialization_mutex);
     size_t blocked = ((gc_participant_t *)thread->gc_call_participant)->blocked;
     unsigned before = callback_closed;
     resource_cleanup_batch_t *outer = model_resource_cleanup_batch(process);
@@ -400,7 +417,8 @@ static operation_result_t callback_builtin(object_t **args, uint16_t count, thre
     /* Peer root registrations may change during cleanup; final run checks zero roots. */
     assert(thread->context == caller && thread->instr_id == pc);
     assert(((gc_participant_t *)thread->gc_call_participant)->blocked == blocked);
-    assert(os_mutex_depth(process->execution_mutex) == 1 && thread->callback_ready);
+    assert(os_mutex_depth(process->execution_mutex) == execution_depth && thread->callback_ready);
+    assert(os_mutex_depth(process->initialization_mutex) == initializer_depth);
     assert(model_resource_cleanup_batch(process) == outer && outer->head == first);
     /* A nested callback can finish its package, but not this frame's task. */
     assert(callback_closed >= before && callback_closed < callbacks + 1);
@@ -481,8 +499,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     const char *selection = argv[1];
-    module_mode = !strncmp(selection, "module-", 7);
-    if (module_mode)
+    initializer_mode = !strncmp(selection, "initializer-", 12);
+    if (initializer_mode)
+        selection += 12;
+    module_mode = initializer_mode || !strncmp(selection, "module-", 7);
+    if (module_mode && !initializer_mode)
         selection += 7;
     callback_mode = !strncmp(selection, "callback-", 9);
     if (callback_mode)
@@ -547,6 +568,7 @@ int main(int argc, char **argv) {
                == MSTAT_OK);
     const gchar_t *body;
     bool uncaught = !strcmp(mode, "uncaught") || !strcmp(mode, "direct-uncaught");
+    snapshot_mode = !strcmp(mode, "snapshot");
     startup_case = mode;
     outer_unwind = !strncmp(mode, "direct-", 7);
     outer_later_owner = !strcmp(mode, "retained") || !strcmp(mode, "external");
@@ -623,6 +645,17 @@ int main(int argc, char **argv) {
                U"f=func(){var "
                U"kept=resource();closeResource(kept);checkClosed();closeResource(kept);kept=null;"
                U"checkClosed();};f();";
+    else if (!strcmp(mode, "snapshot"))
+        body = U"var f=func(){const A={var init=func(){this.value=[42];};};"
+               U"const B={const init=func(){A.init=null;var r=resource();};};"
+               U"var obj=[A,B]->{};checkClosed();if(obj.value[0]!=42)throw 1;};f();";
+    else if (!strcmp(mode, "pending-return"))
+        body = U"var f=func(){try{return [42];}finally{var r=resource();r=null;"
+               U"checkClosed();}};var v=f();if(v[0]!=42)throw 1;";
+    else if (!strcmp(mode, "pending-throw"))
+        body = U"var f=func(){try{throw [42];}finally{var r=resource();r=null;"
+               U"checkClosed();}};var caught=false;try{f();}catch(e){"
+               U"if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;";
     else if (!strcmp(mode, "method"))
         body = U"var obj={var value=[41];var f=func(arg){var r=resource();return "
                U"[this.value[0]+arg[0]];};};var v=obj.f([1]);checkClosed();if(v[0]!=42)throw 1;";
@@ -669,7 +702,6 @@ int main(int argc, char **argv) {
                       U"a=[];a.push(a);requestGC();i+=1;}peerResource();permitCleanup();});%s%s",
                       body,
                       uncaught ? U"" : U"join(t);");
-    FREE(rewritten.data);
     arena_t *arena = create_arena(16);
     parser_memory_t memory = {arena, arena, arena, arena};
     node_t *node = parse_analysis_test_program(&memory, source);
@@ -685,27 +717,47 @@ int main(int argc, char **argv) {
     void *module_owner = NULL;
     module_files_t *files = NULL;
     if (module_mode) {
-        files = resource_test_module(process, source, &module_owner);
+        if (initializer_mode) {
+            string_value_t main_source =
+                format_string(U"var peerResource=func(){var r=resource();};"
+                              U"var t=spawn(func(){awaitCleanup();var i=0;while(i<100){var "
+                              U"a=[];a.push(a);requestGC();i+=1;}peerResource();permitCleanup();});"
+                              U"include \"init.goat\";%s",
+                              uncaught ? U"" : U"join(t);");
+            files = resource_test_initializer(process, main_source, body, &module_owner);
+            FREE_STRING(main_source);
+        } else
+            files = resource_test_module(process, source, &module_owner);
         assert(files);
         assert(prepare_process_launch(process,
                                       module_files_identity(files),
                                       0,
                                       "/resource/main.goat"));
-        for (size_t i = 0; i < 13; ++i)
-            assert(create_object_property(module_file_scope(module_files_main(files)),
-                                          get_static_string_object(&keys[i], functions[i].name),
-                                          get_builtin_function_object(&storage[i], &functions[i]),
-                                          true)
-                   == MSTAT_OK);
+        for (size_t file = 0; file < module_files_count(files); ++file)
+            for (size_t i = 0; i < 13; ++i)
+                assert(
+                    create_object_property(module_file_scope(module_files_get(files, file)),
+                                           get_static_string_object(&keys[i], functions[i].name),
+                                           get_builtin_function_object(&storage[i], &functions[i]),
+                                           true)
+                    == MSTAT_OK);
         free_bytecode(code);
         code = module_file_bytecode(module_files_main(files));
     }
+    FREE(rewritten.data);
     FREE_STRING(source);
     bind_drivers(code);
     assert((module_mode ? run_module_file(process, module_files_main(files)) : run(process, code))
            == (uncaught ? 1 : 0));
+    if (initializer_mode) {
+        for (size_t i = 0; i < module_files_count(files); ++i)
+            assert(module_file_state(module_files_get(files, i))
+                   == (uncaught ? MODULE_FILE_FAILED : MODULE_FILE_INITIALIZED));
+    }
     assert(!os_mutex_depth(process->execution_mutex));
     assert(!os_mutex_depth(process->initialization_mutex));
+    assert(!process->initializer_pause && !process->initialization_count
+           && !process->initializing_file && !process->initialization_waiters);
     assert(!process->main_thread->initialization_depth);
     assert(!process->main_thread->gc_initialization_depth);
     assert(

@@ -306,8 +306,9 @@ permission only for that builtin's dynamic extent. The builtin supplies every
 additional live managed C value to the bridge (or independently registers it).
 No production builtin opts in yet. Unreviewed callees cannot inherit permission.
 
-The bridge requires resource opt-in, an admitted outer cleanup scope, exactly one
-execution lock, an unpublished participant blocked exactly once, and no initializer.
+The bridge requires resource opt-in, an admitted outer cleanup scope, and an
+unpublished participant blocked exactly once. Execution-lock depth must be one plus
+only the reviewed initializer wrappers (extended in #743 below).
 It roots the callback, receiver, arguments, extra C values and displaced exception
 before pausing the outer scope. It creates a separate entry package, invokes the
 ordinary call wrapper, and drives VM instructions until the original caller returns.
@@ -400,7 +401,58 @@ wait before the owner can resume. It cannot observe an unfinished result or exec
 a new initializer. The tests verify two levels of initializer recursion, execution
 depth restoration, repeated-pause refusal, empty resume, publication, balanced waiter
 counts and no leaks. Existing GC/module and direct-entry tests remain regression checks.
-This PR does not yet invoke parking from VM resource cleanup: that integration, its
-live-root proof and the final #738 matrix remain #741. Initializer cleanup is still
-excluded until then; a worker depending on the same unpublished initializer cannot
-be promised progress before publication.
+The initial #740 change only introduced the parking API. VM integration follows
+in #743 below; the remaining #738 matrix is tracked by #741/#744. A worker depending
+on the same unpublished initializer cannot be promised progress before publication.
+
+## Cleanup inside reviewed initializers (#743)
+
+VM cleanup now uses the parking protocol above. Admission requires equal logical
+and GC-reviewed initialization depths, the same number of initializer mutex levels,
+and exactly one execution-lock level plus those reviewed wrappers. Unknown host
+recursion and blocked/unreviewed C frames remain excluded. The common file executor
+serves both INCLUDE and IMPORT; the new acceptance fixtures exercise nested INCLUDE.
+Explicit cross-image IMPORT acceptance and the final audit remain #744.
+
+The module executor suspends the outer instruction's cleanup scope while driving
+inner instructions. Native CALL drivers and explicit builtin callbacks inherit the
+reviewed wrapper depth and preserve separate batches. After each full instruction,
+cleanup publishes its participant, parks the entire initializer gate recursion,
+releases all execution-lock levels, drains its batch, and restores both locks.
+Publication remains active during gate reacquisition, which can itself release the
+execution lock. Only after resume completes does cleanup withdraw its participant.
+Logical initializer ownership, initialization counters and file publication do not
+change during close. An unrelated worker can run and collect; a worker depending
+on the same unfinished initializer still must wait for publication.
+
+Tracing ownership at this boundary:
+
+| Live value | Owner during the wait |
+| --- | --- |
+| Suspended caller and file scopes | Context chain and process module registry |
+| Displaced module exception | `saved_root` until the module executor restores it |
+| Operand prefix, result and current exception | Thread stack / exception slot |
+| Pending return or throw in finally | Context `pending_value` |
+| Selected constructor functions and receiver | Registered `init_snapshot` root |
+| Native CALL callable, receiver and actual values | CALL roots and installed context/arguments |
+| Callback C locals, displaced exception and returned values | Explicit callback root scopes |
+| Detached cleanup obligations | Native-only batch; no model pointers |
+
+The 234 `core.resource_initializer` tests use two nested initializer frames and an
+independent Goat worker. They cover return, nested calls, retained/external owners,
+explicit repeated close, caught/uncaught exceptions, finally, active operations,
+method arguments/receiver, constructor snapshots, and pending return/throw across
+finally. Each runs with VM/native/mixed outer calls, with/without explicit callbacks,
+and forced/manual/passive GC. The peer proves physical gate availability, checks
+both logical initializer counters, runs bytecode and collections, and drains its
+own package before releasing close. Tests check silent close failure, publication
+success/failure, restored callback depths, and balanced roots/native tasks/memory.
+
+Snapshot fixtures replace a selected constructor during construction. The old
+function must survive exclusively through snapshot ownership. Constructors in these
+fixtures deliberately execute in the VM; native variants bind their enclosing
+function. Native constructors/operators bypass CALL/CALLM and still lack reviewed
+cleanup admission. They require their own ownership audit and positive acceptance
+in #744, together with cross-image imports, nonempty outer module packages and the
+remaining host paths. #741/#718/#712 remain open; the resource owner remains test-only
+and sweep/teardown remains #708.

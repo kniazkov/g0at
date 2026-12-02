@@ -49,7 +49,7 @@ typedef struct {
     int status;
     gc_participant_t *gc_participant;
     bool cleanup_driver_excluded; /**< Native entry lacking reviewed outer CALL ownership. */
-    size_t gc_extra_lock_depth;   /**< Reviewed direct module initializer wrapper only. */
+    size_t gc_extra_lock_depth;   /**< Reviewed module initializer lock frames. */
 #ifdef GOAT_TEST_GC_DISPATCH
     gc_dispatch_test_t *gc_test;
     context_t *gc_entry_context;
@@ -81,6 +81,16 @@ struct vm_execution_t {
     gc_participant_t gc_main;
     bool gc_runtime;
 };
+
+/** @brief Only known module wrappers may add recursive execution-lock frames. */
+static bool reviewed_cleanup_depth(thread_t *thread, size_t extra) {
+    process_t *p = thread->process;
+    return thread->initialization_depth == thread->gc_initialization_depth
+           && extra == thread->gc_initialization_depth
+           && os_mutex_depth(p->execution_mutex) == 1 + extra
+           && (extra ? os_mutex_depth(p->initialization_mutex) == extra
+                     : !os_mutex_depth(p->initialization_mutex));
+}
 
 static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, instruction_t instr);
 static bool dispatch_exception(runtime_t *runtime, thread_t *thread, exception_t exception);
@@ -1908,7 +1918,14 @@ execute_module_file(module_file_t *file, context_t *frame, void *data, exception
         process_execution_leave(thread->process);
         runtime->gc_extra_lock_depth = 0;
     }
+    /* The reviewed module frame owns no untraced model values. Isolate its
+       instruction batches from the suspended INCLUDE/IMPORT executor batch. */
+    resource_release_scope_t *outer_cleanup = NULL;
+    if (reviewed && thread->process->resource_cleanup_enabled
+        && reviewed_cleanup_depth(thread, runtime->gc_extra_lock_depth))
+        outer_cleanup = pause_resource_release_scope(thread->process);
     execute_instructions(runtime, thread, false);
+    resume_resource_release_scope(outer_cleanup);
     if (direct_cleanup) {
         process_execution_enter(thread->process);
         runtime->gc_extra_lock_depth = saved_lock_depth;
@@ -2185,9 +2202,8 @@ bool vm_run_native_continuation(thread_t *thread, const goat_native_continuation
        root their C owners. Only this reviewed driver may suspend its outer
        cleanup scope; arbitrary reentry retains its exclusion. */
     resource_release_scope_t *outer_cleanup = NULL;
-    if (state.runtime.gc_participant && !thread->initialization_depth
-        && !state.runtime.gc_extra_lock_depth
-        && os_mutex_depth(thread->process->execution_mutex) == 1)
+    if (state.runtime.gc_participant
+        && reviewed_cleanup_depth(thread, state.runtime.gc_extra_lock_depth))
         outer_cleanup = pause_resource_release_scope(thread->process);
     state.runtime.cleanup_driver_excluded = !outer_cleanup;
     uint32_t outcome = entry->invoke(&context, entry->first_instruction);
@@ -2380,15 +2396,20 @@ static void finish_resource_cleanup(runtime_t *runtime,
         return;
     process_t *process = thread->process;
     gc_participant_t *participant = runtime->gc_participant;
-    if (!admitted || !participant || participant->blocked || thread->initialization_depth
-        || os_mutex_depth(process->execution_mutex) != 1
+    if (!admitted || !participant || participant->blocked
+        || !reviewed_cleanup_depth(thread, runtime->gc_extra_lock_depth)
         || (runtime->status && !thread->exception.value && !process->native_failed
             && !process->exit_requested)
         || process->gc_collecting || !gc_participant_publish(participant))
         abort();
+    module_initializer_pause_t pause = {0};
+    if (thread->initialization_depth && !pause_module_initializer(process, &pause))
+        abort();
     size_t depth = process_execution_suspend(process);
     drain_resource_cleanup_batch(cleanup);
     process_execution_resume(process, depth);
+    /* Keep tracing publication until resume has finished its own lock wait. */
+    resume_module_initializer(&pause);
     if (!gc_participant_withdraw(participant))
         abort();
 }
@@ -2397,12 +2418,11 @@ static bool execute_runtime_instruction(runtime_t *runtime, thread_t *thread, in
     gc_participant_t *participant = runtime->gc_participant;
     process_t *process = thread->process;
     /* Ordinary bytecode and reviewed native CALL drivers may own cleanup scopes.
-       Other reentry and initializer frames remain excluded.
+       Reviewed initializers preserve gate ownership while draining; other reentry stays excluded.
        TLS scopes cannot be stolen by a worker while this executor releases the lock. */
     bool cleanup_admitted = !runtime->cleanup_driver_excluded && process->resource_cleanup_enabled
                             && participant && !participant->blocked && !runtime->status
-                            && !thread->initialization_depth && !runtime->gc_extra_lock_depth
-                            && os_mutex_depth(process->execution_mutex) == 1;
+                            && reviewed_cleanup_depth(thread, runtime->gc_extra_lock_depth);
     resource_release_scope_t cleanup_scope = {0};
     enter_resource_release_scope(&cleanup_scope, process, cleanup_admitted);
     if (participant && !gc_participant_block(participant))
@@ -2482,8 +2502,8 @@ object_t *vm_call_callback(thread_t *thread,
     if (!failure || failure->value || failure->trace)
         return NULL;
     if (!thread->callback_ready || !p->execution || !p->resource_cleanup_enabled || !participant
-        || participant->blocked != 1 || participant->published || thread->initialization_depth
-        || thread->gc_call_extra_lock_depth || os_mutex_depth(p->execution_mutex) != 1
+        || participant->blocked != 1 || participant->published
+        || !reviewed_cleanup_depth(thread, thread->gc_call_extra_lock_depth)
         || !model_resource_cleanup_batch(p) || !callable || !is_function_object(callable)
         || (count && !arguments) || (live_count && !live) || p->native_failed
         || p->exit_requested) {
@@ -2516,7 +2536,9 @@ object_t *vm_call_callback(thread_t *thread,
     resource_release_scope_t *outer = pause_resource_release_scope(p);
     if (!outer || !gc_participant_unblock(participant))
         abort();
-    runtime_t runtime = {.entry_code = p->execution->entry_code, .gc_participant = participant};
+    runtime_t runtime = {.entry_code = p->execution->entry_code,
+                         .gc_participant = participant,
+                         .gc_extra_lock_depth = thread->gc_call_extra_lock_depth};
     resource_release_scope_t entry = {0};
     enter_resource_release_scope(&entry, p, true);
     if (!gc_participant_block(participant))
