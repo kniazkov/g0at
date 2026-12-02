@@ -58,3 +58,21 @@ bool unregister_gc_root(process_t *proc, gc_root_handle_t handle);
 
 /** @brief Internal teardown hook, once registration is closed and before heap disposal. */
 void clear_gc_roots(process_t *proc);
+
+/** @brief Noncopyable C-frame roots. Zero initialize; process must outlive the scope.
+ * Enter/leave under the model lock or exclusive idle ownership. Each value must be
+ * live and non-NULL; duplicates are independent roots. Failure rolls back all roots.
+ * No GC publication, lock suspension or callback permission is implied. */
+typedef struct {
+    process_t *process;
+    gc_root_handle_t *handles;
+    size_t count;
+} gc_root_scope_t;
+
+bool enter_gc_root_scope(gc_root_scope_t *scope,
+                         process_t *process,
+                         object_t *const *values,
+                         size_t count);
+/** Releases roots in reverse order. An empty scope is harmless. Must not run during GC;
+ * dropping the last reference can enqueue resource cleanup into the current executor. */
+void leave_gc_root_scope(gc_root_scope_t *scope);

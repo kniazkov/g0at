@@ -250,3 +250,37 @@ void clear_gc_roots(process_t *proc) {
     proc->gc_roots = NULL;
     proc->gc_roots_used = proc->gc_roots_capacity = proc->gc_roots_free = 0;
 }
+
+void leave_gc_root_scope(gc_root_scope_t *scope) {
+    if (!scope || !scope->process)
+        return;
+    process_t *process = scope->process;
+    gc_root_handle_t *handles = scope->handles;
+    size_t count = scope->count;
+    *scope = (gc_root_scope_t){0};
+    while (count)
+        if (!unregister_gc_root(process, handles[--count]))
+            abort();
+    FREE(handles);
+}
+
+bool enter_gc_root_scope(gc_root_scope_t *scope,
+                         process_t *process,
+                         object_t *const *values,
+                         size_t count) {
+    if (!scope || scope->process || scope->handles || scope->count || !process || (count && !values)
+        || process->destroying || process->gc_collecting || process->draining_releases)
+        return false;
+    gc_root_scope_t pending = {.process = process};
+    if (count)
+        pending.handles = ALLOC(allocation_size_multiply(count, sizeof(*pending.handles)));
+    for (; pending.count < count; ++pending.count) {
+        pending.handles[pending.count] = register_gc_root(process, values[pending.count]);
+        if (!pending.handles[pending.count].serial) {
+            leave_gc_root_scope(&pending);
+            return false;
+        }
+    }
+    *scope = pending;
+    return true;
+}

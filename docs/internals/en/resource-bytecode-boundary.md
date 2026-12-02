@@ -279,3 +279,19 @@ The future bridge must explicitly protect every live external C value, preserve 
 caller context/PC/operands and pending exception, drive both VM and native callees
 to completion, and isolate inner cleanup from the suspended outer package. No
 builtin may inherit this permission merely because a surrounding CALL is reviewed.
+
+### C-frame root scope (#733)
+
+`gc_root_scope_t` registers an explicit vector of live C values, retaining each
+occurrence independently. A failed registration rolls back earlier registrations;
+a live scope cannot be entered twice. Nested scopes have independent lifetimes.
+Leaving resets the scope and releases roots in reverse order. The process must
+outlive the scope; use the model lock or exclusive idle ownership, never leave
+during collection. Allocation failure follows the existing fatal allocator policy.
+`static_call` uses this scope for all actual arguments of reviewed builtins.
+Temporary values created by the builtin still need explicit registration. This is
+root ownership only: it does not publish a participant, release a lock, or permit
+nested execution. The synchronous executor and positive callback acceptance remain
+#734. Tests collect with only scoped ownership, then release one of two nested
+scopes and collect again; duplicate/static roots, rollback on NULL/foreign values,
+repeat entry/leave and empty scopes are covered.

@@ -87,13 +87,10 @@ static bool static_call(object_t *obj, uint16_t arg_count, object_t *receiver, t
     }
     /* Reviewed builtin I/O may release the model lock after static_call popped
        all actual arguments, including extras. Keep independent tracing owners. */
-    gc_root_handle_t *roots =
-        thread->gc_call_participant && arg_count ? ALLOC(arg_count * sizeof(*roots)) : NULL;
-    for (size_t i = 0; roots && i < arg_count; ++i) {
-        roots[i] = register_gc_root(thread->process, args[i]);
-        if (!roots[i].serial)
-            abort();
-    }
+    gc_root_scope_t roots = {0};
+    if (thread->gc_call_participant
+        && !enter_gc_root_scope(&roots, thread->process, args, arg_count))
+        abort();
     operation_result_t result;
     if (arg_count < descriptor->min_args) {
         result = operation_exception(get_exception_invalid_argument());
@@ -106,10 +103,7 @@ static bool static_call(object_t *obj, uint16_t arg_count, object_t *receiver, t
        releasing any existing owner, including the pending exception below. */
     const exception_trace_t *trace =
         result.is_exception ? retain_exception_trace(result.trace) : NULL;
-    for (size_t i = 0; roots && i < arg_count; ++i)
-        if (!unregister_gc_root(thread->process, roots[i]))
-            abort();
-    FREE(roots);
+    leave_gc_root_scope(&roots);
     for (size_t i = 0; i < arg_count; i++)
         DECREF(args[i]);
     FREE(args);

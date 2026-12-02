@@ -82,9 +82,45 @@ static operation_result_t probe(object_t **args, uint16_t count, thread_t *threa
     return (operation_result_t){.value = hidden, .is_exception = throwing};
 }
 
+static void root_scope_lifetime(void) {
+    process_t *p = create_process(), *foreign = create_process();
+    object_t *value = create_array_object(p, (object_array_t){0});
+    object_t *other = create_array_object(foreign, (object_array_t){0});
+    object_t *values[] = {value, value, get_null_object()};
+    gc_root_scope_t scope = {0}, nested = {0};
+    size_t before = p->gc_roots_size;
+    assert(enter_gc_root_scope(&scope, p, values, 3));
+    assert(!enter_gc_root_scope(&scope, p, values, 3));
+    assert(p->gc_roots_size == before + 3);
+    object_t *invalid[] = {value, other};
+    assert(!enter_gc_root_scope(&nested, p, invalid, 2));
+    assert(!nested.process && !nested.handles && !nested.count);
+    assert(p->gc_roots_size == before + 3);
+    invalid[1] = NULL;
+    assert(!enter_gc_root_scope(&nested, p, invalid, 2));
+    assert(p->gc_roots_size == before + 3);
+    assert(enter_gc_root_scope(&nested, p, values, 1));
+    DECREF(value);
+    collect_garbage(p);
+    assert(get_array_elements(value).size == 0);
+    leave_gc_root_scope(&scope);
+    assert(p->gc_roots_size == before + 1);
+    collect_garbage(p);
+    assert(get_array_elements(value).size == 0);
+    leave_gc_root_scope(&nested);
+    leave_gc_root_scope(&nested);
+    assert(p->gc_roots_size == before);
+    assert(enter_gc_root_scope(&scope, p, NULL, 0));
+    leave_gc_root_scope(&scope);
+    DECREF(other);
+    destroy_process(foreign);
+    destroy_process(p);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     size_t baseline = get_allocated_memory_size();
+    root_scope_lifetime();
     bool forced = !strncmp(argv[1], "forced-", 7);
     request_collection = strncmp(argv[1], "passive-", 8) != 0;
     throwing = strstr(argv[1], "exception") != NULL;
