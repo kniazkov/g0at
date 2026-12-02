@@ -943,3 +943,36 @@ foreach(backend "" "native-" "mixed-" "callback-" "callback-native-" "callback-m
     endforeach()
   endforeach()
 endforeach()
+
+# Constructors now exercise native dispatch as well as an enclosing native caller.
+foreach(prefix "" "module-" "initializer-")
+  foreach(backend "" "native-" "mixed-" "callback-native-")
+    foreach(policy forced manual passive)
+      foreach(mode constructor-exception constructor-discard constructor-operation constructor-external
+                   snapshot operator-return operator-exception operator-retained operator-external
+                   operator-operation operator-explicit operator-bool operator-invalid
+                   operator-discard operator-unary operator-negated)
+        # The initializer snapshot matrix is already registered above.
+        if(prefix STREQUAL "initializer-" AND mode STREQUAL "snapshot")
+          continue()
+        endif()
+        add_test(NAME core.resource_operator.${prefix}${backend}${mode}.${policy}
+          COMMAND "${CMAKE_COMMAND}" -DPROGRAM=$<TARGET_FILE:resource_boundary_testing>
+          -DMODE=${prefix}${backend}${policy}-${mode}
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+        set_tests_properties(core.resource_operator.${prefix}${backend}${mode}.${policy}
+          PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
+      endforeach()
+    endforeach()
+  endforeach()
+endforeach()
+
+foreach(policy forced manual passive)
+  foreach(mode return exception)
+    add_test(NAME core.resource_reentry.operator-${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+      -DPROGRAM=$<TARGET_FILE:resource_reentry_testing> -DMODE=${policy}-operator-${mode}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+    set_tests_properties(core.resource_reentry.operator-${mode}.${policy} PROPERTIES
+      LABELS "core;resource-boundary" TIMEOUT 30)
+  endforeach()
+endforeach()

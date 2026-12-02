@@ -149,9 +149,31 @@ int main(int argc, char **argv) {
     destroy_code_builder(builder);
     builder = create_code_builder();
     uint32_t name = add_string_to_data_segment(data, descriptor.name);
-    add_instruction(builder, (instruction_t){.opcode = ILOAD32, .arg1 = 42});
-    add_instruction(builder, (instruction_t){.opcode = VLOAD, .arg1 = name});
-    add_instruction(builder, (instruction_t){.opcode = CALL, .arg0 = 1});
+    if (strstr(argv[1], "operator")) {
+        object_t *root = get_root_object();
+        object_t *receiver = create_user_defined_object(process, (object_array_t){&root, 1});
+        assert(receiver);
+        static object_static_string_t operator_key, receiver_key;
+        assert(create_object_property(receiver,
+                                      get_static_string_object(&operator_key, U"+"),
+                                      get_builtin_function_object(&storage, &descriptor),
+                                      true)
+               == MSTAT_OK);
+        assert(create_object_property(process->main_thread->context->data,
+                                      get_static_string_object(&receiver_key, U"receiver"),
+                                      receiver,
+                                      true)
+               == MSTAT_OK);
+        DECREF(receiver);
+        uint32_t object_name = add_string_to_data_segment(data, U"receiver");
+        add_instruction(builder, (instruction_t){.opcode = VLOAD, .arg1 = object_name});
+        add_instruction(builder, (instruction_t){.opcode = ILOAD32, .arg1 = 42});
+        add_instruction(builder, (instruction_t){.opcode = ADD});
+    } else {
+        add_instruction(builder, (instruction_t){.opcode = ILOAD32, .arg1 = 42});
+        add_instruction(builder, (instruction_t){.opcode = VLOAD, .arg1 = name});
+        add_instruction(builder, (instruction_t){.opcode = CALL, .arg0 = 1});
+    }
     add_instruction(builder, (instruction_t){.opcode = END});
     bytecode_t *code = link_code_and_data(builder, data);
     destroy_code_builder(builder);

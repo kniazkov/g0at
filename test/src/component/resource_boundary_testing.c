@@ -32,7 +32,7 @@ static os_condition_t *changed;
 static bool entered, permitted;
 static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
 static bool outer_unwind, outer_later_owner;
-static bool startup_mode, callback_mode, module_mode, initializer_mode, snapshot_mode;
+static bool startup_mode, callback_mode, module_mode, initializer_mode;
 static unsigned callbacks, callback_closed, callback_disposed;
 static const char *startup_case;
 static thread_t *resource_worker;
@@ -278,15 +278,9 @@ static void bind_drivers(bytecode_t *code) {
     if (!native_mode && !mixed_mode)
         return;
     assert(code->function_count > 2);
-    /* The first two functions belong to the independent VM peer. In mixed mode
-       only the final main function is native, so its earlier helper stays VM.
-       Snapshot fixtures bind only outer f: native constructor/operator admission
-       remains separate work (#744), while VM constructors retain the snapshot. */
-    for (size_t i = snapshot_mode ? 2
-                    : mixed_mode  ? code->function_count - 1
-                                  : 2;
-         i < (snapshot_mode ? 3 : code->function_count);
-         ++i) {
+    /* The first two functions belong to the independent VM peer. Snapshot tests
+       bind all constructors in native mode and only the last constructor in mixed mode. */
+    for (size_t i = mixed_mode ? code->function_count - 1 : 2; i < code->function_count; ++i) {
         const bytecode_function_t *f = &code->functions[i];
         uint32_t end = (uint32_t)code->instructions_count;
         for (size_t j = 0; j < code->function_count; ++j)
@@ -567,12 +561,67 @@ int main(int argc, char **argv) {
                                       true)
                == MSTAT_OK);
     const gchar_t *body;
+    string_value_t specialized = {0};
     bool uncaught = !strcmp(mode, "uncaught") || !strcmp(mode, "direct-uncaught");
-    snapshot_mode = !strcmp(mode, "snapshot");
     startup_case = mode;
     outer_unwind = !strncmp(mode, "direct-", 7);
     outer_later_owner = !strcmp(mode, "retained") || !strcmp(mode, "external");
-    if (startup_mode) {
+    if (!strncmp(mode, "operator-", 9)) {
+        const char *kind = mode + 9;
+        const gchar_t *key = U"+";
+        const gchar_t *handler = U"var r=resource();return [this.value[0]+arg[0]];";
+        const gchar_t *after = U"var v=obj+[1];checkClosed();if(v[0]!=42)throw 1;";
+        if (!strcmp(kind, "exception")) {
+            handler = U"var r=resource();throw [this.value[0]+arg[0]];";
+            after = U"var caught=false;try{obj+[1];}catch(e){checkClosed();"
+                    U"if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;";
+        } else if (!strcmp(kind, "retained")) {
+            handler = U"return resource();";
+            after = U"var kept=obj+[1];checkOpen();kept=null;checkClosed();";
+        } else if (!strcmp(kind, "external")) {
+            handler = U"saved=resource();return [this.value[0]+arg[0]];";
+            after = U"var v=obj+[1];checkOpen();saved=null;checkClosed();"
+                    U"if(v[0]!=42)throw 1;";
+        } else if (!strcmp(kind, "operation")) {
+            handler = U"var r=resource();beginOperation(r);r=null;endOperation();"
+                      U"return [this.value[0]+arg[0]];";
+        } else if (!strcmp(kind, "explicit")) {
+            handler = U"var r=resource();closeResource(r);checkClosed();closeResource(r);"
+                      U"return [this.value[0]+arg[0]];";
+        } else if (!strcmp(kind, "bool")) {
+            key = U"<";
+            handler = U"var r=resource();return this.value[0]+arg[0]==42;";
+            after = U"if(!(obj<[1]))throw 1;checkClosed();";
+        } else if (!strcmp(kind, "invalid")) {
+            key = U"<";
+            after = U"var caught=false;try{obj<[1];}catch(e){checkClosed();caught=true;}"
+                    U"if(!caught)throw 2;";
+        } else if (!strcmp(kind, "discard")) {
+            key = U"[]=";
+            handler = U"if(this.value[0]!=41||arg[0]!=1||value[0]!=42)throw 1;"
+                      U"return resource();";
+            after = U"obj[[1]]=[42];checkClosed();";
+        } else if (!strcmp(kind, "unary")) {
+            key = U"-";
+            handler = U"var r=resource();return [this.value[0]+1];";
+            after = U"var v=-obj;checkClosed();if(v[0]!=42)throw 1;";
+        } else if (!strcmp(kind, "negated")) {
+            key = U"!=";
+            handler = U"var r=resource();return this.value[0]+arg[0]!=42;";
+            after = U"if(!(obj==[1]))throw 1;checkClosed();";
+        } else
+            assert(!strcmp(kind, "return"));
+        /* Remove the selected callable from its object before the delayed close. */
+        string_value_t removed = format_string(U"this[\"%s\"]=null;", key);
+        specialized = format_string(U"var f=func(){var saved=null;var obj={var value=[41];};"
+                                    U"obj[\"%s\"]=func(arg,value){%s%s};%s};f();",
+                                    key,
+                                    !strcmp(kind, "discard") ? U"" : removed.data,
+                                    handler,
+                                    after);
+        FREE_STRING(removed);
+        body = specialized.data;
+    } else if (startup_mode) {
         if (native_mode)
             body = !strcmp(mode, "return")
                        ? U"var f=func(){var r=resource();return [42];};var u=spawn(f);"
@@ -649,6 +698,23 @@ int main(int argc, char **argv) {
         body = U"var f=func(){const A={var init=func(){this.value=[42];};};"
                U"const B={const init=func(){A.init=null;var r=resource();};};"
                U"var obj=[A,B]->{};checkClosed();if(obj.value[0]!=42)throw 1;};f();";
+    else if (!strcmp(mode, "constructor-exception"))
+        body = U"var f=func(){const P={const init=func(){var r=resource();throw [42];};};"
+               U"P->{};};var caught=false;try{f();}catch(e){checkClosed();"
+               U"if(e[0]!=42)throw 1;caught=true;}if(!caught)throw 2;";
+    else if (!strcmp(mode, "constructor-discard"))
+        body = U"var f=func(){const P={const init=func(){this.value=[42];return resource();};};"
+               U"var obj=P->{};checkClosed();if(obj.value[0]!=42)throw 1;};f();";
+    else if (!strcmp(mode, "constructor-operation"))
+        body = U"var f=func(){const P={const init=func(){this.value=[42];var r=resource();"
+               U"beginOperation(r);r=null;endOperation();};};"
+               U"var obj=P->{};checkClosed();if(obj.value[0]!=42)throw 1;};f();";
+    else if (!strcmp(mode, "constructor-external"))
+        body =
+            U"var f=func(){var holder={var saved=null;};const P={const init=func(){this.value=[42];"
+            U"holder.saved=resource();};};var "
+            U"obj=P->{};checkOpen();holder.saved=null;checkClosed();"
+            U"if(obj.value[0]!=42)throw 1;};f();";
     else if (!strcmp(mode, "pending-return"))
         body = U"var f=func(){try{return [42];}finally{var r=resource();r=null;"
                U"checkClosed();}};var v=f();if(v[0]!=42)throw 1;";
@@ -745,6 +811,7 @@ int main(int argc, char **argv) {
         code = module_file_bytecode(module_files_main(files));
     }
     FREE(rewritten.data);
+    FREE_STRING(specialized);
     FREE_STRING(source);
     bind_drivers(code);
     assert((module_mode ? run_module_file(process, module_files_main(files)) : run(process, code))

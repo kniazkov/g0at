@@ -451,8 +451,50 @@ success/failure, restored callback depths, and balanced roots/native tasks/memor
 Snapshot fixtures replace a selected constructor during construction. The old
 function must survive exclusively through snapshot ownership. Constructors in these
 fixtures deliberately execute in the VM; native variants bind their enclosing
-function. Native constructors/operators bypass CALL/CALLM and still lack reviewed
-cleanup admission. They require their own ownership audit and positive acceptance
-in #744, together with cross-image imports, nonempty outer module packages and the
-remaining host paths. #741/#718/#712 remain open; the resource owner remains test-only
+function. At the #743 step, native constructors/operators still lacked reviewed cleanup
+admission. That gap is addressed by #746 below. Cross-image imports, nonempty
+outer module packages and the remaining host paths continue in #747. #741/#718/#712 remain open; the resource owner remains test-only
 and sweep/teardown remains #708.
+
+## Native operators and constructors (#746)
+
+Both VM call sites of `call_operator_handler` now use `call_vm_operator`:
+`execute_selected_operator` and `advance_init_snapshot`. The bridge waits for the
+function origin using the existing observed protocol, clears inherited call
+permission, and grants a participant only to a dynamic Goat function (or the
+already reviewed StringBuilder append builtin) at a proven VM executor boundary.
+It restores the previous participant/depth on return. Merely invoking a builtin
+as an operator does not opt it into blocking, callback, or cleanup protocols.
+Raw model/host calls remain outside this VM bridge.
+
+The selected function and receiver have an explicit GC root scope for the entire
+model call, including native continuation execution and result-policy handling.
+Actual arguments stay on the operand stack until `dynamic_call_impl` captures them
+in the callee context's argument snapshot. Native CALL machinery then isolates the
+outer package as before. Constructor snapshots retain all remaining functions and
+the receiver; pending values and exceptions retain their existing context/thread
+owners. No borrowed constructor-array pointer is reused after the call.
+
+| Completion policy | Cleanup behavior |
+| --- | --- |
+| Value | Returned object remains owned by the operand stack |
+| Boolean / negated boolean | Type validation and negation run after the call; errors retain their normal trace |
+| Discard (constructor / setter) | The discarded result is released into the restored outer instruction package |
+| Exception | Native boundary preserves the caller; ordinary VM unwinding resumes after the bridge |
+
+Tests now bind the actual snapshot constructors to native drivers; mixed mode binds
+only the final constructor. Another 564 positive cases cover standalone execution,
+direct module entry and nested include, VM/native/mixed and callback-native calls,
+and forced/manual/passive GC. They exercise constructor failure, discarded resource
+return, external ownership, active operations, replaced snapshot functions, and
+operator return/throw, retained/external ownership, active operations, explicit
+close, boolean validation, negated fallback, unary and setter discard. Selected
+operators remove their own property before waiting where that does not recurse
+through the setter. Actual temporary arguments and receiver data survive peer GC.
+Six negative builtin-operator cases retain the reentry/GC/callback exclusions and
+their pending outer package. Both suites require silent close failure and balanced
+native tasks, GC roots and memory.
+
+This completes the native constructor/operator part of #744. Cross-image IMPORT,
+nonempty outer module packages and the final host-path matrix remain #747.
+The model resource remains test-only; sweep/teardown still belongs to #708.

@@ -777,6 +777,38 @@ static bool finish_call(runtime_t *runtime, thread_t *thread, bool result) {
     return result;
 }
 
+/** @brief VM-owned operator/constructor call with traced C owners.
+ * Actual arguments remain on the stack until the model installs its argument
+ * snapshot. Raw model calls and arbitrary builtins do not inherit this permission.
+ */
+static bool call_vm_operator(runtime_t *runtime,
+                             thread_t *thread,
+                             object_t *function,
+                             object_t *receiver,
+                             uint16_t count,
+                             operator_result_policy_t policy,
+                             instr_index_t resume) {
+    await_vm_call_origin(runtime, thread, function, receiver);
+    void *saved_participant = thread->gc_call_participant;
+    size_t saved_depth = thread->gc_call_extra_lock_depth;
+    thread->gc_call_participant = NULL;
+    thread->gc_call_extra_lock_depth = 0;
+    gc_root_scope_t owners = {0};
+    if ((get_function_access(function) || function == get_string_builder_append_function())
+        && can_await_vm_scope(runtime, thread)) {
+        object_t *values[] = {function, receiver};
+        if (!enter_gc_root_scope(&owners, thread->process, values, 2))
+            abort();
+        thread->gc_call_participant = runtime->gc_participant;
+        thread->gc_call_extra_lock_depth = runtime->gc_extra_lock_depth;
+    }
+    bool result = call_operator_handler(function, receiver, count, policy, resume, thread);
+    thread->gc_call_participant = saved_participant;
+    thread->gc_call_extra_lock_depth = saved_depth;
+    leave_gc_root_scope(&owners);
+    return result;
+}
+
 /** @brief Consumes the saved receiver and lookup; arguments own their stack references. */
 static bool execute_selected_operator(runtime_t *runtime,
                                       thread_t *thread,
@@ -793,24 +825,13 @@ static bool execute_selected_operator(runtime_t *runtime,
         DECREF(receiver);
         return dispatch_exception(runtime, thread, exception);
     }
-    await_vm_call_origin(runtime, thread, selected.function, receiver);
-    /* Operators bypass CALL/CALLM. The model operator wrapper roots the receiver
-     * and arguments before static_call; admit only the reviewed append builtin. */
-    void *saved_participant = thread->gc_call_participant;
-    size_t saved_depth = thread->gc_call_extra_lock_depth;
-    if (selected.function == get_string_builder_append_function()
-        && can_await_vm_scope(runtime, thread)) {
-        thread->gc_call_participant = runtime->gc_participant;
-        thread->gc_call_extra_lock_depth = runtime->gc_extra_lock_depth;
-    }
-    bool result = call_operator_handler(selected.function,
-                                        receiver,
-                                        count,
-                                        policy,
-                                        thread->instr_id + 1,
-                                        thread);
-    thread->gc_call_participant = saved_participant;
-    thread->gc_call_extra_lock_depth = saved_depth;
+    bool result = call_vm_operator(runtime,
+                                   thread,
+                                   selected.function,
+                                   receiver,
+                                   count,
+                                   policy,
+                                   thread->instr_id + 1);
     clear_operator_lookup(&selected);
     DECREF(receiver);
     return finish_call(runtime, thread, result);
@@ -1475,12 +1496,13 @@ static bool advance_init_snapshot(runtime_t *runtime, thread_t *thread) {
         return true;
     }
     object_t *function = functions.items[context->init_index++];
-    bool result = call_operator_handler(function,
-                                        get_init_snapshot_receiver(context->init_snapshot),
-                                        0,
-                                        OPERATOR_RESULT_DISCARD,
-                                        context->init_origin,
-                                        thread);
+    bool result = call_vm_operator(runtime,
+                                   thread,
+                                   function,
+                                   get_init_snapshot_receiver(context->init_snapshot),
+                                   0,
+                                   OPERATOR_RESULT_DISCARD,
+                                   context->init_origin);
     /* Synchronous/native completion and suspended VM calls both resume INHERIT.
        On failure the normal unwinder destroys the owner and releases the snapshot. */
     return finish_call(runtime, thread, result);
