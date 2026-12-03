@@ -6,6 +6,7 @@
 
 #include "lattice.h"
 
+#include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 
 #include <assert.h>
@@ -225,6 +226,47 @@ const lattice_element_t *make_user_defined_object_element() {
 
 const lattice_element_t *make_bottom_element() {
     return &bottom_element;
+}
+
+const lattice_element_t *make_nullable_element(arena_t *arena, const lattice_element_t *value) {
+    switch (value->type) {
+        case LATTICE_NULL:
+        case LATTICE_BOTTOM:
+            return make_null_element();
+        case LATTICE_NOT_NULL:
+        case LATTICE_TOP:
+            return make_top_element();
+        case LATTICE_NULLABLE:
+            return value;
+        default: {
+            nullable_element_t *result = alloc_from_arena(arena, sizeof(*result));
+            *result = (nullable_element_t){{LATTICE_NULLABLE}, value};
+            return &result->base;
+        }
+    }
+}
+
+const lattice_element_t *lattice_widen_nullable(const lattice_element_t *value) {
+    return value->type == LATTICE_NULLABLE ? make_top_element() : value;
+}
+
+/** @brief Remove null from a domain before applying the ordinary lattice operations. */
+static const lattice_element_t *without_null(const lattice_element_t *value) {
+    switch (value->type) {
+        case LATTICE_TOP:
+            return make_not_null_element();
+        case LATTICE_NULL:
+            return make_bottom_element();
+        case LATTICE_NULLABLE:
+            return ((const nullable_element_t *)value)->non_null;
+        default:
+            return value;
+    }
+}
+
+static bool includes_null(const lattice_element_t *value) {
+    return value->type == LATTICE_NULL || value->type == LATTICE_NULLABLE
+           || value->type == LATTICE_TOP;
 }
 
 /** @brief Joins NOT_NULL with another lattice element. */
@@ -509,6 +551,50 @@ static bool same_real_constant(double left, double right) {
     return left == right && (left != 0.0 || !!signbit(left) == !!signbit(right));
 }
 
+static bool same_string_constant(string_view_t left, string_view_t right) {
+    return left.length == right.length
+           && (!left.length || !MEMCMP(left.data, right.data, left.length));
+}
+
+bool lattice_equal(const lattice_element_t *left, const lattice_element_t *right) {
+    if (left == right)
+        return true;
+    if (left->type != right->type)
+        return false;
+    switch (left->type) {
+        case LATTICE_NULLABLE:
+            return lattice_equal(without_null(left), without_null(right));
+        case LATTICE_INTEGER_RANGE: {
+            const integer_range_element_t *a = (const integer_range_element_t *)left;
+            const integer_range_element_t *b = (const integer_range_element_t *)right;
+            return a->min == b->min && a->max == b->max;
+        }
+        case LATTICE_INTEGER_CONSTANT:
+            return ((const integer_constant_element_t *)left)->value
+                   == ((const integer_constant_element_t *)right)->value;
+        case LATTICE_REAL_CONSTANT:
+            return same_real_constant(((const real_constant_element_t *)left)->value,
+                                      ((const real_constant_element_t *)right)->value);
+        case LATTICE_CHAR_CONSTANT:
+            return ((const char_constant_element_t *)left)->value
+                   == ((const char_constant_element_t *)right)->value;
+        case LATTICE_STRING_CONSTANT:
+            return same_string_constant(((const string_constant_element_t *)left)->value,
+                                        ((const string_constant_element_t *)right)->value);
+        case LATTICE_KNOWN_FUNCTION:
+            return same_function(left, right);
+        case LATTICE_TYPED_ARRAY:
+            return ((const typed_array_element_t *)left)->element_type
+                   == ((const typed_array_element_t *)right)->element_type;
+        case LATTICE_USER_DEFINED_OBJECT:
+            /* Module scopes carry provenance under this tag. Distinct scopes cannot be coalesced.
+             */
+            return false;
+        default:
+            return true;
+    }
+}
+
 /** @brief Joins REAL_CONSTANT with another lattice element. */
 static const lattice_element_t *lattice_join_real_constant(const lattice_element_t *left,
                                                            const lattice_element_t *right) {
@@ -610,11 +696,7 @@ static const lattice_element_t *lattice_join_string_constant(const lattice_eleme
             const string_constant_element_t *right_constant =
                 (const string_constant_element_t *)right;
 
-            if (left_constant->value.length == right_constant->value.length
-                && MEMCMP(left_constant->value.data,
-                          right_constant->value.data,
-                          left_constant->value.length)
-                       == 0) {
+            if (same_string_constant(left_constant->value, right_constant->value)) {
                 return left;
             }
 
@@ -941,7 +1023,7 @@ static const lattice_element_t *lattice_join_typed_array(arena_t *arena,
 
             const lattice_element_t left_type = {.type = left_array->element_type};
             const lattice_element_t right_type = {.type = right_array->element_type};
-            const lattice_element_t *element = lattice_join(arena, &left_type, &right_type);
+            const lattice_element_t *element = lattice_join_coarse(arena, &left_type, &right_type);
             return make_typed_array_element(arena, element->type);
         }
 
@@ -1014,11 +1096,30 @@ static const lattice_element_t *lattice_join_user_defined_object(const lattice_e
 
 const lattice_element_t *
 lattice_join(arena_t *arena, const lattice_element_t *left, const lattice_element_t *right) {
+    if (left == right || right->type == LATTICE_BOTTOM || left->type == LATTICE_TOP)
+        return left;
+    if (left->type == LATTICE_BOTTOM || right->type == LATTICE_TOP)
+        return right;
+    if (!includes_null(left) && !includes_null(right))
+        return lattice_join_coarse(arena, left, right);
+    const lattice_element_t *part =
+        lattice_join_coarse(arena, without_null(left), without_null(right));
+    if (left->type == LATTICE_NULLABLE && lattice_equal(part, without_null(left)))
+        return left;
+    if (right->type == LATTICE_NULLABLE && lattice_equal(part, without_null(right)))
+        return right;
+    return make_nullable_element(arena, part);
+}
+
+const lattice_element_t *
+lattice_join_coarse(arena_t *arena, const lattice_element_t *left, const lattice_element_t *right) {
+    left = lattice_widen_nullable(left);
+    right = lattice_widen_nullable(right);
     if (left->type == LATTICE_BYTE_ARRAY || right->type == LATTICE_BYTE_ARRAY) {
         const lattice_element_t *other = left->type == LATTICE_BYTE_ARRAY ? right : left;
         if (other->type == LATTICE_BYTE_ARRAY || other->type == LATTICE_BOTTOM)
             return make_byte_array_element();
-        return lattice_join(arena, make_user_defined_object_element(), other);
+        return lattice_join_coarse(arena, make_user_defined_object_element(), other);
     }
     if (left == right || right->type == LATTICE_BOTTOM)
         return left;
@@ -1451,11 +1552,7 @@ static const lattice_element_t *lattice_meet_string_constant(const lattice_eleme
             const string_constant_element_t *right_constant =
                 (const string_constant_element_t *)right;
 
-            if (left_constant->value.length == right_constant->value.length
-                && MEMCMP(left_constant->value.data,
-                          right_constant->value.data,
-                          left_constant->value.length)
-                       == 0) {
+            if (same_string_constant(left_constant->value, right_constant->value)) {
                 return left;
             }
 
@@ -1829,6 +1926,16 @@ static const lattice_element_t *lattice_meet_user_defined_object(const lattice_e
 
 const lattice_element_t *
 lattice_meet(arena_t *arena, const lattice_element_t *left, const lattice_element_t *right) {
+    if (left == right || right->type == LATTICE_TOP)
+        return left;
+    if (left->type == LATTICE_TOP)
+        return right;
+    if (left->type == LATTICE_NULLABLE || right->type == LATTICE_NULLABLE) {
+        const lattice_element_t *part =
+            lattice_meet(arena, without_null(left), without_null(right));
+        return includes_null(left) && includes_null(right) ? make_nullable_element(arena, part)
+                                                           : part;
+    }
     if (left->type == LATTICE_BYTE_ARRAY || right->type == LATTICE_BYTE_ARRAY) {
         const lattice_element_t *other = left->type == LATTICE_BYTE_ARRAY ? right : left;
         return other->type == LATTICE_TOP || other->type == LATTICE_NOT_NULL
@@ -1922,6 +2029,8 @@ lattice_meet(arena_t *arena, const lattice_element_t *left, const lattice_elemen
 /** @brief Converts a lattice type to a short human-readable string. */
 static const gchar_t *lattice_type_to_string(lattice_type_t type) {
     switch (type) {
+        case LATTICE_NULLABLE:
+            return U"nullable";
         case LATTICE_TOP:
             return U"⊤";
 
@@ -1994,6 +2103,14 @@ static const gchar_t *lattice_type_to_string(lattice_type_t type) {
 
 string_value_t lattice_to_string(const lattice_element_t *element) {
     switch (element->type) {
+        case LATTICE_NULLABLE: {
+            string_builder_t builder = {0};
+            string_value_t part = lattice_to_string(without_null(element));
+            append_static_string(&builder, U"nullable(");
+            append_string_value(&builder, part);
+            FREE_STRING(part);
+            return append_char(&builder, U')');
+        }
         case LATTICE_TOP:
             return STATIC_STRING(U"⊤");
 
@@ -2079,6 +2196,8 @@ string_value_t lattice_to_string(const lattice_element_t *element) {
 
 abstract_truth_t lattice_truth(const lattice_element_t *value) {
     switch (value->type) {
+        case LATTICE_NULLABLE:
+            return ABSTRACT_FALSE | lattice_truth(without_null(value));
         case LATTICE_BOTTOM:
             return ABSTRACT_NEVER;
         case LATTICE_NULL:

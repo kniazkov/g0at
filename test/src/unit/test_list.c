@@ -305,6 +305,7 @@ static test_description_t test_list[] = {
     {"lattice examples", test_lattice_examples},
     {"lattice boundaries", test_lattice_boundaries},
     {"lattice arrays", test_lattice_arrays},
+    {"nullable lattice values", test_lattice_nullable},
     {"lattice laws", test_lattice_laws},
     {"abstract state clone lifetimes", test_abstract_state_clone_lifetimes},
     {"abstract state many declarations", test_abstract_state_many_declarations},

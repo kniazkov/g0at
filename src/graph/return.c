@@ -80,9 +80,9 @@ static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t 
     }
     if (state->return_value) {
         *state->return_value =
-            lattice_join(arena,
-                         *state->return_value ? *state->return_value : make_bottom_element(),
-                         value);
+            lattice_join_coarse(arena,
+                                *state->return_value ? *state->return_value : make_bottom_element(),
+                                value);
     }
     collect_abstract_return(state);
     state->control_flow = FLOW_RETURN;

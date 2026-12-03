@@ -81,7 +81,7 @@ static const lattice_element_t *evaluate_signature(function_summary_set_t *set,
              i++)
             state = execute_node(get_node_child(body, i), state, set->arena);
         if (state->control_flow == FLOW_NORMAL)
-            result = lattice_join(set->arena, result, make_null_element());
+            result = lattice_join_coarse(set->arena, result, make_null_element());
     }
     destroy_abstract_state(state);
     return function_summary_type(result);
@@ -218,7 +218,7 @@ static void solve_group(recursive_type_group_t *group, size_t max_iterations) {
                 changed = true;
             } else {
                 const lattice_element_t *joined =
-                    function_summary_type(lattice_join(set->arena, s->return_type, result));
+                    function_summary_type(lattice_join_coarse(set->arena, s->return_type, result));
                 changed |= joined->type != s->return_type->type;
                 s->return_type = joined;
             }
@@ -297,7 +297,7 @@ bool analyze_function_operator_expressions(function_call_graph_t *graph) {
                                &incomplete,
                                &context);
         if (!incomplete && summary->return_type->type != result->type
-            && lattice_join(graph->arena, summary->return_type, result)->type
+            && lattice_join_coarse(graph->arena, summary->return_type, result)->type
                    == summary->return_type->type) {
             summary->return_type = result;
             summary->status = FUNCTION_ANALYZED;

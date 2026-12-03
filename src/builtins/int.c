@@ -95,7 +95,7 @@ interpret(abstract_state_t *state, const lattice_element_t *const *args, size_t 
         case LATTICE_NUMERIC:
         case LATTICE_REAL:
         case LATTICE_STRING:
-            return lattice_join(state->arena, make_integer_element(), fallback);
+            return lattice_join_coarse(state->arena, make_integer_element(), fallback);
         case LATTICE_BOTTOM:
             return arg;
         default:

@@ -11,6 +11,8 @@ this ordering. lattice_join() covers alternatives; lattice_meet() intersects
 constraints. Joining constants 1 and 3 may include 2: this deliberate loss of
 precision is safe because the result still covers both paths.
 
+The lattice represents `nullable(7)` as the union of null and the exact integer 7. Intersecting it with INTEGER recovers 7. Adding null again leaves the same domain. Source-level flow analysis currently uses `lattice_join_coarse()`, which widens a mixed nullable result to TOP.
+
 Arithmetic in `src/analysis` follows the runtime's domains and edge cases. Exact
 answers are retained only when justified; otherwise a type or TOP is returned.
 Do not implement folding by blindly applying C signed arithmetic: overflow,

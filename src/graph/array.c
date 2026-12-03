@@ -103,7 +103,7 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     const lattice_element_t *elements = make_bottom_element();
     for (size_t i = 0; i < expr->count && state->control_flow == FLOW_NORMAL; i++) {
         const lattice_element_t *value = calculate_expression(expr->elements[i], state, arena);
-        elements = lattice_join(arena, elements, element_domain(value));
+        elements = lattice_join_coarse(arena, elements, element_domain(value));
     }
     const lattice_element_t *result = literal_result(node, state, elements);
     if (node->vtbl->type == NODE_ARRAY && state->control_flow == FLOW_NORMAL)
@@ -119,7 +119,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     for (size_t i = 0; i < expr->count; i++) {
         const lattice_element_t *value =
             visit_reachable_node(&expr->elements[i]->base, state, collector);
-        elements = lattice_join((*state)->arena, elements, element_domain(value));
+        elements = lattice_join_coarse((*state)->arena, elements, element_domain(value));
     }
     return literal_result(node, *state, elements);
 }
