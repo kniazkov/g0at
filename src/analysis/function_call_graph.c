@@ -66,6 +66,7 @@ void observe_function_call(function_call_graph_node_t *caller,
         if (args[i]->type == LATTICE_BOTTOM)
             return;
     }
+    callee = lattice_widen_nullable(callee);
     node_t *function = NULL;
     if (callee->type == LATTICE_KNOWN_FUNCTION) {
         const known_function_element_t *known = (const known_function_element_t *)callee;

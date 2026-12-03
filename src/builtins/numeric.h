@@ -23,7 +23,8 @@ static inline bool builtin_numeric_constant(const lattice_element_t *value, doub
 
 /** @brief Whether the runtime type may be numeric or nonnumeric. */
 static inline bool builtin_unknown_type(const lattice_element_t *value) {
-    return value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL;
+    return value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL
+           || value->type == LATTICE_NULLABLE;
 }
 
 /** @brief Minimum with a deterministic negative-zero tie and libm NaN handling. */

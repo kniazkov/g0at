@@ -442,6 +442,13 @@ static void write_analysis(yyjson_mut_doc *doc, yyjson_mut_val *record, const no
     for (const function_summary_t *s = set->head; s; s = s->next) {
         if (s->status != FUNCTION_ANALYZED)
             continue;
+        /* Omitting an unrepresentable guard would publish a conditional proof as universal. */
+        bool representable = true;
+        for (size_t i = 0; i < s->parameter_count; ++i)
+            if (s->parameter_types[i]->type == LATTICE_NULLABLE)
+                representable = false;
+        if (!representable)
+            continue;
         yyjson_mut_val *summary = yyjson_mut_obj(doc), *when = yyjson_mut_obj(doc);
         yyjson_mut_val *arguments = yyjson_mut_arr(doc);
         yyjson_mut_obj_add_val(doc, when, "arguments", arguments);

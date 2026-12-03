@@ -163,6 +163,7 @@ static bool covers(yyjson_val *facts, const lattice_element_t *argument, arena_t
     const lattice_element_t *required = module_interface_facts(facts, arena);
     if (required->type == LATTICE_TOP)
         return true;
+    argument = lattice_widen_nullable(argument);
     if (required->type == LATTICE_NOT_NULL)
         return argument->type != LATTICE_TOP && argument->type != LATTICE_NULL;
     yyjson_val *elements = yyjson_obj_get(facts, "elements");

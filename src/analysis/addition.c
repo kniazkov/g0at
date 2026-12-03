@@ -278,6 +278,7 @@ static const lattice_element_t *calculate_char_addition(arena_t *arena,
 
 const lattice_element_t *
 lattice_add(arena_t *arena, const lattice_element_t *left, const lattice_element_t *right) {
+    right = lattice_widen_nullable(right);
     if (left->type == LATTICE_BOTTOM || right->type == LATTICE_BOTTOM)
         return make_bottom_element();
     if (lattice_may_dispatch_operator(left))

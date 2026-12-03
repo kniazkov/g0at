@@ -156,6 +156,7 @@ const lattice_element_t *interpret_recursive_call(const node_t *site,
             return make_bottom_element();
         }
     }
+    callee = lattice_widen_nullable(callee);
     node_t *function = NULL;
     if (callee->type == LATTICE_KNOWN_FUNCTION)
         function = ((const known_function_element_t *)callee)->node;

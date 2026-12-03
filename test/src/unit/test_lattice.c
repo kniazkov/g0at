@@ -5,7 +5,18 @@
  */
 #include "test_lattice.h"
 
+#include "analysis/addition.h"
+#include "analysis/bitwise.h"
+#include "analysis/c_contract.h"
+#include "analysis/comparison.h"
+#include "analysis/division.h"
 #include "analysis/lattice.h"
+#include "analysis/modulo.h"
+#include "analysis/multiplication.h"
+#include "analysis/power.h"
+#include "analysis/subtraction.h"
+#include "analysis/unary_operation.h"
+#include "analysis/update.h"
 #include "builtins/registry.h"
 #include "graph/node.h"
 #include "lib/memory/allocate.h"
@@ -104,6 +115,39 @@ bool test_lattice_examples() {
         ASSERT(equal(lattice_meet(arena, cases[i].left, cases[i].right), cases[i].meet));
         ASSERT(equal(lattice_meet(arena, cases[i].right, cases[i].left), cases[i].meet));
     }
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_nullable_operators(void) {
+    arena_t *arena = create_arena(8);
+    const lattice_element_t *seven = make_integer_constant_element(arena, 7);
+    const lattice_element_t *value = make_nullable_element(arena, seven);
+    const lattice_element_t *top = make_top_element();
+    const lattice_element_t *(*ops[])(arena_t *,
+                                      const lattice_element_t *,
+                                      const lattice_element_t *) = {lattice_add,
+                                                                    lattice_subtract,
+                                                                    lattice_multiply,
+                                                                    lattice_divide,
+                                                                    lattice_modulo,
+                                                                    lattice_power};
+    for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); ++i) {
+        ASSERT(ops[i](arena, value, seven) == top);
+        const lattice_element_t *result = ops[i](arena, seven, value);
+        ASSERT(result->type != LATTICE_BOTTOM && lattice_equal(result, ops[i](arena, seven, top)));
+    }
+    ASSERT(lattice_bitwise(arena, value, seven, BIT_OR) == top);
+    ASSERT(lattice_bitwise(arena, seven, value, BIT_OR) == make_integer_element());
+    ASSERT(lattice_bitwise_not(arena, value) == top);
+    ASSERT(lattice_unary(arena, value, true) == top);
+    ASSERT(lattice_update(arena, value, false) == top);
+    ASSERT(lattice_compare(value, seven, COMPARE_EQUAL) == make_boolean_element());
+    ASSERT(lattice_compare(make_null_element(), value, COMPARE_EQUAL) == make_boolean_element());
+    ASSERT(lattice_may_dispatch_operator(
+        make_nullable_element(arena, make_user_defined_object_element())));
+    ASSERT(classify_c_value_type(value->type) == C_VALUE_UNKNOWN);
+    ASSERT(make_typed_array_element(arena, value->type) == make_array_element());
     destroy_arena(arena);
     return true;
 }

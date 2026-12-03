@@ -192,14 +192,24 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
     }
 }
 
+/** @brief A shared array can be mutated through another reference. */
+static const lattice_element_t *forget_array_elements(const lattice_element_t *value) {
+    if (value->type == LATTICE_TYPED_ARRAY)
+        return make_array_element();
+    if (value->type == LATTICE_NULLABLE
+        && ((const nullable_element_t *)value)->non_null->type == LATTICE_TYPED_ARRAY)
+        return make_top_element();
+    return value;
+}
+
 const lattice_element_t *get_from_abstract_state(const abstract_state_t *state,
                                                  const declarator_t *declarator) {
     lattice_pair_t *pair =
         (lattice_pair_t *)get_from_avl_tree(state->values, (void *)declarator).ptr;
     if (concurrent_mutable(state, declarator))
         return make_top_element();
-    if (state->concurrent_bindings && pair && pair->current->type == LATTICE_TYPED_ARRAY)
-        return make_array_element();
+    if (state->concurrent_bindings && pair)
+        return forget_array_elements(pair->current);
     return pair ? pair->current : NULL;
 }
 
@@ -325,10 +335,9 @@ static void forget_entry(void *context, void *key, value_t value) {
         && decl->base.vtbl && decl->base.vtbl->type == NODE_CONSTANT_DECLARATOR
         && !local_owner(&decl->base)) {
         const lattice_pair_t *pair = value.ptr;
-        if (pair->current->type != LATTICE_TYPED_ARRAY)
-            return;
-        /* The binding is immutable, not the array's elements. */
-        set_in_abstract_state(context, key, make_array_element());
+        const lattice_element_t *shared = forget_array_elements(pair->current);
+        if (shared != pair->current)
+            set_in_abstract_state(context, key, shared);
         return;
     }
     set_in_abstract_state(context, key, make_top_element());
