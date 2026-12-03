@@ -1,0 +1,7 @@
+var n=0;
+var result=[
+    n=1,
+    ~[],
+    n=2
+];
+var after=n;
