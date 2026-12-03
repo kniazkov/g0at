@@ -65,8 +65,6 @@ object_t *get_stream_proto(void);
 object_t *get_byte_stream_proto(void);
 object_t *get_string_stream_proto(void);
 
-/** Whether a builtin publishes its roots while waiting for native stream I/O or close. */
-bool stream_method_can_wait(object_t *function);
 operation_result_t perform_byte_stream_io(stream_object_t *stream,
                                           stream_operation_t op,
                                           object_t **args,

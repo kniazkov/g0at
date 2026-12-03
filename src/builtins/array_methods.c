@@ -343,6 +343,7 @@ static const builtin_function_t methods[] = {
      .execute_method = method_sort,
      .interpret = interpret},
     {.name = U"toString",
+     .reviewed_wait = true,
      .min_args = 0,
      .effects = BUILTIN_EFFECT_BINDINGS,
      .execute = plain_toString,
@@ -375,8 +376,4 @@ object_t *get_array_method(const object_t *key) {
         if (!compare_objects_using_vtbl(key, names.items[i]))
             return get_builtin_function_object(&objects[i], &methods[i]);
     return NULL;
-}
-
-object_t *get_array_to_string_function(void) {
-    return get_builtin_function_object(&objects[TO_STRING], &methods[TO_STRING]);
 }

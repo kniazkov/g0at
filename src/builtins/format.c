@@ -83,6 +83,7 @@ interpret(abstract_state_t *state, const lattice_element_t *const *args, size_t 
 }
 
 const builtin_function_t builtin_format = {.name = U"format",
+                                           .reviewed_wait = true,
                                            .min_args = 0,
                                            .effects = BUILTIN_EFFECT_NONE,
                                            .execute = execute,

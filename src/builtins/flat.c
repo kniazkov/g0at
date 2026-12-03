@@ -25,6 +25,7 @@ interpret(abstract_state_t *state, const lattice_element_t *const *args, size_t 
 }
 
 static const builtin_function_t builtin_flat = {.name = U"flat",
+                                                .reviewed_wait = true,
                                                 .min_args = 0,
                                                 .effects = BUILTIN_EFFECT_NONE,
                                                 .execute = execute,

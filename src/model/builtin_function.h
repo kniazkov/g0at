@@ -33,6 +33,7 @@ typedef struct builtin_function_t {
     const gchar_t *name;
     size_t min_args;
     bool reviewed_callback; /**< Executor explicitly roots all live C values for VM callbacks. */
+    bool reviewed_wait; /**< CALL roots all live operands before this builtin can publish a wait. */
     unsigned effects;
     /** @brief Executors receive at least min_args; runtime results own a non-NULL value. */
     operation_result_t (*execute)(object_t **args, uint16_t count, thread_t *thread);
@@ -63,5 +64,5 @@ typedef struct {
 object_t *get_builtin_function_object(builtin_function_object_t *storage,
                                       const builtin_function_t *descriptor);
 
-/** @brief Whether this builtin explicitly supports rooted synchronous callbacks. */
-bool builtin_has_reviewed_callback(object_t *object);
+/** @brief Whether a rooted CALL may provide its GC participant to this callable. */
+bool function_accepts_gc_participant(const object_t *function);

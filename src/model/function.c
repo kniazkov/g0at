@@ -174,11 +174,6 @@ object_t *get_builtin_function_object(builtin_function_object_t *storage,
     return &storage->base;
 }
 
-bool builtin_has_reviewed_callback(object_t *object) {
-    return object && object->vtbl == &static_vtbl
-           && ((builtin_function_object_t *)object)->descriptor->reviewed_callback;
-}
-
 /** @brief Function body address, argument names, and captured context. */
 typedef struct {
     /** @brief The base object that provides common functionality. */
@@ -857,6 +852,15 @@ object_t *create_function_object(process_t *process,
 void set_function_code_identity(object_t *function, uint32_t function_id) {
     if (function && function->vtbl == &dynamic_vtbl)
         ((object_dynamic_function_t *)function)->function_id = function_id;
+}
+
+bool function_accepts_gc_participant(const object_t *function) {
+    if (function->vtbl == &dynamic_vtbl)
+        return true;
+    if (function->vtbl != &static_vtbl)
+        return false;
+    const builtin_function_t *builtin = ((const builtin_function_object_t *)function)->descriptor;
+    return builtin->reviewed_wait || builtin->reviewed_callback;
 }
 
 function_access_t *get_function_access(object_t *function) {

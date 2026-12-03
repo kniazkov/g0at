@@ -134,9 +134,10 @@ unknown(abstract_state_t *state, const lattice_element_t *const *args, size_t co
     return make_top_element();
 }
 
-#define METHOD(id, label, executor)                                                                \
+#define METHOD(id, label, executor, wait)                                                          \
     static object_t *get_##id(void);                                                               \
     static const builtin_function_t id = {.name = U##label,                                        \
+                                          .reviewed_wait = wait,                                   \
                                           .min_args = 0,                                           \
                                           .effects = BUILTIN_EFFECT_BINDINGS,                      \
                                           .execute = invalid_call,                                 \
@@ -147,10 +148,10 @@ unknown(abstract_state_t *state, const lattice_element_t *const *args, size_t co
         static builtin_function_object_t storage;                                                  \
         return get_builtin_function_object(&storage, &id);                                         \
     }
-METHOD(builder_init, "StringBuilder.init", initialize)
-METHOD(builder_append, "StringBuilder.append", append)
-METHOD(builder_clear, "StringBuilder.clear", clear)
-METHOD(builder_string, "StringBuilder.toString", to_string)
+METHOD(builder_init, "StringBuilder.init", initialize, false)
+METHOD(builder_append, "StringBuilder.append", append, true)
+METHOD(builder_clear, "StringBuilder.clear", clear, false)
+METHOD(builder_string, "StringBuilder.toString", to_string, false)
 #undef METHOD
 
 object_t *get_string_builder_append_function(void) {
