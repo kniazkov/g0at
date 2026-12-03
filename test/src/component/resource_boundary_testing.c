@@ -24,6 +24,12 @@
 
 module_files_t *resource_test_module(process_t *process, string_value_t source, void **owner);
 module_files_t *resource_test_initializer(process_t *, string_value_t, const gchar_t *, void **);
+module_files_t *resource_test_import(process_t *,
+                                     string_value_t,
+                                     const gchar_t *,
+                                     module_files_t **,
+                                     void **,
+                                     void **);
 void resource_test_module_free(void *owner);
 
 static process_t *process;
@@ -32,7 +38,7 @@ static os_condition_t *changed;
 static bool entered, permitted;
 static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
 static bool outer_unwind, outer_later_owner;
-static bool startup_mode, callback_mode, module_mode, initializer_mode;
+static bool startup_mode, callback_mode, module_mode, initializer_mode, import_mode;
 static unsigned callbacks, callback_closed, callback_disposed;
 static const char *startup_case;
 static thread_t *resource_worker;
@@ -170,10 +176,15 @@ static operation_result_t await_cleanup(object_t **args, uint16_t count, thread_
         assert(wait_os_condition(changed, gate) == OS_THREAD_OK);
     assert(unlock_os_mutex(gate) == OS_THREAD_OK);
     process_execution_resume(process, depth);
+    if (import_mode) {
+        while (!process->initializer_park_waiters)
+            assert(wait_os_condition(process->threads_changed, process->execution_mutex)
+                   == OS_THREAD_OK);
+    }
     if (initializer_mode) {
         assert(process->initializer_pause);
-        assert(process->initialization_count == 2);
-        assert(((gc_session_t *)process->gc_session)->initializers == 2);
+        assert(process->initialization_count == (import_mode ? 3u : 2u));
+        assert(((gc_session_t *)process->gc_session)->initializers == (import_mode ? 3u : 2u));
         assert(try_lock_os_mutex(process->initialization_mutex) == OS_THREAD_OK);
         assert(unlock_os_mutex(process->initialization_mutex) == OS_THREAD_OK);
     }
@@ -182,6 +193,18 @@ static operation_result_t await_cleanup(object_t **args, uint16_t count, thread_
         assert(!process->gc_force_boundaries && !process->gc_policy.enabled);
         assert(parked_collections == 0);
     }
+    return operation_success(get_null_object());
+}
+
+static operation_result_t await_import(object_t **args, uint16_t count, thread_t *thread) {
+    (void)args;
+    assert(!count && thread->program_worker);
+    size_t depth = process_execution_suspend(process);
+    assert(lock_os_mutex(gate) == OS_THREAD_OK);
+    while (!entered)
+        assert(wait_os_condition(changed, gate) == OS_THREAD_OK);
+    assert(unlock_os_mutex(gate) == OS_THREAD_OK);
+    process_execution_resume(process, depth);
     return operation_success(get_null_object());
 }
 
@@ -202,6 +225,12 @@ static operation_result_t permit_cleanup(object_t **args, uint16_t count, thread
         assert(process->gc_statistics->explicit_collections > parked_collections + 10);
     else
         assert(process->gc_statistics->explicit_collections == 0);
+    if (import_mode) {
+        while (!process->initializer_park_waiters)
+            assert(wait_os_condition(process->threads_changed, process->execution_mutex)
+                   == OS_THREAD_OK);
+        assert(process->initializer_pause);
+    }
     assert(atomic_load(&closes[1]) == 1 && atomic_load(&disposals[1]) == 1);
     assert(lock_os_mutex(gate) == OS_THREAD_OK);
     assert(entered && !permitted);
@@ -497,6 +526,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     const char *selection = argv[1];
+    import_mode = !strncmp(selection, "import-", 7);
+    if (import_mode)
+        selection += 7;
     initializer_mode = !strncmp(selection, "initializer-", 12);
     if (initializer_mode)
         selection += 12;
@@ -543,6 +575,7 @@ int main(int argc, char **argv) {
     assert(!model_resource_cleanup_batch(process));
     process_execution_leave(process);
     static const builtin_function_t functions[] = {
+        {.name = U"awaitImport", .execute = await_import},
         {.name = U"resource", .execute = make_resource},
         {.name = U"closeResource", .execute = explicit_close, .min_args = 1},
         {.name = U"checkOpen", .execute = check_open},
@@ -556,9 +589,9 @@ int main(int argc, char **argv) {
         {.name = U"startup", .execute = startup_builtin},
         {.name = U"releaseSaved", .execute = release_saved_owner},
         {.name = U"callback", .execute = callback_builtin, .reviewed_callback = true}};
-    builtin_function_object_t storage[13] = {0};
-    object_static_string_t keys[13] = {0};
-    for (size_t i = 0; i < 13; ++i)
+    builtin_function_object_t storage[14] = {0};
+    object_static_string_t keys[14] = {0};
+    for (size_t i = 0; i < 14; ++i)
         assert(create_object_property(process->main_thread->context->data,
                                       get_static_string_object(&keys[i], functions[i].name),
                                       get_builtin_function_object(&storage[i], &functions[i]),
@@ -784,17 +817,35 @@ int main(int argc, char **argv) {
     destroy_code_builder(builder);
     destroy_data_builder(data);
     destroy_arena(arena);
-    void *module_owner = NULL;
+    void *module_owner = NULL, *dependency_owner = NULL;
+    module_files_t *dependency = NULL;
     module_files_t *files = NULL;
     if (module_mode) {
         if (initializer_mode) {
-            string_value_t main_source =
-                format_string(U"var peerResource=func(){var r=resource();};"
-                              U"var t=spawn(func(){awaitCleanup();var i=0;while(i<100){var "
-                              U"a=[];a.push(a);requestGC();i+=1;}peerResource();permitCleanup();});"
-                              U"include \"init.goat\";%s",
-                              uncaught ? U"" : U"join(t);");
-            files = resource_test_initializer(process, main_source, body, &module_owner);
+            string_value_t main_source = format_string(
+                U"var peerResource=func(){var r=resource();};"
+                U"var t=spawn(func(){awaitCleanup();var i=0;while(i<100){var "
+                U"a=[];a.push(a);requestGC();i+=1;}peerResource();permitCleanup();});"
+                U"%s%s%s",
+                import_mode ? U"var observer=spawn(func(){awaitImport();try{return import "
+                              U"\"main@0\";}catch(e){return e;}});"
+                            : U"",
+                import_mode ? (uncaught ? U"var entry=func(){var failure=null;try{import "
+                                          U"\"main@0\";}catch(e){failure=e;}try{import "
+                                          U"\"main@0\";}catch(e){if(e!=failure)throw 9;throw "
+                                          U"e;}};callback(entry);"
+                                        : U"var entry=func(){import \"main@0\";import "
+                                          U"\"main@0\";};callback(entry);")
+                            : U"include \"init.goat\";",
+                uncaught ? U"" : U"join(t);");
+            files = import_mode
+                        ? resource_test_import(process,
+                                               main_source,
+                                               body,
+                                               &dependency,
+                                               &module_owner,
+                                               &dependency_owner)
+                        : resource_test_initializer(process, main_source, body, &module_owner);
             FREE_STRING(main_source);
         } else
             files = resource_test_module(process, source, &module_owner);
@@ -803,13 +854,19 @@ int main(int argc, char **argv) {
                                       module_files_identity(files),
                                       0,
                                       "/resource/main.goat"));
-        for (size_t file = 0; file < module_files_count(files); ++file)
-            for (size_t i = 0; i < 13; ++i)
+        for (size_t file = 0;
+             file < module_files_count(files) + (dependency ? module_files_count(dependency) : 0);
+             ++file)
+            for (size_t i = 0; i < 14; ++i)
                 assert(
-                    create_object_property(module_file_scope(module_files_get(files, file)),
-                                           get_static_string_object(&keys[i], functions[i].name),
-                                           get_builtin_function_object(&storage[i], &functions[i]),
-                                           true)
+                    create_object_property(
+                        module_file_scope(
+                            file < module_files_count(files)
+                                ? module_files_get(files, file)
+                                : module_files_get(dependency, file - module_files_count(files))),
+                        get_static_string_object(&keys[i], functions[i].name),
+                        get_builtin_function_object(&storage[i], &functions[i]),
+                        true)
                     == MSTAT_OK);
         free_bytecode(code);
         code = module_file_bytecode(module_files_main(files));
@@ -823,6 +880,11 @@ int main(int argc, char **argv) {
     if (initializer_mode) {
         for (size_t i = 0; i < module_files_count(files); ++i)
             assert(module_file_state(module_files_get(files, i))
+                   == (uncaught ? MODULE_FILE_FAILED : MODULE_FILE_INITIALIZED));
+    }
+    if (dependency) {
+        for (size_t i = 0; i < module_files_count(dependency); ++i)
+            assert(module_file_state(module_files_get(dependency, i))
                    == (uncaught ? MODULE_FILE_FAILED : MODULE_FILE_INITIALIZED));
     }
     assert(!os_mutex_depth(process->execution_mutex));
@@ -845,7 +907,7 @@ int main(int argc, char **argv) {
     if (native_mode || mixed_mode)
         assert(native_entries > 0);
     assert(!operation.control);
-    if (callback_mode)
+    if (callback_mode || import_mode)
         assert(callbacks && callback_closed == callbacks && callback_disposed == callbacks);
     if (pending_mode)
         assert(!pending_task && outer_closes == 1 && outer_disposals == 1);
@@ -863,6 +925,7 @@ int main(int argc, char **argv) {
         free_bytecode(code);
     destroy_process(process);
     resource_test_module_free(module_owner);
+    resource_test_module_free(dependency_owner);
     assert(destroy_os_condition(changed) == OS_THREAD_OK);
     assert(destroy_os_mutex(gate) == OS_THREAD_OK);
     assert(get_allocated_memory_size() == baseline);
