@@ -511,3 +511,40 @@ After completion, the host retains exactly its original lock level; the initiali
 gate, GC session, execution state and roots are released and memory balances.
 This is a negative admission test, not positive cross-image import acceptance;
 that matrix and nonempty outer module batches remain required by #747.
+
+## Cross-image import acceptance (#747)
+
+`core.resource_import` compiles a consumer against a real packaged dependency,
+resolves its exact import binding, and executes separate immutable images with
+independent descriptor caches. Temporary packaging files are removed before VM
+execution. The dependency initializes a three-file include chain. A reviewed
+callback holds a nonempty native cleanup package across the import; its C-only
+values and displaced exception remain rooted and its package is restored unchanged.
+
+The first close waits for an independent Goat worker. That worker runs bytecode,
+requests collections and drains its own resource, and waits until a second Goat
+importer has entered the counted initializer wait before permitting close. The
+second importer cannot observe partial initialization. Successful imports are
+repeated without reexecution; failed imports return the identical exception object.
+Thirty-nine cases cover return, nested calls, retained/external ownership, explicit
+close, exception/finally/uncaught, active operations, method receivers, constructor
+snapshots and pending return/throw, under forced/manual/passive GC. Close failures
+remain silent; roots, tasks, lock depths and memory balance at process destruction.
+
+| Boundary | Acceptance evidence |
+| --- | --- |
+| Ordinary VM / native CALL / startup | resource_boundary |
+| Explicit synchronous C callback, nonempty outer package | resource_callback; resource_import |
+| Direct module entry | resource_module_entry |
+| Included initializer, nested native/callback calls | resource_initializer |
+| Cross-image import and competing importer | resource_import |
+| Native operator / constructor | resource_operator |
+| Publication reservation and physical gate release | module_initializer_pause |
+| Unreviewed builtin / recursive host | resource_reentry; resource_module_entry.host; host-indirect |
+
+INCLUDE/IMPORT executors do not release an operand before entering the module:
+their immediate instruction package is empty. The nonempty enclosing callback
+package tests the actual outer obligation across both operators; it must not be
+stolen by an inner instruction. Arbitrary host C frames remain excluded rather
+than becoming implicit cleanup boundaries. This matrix covers execution boundaries;
+sweep, teardown and resource cascades still require #708 before production use.
