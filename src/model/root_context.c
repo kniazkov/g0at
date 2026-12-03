@@ -10,6 +10,7 @@
 #include "context.h"
 #include "lib/collections/pair.h"
 #include "lib/strings/string_ext.h"
+#include "model/stream.h"
 #include "object.h"
 #include "string_builder.h"
 
@@ -18,15 +19,19 @@ static pair_t type_properties[] = {
     {U"Array", get_array_proto},
     {U"Boolean", get_boolean_proto},
     {U"ByteArray", get_byte_array_proto},
+    {U"ByteStream", get_byte_stream_proto},
     {U"Character", get_character_proto},
+    {U"Closeable", get_closeable_proto},
     {U"Function", get_function_proto},
     {U"Integer", get_integer_proto},
     {U"Null", get_null_object},
     {U"Number", get_numeric_proto},
     {U"Object", get_root_object},
     {U"Real", get_real_proto},
+    {U"Stream", get_stream_proto},
     {U"String", get_string_proto},
     {U"StringBuilder", get_string_builder_proto},
+    {U"StringStream", get_string_stream_proto},
 };
 
 /** @brief Implements @ref object_vtbl_t::get_keys. */
