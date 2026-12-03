@@ -498,3 +498,16 @@ native tasks, GC roots and memory.
 This completes the native constructor/operator part of #744. Cross-image IMPORT,
 nonempty outer module packages and the final host-path matrix remain #747.
 The model resource remains test-only; sweep/teardown still belongs to #708.
+
+### Recursive host entry without direct launch (#747)
+
+`core.resource_module_entry.host-indirect` enters `run_module_file` with an
+already-held execution lock and no prepared direct-launch identity. The module
+therefore takes the initializer gate, but the extra host frame prevents GC-reviewed
+initializer admission. The builtin observes execution depth 3, initializer depth 1,
+logical initialization depth 1, reviewed depth 0, and no cleanup batch. A recursive
+`run_module_file` is rejected without changing context, PC, exception or root count.
+After completion, the host retains exactly its original lock level; the initializer
+gate, GC session, execution state and roots are released and memory balances.
+This is a negative admission test, not positive cross-image import acceptance;
+that matrix and nonempty outer module batches remain required by #747.

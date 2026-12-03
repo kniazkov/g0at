@@ -491,3 +491,16 @@ boolean contract, negated fallback, unary и setter discard. Выбранный 
 Этим завершается native constructor/operator часть #744. Cross-image IMPORT,
 непустые внешние module-пакеты и итоговая host-матрица остаются в #747.
 Модельный ресурс остаётся тестовым; sweep/teardown по-прежнему относится к #708.
+
+### Рекурсивный host entry без direct launch (#747)
+
+`core.resource_module_entry.host-indirect` вызывает `run_module_file` при уже
+удерживаемой execution lock, без подготовленного direct-launch identity. Модуль
+захватывает initializer gate, но лишний host-кадр запрещает проверенный GC-допуск.
+Builtin видит execution depth 3, initializer depth 1, логическую глубину инициализации
+1, проверенную глубину 0 и отсутствие cleanup batch. Повторный `run_module_file`
+отклоняется без изменения context, PC, exception и числа корней. После завершения
+host сохраняет ровно исходный уровень блокировки; initializer gate, GC session,
+execution state и корни освобождены, память сбалансирована.
+Это отрицательная проверка допуска, а не положительная приёмка межмодульного import.
+Его матрица и непустые внешние module-пакеты остаются обязательными в #747.
