@@ -387,6 +387,27 @@
       {
         "mode": "metadata",
         "path": "app.gbin"
+      },
+      {
+        "mode": "compile",
+        "name": "arrays",
+        "code": "external empty=[]; external ints=[1,2]; const alias=ints; const append=func(flag){ if(flag) alias.push(\"new\"); }; append(true); empty.push(false); println(ints); println(empty);",
+        "version": "1",
+        "files": {},
+        "dependencies": null,
+        "fail": false
+      },
+      {
+        "mode": "metadata",
+        "path": "modules/arrays/1.gbin"
+      },
+      {
+        "mode": "invoke",
+        "command": "binary",
+        "path": "modules/arrays/1.gbin",
+        "output": null,
+        "expected": "[1,2,\"new\"]\n[false]\n",
+        "fail": false
       }
     ]
   },

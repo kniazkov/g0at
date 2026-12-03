@@ -27,6 +27,15 @@
 #include <string.h>
 
 static bool value_matches(const lattice_element_t *value, const char *text) {
+    if (!strncmp(text, "array<", 6)) {
+        char type[32];
+        int end = 0;
+        if (value->type != LATTICE_TYPED_ARRAY || sscanf(text, "array<%31[^>]>%n", type, &end) != 1
+            || !end || text[end])
+            return false;
+        lattice_element_t element = {((const typed_array_element_t *)value)->element_type};
+        return value_matches(&element, type);
+    }
     int64_t a, b;
     int used = 0;
     if (sscanf(text, "int=%" SCNd64 "%n", &a, &used) == 1 && !text[used]) {
@@ -82,6 +91,7 @@ static bool value_matches(const lattice_element_t *value, const char *text) {
                  {"function", LATTICE_FUNCTION},
                  {"not_null", LATTICE_NOT_NULL},
                  {"array", LATTICE_ARRAY},
+                 {"byte_array", LATTICE_BYTE_ARRAY},
                  {"object", LATTICE_USER_DEFINED_OBJECT}};
 
     for (size_t i = 0; i < sizeof(types) / sizeof(*types); i++) {
@@ -278,7 +288,10 @@ check_expectations(FILE *file, const analysis_collector_t *collector, const char
         } else if (!strcmp(kind, "c-expression")) {
             query.kind = ANALYSIS_C_EXPRESSION;
             query.column = decl_row;
-        } else if (!strcmp(kind, "flags")) {
+        } else if (!strcmp(kind, "literal")) {
+            query.kind = ANALYSIS_LITERAL_VALUE;
+            query.column = decl_row;
+        } else if (!strcmp(kind, "flags") || !strcmp(kind, "immediate")) {
             query.kind = ANALYSIS_NODE_FLAGS;
             query.column = decl_row;
         } else if (!strcmp(kind, "unreachable"))
@@ -315,7 +328,7 @@ check_expectations(FILE *file, const analysis_collector_t *collector, const char
                 }
                 if (!selected)
                     continue;
-            } else if (flags) {
+            } else if (flags || query.kind == ANALYSIS_LITERAL_VALUE) {
                 if (!node_type_matches(event->node, wide.data))
                     continue;
             } else if (!unreachable) {
@@ -338,6 +351,12 @@ check_expectations(FILE *file, const analysis_collector_t *collector, const char
                           || (function ? function_matches(last->function_summary, kind, expected)
                               : expression
                                   ? c_expression_matches(last->c_expression->type, expected)
+                              : !strcmp(kind, "immediate")
+                                  ? is_expression(last->node->vtbl->type)
+                                        && ((const expression_t *)last->node)->immediate_value
+                                        && value_matches(
+                                            ((const expression_t *)last->node)->immediate_value,
+                                            expected)
                               : flags ? flags_match(last->flags, expected)
                                       : value_matches(last->value, expected)));
         if (!ok) {

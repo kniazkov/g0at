@@ -67,6 +67,15 @@ static inline const gchar_t *get_expression_child_tag(const expression_t *expr, 
     return get_node_child_tag(&expr->base, index);
 }
 
+/** @brief A mutable array literal's contents are proven only at construction.
+ * Parent expressions and saved bindings can outlive that point or acquire aliases. */
+static inline const lattice_element_t *propagated_expression_value(const node_t *node,
+                                                                   const lattice_element_t *value) {
+    if (node->vtbl->type == NODE_ARRAY && value->type == LATTICE_TYPED_ARRAY)
+        return make_array_element();
+    return value;
+}
+
 /** @brief Calculates the abstract lattice element represented by an expression. */
 static inline const lattice_element_t *
 calculate_expression(expression_t *expr, abstract_state_t *state, arena_t *arena) {
@@ -77,7 +86,7 @@ calculate_expression(expression_t *expr, abstract_state_t *state, arena_t *arena
     if (value->type == LATTICE_BOTTOM && state->control_flow == FLOW_NORMAL) {
         state->control_flow = FLOW_UNREACHABLE;
     }
-    return value;
+    return propagated_expression_value(&expr->base, value);
 }
 
 /** @brief Generates a single-line Goat source code representation from an expression. */

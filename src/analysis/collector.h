@@ -32,7 +32,8 @@ typedef enum {
     ANALYSIS_FUNCTION_SUMMARY, /**< Function-body facts, independent of later analysis. */
     ANALYSIS_CALL_EDGE,        /**< Call-site target; NULL callee means unknown or graph limit. */
     ANALYSIS_CALL_GROUP,       /**< Strongly connected component membership. */
-    ANALYSIS_C_EXPRESSION      /**< Per-signature pointwise C expression proof. */
+    ANALYSIS_C_EXPRESSION,     /**< Per-signature pointwise C expression proof. */
+    ANALYSIS_LITERAL_VALUE     /**< Value at construction, before the result can escape. */
 } analysis_event_kind_t;
 
 /** @brief One observation, not a mutable reference to an abstract state. */
@@ -85,6 +86,7 @@ analysis_collector_t *create_analysis_collector(arena_t *arena);
 
 /**
  * @brief Appends in O(1); NULL collector disables recording.
+ * Literal events require a node and value.
  * Structural events require a node and NULL declaration/value; value events require both.
  * Function summaries use add_function_summary_event().
  */
