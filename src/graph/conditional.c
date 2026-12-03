@@ -92,7 +92,7 @@ static const lattice_element_t *evaluate(node_t *node,
     destroy_abstract_state(right);
     if ((*state)->control_flow == FLOW_NORMAL)
         collect_joined_abstract_state(*state, node);
-    return lattice_join(arena, a, b);
+    return lattice_join_coarse(arena, a, b);
 }
 
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {

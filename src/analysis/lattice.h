@@ -86,6 +86,9 @@ typedef enum {
 
     /** @brief Mutable byte payload; subtype of user-defined object, no value facts. */
     LATTICE_BYTE_ARRAY,
+
+    /** @brief Null or a value from a single proper non-null domain. */
+    LATTICE_NULLABLE,
 } lattice_type_t;
 
 /** @brief Base lattice element. */
@@ -93,6 +96,12 @@ struct lattice_element_t {
     /** @brief Abstract value kind. */
     lattice_type_t type;
 };
+
+/** @brief Mixed nullable form. The borrowed non-null part retains its full payload. */
+typedef struct {
+    lattice_element_t base;
+    const lattice_element_t *non_null;
+} nullable_element_t;
 
 /** @brief Integer range lattice element. */
 typedef struct {
@@ -400,6 +409,20 @@ const lattice_element_t *make_user_defined_object_element();
 
 /** @brief Gets the bottom lattice element singleton. */
 const lattice_element_t *make_bottom_element();
+
+/** @brief Adds null, normalizing bottom/null to null and not-null/top to top.
+ * The input and its payload must live as long as the returned value. */
+const lattice_element_t *make_nullable_element(arena_t *arena, const lattice_element_t *value);
+
+/** @brief Widens a mixed nullable fact to TOP for consumers without a union representation. */
+const lattice_element_t *lattice_widen_nullable(const lattice_element_t *value);
+
+/** @brief Join in the domain that cannot represent a mixed nullable result. */
+const lattice_element_t *
+lattice_join_coarse(arena_t *arena, const lattice_element_t *left, const lattice_element_t *right);
+
+/** @brief Compares abstract facts including refinements and callable identities. */
+bool lattice_equal(const lattice_element_t *left, const lattice_element_t *right);
 
 /** @brief Computes the least upper bound of two lattice elements. */
 const lattice_element_t *

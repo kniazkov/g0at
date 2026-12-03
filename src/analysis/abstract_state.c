@@ -180,7 +180,7 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
             pair = private_pair;
         }
         pair->current = value;
-        pair->summary = lattice_join(state->arena, pair->summary, value);
+        pair->summary = lattice_join_coarse(state->arena, pair->summary, value);
         return old_value;
     } else {
         pair = (lattice_pair_t *)ALLOC(sizeof(lattice_pair_t));
@@ -228,10 +228,10 @@ static void join_abstract_state_entry(void *user_data, void *key, value_t ignore
                                      : make_bottom_element();
     lattice_pair_t *pair = ALLOC(sizeof(*pair));
     pair->refs = 0;
-    pair->current = lattice_join(context->result->arena, a, b);
-    pair->summary = lattice_join(context->result->arena,
-                                 left ? left->summary : make_bottom_element(),
-                                 right ? right->summary : make_bottom_element());
+    pair->current = lattice_join_coarse(context->result->arena, a, b);
+    pair->summary = lattice_join_coarse(context->result->arena,
+                                        left ? left->summary : make_bottom_element(),
+                                        right ? right->summary : make_bottom_element());
     set_in_avl_tree(context->result->values, key, (value_t){.ptr = pair});
 }
 
@@ -353,9 +353,9 @@ static void copy_call_entry(void *context, void *key, value_t value) {
     pair->refs = 0;
     pair->current = local_owner(key) == copy->function ? (old ? old->current : make_null_element())
                                                        : source->current;
-    pair->summary = lattice_join(copy->caller->arena,
-                                 old ? old->summary : make_bottom_element(),
-                                 source->summary);
+    pair->summary = lattice_join_coarse(copy->caller->arena,
+                                        old ? old->summary : make_bottom_element(),
+                                        source->summary);
     set_in_avl_tree(copy->caller->values, key, (value_t){.ptr = pair});
 }
 
@@ -426,7 +426,7 @@ static void widen_loop_entry(void *user_data, void *key, value_t value) {
             next = make_array_element();
     }
     pair->current = next;
-    pair->summary = lattice_join(context->joined->arena, pair->summary, next);
+    pair->summary = lattice_join_coarse(context->joined->arena, pair->summary, next);
     context->stable &= next == old;
 }
 

@@ -8,6 +8,8 @@
 #include "analysis/lattice.h"
 #include "builtins/registry.h"
 #include "graph/node.h"
+#include "lib/memory/allocate.h"
+#include "lib/strings/string_ext.h"
 #include "test_macro.h"
 
 #include <math.h>
@@ -19,6 +21,9 @@ static bool equal(const lattice_element_t *a, const lattice_element_t *b) {
         return false;
     }
     switch (a->type) {
+        case LATTICE_NULLABLE:
+            return equal(((const nullable_element_t *)a)->non_null,
+                         ((const nullable_element_t *)b)->non_null);
         case LATTICE_INTEGER_CONSTANT:
             return ((const integer_constant_element_t *)a)->value
                    == ((const integer_constant_element_t *)b)->value;
@@ -90,7 +95,7 @@ bool test_lattice_examples() {
         {str, other, make_string_element(), make_bottom_element()},
         {str, make_string_element(), make_string_element(), str},
         {one, str, make_not_null_element(), make_bottom_element()},
-        {one, make_null_element(), make_top_element(), make_bottom_element()},
+        {one, make_null_element(), make_nullable_element(arena, one), make_bottom_element()},
         {make_null_element(), make_not_null_element(), make_top_element(), make_bottom_element()}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
@@ -99,6 +104,42 @@ bool test_lattice_examples() {
         ASSERT(equal(lattice_meet(arena, cases[i].left, cases[i].right), cases[i].meet));
         ASSERT(equal(lattice_meet(arena, cases[i].right, cases[i].left), cases[i].meet));
     }
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_lattice_nullable() {
+    arena_t *arena = create_arena(8);
+    const lattice_element_t *seven = make_integer_constant_element(arena, 7);
+    const lattice_element_t *eight = make_integer_constant_element(arena, 8);
+    const lattice_element_t *nil = make_null_element();
+    const lattice_element_t *value = lattice_join(arena, nil, seven);
+    ASSERT(value->type == LATTICE_NULLABLE
+           && ((const nullable_element_t *)value)->non_null == seven);
+    ASSERT(lattice_equal(value, lattice_join(arena, make_integer_constant_element(arena, 7), nil)));
+    ASSERT(!lattice_equal(value, make_nullable_element(arena, eight)));
+    ASSERT(make_nullable_element(arena, value) == value);
+    ASSERT(make_nullable_element(arena, nil) == nil);
+    ASSERT(make_nullable_element(arena, make_bottom_element()) == nil);
+    ASSERT(make_nullable_element(arena, make_not_null_element()) == make_top_element());
+    ASSERT(make_nullable_element(arena, make_top_element()) == make_top_element());
+    ASSERT(lattice_join(arena, value, seven) == value);
+    ASSERT(lattice_equal(lattice_join(arena, value, eight),
+                         make_nullable_element(arena, make_integer_range_element(arena, 7, 8))));
+    ASSERT(lattice_meet(arena, value, make_integer_element()) == seven);
+    ASSERT(lattice_meet(arena, value, make_string_element()) == make_bottom_element());
+    ASSERT(lattice_meet(arena, value, make_nullable_element(arena, eight)) == nil);
+    ASSERT(lattice_meet(arena, value, nil) == nil);
+    ASSERT(lattice_widen_nullable(value) == make_top_element());
+    ASSERT(lattice_widen_nullable(seven) == seven);
+    ASSERT(lattice_join_coarse(arena, nil, seven) == make_top_element());
+    ASSERT(lattice_join_coarse(arena, value, seven) == make_top_element());
+    ASSERT(lattice_truth(value) == ABSTRACT_EITHER);
+    ASSERT(lattice_truth(make_nullable_element(arena, make_false_element())) == ABSTRACT_FALSE);
+    string_value_t display = lattice_to_string(value);
+    ASSERT(
+        string_view_equals(VALUE_TO_VIEW(display), VALUE_TO_VIEW(STATIC_STRING(U"nullable(7)"))));
+    FREE_STRING(display);
     destroy_arena(arena);
     return true;
 }
@@ -192,7 +233,7 @@ bool test_lattice_laws() {
     size_t builtin_count;
     const builtin_function_t *const *builtins = get_builtin_functions(&builtin_count);
     const lattice_element_t **samples =
-        alloc_from_arena(values, (64 + builtin_count) * sizeof(*samples));
+        alloc_from_arena(values, (72 + builtin_count) * sizeof(*samples));
     size_t count = 0;
     const lattice_element_t *generic[] = {make_top_element(),
                                           make_not_null_element(),
@@ -234,6 +275,11 @@ bool test_lattice_laws() {
     samples[count++] = make_string_constant_element(values, (string_view_t){U"a", 1});
     samples[count++] = make_string_constant_element(values, (string_view_t){U"b", 1});
     samples[count++] = make_string_constant_element(values, (string_view_t){U"a\0b", 3});
+    samples[count++] = make_nullable_element(values, make_integer_constant_element(values, 7));
+    samples[count++] = make_nullable_element(values, make_integer_range_element(values, 2, 8));
+    samples[count++] =
+        make_nullable_element(values, make_typed_array_element(values, LATTICE_INTEGER));
+    samples[count++] = make_nullable_element(values, make_true_element());
     for (size_t i = 0; i < count; i++) {
         arena_t *arena = create_arena(8);
         const lattice_element_t *a = samples[i];
@@ -245,6 +291,7 @@ bool test_lattice_laws() {
         ASSERT(lattice_meet(arena, a, make_bottom_element())->type == LATTICE_BOTTOM);
         for (size_t j = 0; j < count; j++) {
             const lattice_element_t *b = samples[j];
+            ASSERT(law(lattice_equal(a, b) == equal(a, b), "structural equality", i, j, 0));
             const lattice_element_t *join = lattice_join(arena, a, b);
             const lattice_element_t *meet = lattice_meet(arena, a, b);
             ASSERT(law(equal(join, lattice_join(arena, b, a)), "join commutativity", i, j, 0));
