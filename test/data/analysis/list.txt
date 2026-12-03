@@ -340,3 +340,5 @@ thread_exported_shared_capture
 
 native_arguments_snapshot
 method_this_receiver
+array_literal_effects
+array_literal_throw

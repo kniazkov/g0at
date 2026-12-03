@@ -73,20 +73,30 @@ static instr_index_t generate_bytecode(node_t *node, code_builder_t *code, data_
     return expr->count ? first : instruction;
 }
 
-/** @brief Evaluates element effects conservatively; arrays have no native representation. */
-static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
-    for (size_t i = 0; i < get_child_count(node); i++)
-        calculate_expression((expression_t *)get_child(node, i), state, arena);
-    forget_abstract_values(state);
-    return make_top_element();
+/** @brief Only an ordinary literal produces an array after its elements complete. */
+static const lattice_element_t *literal_result(const node_t *node, abstract_state_t *state) {
+    if (state->control_flow != FLOW_NORMAL)
+        return make_bottom_element();
+    if (node->vtbl->type == NODE_PROTOTYPE_LIST) {
+        forget_abstract_values(state);
+        return make_top_element();
+    }
+    return make_array_element();
 }
 
-/** @brief Visits elements in source order and invalidates mutable facts. */
+/** @brief Evaluates elements in bytecode order until control leaves the expression. */
+static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
+    const array_literal_t *expr = (const array_literal_t *)node;
+    for (size_t i = 0; i < expr->count && state->control_flow == FLOW_NORMAL; i++)
+        calculate_expression(expr->elements[i], state, arena);
+    return literal_result(node, state);
+}
+
+/** @brief Also marks remaining elements unreachable after an abrupt exit. */
 static const lattice_element_t *
 analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
     visit_reachable_children(node, state, collector);
-    forget_abstract_values(*state);
-    return make_top_element();
+    return literal_result(node, *state);
 }
 
 /** @brief Virtual table for array literals. */

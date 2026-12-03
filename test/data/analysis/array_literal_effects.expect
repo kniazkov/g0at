@@ -1,0 +1,6 @@
+one write 2 2 a array
+one write 3 3 b int=41
+one write 4 4 empty array
+one write 5 5 nested array
+one write 6 6 after int=84
+one unreachable 7 0 - -

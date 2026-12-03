@@ -8,3 +8,7 @@ println([].length)
 println([1,2,3].length)
 println(![])
 println(![null])
+var n=41;
+println([[],[++n,n=n*2]]);
+println(n);
+try { [n=1,~[],n=2]; } catch(e) { println(n); }
