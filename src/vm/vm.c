@@ -1343,7 +1343,7 @@ static bool call_with_gc_scope(runtime_t *runtime,
             || func == get_function_str() || func == get_function_format()
             || func == get_function_clone() || func == get_function_flat()
             || func == get_array_to_string_function()
-            || func == get_string_builder_append_function() || func == get_stream_close_method())
+            || func == get_string_builder_append_function() || stream_method_can_wait(func))
             thread->gc_call_participant = participant;
     }
     await_vm_call_origin(runtime, thread, func, receiver);

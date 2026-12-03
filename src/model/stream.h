@@ -22,8 +22,20 @@ typedef enum {
     STREAM_SEEK,
     STREAM_TELL,
     STREAM_READ_LINE,
-    STREAM_WRITE_LINE
+    STREAM_WRITE_LINE,
+    STREAM_READ_BYTE,
+    STREAM_READ_ALL,
+    STREAM_WRITE_BYTE
 } stream_operation_t;
+
+/** Native transfers run under one operation lease outside the model lock.
+ * Return zero on success and set transferred to the accepted prefix size.
+ * A successful empty read means EOF. A nonempty write must make progress. */
+typedef struct {
+    int (*read)(void *payload, uint8_t *out, size_t capacity, size_t *transferred);
+    int (*write)(void *payload, const uint8_t *data, size_t length, size_t *transferred);
+    object_t *(*error)(process_t *process, int status);
+} byte_stream_backend_t;
 
 /** Common header of TYPE_STREAM objects. Concrete owners keep their control
  * through explicit close and transfer it on destruction via release_model_resource.
@@ -35,6 +47,7 @@ typedef struct {
     stream_kind_t kind;
     unsigned capabilities;
     resource_control_t *control;
+    const byte_stream_backend_t *bytes; /**< Immutable, outlives the stream. */
     /** Optionally translate the first explicit close failure to an owned Goat exception value. */
     object_t *(*close_error)(process_t *process, int status);
     /** Model-facing adapter, called under the execution lock. Returns an owned result.
@@ -52,5 +65,10 @@ object_t *get_stream_proto(void);
 object_t *get_byte_stream_proto(void);
 object_t *get_string_stream_proto(void);
 
-/** Builtin identity admitted for root publication during the native close wait. */
-object_t *get_stream_close_method(void);
+/** Whether a builtin publishes its roots while waiting for native stream I/O or close. */
+bool stream_method_can_wait(object_t *function);
+operation_result_t perform_byte_stream_io(stream_object_t *stream,
+                                          stream_operation_t op,
+                                          object_t **args,
+                                          uint16_t count,
+                                          thread_t *thread);
