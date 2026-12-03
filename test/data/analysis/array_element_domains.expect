@@ -1,0 +1,16 @@
+one literal 1 11 array array<bottom>
+one immediate 1 11 array array<bottom>
+one literal 2 10 array array<integer>
+one immediate 2 10 array array<integer>
+one literal 3 11 array array<not_null>
+one immediate 3 11 array array<not_null>
+one literal 4 12 array array<array>
+one literal 4 13 array array<integer>
+one literal 4 17 array array<true>
+one literal 5 0 array array<numeric>
+one literal 6 0 array array<boolean>
+one literal 7 0 array array<byte_array>
+one literal 8 0 array array
+one join 11 2 ints top
+one write 12 12 observed top
+one immediate 4 12 array array<array>

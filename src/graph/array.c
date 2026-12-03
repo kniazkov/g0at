@@ -5,6 +5,7 @@
 #include "array.h"
 
 #include "analysis/abstract_state.h"
+#include "analysis/function_summary.h"
 #include "analysis/reachability.h"
 #include "codegen/code_builder.h"
 #include "codegen/source_builder.h"
@@ -73,30 +74,54 @@ static instr_index_t generate_bytecode(node_t *node, code_builder_t *code, data_
     return expr->count ? first : instruction;
 }
 
-/** @brief Only an ordinary literal produces an array after its elements complete. */
-static const lattice_element_t *literal_result(const node_t *node, abstract_state_t *state) {
+/** @brief Keep only element domains representable by TYPED_ARRAY's single type tag. */
+static const lattice_element_t *element_domain(const lattice_element_t *value) {
+    switch (value->type) {
+        case LATTICE_TRUE:
+        case LATTICE_FALSE:
+        case LATTICE_BYTE_ARRAY:
+            return value;
+        default:
+            return function_summary_type(value);
+    }
+}
+
+static const lattice_element_t *
+literal_result(const node_t *node, abstract_state_t *state, const lattice_element_t *elements) {
     if (state->control_flow != FLOW_NORMAL)
         return make_bottom_element();
     if (node->vtbl->type == NODE_PROTOTYPE_LIST) {
         forget_abstract_values(state);
         return make_top_element();
     }
-    return make_array_element();
+    return make_typed_array_element(state->arena, elements->type);
 }
 
-/** @brief Evaluates elements in bytecode order until control leaves the expression. */
+/** @brief Evaluate each element once, joining its type after its effects. */
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const array_literal_t *expr = (const array_literal_t *)node;
-    for (size_t i = 0; i < expr->count && state->control_flow == FLOW_NORMAL; i++)
-        calculate_expression(expr->elements[i], state, arena);
-    return literal_result(node, state);
+    const lattice_element_t *elements = make_bottom_element();
+    for (size_t i = 0; i < expr->count && state->control_flow == FLOW_NORMAL; i++) {
+        const lattice_element_t *value = calculate_expression(expr->elements[i], state, arena);
+        elements = lattice_join(arena, elements, element_domain(value));
+    }
+    const lattice_element_t *result = literal_result(node, state, elements);
+    if (node->vtbl->type == NODE_ARRAY && state->control_flow == FLOW_NORMAL)
+        add_analysis_event(state->collector, ANALYSIS_LITERAL_VALUE, node, NULL, result);
+    return result;
 }
 
-/** @brief Also marks remaining elements unreachable after an abrupt exit. */
+/** @brief Visit even dead children so reachability marks the skipped suffix. */
 static const lattice_element_t *
 analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
-    visit_reachable_children(node, state, collector);
-    return literal_result(node, *state);
+    const array_literal_t *expr = (const array_literal_t *)node;
+    const lattice_element_t *elements = make_bottom_element();
+    for (size_t i = 0; i < expr->count; i++) {
+        const lattice_element_t *value =
+            visit_reachable_node(&expr->elements[i]->base, state, collector);
+        elements = lattice_join((*state)->arena, elements, element_domain(value));
+    }
+    return literal_result(node, *state, elements);
 }
 
 /** @brief Virtual table for array literals. */

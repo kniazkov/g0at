@@ -128,7 +128,11 @@ check_metadata(scenario_run_t *r, const char *name, const char *filename, yyjson
     yyjson_val *fields = yyjson_obj_get(doc, "externals");
     REQUIRE(yyjson_is_obj(fields));
     bool app = !strcmp(filename, "app.gbin");
-    if (!strcmp(name, "scalars")) {
+    if (!strcmp(name, "result-alias-contract") && !strcmp(filename, "modules/arrays/1.gbin")) {
+        const char *array = "{\"mutable\":false,\"type\":\"array\"}";
+        equal(r, yyjson_obj_get(fields, "empty"), array);
+        equal(r, yyjson_obj_get(fields, "ints"), array);
+    } else if (!strcmp(name, "scalars")) {
         const char *keys[] = {"exact",
                               "minimum",
                               "maximum",

@@ -50,7 +50,7 @@ visit_reachable_node(node_t *node, abstract_state_t **state, analysis_collector_
         node->flags |= NODE_FLAG_C_COMPATIBLE;
     if (is_expression(node->vtbl->type) && (*state)->control_flow == FLOW_NORMAL)
         ((expression_t *)node)->immediate_value = value;
-    return value;
+    return propagated_expression_value(node, value);
 }
 
 void mark_unreachable_code(node_t *root, arena_t *arena, analysis_collector_t *collector) {

@@ -1,0 +1,12 @@
+var empty=[];
+var ints=[1,2];
+var mixed=[1,input()];
+var nested=[[1],[true]];
+var reals=[0,1.5];
+var flags=[true,false];
+var bytes=[#aabb];
+var unknown=func(arg){return [arg];};
+unknown(({var x=7;}).x);
+var alias=ints;
+if (input()) { alias.push("new"); }
+var observed=ints;

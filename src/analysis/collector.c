@@ -62,6 +62,10 @@ const analysis_event_t *add_analysis_event(analysis_collector_t *collector,
                                            const lattice_element_t *value) {
     if (!collector)
         return NULL;
+    if (kind == ANALYSIS_LITERAL_VALUE) {
+        assert(node && !declarator && value);
+        return append_event(collector, kind, node, NULL, value);
+    }
     assert(kind >= ANALYSIS_VALUE_WRITE && kind <= ANALYSIS_NODE_FLAGS);
     assert(kind == ANALYSIS_UNREACHABLE || kind == ANALYSIS_NODE_FLAGS
                ? node && !declarator && !value
@@ -192,6 +196,7 @@ string_value_t analysis_collector_to_text(const analysis_collector_t *collector)
     for (const analysis_event_t *event = collector ? collector->head : NULL; event;
          event = event->next) {
         const gchar_t *kind = event->kind == ANALYSIS_VALUE_WRITE        ? U"write"
+                              : event->kind == ANALYSIS_LITERAL_VALUE    ? U"literal"
                               : event->kind == ANALYSIS_STATE_JOIN       ? U"join"
                               : event->kind == ANALYSIS_UNREACHABLE      ? U"unreachable"
                               : event->kind == ANALYSIS_NODE_FLAGS       ? U"flags"
@@ -245,7 +250,10 @@ string_value_t analysis_collector_to_text(const analysis_collector_t *collector)
         } else if (event->kind == ANALYSIS_UNREACHABLE) {
             append_string(&builder, event->node->vtbl->type_name);
         } else {
-            append_string_view(&builder, event->declarator->name);
+            if (event->kind == ANALYSIS_LITERAL_VALUE)
+                append_string(&builder, event->node->vtbl->type_name);
+            else
+                append_string_view(&builder, event->declarator->name);
             append_static_string(&builder, U" = ");
             append_string_value(&builder, value);
         }
