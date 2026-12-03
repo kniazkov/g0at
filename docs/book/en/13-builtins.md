@@ -190,6 +190,29 @@ true
 
 The built-in executor returns an ordinary boolean result without side effects. The abstract implementation gives the boolean domain for any argument count during analysis and `BOTTOM` when no arguments are present. Like other built-ins, `instanceOf` is not part of the native numeric subset: a method call stays on the bytecode path.
 
+### Stream prototypes
+
+`Closeable`, `Stream`, `ByteStream` and `StringStream` are immutable global
+prototypes. For example, `ByteStream.instanceOf(Stream)` and
+`StringStream.instanceOf(Closeable)` both return `true`.
+
+| Prototype | Parent | Own members at this stage |
+| --- | --- | --- |
+| `Closeable` | `Object` | `closed`, `close()` |
+| `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
+| `ByteStream` | `Stream` | `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `write(bytes[, offset[, length]])` |
+| `StringStream` | `Stream` | `read(count)`, `readLine()`, `write(text)`, `writeLine([text])` |
+
+On a concrete stream each flag is a snapshot. A non-seekable byte stream rejects
+both `seek` and `tell` with `INVALID_OPERATION`. Byte writes require a `ByteArray`.
+Calling `flush()` on an open read-only stream returns the receiver without invoking
+the backend. Read, write and flush failures leave the stream open.
+
+The first `close()` claims the resource and returns `null` on success. Its caller
+receives any close error. As soon as closing starts, `closed` becomes true and
+all capability flags become false. Later close calls return `null`. Reading,
+writing, seeking and flushing a closed stream raise an exception.
+
 <a id="section-13-9"></a>
 
 ## 13.9. String methods and the str function

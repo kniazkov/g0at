@@ -1,0 +1,56 @@
+/** @file stream.h
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Runtime contracts shared by synchronous stream implementations.
+ */
+#pragma once
+#include "lib/resources/resource_control.h"
+#include "object.h"
+
+typedef enum {
+    STREAM_KIND_CLOSEABLE,
+    STREAM_KIND_BASE,
+    STREAM_KIND_BYTE,
+    STREAM_KIND_TEXT
+} stream_kind_t;
+
+typedef enum { STREAM_READABLE = 1, STREAM_WRITABLE = 2, STREAM_SEEKABLE = 4 } stream_capability_t;
+
+typedef enum {
+    STREAM_FLUSH,
+    STREAM_READ,
+    STREAM_WRITE,
+    STREAM_SEEK,
+    STREAM_TELL,
+    STREAM_READ_LINE,
+    STREAM_WRITE_LINE
+} stream_operation_t;
+
+/** Common header of TYPE_STREAM objects. Concrete owners keep their control
+ * through explicit close and transfer it on destruction via release_model_resource.
+ * The four abstract prototypes have no control. Concrete vtables provide their own
+ * reference counting/tracing and retain the prototype's lookup and topology methods.
+ */
+typedef struct {
+    object_t base;
+    stream_kind_t kind;
+    unsigned capabilities;
+    resource_control_t *control;
+    /** Optionally translate the first explicit close failure to an owned Goat exception value. */
+    object_t *(*close_error)(process_t *process, int status);
+    /** Model-facing adapter, called under the execution lock. Returns an owned result.
+     * An adapter doing native I/O must snapshot arguments and acquire an operation
+     * lease outside the model lock, rechecking close before using its payload. */
+    operation_result_t (*perform)(object_t *receiver,
+                                  stream_operation_t op,
+                                  object_t **args,
+                                  uint16_t count,
+                                  thread_t *thread);
+} stream_object_t;
+
+object_t *get_closeable_proto(void);
+object_t *get_stream_proto(void);
+object_t *get_byte_stream_proto(void);
+object_t *get_string_stream_proto(void);
+
+/** Builtin identity admitted for root publication during the native close wait. */
+object_t *get_stream_close_method(void);

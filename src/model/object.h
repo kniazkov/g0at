@@ -63,7 +63,10 @@ typedef enum {
     TYPE_CHARACTER = 5,
 
     /** @brief Mutable sequence of objects. */
-    TYPE_ARRAY = 6
+    TYPE_ARRAY = 6,
+
+    /** @brief Stream prototype or concrete native stream with a stream_object_t header. */
+    TYPE_STREAM = 7
 } object_type_t;
 
 /**
