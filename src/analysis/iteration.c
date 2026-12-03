@@ -52,7 +52,7 @@ void validate_iteration_sources(node_t *root,
         bool invalid = source->vtbl->type == NODE_FUNCTION_OBJECT;
         if (prepare(source, state, arena, 0)) {
             const lattice_element_t *value =
-                calculate_expression((expression_t *)source, state, arena);
+                lattice_widen_nullable(calculate_expression((expression_t *)source, state, arena));
             invalid = state->control_flow == FLOW_NORMAL && value->type != LATTICE_TOP
                       && value->type != LATTICE_NOT_NULL && value->type != LATTICE_BOTTOM
                       && value->type != LATTICE_ARRAY && value->type != LATTICE_TYPED_ARRAY

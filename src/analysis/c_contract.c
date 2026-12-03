@@ -23,7 +23,7 @@ c_value_type_t classify_c_value_type(lattice_type_t type) {
     if (type == LATTICE_STRING || type == LATTICE_STRING_CONSTANT)
         return C_VALUE_STRING;
     if (type == LATTICE_TOP || type == LATTICE_NOT_NULL || type == LATTICE_NUMERIC
-        || type == LATTICE_BOTTOM)
+        || type == LATTICE_BOTTOM || type == LATTICE_NULLABLE)
         return C_VALUE_UNKNOWN;
     return C_VALUE_UNSUPPORTED;
 }

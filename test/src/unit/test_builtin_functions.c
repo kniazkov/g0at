@@ -250,6 +250,11 @@ bool test_builtin_domains() {
                                    state)
                ->type
            == LATTICE_REAL);
+    args[0] = make_nullable_element(arena, make_integer_constant_element(arena, 7));
+    ASSERT(interpret_function_call(sqrt_value, args, 1, state)->type == LATTICE_REAL);
+    ASSERT(interpret_function_call(sign, args, 1, state)->type == LATTICE_INTEGER_RANGE);
+    ASSERT(builtin_int.interpret(state, args, 1)->type == LATTICE_INTEGER);
+    ASSERT(state->control_flow == FLOW_NORMAL);
     ASSERT(!state->builtin_bindings_unknown);
     declarator_t sentinel = {.name = {U"sentinel", 8}};
     const lattice_element_t *saved = make_integer_constant_element(arena, 17);
@@ -274,6 +279,11 @@ bool test_builtin_domains() {
            == LATTICE_NULL);
     ASSERT(get_from_abstract_state(state, &sentinel)->type == LATTICE_TOP);
     ASSERT(state->builtin_bindings_unknown);
+    set_in_abstract_state(state, &sentinel, saved);
+    ASSERT(interpret_function_call(make_nullable_element(arena, sign), args, 1, state)->type
+           == LATTICE_TOP);
+    ASSERT(get_from_abstract_state(state, &sentinel)->type == LATTICE_TOP);
+    ASSERT(state->control_flow == FLOW_NORMAL);
     args[0] = make_string_element();
     ASSERT(interpret_function_call(sign, args, 1, state)->type == LATTICE_BOTTOM);
     ASSERT(state->control_flow == FLOW_UNREACHABLE);

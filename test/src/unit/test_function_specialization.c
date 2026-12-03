@@ -43,7 +43,9 @@ bool test_function_signature_types() {
         make_numeric_element(),
         make_not_null_element(),
         make_user_defined_object_element(),
-        make_top_element()};
+        make_top_element(),
+        make_nullable_element(arena, make_integer_constant_element(arena, 7)),
+        make_nullable_element(arena, make_known_function_element(arena, function, NULL))};
     const lattice_type_t types[] = {LATTICE_INTEGER, LATTICE_INTEGER,  LATTICE_INTEGER,
                                     LATTICE_INTEGER, LATTICE_REAL,     LATTICE_REAL,
                                     LATTICE_REAL,    LATTICE_STRING,   LATTICE_STRING,
@@ -51,7 +53,7 @@ bool test_function_signature_types() {
                                     LATTICE_BOOLEAN, LATTICE_FUNCTION, LATTICE_FUNCTION,
                                     LATTICE_ARRAY,   LATTICE_ARRAY,    LATTICE_NULL,
                                     LATTICE_NUMERIC, LATTICE_NOT_NULL, LATTICE_USER_DEFINED_OBJECT,
-                                    LATTICE_TOP};
+                                    LATTICE_TOP,     LATTICE_TOP,      LATTICE_TOP};
     function_summary_t *previous = NULL;
     size_t unique = 0;
     for (size_t i = 0; i < sizeof(values) / sizeof(*values); i++) {

@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 bool test_lattice_examples();
+bool test_nullable_operators(void);
 bool test_lattice_nullable();
 bool test_lattice_boundaries();
 bool test_lattice_arrays();

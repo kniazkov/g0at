@@ -23,6 +23,7 @@ static void bounds(const lattice_element_t *value, int64_t *min, int64_t *max) {
 
 const lattice_element_t *
 lattice_modulo(arena_t *arena, const lattice_element_t *left, const lattice_element_t *right) {
+    right = lattice_widen_nullable(right);
     if (left->type == LATTICE_BOTTOM || right->type == LATTICE_BOTTOM)
         return make_bottom_element();
     if (lattice_may_dispatch_operator(left))

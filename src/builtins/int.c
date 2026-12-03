@@ -90,6 +90,7 @@ interpret(abstract_state_t *state, const lattice_element_t *const *args, size_t 
         case LATTICE_STRING_CONSTANT:
             value = from_string(((const string_constant_element_t *)arg)->value);
             break;
+        case LATTICE_NULLABLE:
         case LATTICE_TOP:
         case LATTICE_NOT_NULL:
         case LATTICE_NUMERIC:

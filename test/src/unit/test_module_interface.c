@@ -8,7 +8,11 @@
 #include "analysis/function_call.h"
 #include "analysis/function_summary.h"
 #include "analysis/module_interface.h"
+#include "cli/options.h"
+#include "common/module_compilation.h"
 #include "graph/declarations.h"
+#include "graph/expression.h"
+#include "graph/scope.h"
 #include "test_macro.h"
 
 #include <stdio.h>
@@ -87,10 +91,13 @@ static bool test_contract_invalidation(void) {
         state->module_constants = true;
         declarator_t items = {.base = {.vtbl = &constant}};
         declarator_t result_alias = {.base = {.vtbl = &constant}};
+        declarator_t maybe_items = {.base = {.vtbl = &constant}};
         declarator_t scalar = {.base = {.vtbl = &constant}};
         declarator_t variable = {0};
         const lattice_element_t *array = make_typed_array_element(arena, LATTICE_INTEGER);
         const lattice_element_t *number = make_integer_constant_element(arena, 42);
+        const lattice_element_t *maybe_array = make_nullable_element(arena, array);
+        set_in_abstract_state(state, &maybe_items, maybe_array);
         set_in_abstract_state(state, &items, array);
         set_in_abstract_state(state, &result_alias, array);
         set_in_abstract_state(state, &scalar, number);
@@ -105,6 +112,10 @@ static bool test_contract_invalidation(void) {
                == (invalidates ? LATTICE_ARRAY : LATTICE_TYPED_ARRAY));
         ASSERT(get_from_abstract_state(state, &variable)->type
                == (invalidates ? LATTICE_TOP : LATTICE_INTEGER_CONSTANT));
+        ASSERT(get_from_abstract_state(state, &maybe_items)
+               == (invalidates ? make_top_element() : maybe_array));
+        state->concurrent_bindings = true;
+        ASSERT(get_from_abstract_state(state, &maybe_items) == make_top_element());
         ASSERT(get_from_abstract_state(state, &scalar) == number);
         ASSERT(state->control_flow == FLOW_NORMAL);
         destroy_abstract_state(state);
@@ -148,7 +159,46 @@ static bool test_operator_contract_selection(void) {
     return true;
 }
 
+static bool test_nullable_contracts(void) {
+    arena_t *arena = create_arena(8);
+    const lattice_element_t *seven = make_integer_constant_element(arena, 7);
+    const lattice_element_t *items = make_typed_array_element(arena, LATTICE_INTEGER);
+
+    const struct {
+        const char *guard;
+        const lattice_element_t *payload;
+    } cases[] = {{"{\"nonNull\":true}", seven},
+                 {"{\"type\":\"integer\"}", seven},
+                 {"{\"type\":\"integer\",\"value\":7}", seven},
+                 {"{\"type\":\"array\",\"elements\":{\"type\":\"integer\"}}", items}};
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        char json[256];
+        snprintf(json,
+                 sizeof(json),
+                 "{\"analysis\":{\"summaries\":[{\"when\":{\"arguments\":[%s]},"
+                 "\"normalReturn\":false,\"effects\":{\"may\":[],\"unknown\":false}}]}}",
+                 cases[i].guard);
+        yyjson_doc *doc = raw(json);
+        ASSERT(doc);
+        imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc)};
+        abstract_state_t *state = create_abstract_state(arena);
+        const lattice_element_t *arg = make_nullable_element(arena, cases[i].payload);
+        uint32_t effects;
+        ASSERT(interpret_imported_call(&function, &arg, 1, state, &effects) == make_top_element());
+        ASSERT(effects == FUNCTION_EFFECT_UNKNOWN && state->control_flow == FLOW_NORMAL);
+        ASSERT(interpret_imported_call(&function, &cases[i].payload, 1, state, &effects)
+               == make_bottom_element());
+        ASSERT(effects == FUNCTION_EFFECT_NONE && state->control_flow == FLOW_UNREACHABLE);
+        destroy_abstract_state(state);
+        yyjson_doc_free(doc);
+    }
+    destroy_arena(arena);
+    return true;
+}
+
 bool test_module_interface_calls() {
+    ASSERT(test_nullable_contracts());
     ASSERT(test_operator_contract_selection());
     ASSERT(test_contract_invalidation());
     arena_t *arena = create_arena(8);
@@ -235,5 +285,69 @@ bool test_module_interface_references() {
     yyjson_doc_free(owner);
     yyjson_doc_free(middle);
     destroy_arena(arena);
+    return true;
+}
+
+/** Inject internal domains after source analysis, before serializing version-one metadata. */
+static bool inject_nullable_facts(node_t *root,
+                                  parser_memory_t *memory,
+                                  analysis_collector_t *collector,
+                                  void *context) {
+    declarator_t *scalar = find_symbol_in_scope(root->scope, U"scalar");
+    declarator_t *callable = find_symbol_in_scope(root->scope, U"callable");
+    ASSERT(scalar && callable);
+    node_t *function = get_node_child(&callable->base, 0);
+    ASSERT(function && function->vtbl->type == NODE_FUNCTION_OBJECT);
+    function_summary_set_t *set = get_function_summaries(function);
+    const lattice_element_t *seven = make_integer_constant_element(set->arena, 7);
+    scalar->abstract_value = make_nullable_element(set->arena, seven);
+    reset_function_summary_set(set);
+    const lattice_element_t *integer = make_integer_element();
+    function_summary_t *valid = register_function_specialization(set, &integer, 1);
+    valid->return_type = scalar->abstract_value;
+    valid->effects = FUNCTION_EFFECT_OUTPUT;
+    valid->status = FUNCTION_ANALYZED;
+    const lattice_element_t *string = make_string_element();
+    function_summary_t *conditional = register_function_specialization(set, &string, 1);
+    conditional->parameter_types[0] = make_nullable_element(set->arena, string);
+    conditional->return_type = make_bottom_element();
+    conditional->status = FUNCTION_ANALYZED;
+    return true;
+}
+
+bool test_nullable_module_exports(void) {
+    char source[] = "external scalar = 7; external callable = func(x){ return x; };";
+    module_source_t file = {.path = "example.goat",
+                            .name = "example.goat",
+                            .external = true,
+                            .source = source,
+                            .length = sizeof(source) - 1};
+    module_sources_t sources = {.files = &file, .count = 1};
+    options_t options = {.optimization_level = OPTIMIZATION_ALL};
+    module_compilation_t *compilation = NULL;
+    module_compilation_error_t error = {0};
+    ASSERT(compile_module_sources_configured(&sources,
+                                             NULL,
+                                             NULL,
+                                             &options,
+                                             inject_nullable_facts,
+                                             NULL,
+                                             NULL,
+                                             NULL,
+                                             &compilation,
+                                             &error));
+    yyjson_val *metadata = yyjson_doc_get_root(compilation->metadata);
+    yyjson_val *scalar = yyjson_obj_get(yyjson_obj_get(metadata, "externals"), "scalar");
+    ASSERT(yyjson_obj_size(scalar) == 1 && yyjson_is_false(yyjson_obj_get(scalar, "mutable")));
+    yyjson_val *function = yyjson_arr_get_first(yyjson_obj_get(metadata, "functions"));
+    yyjson_val *summaries = yyjson_obj_get(yyjson_obj_get(function, "analysis"), "summaries");
+    ASSERT(yyjson_arr_size(summaries) == 1);
+    yyjson_val *summary = yyjson_arr_get_first(summaries);
+    yyjson_val *args = yyjson_obj_get(yyjson_obj_get(summary, "when"), "arguments");
+    ASSERT(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get_first(args), "type"), "integer"));
+    ASSERT(!yyjson_obj_get(summary, "result"));
+    ASSERT(!yyjson_obj_get(summary, "normalReturn"));
+    free_module_compilation(compilation);
+    clear_module_compilation_error(&error);
     return true;
 }

@@ -200,14 +200,13 @@ const lattice_element_t *make_array_element() {
 }
 
 const lattice_element_t *make_typed_array_element(arena_t *arena, lattice_type_t element_type) {
+    if (element_type == LATTICE_TOP || element_type == LATTICE_NULLABLE)
+        return make_array_element();
     assert(element_type >= LATTICE_TOP && element_type <= LATTICE_BYTE_ARRAY);
     assert(element_type != LATTICE_INTEGER_RANGE && element_type != LATTICE_INTEGER_CONSTANT
            && element_type != LATTICE_REAL_CONSTANT && element_type != LATTICE_STRING_CONSTANT
            && element_type != LATTICE_CHAR_CONSTANT && element_type != LATTICE_TYPED_ARRAY
            && element_type != LATTICE_KNOWN_FUNCTION);
-    if (element_type == LATTICE_TOP) {
-        return make_array_element();
-    }
     typed_array_element_t *element = alloc_from_arena(arena, sizeof(typed_array_element_t));
     element->base.type = LATTICE_TYPED_ARRAY;
     element->element_type = element_type;

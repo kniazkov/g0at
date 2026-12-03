@@ -7,3 +7,4 @@
 bool test_module_interface_values();
 bool test_module_interface_calls();
 bool test_module_interface_references();
+bool test_nullable_module_exports(void);

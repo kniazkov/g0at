@@ -15,7 +15,8 @@ const lattice_element_t *lattice_boolean(const lattice_element_t *value, bool ne
 
 static bool may_be_integer(const lattice_element_t *value) {
     return is_integer_lattice_element(value) || value->type == LATTICE_NUMERIC
-           || value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL;
+           || value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL
+           || value->type == LATTICE_NULLABLE;
 }
 
 static bool constant(const lattice_element_t *value, int64_t integer) {
