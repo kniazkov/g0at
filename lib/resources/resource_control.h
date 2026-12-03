@@ -29,6 +29,14 @@ typedef struct {
 resource_control_t *create_resource_control(void *payload,
                                             resource_cleanup_close_t close,
                                             resource_cleanup_dispose_t dispose);
+/** Create a wrapper over an already owned lower control. On success it pins lower
+ * until its own close: attempt flush, then request lower close regardless of status.
+ * The winning request drains the lower task. Existing close claims keep their batch.
+ * Dependencies point only to existing controls and cannot be reassigned. */
+resource_control_t *create_layered_resource_control(void *payload,
+                                                    resource_cleanup_close_t flush,
+                                                    resource_cleanup_dispose_t dispose,
+                                                    resource_control_t *lower);
 /** @brief Retain while already owning a reference; cannot resurrect a released pointer. */
 void retain_resource_control(resource_control_t *control);
 /** @brief Drop one owner/lease reference. The last open reference enqueues close without I/O.

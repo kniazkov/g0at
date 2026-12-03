@@ -7,6 +7,7 @@
 #include "gc.h"
 
 #include "gc_policy.h"
+#include "gc_protocol.h"
 #include "gc_stats.h"
 #include "lib/memory/allocate.h"
 #include "model/context.h"
@@ -140,11 +141,14 @@ gc_memory_sample_t gc_measure_memory(const process_t *proc) {
 }
 
 /** @brief Performs garbage collection on the specified process. */
-void collect_garbage(process_t *proc) {
+void collect_published_garbage(process_t *proc) {
     /* A reentrant request cannot inspect a partly finalized object graph or reuse its links.
        An ordinary collection can only start at a stable boundary. */
     if (proc->draining_releases || proc->destroying || proc->gc_collecting)
         return;
+    resource_cleanup_batch_t cleanup = {0};
+    if (proc->resource_cleanup_enabled)
+        proc->destruction_batch = &cleanup;
     proc->gc_collecting = true;
     gc_stats_t *stats = proc->gc_statistics;
     bool pressure = proc->gc_pressure.pending;
@@ -185,7 +189,27 @@ void collect_garbage(process_t *proc) {
             gc_statistics_record(stats, sample);
         gc_policy_collected(proc, sample.before.active_bytes, sample.after.active_bytes);
     }
+    proc->destruction_batch = NULL;
     proc->gc_collecting = false;
+    if (cleanup.head) {
+        module_initializer_pause_t pause = {0};
+        if (os_mutex_depth(proc->initialization_mutex) && !pause_module_initializer(proc, &pause))
+            abort();
+        size_t depth = process_execution_suspend(proc);
+        drain_resource_cleanup_batch(&cleanup);
+        process_execution_resume(proc, depth);
+        resume_module_initializer(&pause);
+    }
+}
+
+void collect_garbage(process_t *proc) {
+    /* Only the session knows that every live executor published its roots.
+       A raw collection request from a builtin may have unpublished C locals. */
+    if (proc->resource_cleanup_enabled && proc->gc_session) {
+        gc_session_request(proc->gc_session);
+        return;
+    }
+    collect_published_garbage(proc);
 }
 
 gc_root_handle_t register_gc_root(process_t *proc, object_t *obj) {

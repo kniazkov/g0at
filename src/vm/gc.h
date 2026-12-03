@@ -19,10 +19,13 @@
  *
  * The collector does not acquire the execution lock. During execution the caller
  * must hold that lock and publish all live references into traced state first.
- * Out of execution, exclusive ownership of the process suffices. Recursive and
+ * With resource cleanup active, a live session defers this request to a published
+ * boundary. Out of execution, exclusive ownership of the process suffices. Recursive and
  * concurrent collection on the same process are unsupported.
  */
 void collect_garbage(process_t *proc);
+/** Internal collector entry: all participants published, or exclusive idle host. */
+void collect_published_garbage(process_t *proc);
 
 /**
  * @brief Value token for one registration (opaque to clients; zero is invalid).

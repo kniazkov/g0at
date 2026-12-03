@@ -111,11 +111,16 @@ size_t trim_process_object_pools(process_t *process) {
 }
 
 void destroy_process(process_t *process) {
-    /* A stack-owned protocol session must be ended before its process is destroyed. */
-    if (process->gc_session)
+    /* All execution, including worker joins, must finish before teardown. */
+    if (process->execution || process->gc_session || process->finished_workers
+        || os_mutex_depth(process->execution_mutex)
+        || os_mutex_depth(process->initialization_mutex))
         abort();
     assert(!process->destroying && !process->draining_releases && !process->pending_releases
            && !process->gc_collecting);
+    resource_cleanup_batch_t cleanup = {0};
+    if (process->resource_cleanup_enabled)
+        process->destruction_batch = &cleanup;
     process->destroying = true;
     while (process->main_thread) {
         destroy_thread(process->main_thread);
@@ -128,6 +133,8 @@ void destroy_process(process_t *process) {
     destroy_module_files(process);
     FREE(process->string_cache);
     release_module_identity(process->module);
+    process->destruction_batch = NULL;
+    drain_resource_cleanup_batch(&cleanup);
     destroy_os_condition(process->threads_changed);
     destroy_os_mutex(process->initialization_mutex);
     destroy_os_mutex(process->execution_mutex);

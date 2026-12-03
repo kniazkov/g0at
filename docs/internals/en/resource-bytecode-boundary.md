@@ -2,11 +2,10 @@
 
 [Русский](../ru/resource-bytecode-boundary.md)
 
-This implements the ordinary bytecode part of #711, on top of
-[shared native resource control](resource-control.md). The resource owner is a
-**test-only** instrumented model array. No stream prototype or public resource API
-is enabled. Reviewed native CALL drivers are covered below; other native paths, nested
-builtin/host calls and initialization remain #712; sweep, process teardown and dependency cascades remain #708.
+The sections below follow the implementation from ordinary bytecode (#711)
+through native calls and module initialization (#712) to sweep and shutdown (#708).
+Each section describes the boundaries admitted at that stage. The tests use
+instrumented arrays as owners of the [native resource control](resource-control.md).
 
 ## Where cleanup happens
 
@@ -546,5 +545,31 @@ INCLUDE/IMPORT executors do not release an operand before entering the module:
 their immediate instruction package is empty. The nonempty enclosing callback
 package tests the actual outer obligation across both operators; it must not be
 stolen by an inner instruction. Arbitrary host C frames remain excluded rather
-than becoming implicit cleanup boundaries. This matrix covers execution boundaries;
-sweep, teardown and resource cascades still require #708 before production use.
+than becoming implicit cleanup boundaries.
+
+## Cycles, process shutdown and native wrappers
+
+With resource cleanup enabled, a raw collection request during execution goes to
+the active GC session. Once all participants have published their roots, the
+collector reconciles references and sweeps the graph. Each dying resource owner
+transfers its native reference to the current sweep batch. The collector finishes
+its accounting and detaches the batch before dropping the execution lock and
+parking any initializer gate. Participants stay published during the drain.
+Another worker can run bytecode and collect new cycles into its own batch.
+
+Normal process destruction starts after workers have joined and the GC session
+has ended. Thread and registered roots, heap objects and module state are released
+into a private teardown batch. Close callbacks finish before process mutexes and
+conditions are destroyed.
+
+A wrapper pins its lower native control when it is created. Its close callback
+attempts a flush, then requests lower close even if the flush failed. The first
+claimant owns the lower close task. Other wrappers and explicit callers share
+its result. Each control retains its own callback status, and a surviving lower
+Goat owner observes the closed state. Sweeping either model object first is safe
+because the native records own their dependencies.
+
+The `core.resource_lifecycle` tests cover both sweep orders, a rooted or
+unreachable lower owner, shared wrappers, explicit and automatic close, and
+independent flush and close failures. The worker tests force a second cycle
+collection and close while the first sweep callback is waiting.

@@ -16,6 +16,7 @@ struct resource_control_t {
     atomic_int state;               /**< Publication of close ownership and its immutable result. */
     os_mutex_t *mutex;              /**< Serializes operations and the close callback. */
     os_condition_t *changed;        /**< Notifies close completion. */
+    resource_control_t *lower;      /**< Strong native dependency, fixed at construction. */
     void *payload;                  /**< Owned native state. */
     resource_cleanup_close_t close; /**< One attempt; no model callbacks. */
     resource_cleanup_dispose_t dispose; /**< Nonblocking native memory disposal. */
@@ -48,6 +49,18 @@ static int perform_close(void *data) {
     resource_control_t *control = data;
     checked(lock_os_mutex(control->mutex));
     control->result = control->close(control->payload);
+    if (control->lower) {
+        resource_cleanup_batch_t cascade = {0};
+        resource_control_t *lower = control->lower;
+        control->lower = NULL;
+        /* Always close the dependency, even after an unsuccessful wrapper flush.
+           Only the successful claimant drains it; never wait on another batch. */
+        request_resource_close(lower, &cascade);
+        release_resource_control(lower, &cascade);
+        checked(unlock_os_mutex(control->mutex));
+        drain_resource_cleanup_batch(&cascade);
+        checked(lock_os_mutex(control->mutex));
+    }
     atomic_store_explicit(&control->state, RESOURCE_CLOSED, memory_order_release);
     checked(broadcast_os_condition(control->changed));
     checked(unlock_os_mutex(control->mutex));
@@ -78,6 +91,20 @@ resource_control_t *create_resource_control(void *payload,
     control->close = close;
     control->dispose = dispose;
     control->task = create_resource_cleanup_task(control, perform_close, finish_task);
+    return control;
+}
+
+resource_control_t *create_layered_resource_control(void *payload,
+                                                    resource_cleanup_close_t flush,
+                                                    resource_cleanup_dispose_t dispose,
+                                                    resource_control_t *lower) {
+    if (!lower)
+        return NULL;
+    resource_control_t *control = create_resource_control(payload, flush, dispose);
+    if (control) {
+        retain_resource_control(lower);
+        control->lower = lower;
+    }
     return control;
 }
 
