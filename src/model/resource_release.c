@@ -68,7 +68,9 @@ resource_cleanup_batch_t *model_resource_cleanup_batch(process_t *process) {
 void release_model_resource(process_t *process, resource_control_t **owner) {
     if (!owner || !*owner)
         return;
-    resource_cleanup_batch_t *batch = model_resource_cleanup_batch(process);
+    resource_cleanup_batch_t *batch = process->destruction_batch;
+    if (!batch)
+        batch = model_resource_cleanup_batch(process);
     if (!batch)
         abort();
     resource_control_t *control = *owner;

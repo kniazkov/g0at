@@ -41,7 +41,7 @@ resource_cleanup_batch_t leave_resource_release_scope(resource_release_scope_t *
 /** Borrow the current executor's batch only while holding the model lock. NULL
  * outside an admitted frame, during GC or teardown. Never retain this pointer. */
 resource_cleanup_batch_t *model_resource_cleanup_batch(process_t *process);
-/** Transfer and clear a native owner during ordinary last-reference destruction.
+/** Transfer a native owner into the current release, sweep or teardown batch.
  * Unsupported boundaries fail closed. No allocation, I/O or model-lock suspension.
  * Production resources must not use this until all their destruction paths are reviewed. */
 void release_model_resource(process_t *process, resource_control_t **owner);

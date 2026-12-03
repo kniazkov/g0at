@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "lib/resources/resource_cleanup.h"
 #include "lib/threads/os_thread.h"
 #include "object_list.h"
 #include "vm/gc_policy.h"
@@ -116,6 +117,7 @@ struct process_t {
     bool gc_run_end_observation;      /**< Tags the preexisting automatic end-of-run call only. */
     gc_pressure_t gc_pressure; /**< Persistent explicit pressure request and last pass result. */
     gc_policy_t gc_policy;     /**< Disabled-by-default allocation pressure and pass feedback. */
+    resource_cleanup_batch_t *destruction_batch; /**< Borrowed only during sweep or teardown. */
     bool resource_cleanup_enabled; /**< Exclusive-host opt-in to root publication, not GC policy. */
     bool gc_force_boundaries; /**< Exclusive host opt-in: stress reviewed runtime boundaries. */
     void *gc_session;   /**< Active scoped collection protocol; protected by execution_mutex. */
@@ -141,7 +143,8 @@ void remove_pooled_object(object_list_t *pool, object_t *object, size_t bytes);
  */
 size_t trim_process_object_pools(process_t *process);
 
-/** @brief Destroys a process and frees all its resources, including threads and objects. */
+/** @brief Destroys a process and frees all its resources, including threads and objects.
+ * Requires exclusive ownership after execution has ended, with both process mutexes released. */
 void destroy_process(process_t *process);
 
 /** @brief Set launch context exactly once, before execution. canonical_path is the

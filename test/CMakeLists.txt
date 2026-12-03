@@ -992,3 +992,28 @@ foreach(policy forced manual passive)
     set_tests_properties(core.resource_import.${mode}.${policy} PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
 endforeach()
+
+add_executable(resource_lifecycle_testing src/component/resource_lifecycle_testing.c)
+target_link_libraries(resource_lifecycle_testing PRIVATE goat_validation m)
+add_dependencies(unit_testing resource_lifecycle_testing)
+foreach(phase sweep shutdown)
+  foreach(order forward reverse)
+    foreach(claim automatic explicit-lower explicit-wrapper)
+      foreach(errors success flush-error close-error flush-error-close-error)
+        foreach(lower rooted unreachable)
+          set(mode "${phase}-${order}-${claim}-${errors}-${lower}")
+          add_test(NAME core.resource_lifecycle.${mode} COMMAND "${CMAKE_COMMAND}"
+            -DPROGRAM=$<TARGET_FILE:resource_lifecycle_testing> -DMODE=${mode}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+          set_tests_properties(core.resource_lifecycle.${mode} PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
+        endforeach()
+      endforeach()
+    endforeach()
+  endforeach()
+endforeach()
+foreach(policy forced manual)
+  add_test(NAME core.resource_lifecycle.worker.${policy} COMMAND "${CMAKE_COMMAND}"
+    -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=${policy}-sweep
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+  set_tests_properties(core.resource_lifecycle.worker.${policy} PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
+endforeach()

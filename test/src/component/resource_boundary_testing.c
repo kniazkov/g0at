@@ -14,6 +14,7 @@
 #include "model/native_library.h"
 #include "model/resource_release.h"
 #include "unit/analysis_test_support.h"
+#include "vm/gc.h"
 #include "vm/gc_protocol.h"
 #include "vm/gc_stats.h"
 #include "vm/vm.h"
@@ -35,7 +36,7 @@ void resource_test_module_free(void *owner);
 static process_t *process;
 static os_mutex_t *gate;
 static os_condition_t *changed;
-static bool entered, permitted;
+static bool entered, permitted, sweep_case, peer_ready;
 static bool forced_gc, manual_gc, native_mode, mixed_mode, pending_mode;
 static bool outer_unwind, outer_later_owner;
 static bool startup_mode, callback_mode, module_mode, initializer_mode, import_mode;
@@ -104,8 +105,15 @@ static void finalize(object_t *object) {
 }
 
 static bool sweep(object_t *object) {
-    /* This test owner is not enabled on sweep/teardown paths (#708). */
-    assert(((array_object_t *)object)->state != UNMARKED);
+    if (((array_object_t *)object)->state == UNMARKED) {
+        assert(sweep_case && process->gc_collecting && process->destruction_batch);
+        unsigned id = object == owners[0].object ? 0 : 1;
+        assert(owners[id].object == object);
+        if (id)
+            assert(atomic_load(&closes[0]) == 1);
+        release_model_resource(process, &owners[id].control);
+        owners[id].object = NULL;
+    }
     return original.sweep(object);
 }
 
@@ -170,12 +178,20 @@ static operation_result_t check_closed(object_t **args, uint16_t count, thread_t
 static operation_result_t await_cleanup(object_t **args, uint16_t count, thread_t *thread) {
     (void)args;
     assert(!count && thread->program_worker);
+    gc_participant_t *parked = NULL;
+    if (sweep_case) {
+        parked = gc_call_wait_begin(thread);
+        assert(parked);
+        peer_ready = true;
+        assert(broadcast_os_condition(process->threads_changed) == OS_THREAD_OK);
+    }
     size_t depth = process_execution_suspend(process);
     assert(lock_os_mutex(gate) == OS_THREAD_OK);
     while (!entered)
         assert(wait_os_condition(changed, gate) == OS_THREAD_OK);
     assert(unlock_os_mutex(gate) == OS_THREAD_OK);
     process_execution_resume(process, depth);
+    gc_call_wait_end(parked);
     if (import_mode) {
         while (!process->initializer_park_waiters)
             assert(wait_os_condition(process->threads_changed, process->execution_mutex)
@@ -191,7 +207,7 @@ static operation_result_t await_cleanup(object_t **args, uint16_t count, thread_
     parked_collections = process->gc_statistics->explicit_collections;
     if (!forced_gc) {
         assert(!process->gc_force_boundaries && !process->gc_policy.enabled);
-        assert(parked_collections == 0);
+        assert(sweep_case || parked_collections == 0);
     }
     return operation_success(get_null_object());
 }
@@ -210,9 +226,20 @@ static operation_result_t await_import(object_t **args, uint16_t count, thread_t
 
 static operation_result_t request_gc(object_t **args, uint16_t count, thread_t *thread) {
     (void)args;
-    assert(!count && thread->program_worker && process->gc_session);
-    if (manual_gc)
+    assert(!count && (thread->program_worker || sweep_case) && process->gc_session);
+    if (!thread->program_worker) {
+        while (!peer_ready)
+            assert(wait_os_condition(process->threads_changed, process->execution_mutex)
+                   == OS_THREAD_OK);
+    }
+    if (manual_gc && sweep_case) {
+        size_t before = process->gc_statistics->explicit_collections;
+        collect_garbage(process);
+        assert(process->gc_statistics->explicit_collections == before);
+        assert(((gc_session_t *)process->gc_session)->requested);
+    } else if (manual_gc) {
         assert(gc_session_request(process->gc_session));
+    }
     return operation_success(get_null_object());
 }
 
@@ -554,6 +581,7 @@ int main(int argc, char **argv) {
     forced_gc = !strncmp(selection, "forced-", 7);
     manual_gc = !strncmp(selection, "manual-", 7);
     assert(forced_gc || manual_gc || !strncmp(selection, "passive-", 8));
+    sweep_case = !strcmp(mode, "sweep");
     size_t baseline = get_allocated_memory_size();
     process = create_process();
     assert(process);
@@ -574,13 +602,13 @@ int main(int argc, char **argv) {
     assert(configure_gc_statistics(process, &stats));
     assert(!model_resource_cleanup_batch(process));
     process_execution_leave(process);
-    static const builtin_function_t functions[] = {
+    const builtin_function_t functions[] = {
         {.name = U"awaitImport", .execute = await_import},
         {.name = U"resource", .execute = make_resource},
         {.name = U"closeResource", .execute = explicit_close, .min_args = 1},
         {.name = U"checkOpen", .execute = check_open},
         {.name = U"checkClosed", .execute = check_closed},
-        {.name = U"awaitCleanup", .execute = await_cleanup},
+        {.name = U"awaitCleanup", .execute = await_cleanup, .reviewed_callback = sweep_case},
         {.name = U"permitCleanup", .execute = permit_cleanup},
         {.name = U"requestGC", .execute = request_gc},
         {.name = U"beginOperation", .execute = begin_operation, .min_args = 1},
@@ -603,7 +631,10 @@ int main(int argc, char **argv) {
     startup_case = mode;
     outer_unwind = !strncmp(mode, "direct-", 7);
     outer_later_owner = !strcmp(mode, "retained") || !strcmp(mode, "external");
-    if (!strncmp(mode, "operator-", 9)) {
+    if (sweep_case)
+        body = U"requestGC();var f=func(){var r=resource();var a=[r];r.push(a);};"
+               U"f();requestGC();checkClosed();";
+    else if (!strncmp(mode, "operator-", 9)) {
         const char *kind = mode + 9;
         const gchar_t *key = U"+";
         const gchar_t *handler = U"var r=resource();return [this.value[0]+arg[0]];";
@@ -800,9 +831,11 @@ int main(int argc, char **argv) {
         body = rewritten.data;
     }
     string_value_t source =
-        format_string(U"var peerResource=func(){var r=resource();};"
+        format_string(U"var peerResource=func(){var r=resource();%s};"
                       U"var t=spawn(func(){awaitCleanup();var i=0;while(i<100){var "
-                      U"a=[];a.push(a);requestGC();i+=1;}peerResource();permitCleanup();});%s%s",
+                      U"a=[];a.push(a);requestGC();i+=1;}peerResource();%spermitCleanup();});%s%s",
+                      sweep_case ? U"var a=[r];r.push(a);" : U"",
+                      sweep_case ? U"requestGC();" : U"",
                       body,
                       uncaught ? U"" : U"join(t);");
     arena_t *arena = create_arena(16);

@@ -129,7 +129,7 @@ gc_poll_result_t gc_session_poll(gc_session_t *s) {
         if (!t->published || t->blocked)
             goto refused;
     s->requested = false;
-    collect_garbage(p);
+    collect_published_garbage(p);
     count(&s->collections);
     return GC_COLLECTED;
 refused:
