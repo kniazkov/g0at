@@ -189,7 +189,7 @@ STREAM_METHOD(flush, STREAM_KIND_BASE, STREAM_FLUSH)
 STREAM_METHOD(byte_read, STREAM_KIND_BYTE, STREAM_READ)
 STREAM_METHOD(byte_write, STREAM_KIND_BYTE, STREAM_WRITE)
 STREAM_METHOD(seek, STREAM_KIND_BYTE, STREAM_SEEK)
-STREAM_METHOD(tell, STREAM_KIND_BYTE, STREAM_TELL)
+STREAM_METHOD(byte_tell, STREAM_KIND_BYTE, STREAM_TELL)
 STREAM_METHOD(text_read, STREAM_KIND_TEXT, STREAM_READ)
 STREAM_METHOD(text_write, STREAM_KIND_TEXT, STREAM_WRITE)
 STREAM_METHOD(read_line, STREAM_KIND_TEXT, STREAM_READ_LINE)
@@ -224,7 +224,7 @@ static const member_t members[] = {
     METHOD(STREAM_KIND_BYTE, "read", "ByteStream.read", byte_read),
     METHOD(STREAM_KIND_BYTE, "write", "ByteStream.write", byte_write),
     METHOD(STREAM_KIND_BYTE, "seek", "ByteStream.seek", seek),
-    METHOD(STREAM_KIND_BYTE, "tell", "ByteStream.tell", tell),
+    METHOD(STREAM_KIND_BYTE, "tell", "ByteStream.tell", byte_tell),
     METHOD(STREAM_KIND_TEXT, "read", "StringStream.read", text_read),
     METHOD(STREAM_KIND_TEXT, "write", "StringStream.write", text_write),
     METHOD(STREAM_KIND_TEXT, "readLine", "StringStream.readLine", read_line),
