@@ -976,3 +976,9 @@ foreach(policy forced manual passive)
       LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
 endforeach()
+
+add_test(NAME core.resource_module_entry.host-indirect COMMAND "${CMAKE_COMMAND}"
+  -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=module-host-indirect
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+set_tests_properties(core.resource_module_entry.host-indirect PROPERTIES
+  LABELS "core;resource-boundary" TIMEOUT 30)

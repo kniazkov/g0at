@@ -437,12 +437,14 @@ static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data
 }
 
 static module_file_t *host_file;
-static bool host_checked;
+static bool host_checked, host_indirect;
 
 static operation_result_t check_host(object_t **args, uint16_t count, thread_t *thread) {
     process_t *p = thread->process;
     assert(!count && os_mutex_depth(p->execution_mutex) == 3);
-    assert(!os_mutex_depth(p->initialization_mutex));
+    assert(os_mutex_depth(p->initialization_mutex) == (host_indirect ? 1u : 0u));
+    assert(thread->initialization_depth == (host_indirect ? 1u : 0u));
+    assert(!thread->gc_initialization_depth);
     assert(!model_resource_cleanup_batch(p));
     context_t *context = thread->context;
     instr_index_t pc = thread->instr_id;
@@ -464,7 +466,8 @@ static void recursive_host(void) {
                              (string_value_t){text, sizeof(text) / sizeof(*text) - 1, false},
                              &owner);
     host_file = module_files_main(files);
-    assert(prepare_process_launch(p, module_files_identity(files), 0, "/resource/main.goat"));
+    if (!host_indirect)
+        assert(prepare_process_launch(p, module_files_identity(files), 0, "/resource/main.goat"));
     static const builtin_function_t descriptor = {.name = U"checkHost", .execute = check_host};
     static builtin_function_object_t storage;
     static object_static_string_t key;
@@ -488,7 +491,8 @@ static void recursive_host(void) {
 
 int main(int argc, char **argv) {
     assert(argc == 2);
-    if (!strcmp(argv[1], "module-host")) {
+    if (!strcmp(argv[1], "module-host") || !strcmp(argv[1], "module-host-indirect")) {
+        host_indirect = !strcmp(argv[1], "module-host-indirect");
         recursive_host();
         return 0;
     }
