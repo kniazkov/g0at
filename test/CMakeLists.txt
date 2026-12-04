@@ -529,7 +529,7 @@ add_executable(native_runner_testing src/functional/native_runner_testing.c)
 target_link_libraries(native_runner_testing PRIVATE goat_native_runner_policy goat_language_execution_support)
 add_dependencies(native_runner_testing goat native_runner_policy_testing)
 
-# Access/libm retain independent frozen inputs and generated adapter hosts (#384).
+# Access/libm retain independent frozen inputs and generated adapter hosts.
 add_executable(native_access_scenarios src/functional/native_access_scenarios.c)
 target_link_libraries(native_access_scenarios PRIVATE goat_language_execution_support)
 add_dependencies(native_access_scenarios goat)
@@ -538,7 +538,7 @@ target_link_libraries(native_libm_scenarios PRIVATE goat_language_execution_supp
 add_dependencies(native_libm_scenarios goat)
 add_dependencies(native_runner_testing native_access_scenarios native_libm_scenarios)
 
-# Native strings: frozen original sources, ABI/lifetime and method-error checks (#385).
+# Native strings: frozen original sources, ABI/lifetime and method-error checks.
 add_executable(native_runtime_strings_scenarios src/functional/native_runtime_strings_scenarios.c)
 target_link_libraries(native_runtime_strings_scenarios PRIVATE goat_language_execution_support)
 add_dependencies(native_runtime_strings_scenarios goat)
@@ -547,13 +547,13 @@ target_link_libraries(native_string_method_scenarios PRIVATE goat_language_execu
 add_dependencies(native_string_method_scenarios goat)
 add_dependencies(native_runner_testing native_runtime_strings_scenarios native_string_method_scenarios)
 
-# #386: independent saturation scenarios after complete original/C parity.
+# Compare native saturation against independently computed results.
 add_executable(native_saturation_scenarios src/functional/native_saturation_scenarios.c)
 target_link_libraries(native_saturation_scenarios PRIVATE goat_language_execution_support goat_integer_oracle goat_native_runner_policy yyjson)
 add_dependencies(native_saturation_scenarios goat)
 add_dependencies(native_runner_testing native_saturation_scenarios)
 
-# #387: performance stays separate; controls are ordinary Debug/Release scenarios.
+# Run timing measurements separately from Debug and Release correctness checks.
 add_executable(native_performance_scenarios src/functional/native_performance_scenarios.c)
 target_link_libraries(native_performance_scenarios PRIVATE goat_language_execution_support goat_native_runner_policy yyjson)
 add_dependencies(native_performance_scenarios goat)
@@ -587,42 +587,42 @@ add_test(NAME integration.unified_gbin
     -P "${CMAKE_CURRENT_SOURCE_DIR}/unified_gbin.cmake")
 set_tests_properties(integration.unified_gbin PROPERTIES LABELS "integration;module" TIMEOUT 60)
 
-# Shared operator machinery is exercised without enabling operator opcodes (#494).
+# Shared operator machinery is exercised without enabling operator opcodes.
 add_executable(operator_dispatch_testing src/component/operator_dispatch_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_dispatch_testing PRIVATE goat_validation m)
 
-# Analysis safeguards precede VM operator dispatch (#495).
+# Exercise static analysis of overloaded operators.
 add_executable(operator_analysis_testing src/component/operator_analysis_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_analysis_testing PRIVATE goat_validation m)
 
-# Real arithmetic opcodes dispatch to functions, with Release-safe checks (#496).
+# Real arithmetic opcodes dispatch to functions, with Release-safe checks.
 add_executable(operator_arithmetic_testing src/component/operator_arithmetic_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_arithmetic_testing PRIVATE goat_validation m)
 
-# Strict Boolean comparison/negation dispatch and absence-only fallback (#497).
+# Strict Boolean comparison/negation dispatch and absence-only fallback.
 add_executable(operator_comparison_testing src/component/operator_comparison_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_comparison_testing PRIVATE goat_validation m)
 
-# Early logical selection, eager overloaded RHS and strict Boolean results (#498).
+# Early logical selection, eager overloaded RHS and strict Boolean results.
 add_executable(operator_logical_testing src/component/operator_logical_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_logical_testing PRIVATE goat_validation m)
 
-# Late index getter/setter selection, ordered actual arguments and retained RHS (#499).
+# Late index getter/setter selection, ordered actual arguments and retained RHS.
 add_executable(operator_index_testing src/component/operator_index_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_index_testing PRIVATE goat_validation m)
 
-# Retained targets, early checks and compound/update writeback (#500).
+# Retained targets, early checks and compound/update writeback.
 add_executable(operator_update_testing src/component/operator_update_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_update_testing PRIVATE goat_validation m)
 
-# Callable user objects: late handler selection and retained callee (#501).
+# Callable user objects: late handler selection and retained callee.
 add_executable(operator_call_testing src/component/operator_call_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_call_testing PRIVATE goat_validation m)
@@ -813,7 +813,18 @@ endforeach()
 
 foreach(backend native mixed)
   foreach(policy forced manual)
-    foreach(mode return nested retained external explicit exception finally uncaught method operation)
+    foreach(mode
+      return
+      nested
+      retained
+      external
+      explicit
+      exception
+      finally
+      uncaught
+      method
+      operation
+    )
       add_test(NAME core.resource_boundary.${backend}.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
         -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=${backend}-${policy}-${mode}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
@@ -828,7 +839,18 @@ add_executable(resource_native_failure_testing src/component/resource_native_fai
 target_link_libraries(resource_native_failure_testing PRIVATE goat_validation m)
 add_dependencies(unit_testing resource_native_failure_testing)
 foreach(ownership local owner operation)
-  foreach(mode failed bad-request pc null-next complete outcome exception cancel cancel-backend descriptor)
+  foreach(mode
+    failed
+    bad-request
+    pc
+    null-next
+    complete
+    outcome
+    exception
+    cancel
+    cancel-backend
+    descriptor
+  )
     add_test(NAME core.resource_boundary.failure.${ownership}.${mode} COMMAND "${CMAKE_COMMAND}"
       -DPROGRAM=$<TARGET_FILE:resource_native_failure_testing> -DMODE=${ownership}-${mode}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
@@ -838,7 +860,17 @@ foreach(ownership local owner operation)
 endforeach()
 
 foreach(policy forced manual)
-  foreach(mode return method operation retained external exception uncaught direct-exception direct-uncaught)
+  foreach(mode
+    return
+    method
+    operation
+    retained
+    external
+    exception
+    uncaught
+    direct-exception
+    direct-uncaught
+  )
     add_test(NAME core.resource_boundary.pending.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
       -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=pending-native-${policy}-${mode}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
@@ -846,7 +878,17 @@ foreach(policy forced manual)
       LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
 endforeach()
-foreach(mode alias substring copy failure retry host-exception host-bad-status fallback-array fallback-method)
+foreach(mode
+  alias
+  substring
+  copy
+  failure
+  retry
+  host-exception
+  host-bad-status
+  fallback-array
+  fallback-method
+)
   add_test(NAME core.resource_boundary.scalar.${mode}
     COMMAND gc_scalar_native_testing "$<TARGET_FILE:gc_scalar_native_fixture>" ${mode} 0 runtime-resources)
   set_tests_properties(core.resource_boundary.scalar.${mode} PROPERTIES
@@ -893,7 +935,18 @@ endforeach()
 
 foreach(backend "" "native-" "mixed-")
   foreach(policy forced manual passive)
-    foreach(mode return nested retained external explicit exception finally uncaught operation method)
+    foreach(mode
+      return
+      nested
+      retained
+      external
+      explicit
+      exception
+      finally
+      uncaught
+      operation
+      method
+    )
       add_test(NAME core.resource_callback.${backend}${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
         -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=callback-${backend}${policy}-${mode}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
@@ -905,7 +958,18 @@ endforeach()
 
 foreach(backend "" "native-" "mixed-" "callback-" "callback-native-" "callback-mixed-")
   foreach(policy forced manual passive)
-    foreach(mode return nested retained external explicit exception finally uncaught operation method)
+    foreach(mode
+      return
+      nested
+      retained
+      external
+      explicit
+      exception
+      finally
+      uncaught
+      operation
+      method
+    )
       add_test(NAME core.resource_module_entry.${backend}${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
         -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=module-${backend}${policy}-${mode}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
@@ -933,8 +997,21 @@ endforeach()
 
 foreach(backend "" "native-" "mixed-" "callback-" "callback-native-" "callback-mixed-")
   foreach(policy forced manual passive)
-    foreach(mode return nested retained external explicit exception finally uncaught operation method
-                 snapshot pending-return pending-throw)
+    foreach(mode
+      return
+      nested
+      retained
+      external
+      explicit
+      exception
+      finally
+      uncaught
+      operation
+      method
+      snapshot
+      pending-return
+      pending-throw
+    )
       add_test(NAME core.resource_initializer.${backend}${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
         -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=initializer-${backend}${policy}-${mode}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
@@ -948,10 +1025,24 @@ endforeach()
 foreach(prefix "" "module-" "initializer-")
   foreach(backend "" "native-" "mixed-" "callback-native-")
     foreach(policy forced manual passive)
-      foreach(mode constructor-exception constructor-discard constructor-operation constructor-external
-                   snapshot operator-return operator-exception operator-retained operator-external
-                   operator-operation operator-explicit operator-bool operator-invalid
-                   operator-discard operator-unary operator-negated)
+      foreach(mode
+        constructor-exception
+        constructor-discard
+        constructor-operation
+        constructor-external
+        snapshot
+        operator-return
+        operator-exception
+        operator-retained
+        operator-external
+        operator-operation
+        operator-explicit
+        operator-bool
+        operator-invalid
+        operator-discard
+        operator-unary
+        operator-negated
+      )
         # The initializer snapshot matrix is already registered above.
         if(prefix STREQUAL "initializer-" AND mode STREQUAL "snapshot")
           continue()
@@ -984,8 +1075,21 @@ set_tests_properties(core.resource_module_entry.host-indirect PROPERTIES
   LABELS "core;resource-boundary" TIMEOUT 30)
 
 foreach(policy forced manual passive)
-  foreach(mode return nested retained external explicit exception finally uncaught operation method
-               snapshot pending-return pending-throw)
+  foreach(mode
+    return
+    nested
+    retained
+    external
+    explicit
+    exception
+    finally
+    uncaught
+    operation
+    method
+    snapshot
+    pending-return
+    pending-throw
+  )
     add_test(NAME core.resource_import.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
       -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=import-initializer-${policy}-${mode}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")

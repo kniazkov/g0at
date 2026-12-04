@@ -5,7 +5,15 @@ if(NOT DEFINED INPUT_DIR OR NOT DEFINED OUTPUT_FILE OR NOT DEFINED ARCHIVE_FILE)
 endif()
 
 set(output "/* Generated from public native headers and the built archive; do not edit. */\n")
-foreach(name unicode native_abi native_continuation native_runtime native_strings module_abi native_archive)
+foreach(name
+  unicode
+  native_abi
+  native_continuation
+  native_runtime
+  native_strings
+  module_abi
+  native_archive
+)
   # HEX preserves source bytes and avoids locale/encoding dependencies.
   if(name STREQUAL "native_archive")
     file(READ "${ARCHIVE_FILE}" data HEX)
@@ -30,7 +38,14 @@ endforeach()
 
 # Embed the exact same runtime sources so cross builds compile every instruction with
 # the selected target flags, rather than linking a host-specific prebuilt archive.
-foreach(pair "runtime_strings;src/native/strings.c" "runtime_str;src/native/str.c" "runtime_number_format;lib/numbers/number_format.c" "runtime_unicode;lib/strings/unicode.c" "number_format_header;lib/numbers/number_format.h" "unicode_table;lib/strings/unicode_data.h")
+foreach(pair
+  "runtime_strings;src/native/strings.c"
+  "runtime_str;src/native/str.c"
+  "runtime_number_format;lib/numbers/number_format.c"
+  "runtime_unicode;lib/strings/unicode.c"
+  "number_format_header;lib/numbers/number_format.h"
+  "unicode_table;lib/strings/unicode_data.h"
+)
   list(GET pair 0 name)
   list(GET pair 1 relative)
   file(READ "${INPUT_DIR}/../../${relative}" contents)

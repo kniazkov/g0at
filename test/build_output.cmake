@@ -29,7 +29,7 @@ add_custom_target(pair DEPENDS first second)
 ]=])
 
 # Native Windows make diagnostics can be inserted between the CR and LF of a
-# child's final line (PR #620, MINGW64). The complete diagnostic is still present;
+# child's final line on MINGW64. The complete diagnostic is still present;
 # treat a bare CR as a line boundary too, without accepting a split message body.
 function(check_diagnostics output control problem)
   string(REPLACE "\r\n" "\n" output "${output}")

@@ -1,6 +1,5 @@
 # Copyright 2026 Ivan Kniazkov
 # Distributed under the MIT license; see LICENSE.txt.
-# C-only registrations after the complete #394 original/C parity gate.
 find_program(GOAT_TEST_BASH bash)
 function(goat_suite name labels)
   add_test(NAME ${name} COMMAND ${ARGN})
@@ -21,7 +20,46 @@ foreach(scenario alive-wait kill deadline close owner-death condition)
   goat_scenario(process.watch.${scenario} "process-watch" TIMEOUT 20 COMMAND
     "$<TARGET_FILE:process_watch_testing>" "${scenario}")
 endforeach()
-foreach(scenario success mismatch binary-mismatch crlf strict-crlf exit crash timeout cumulative invalid-timeout host-hang host-crash command start-error cleanup-failure barrier barrier-wrong barrier-eof barrier-timeout barrier-after-timeout barrier-action-failure barrier-action-deadline barrier-nested barrier-null barrier-empty scoped-shorter scoped-no-extension scoped-restore scoped-nested scoped-zero scoped-null scoped-expired handshake handshake-wrong handshake-early handshake-timeout handshake-hold-timeout handshake-after-timeout)
+foreach(scenario
+  success
+  mismatch
+  binary-mismatch
+  crlf
+  strict-crlf
+  exit
+  crash
+  timeout
+  cumulative
+  invalid-timeout
+  host-hang
+  host-crash
+  command
+  start-error
+  cleanup-failure
+  barrier
+  barrier-wrong
+  barrier-eof
+  barrier-timeout
+  barrier-after-timeout
+  barrier-action-failure
+  barrier-action-deadline
+  barrier-nested
+  barrier-null
+  barrier-empty
+  scoped-shorter
+  scoped-no-extension
+  scoped-restore
+  scoped-nested
+  scoped-zero
+  scoped-null
+  scoped-expired
+  handshake
+  handshake-wrong
+  handshake-early
+  handshake-timeout
+  handshake-hold-timeout
+  handshake-after-timeout
+)
   goat_scenario(framework.execution.${scenario} "scenario-execution" TIMEOUT 30 COMMAND "$<TARGET_FILE:scenario_execution_testing>"
     "${scenario}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
   # Internal deadlines are at most 5 seconds; leave time for process-tree cleanup and artifacts.
@@ -36,11 +74,38 @@ foreach(scenario IN LISTS context_scenarios)
     "${scenario}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
   set_tests_properties(framework.context.${scenario} PROPERTIES TIMEOUT 30)
 endforeach()
-foreach(scenario roundtrip large poll capture legacy file dialog dialog-poll timeout stop output-error input-error invalid-size invalid-options)
+foreach(scenario
+  roundtrip
+  large
+  poll
+  capture
+  legacy
+  file
+  dialog
+  dialog-poll
+  timeout
+  stop
+  output-error
+  input-error
+  invalid-size
+  invalid-options
+)
   goat_scenario(process.stream.${scenario} "process-stream" TIMEOUT 20 COMMAND "$<TARGET_FILE:child_process_stream_testing>" "${scenario}")
   set_tests_properties(process.stream.${scenario} PROPERTIES TIMEOUT 20)
 endforeach()
-foreach(scenario env inherit empty-env empty binary early-close timeout start-error invalid poll stop)
+foreach(scenario
+  env
+  inherit
+  empty-env
+  empty
+  binary
+  early-close
+  timeout
+  start-error
+  invalid
+  poll
+  stop
+)
   goat_scenario(process.input.${scenario} "process-input" TIMEOUT 20 COMMAND "$<TARGET_FILE:child_process_input_testing>" "${scenario}")
   set_tests_properties(process.input.${scenario} PROPERTIES TIMEOUT 20)
 endforeach()
@@ -66,7 +131,6 @@ goat_suite(core.functional "core;functional" "${CMAKE_COMMAND}"
   "-DGOAT=$<TARGET_FILE:goat>" "-DRUNNER=$<TARGET_FILE:functional_testing>"
   "-DSOURCE=${PROJECT_SOURCE_DIR}/test/data/functional" "-DWORK=${CMAKE_BINARY_DIR}/ctest-functional"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/run_functional.cmake")
-# Portable direct C validation after the complete #393 original/C parity gate.
 # These fixtures and controls need neither Python, Bash nor Graphviz.
 goat_scenario(integration.graph "integration;graph-validation-migration" TIMEOUT 210 COMMAND
   "$<TARGET_FILE:graph_scenarios>" integration.graph "${CMAKE_BINARY_DIR}"
@@ -75,7 +139,6 @@ goat_scenario(integration.graph_controls "integration;graph-validation-migration
   "$<TARGET_FILE:graph_scenarios>" integration.graph_controls
   "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data/graph"
   "${PROJECT_SOURCE_DIR}/test/data/graph")
-# Direct C runner after the complete #392 original/C parity gate.
 # Preserve the 900-second scenario budget plus supervisor/cleanup margin.
 goat_scenario(integration.module_book "integration;module-book-migration" TIMEOUT 960 COMMAND
   "$<TARGET_FILE:module_book_scenarios>" integration.module_book
@@ -85,7 +148,63 @@ goat_scenario(integration.module_book.controls "integration;module-book-migratio
   "$<TARGET_FILE:module_book_scenarios>" integration.module_book.controls
   "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat-inspect>" "$<TARGET_FILE:goat-merge>"
   "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}")
-set(child_process_cases empty exit stdin closed-input inherit parent stdin-open-pipe stdin-file stdin-pty capture-exact capture-over capture-large arguments missing expired stop timeout-pause timeout-continuous timeout-budget timeout-tree crash tree-exit tree-fail tree-crash owner-isolation owner-group-term parent-death launch-death-00 launch-death-01 launch-death-02 launch-death-03 launch-death-04 launch-death-05 launch-death-06 launch-death-07 launch-death-08 launch-death-09 launch-death-10 launch-death-11 launch-death-12 launch-death-13 launch-death-14 launch-death-15 launch-death-16 launch-death-17 launch-death-18 launch-death-19 compiler-probe invalid-timeout-zero invalid-timeout-negative invalid-timeout-decimal invalid-timeout-empty invalid-timeout-plus invalid-timeout-overflow invalid-timeout-huge)
+set(child_process_cases
+  empty
+  exit
+  stdin
+  closed-input
+  inherit
+  parent
+  stdin-open-pipe
+  stdin-file
+  stdin-pty
+  capture-exact
+  capture-over
+  capture-large
+  arguments
+  missing
+  expired
+  stop
+  timeout-pause
+  timeout-continuous
+  timeout-budget
+  timeout-tree
+  crash
+  tree-exit
+  tree-fail
+  tree-crash
+  owner-isolation
+  owner-group-term
+  parent-death
+  launch-death-00
+  launch-death-01
+  launch-death-02
+  launch-death-03
+  launch-death-04
+  launch-death-05
+  launch-death-06
+  launch-death-07
+  launch-death-08
+  launch-death-09
+  launch-death-10
+  launch-death-11
+  launch-death-12
+  launch-death-13
+  launch-death-14
+  launch-death-15
+  launch-death-16
+  launch-death-17
+  launch-death-18
+  launch-death-19
+  compiler-probe
+  invalid-timeout-zero
+  invalid-timeout-negative
+  invalid-timeout-decimal
+  invalid-timeout-empty
+  invalid-timeout-plus
+  invalid-timeout-overflow
+  invalid-timeout-huge
+)
 foreach(child_process_case IN LISTS child_process_cases)
   goat_scenario(integration.child_process.${child_process_case} "integration;child-process-migration" TIMEOUT 150 COMMAND
     "$<TARGET_FILE:child_process_scenarios>" "integration.child_process.${child_process_case}"
@@ -93,7 +212,36 @@ foreach(child_process_case IN LISTS child_process_cases)
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  foreach(fallback_case empty tree-exit tree-fail tree-crash timeout-tree owner-isolation owner-group-term parent-death launch-death-00 launch-death-01 launch-death-02 launch-death-03 launch-death-04 launch-death-05 launch-death-06 launch-death-07 launch-death-08 launch-death-09 launch-death-10 launch-death-11 launch-death-12 launch-death-13 launch-death-14 launch-death-15 launch-death-16 launch-death-17 launch-death-18 launch-death-19)
+  foreach(fallback_case
+    empty
+    tree-exit
+    tree-fail
+    tree-crash
+    timeout-tree
+    owner-isolation
+    owner-group-term
+    parent-death
+    launch-death-00
+    launch-death-01
+    launch-death-02
+    launch-death-03
+    launch-death-04
+    launch-death-05
+    launch-death-06
+    launch-death-07
+    launch-death-08
+    launch-death-09
+    launch-death-10
+    launch-death-11
+    launch-death-12
+    launch-death-13
+    launch-death-14
+    launch-death-15
+    launch-death-16
+    launch-death-17
+    launch-death-18
+    launch-death-19
+  )
     goat_scenario(integration.child_process_proc_fallback.${fallback_case}
       "integration;child-process-migration;proc-fallback" TIMEOUT 150 COMMAND
       "$<TARGET_FILE:child_process_scenarios>" "integration.child_process.${fallback_case}"
@@ -137,7 +285,13 @@ foreach(native_requirements_line IN LISTS native_requirements_lines)
   string(REGEX REPLACE ".*\"id\": \"([^\"]+)\".*" "\\1" native_requirements_id "${native_requirements_line}")
   list(APPEND native_requirements_ids "${native_requirements_id}")
 endforeach()
-foreach(native_requirements_case IN ITEMS stack-main stack-worker stack-small stack-limited stack-blocked)
+foreach(native_requirements_case IN ITEMS
+  stack-main
+  stack-worker
+  stack-small
+  stack-limited
+  stack-blocked
+)
   list(APPEND native_requirements_ids "integration.native_requirements.${native_requirements_case}")
 endforeach()
 foreach(native_requirements_id IN LISTS native_requirements_ids)
@@ -147,38 +301,228 @@ foreach(native_requirements_id IN LISTS native_requirements_ids)
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/test/data/native-requirements")
 endforeach()
 # Supplemental regressions are separate from the frozen migration corpus.
-foreach(native_requirements_case IN ITEMS pe-msvcrt-hypot pe-msvcrt-hypot-unknown
-    pe-kernel-IsDBCSLeadByteEx-msvcrt pe-kernel-IsDBCSLeadByteEx-ucrt)
+foreach(native_requirements_case IN ITEMS
+  pe-msvcrt-hypot
+  pe-msvcrt-hypot-unknown
+  pe-kernel-IsDBCSLeadByteEx-msvcrt
+  pe-kernel-IsDBCSLeadByteEx-ucrt
+)
   goat_scenario(integration.native_requirements.${native_requirements_case} "integration;native-requirements-migration" TIMEOUT 30 COMMAND
     "$<TARGET_FILE:native_requirements_scenarios>" "integration.native_requirements.${native_requirements_case}"
     "$<TARGET_FILE:native_requirements_testing>" "${PROJECT_BINARY_DIR}"
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/test/data/native-requirements-regressions")
 endforeach()
-foreach(native_toolchains_case IN ITEMS dependency-failure dependency-empty dependency-missing dependency-invalid dependency-timeout cache reprobe linux-relro unicode-temp timeout-cache unsupported-target zero-timeout absent-compiler link-failure hang-query hang-link avx2 sha2 crypto foreign-libc musl-trace musl-crypto unknown-profile path-first path-fallback path-timeout path-unsearched path-list explicit-failure)
+foreach(native_toolchains_case IN ITEMS
+  dependency-failure
+  dependency-empty
+  dependency-missing
+  dependency-invalid
+  dependency-timeout
+  cache
+  reprobe
+  linux-relro
+  unicode-temp
+  timeout-cache
+  unsupported-target
+  zero-timeout
+  absent-compiler
+  link-failure
+  hang-query
+  hang-link
+  avx2
+  sha2
+  crypto
+  foreign-libc
+  musl-trace
+  musl-crypto
+  unknown-profile
+  path-first
+  path-fallback
+  path-timeout
+  path-unsearched
+  path-list
+  explicit-failure
+)
   goat_scenario(integration.native_toolchains.${native_toolchains_case} "integration;native-toolchains-migration" TIMEOUT 510 COMMAND
     "$<TARGET_FILE:native_toolchains_scenarios>" "integration.native_toolchains.${native_toolchains_case}"
     "$<TARGET_FILE:native_toolchain_testing>" "${CMAKE_C_COMPILER}" host
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-foreach(native_cleanup_case IN ITEMS empty-inventory failure-exit-auto failure-exit-required failure-silent-auto failure-silent-required cleaner-death-auto-normal cleaner-death-auto-exit cleaner-death-required-normal cleaner-death-required-exit normal-normal normal-exit module-descriptor-auto-normal module-descriptor-auto-exit module-descriptor-required-normal module-descriptor-required-exit module-archive-auto-normal module-archive-auto-exit module-archive-required-normal module-archive-required-exit saved-library compiled-artifacts interrupted-build)
+foreach(native_cleanup_case IN ITEMS
+  empty-inventory
+  failure-exit-auto
+  failure-exit-required
+  failure-silent-auto
+  failure-silent-required
+  cleaner-death-auto-normal
+  cleaner-death-auto-exit
+  cleaner-death-required-normal
+  cleaner-death-required-exit
+  normal-normal
+  normal-exit
+  module-descriptor-auto-normal
+  module-descriptor-auto-exit
+  module-descriptor-required-normal
+  module-descriptor-required-exit
+  module-archive-auto-normal
+  module-archive-auto-exit
+  module-archive-required-normal
+  module-archive-required-exit
+  saved-library
+  compiled-artifacts
+  interrupted-build
+)
   goat_scenario(integration.native_cleanup.${native_cleanup_case} "integration;native-cleanup-migration" TIMEOUT 510 COMMAND
     "$<TARGET_FILE:native_cleanup_scenarios>" "integration.native_cleanup.${native_cleanup_case}"
     "$<TARGET_FILE:native_cleanup_testing>" "${CMAKE_C_COMPILER}" "${PROJECT_BINARY_DIR}"
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/test/data/native-cleanup")
 endforeach()
-foreach(module_build_case numeric empty-required empty-off empty-auto-explicit included missing-auto missing-required unsupported-target foreign-target only-dependency)
+foreach(module_build_case
+  numeric
+  empty-required
+  empty-off
+  empty-auto-explicit
+  included
+  missing-auto
+  missing-required
+  unsupported-target
+  foreign-target
+  only-dependency
+)
   goat_scenario(integration.module_build.${module_build_case} "integration;module-build-library-migration" TIMEOUT 390 COMMAND
     "$<TARGET_FILE:module_build_scenarios>" "integration.module_build.${module_build_case}"
     "$<TARGET_FILE:module_import_execution_testing>" "${CMAKE_C_COMPILER}"
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-foreach(module_library_case original valid missing-descriptor writable-descriptor bad-magic overflow outside-image unterminated different-name missing-last-symbol data-symbol data-in-text valid-sysv data-in-text-sysv object-alias-sysv function-alias-sysv valid-gnu data-in-text-gnu object-alias-gnu function-alias-gnu valid-both data-in-text-both object-alias-both function-alias-both unreadable-descriptor foreign-owner)
+foreach(module_library_case
+  original
+  valid
+  missing-descriptor
+  writable-descriptor
+  bad-magic
+  overflow
+  outside-image
+  unterminated
+  different-name
+  missing-last-symbol
+  data-symbol
+  data-in-text
+  valid-sysv
+  data-in-text-sysv
+  object-alias-sysv
+  function-alias-sysv
+  valid-gnu
+  data-in-text-gnu
+  object-alias-gnu
+  function-alias-gnu
+  valid-both
+  data-in-text-both
+  object-alias-both
+  function-alias-both
+  unreadable-descriptor
+  foreign-owner
+)
   goat_scenario(integration.module_library.${module_library_case} "integration;module-build-library-migration" TIMEOUT 330 COMMAND
     "$<TARGET_FILE:module_library_scenarios>" "integration.module_library.${module_library_case}"
     "$<TARGET_FILE:module_import_execution_testing>" "$<TARGET_FILE:module_library_testing>" "${CMAKE_C_COMPILER}"
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-foreach(module_loading_case off valid-auto valid-required no-match-auto no-match-required plain-auto plain-required foreign-auto foreign-required ambiguous-auto ambiguous-required ambiguous-off damaged-off damaged-auto damaged-required os-auto os-required descriptor-missing-auto descriptor-missing-required descriptor-mismatch-auto descriptor-mismatch-required descriptor-overflow-auto descriptor-overflow-required descriptor-short-auto descriptor-short-required descriptor-writable-auto descriptor-writable-required symbol-missing-auto symbol-missing-required bad-status-auto bad-status-required bad-result-auto bad-result-required write-before-auto write-before-required write-partial-auto write-partial-required cleaner-exit-auto cleaner-exit-required cleaner-silent-auto cleaner-silent-required real-producer-auto real-producer-required unicode allocated-string-auto allocated-string-required static-string-auto static-string-required dormant concurrent-auto concurrent-required dependency-valid-auto dependency-valid-required import-only dependency-only dependency-bytecode dependency-foreign dep-failure-os-auto dep-failure-os-required dep-failure-symbol-missing-auto dep-failure-symbol-missing-required dep-failure-descriptor-mismatch-auto dep-failure-descriptor-mismatch-required foreign-corrupt-dependency-off foreign-corrupt-dependency-auto foreign-corrupt-dependency-required isolated-write-before isolated-write-partial global-exit global-silent integrity-auto integrity-required all-symbols pending-exit-write-auto pending-exit-write-required pending-exit-write-fail-auto pending-exit-write-fail-required concurrent-write-fail concurrent-cleaner-fail caught-auto caught-required frozen continued-auto continued-auto-exit continued-required continued-required-exit late-worker nonreturning-loop-auto nonreturning-loop-required nonreturning-block-auto nonreturning-block-required killed-owner held-auto held-required)
+foreach(module_loading_case
+  off
+  valid-auto
+  valid-required
+  no-match-auto
+  no-match-required
+  plain-auto
+  plain-required
+  foreign-auto
+  foreign-required
+  ambiguous-auto
+  ambiguous-required
+  ambiguous-off
+  damaged-off
+  damaged-auto
+  damaged-required
+  os-auto
+  os-required
+  descriptor-missing-auto
+  descriptor-missing-required
+  descriptor-mismatch-auto
+  descriptor-mismatch-required
+  descriptor-overflow-auto
+  descriptor-overflow-required
+  descriptor-short-auto
+  descriptor-short-required
+  descriptor-writable-auto
+  descriptor-writable-required
+  symbol-missing-auto
+  symbol-missing-required
+  bad-status-auto
+  bad-status-required
+  bad-result-auto
+  bad-result-required
+  write-before-auto
+  write-before-required
+  write-partial-auto
+  write-partial-required
+  cleaner-exit-auto
+  cleaner-exit-required
+  cleaner-silent-auto
+  cleaner-silent-required
+  real-producer-auto
+  real-producer-required
+  unicode
+  allocated-string-auto
+  allocated-string-required
+  static-string-auto
+  static-string-required
+  dormant
+  concurrent-auto
+  concurrent-required
+  dependency-valid-auto
+  dependency-valid-required
+  import-only
+  dependency-only
+  dependency-bytecode
+  dependency-foreign
+  dep-failure-os-auto
+  dep-failure-os-required
+  dep-failure-symbol-missing-auto
+  dep-failure-symbol-missing-required
+  dep-failure-descriptor-mismatch-auto
+  dep-failure-descriptor-mismatch-required
+  foreign-corrupt-dependency-off
+  foreign-corrupt-dependency-auto
+  foreign-corrupt-dependency-required
+  isolated-write-before
+  isolated-write-partial
+  global-exit
+  global-silent
+  integrity-auto
+  integrity-required
+  all-symbols
+  pending-exit-write-auto
+  pending-exit-write-required
+  pending-exit-write-fail-auto
+  pending-exit-write-fail-required
+  concurrent-write-fail
+  concurrent-cleaner-fail
+  caught-auto
+  caught-required
+  frozen
+  continued-auto
+  continued-auto-exit
+  continued-required
+  continued-required-exit
+  late-worker
+  nonreturning-loop-auto
+  nonreturning-loop-required
+  nonreturning-block-auto
+  nonreturning-block-required
+  killed-owner
+  held-auto
+  held-required
+)
   goat_scenario(integration.module_loading.${module_loading_case} "integration;module-loading-migration" TIMEOUT 330 COMMAND
     "$<TARGET_FILE:module_loading_scenarios>" "integration.module_loading.${module_loading_case}"
     "$<TARGET_FILE:module_loading_testing>" "$<TARGET_FILE:module_import_execution_testing>" "${CMAKE_C_COMPILER}"
@@ -193,7 +537,56 @@ foreach(module_inspect_line IN LISTS module_inspect_ids)
     "$<TARGET_FILE:goat-inspect>" "${CMAKE_C_COMPILER}" "${CMAKE_BINARY_DIR}"
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1")
 endforeach()
-set(inspect_probe_cases success capture-0 capture-65536 capture-65537 capture-262144 stdin load-crash load-hang output-hang unload-crash unload-hang load-exit-zero default-timeout descriptor-missing descriptor-mismatch descriptor-overflow symbol-missing load-error explicit-current foreign opposite-os-compatible diamond diamond-foreign first-candidate-current first-candidate-foreign later-candidate-foreign missing-transitive repacked-still-missing repacked-complete invalid-graph text-output fault-start fault-capture fault-unload fault-diagnostic fault-exit-nonzero fault-exit-hang cleaner-start-exit cleaner-start-silent cleanup-timeout-valid cleanup-timeout-load-exit-zero cleanup-timeout-load-crash cleanup-timeout-load-hang owner-killed-before-extraction tree tree-crash tree-hang owner-killed)
+set(inspect_probe_cases
+  success
+  capture-0
+  capture-65536
+  capture-65537
+  capture-262144
+  stdin
+  load-crash
+  load-hang
+  output-hang
+  unload-crash
+  unload-hang
+  load-exit-zero
+  default-timeout
+  descriptor-missing
+  descriptor-mismatch
+  descriptor-overflow
+  symbol-missing
+  load-error
+  explicit-current
+  foreign
+  opposite-os-compatible
+  diamond
+  diamond-foreign
+  first-candidate-current
+  first-candidate-foreign
+  later-candidate-foreign
+  missing-transitive
+  repacked-still-missing
+  repacked-complete
+  invalid-graph
+  text-output
+  fault-start
+  fault-capture
+  fault-unload
+  fault-diagnostic
+  fault-exit-nonzero
+  fault-exit-hang
+  cleaner-start-exit
+  cleaner-start-silent
+  cleanup-timeout-valid
+  cleanup-timeout-load-exit-zero
+  cleanup-timeout-load-crash
+  cleanup-timeout-load-hang
+  owner-killed-before-extraction
+  tree
+  tree-crash
+  tree-hang
+  owner-killed
+)
 foreach(inspect_probe_case IN LISTS inspect_probe_cases)
   goat_scenario(integration.inspect_probe.${inspect_probe_case} "integration;inspect-probe-migration" TIMEOUT 210 COMMAND
     "$<TARGET_FILE:inspect_probe_scenarios>" "integration.inspect_probe.${inspect_probe_case}"
@@ -201,7 +594,39 @@ foreach(inspect_probe_case IN LISTS inspect_probe_cases)
     "$<TARGET_FILE:inspect_probe_testing>" "$<TARGET_FILE:goat-merge>" "${PROJECT_BINARY_DIR}"
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/docs/module-format-v1")
 endforeach()
-set(module_cli_cases missing-include basic override-valid native-overrides damaged-native search-precedence cycle descriptor-link direct-source descriptor-context listing listing-link-fail listing-missing listing-path listing-timeout auto-preferred auto-fallback listing-mixed explicit-no-fallback off-no-probe controlled-native descriptor-off default-auto dependency-native-required reports uppercase source-collision hardlink-output directory-output symlink-output legacy)
+set(module_cli_cases
+  missing-include
+  basic
+  override-valid
+  native-overrides
+  damaged-native
+  search-precedence
+  cycle
+  descriptor-link
+  direct-source
+  descriptor-context
+  listing
+  listing-link-fail
+  listing-missing
+  listing-path
+  listing-timeout
+  auto-preferred
+  auto-fallback
+  listing-mixed
+  explicit-no-fallback
+  off-no-probe
+  controlled-native
+  descriptor-off
+  default-auto
+  dependency-native-required
+  reports
+  uppercase
+  source-collision
+  hardlink-output
+  directory-output
+  symlink-output
+  legacy
+)
 foreach(index RANGE 0 10)
   list(APPEND module_cli_cases invalid-descriptor-${index})
 endforeach()
@@ -220,7 +645,20 @@ foreach(module_cli_case IN LISTS module_cli_cases)
     "$<TARGET_FILE:goat>" "$<TARGET_FILE:native_toolchain_testing>" "${CMAKE_C_COMPILER}"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-foreach(module_delivery_case IN ITEMS producer execution unknown-abi windows-runtimes dependencies integrity-native-hash integrity-bytecode-hash integrity-json compression-stored compression-mixed controls end-to-end)
+foreach(module_delivery_case IN ITEMS
+  producer
+  execution
+  unknown-abi
+  windows-runtimes
+  dependencies
+  integrity-native-hash
+  integrity-bytecode-hash
+  integrity-json
+  compression-stored
+  compression-mixed
+  controls
+  end-to-end
+)
   goat_scenario(integration.module_delivery.${module_delivery_case} "integration;module-delivery-migration" TIMEOUT 600 COMMAND
     "$<TARGET_FILE:module_delivery_scenarios>" "integration.module_delivery.${module_delivery_case}"
     "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat-inspect>" "$<TARGET_FILE:goat-merge>" "${CMAKE_C_COMPILER}"
@@ -233,7 +671,36 @@ foreach(requirements_case IN ITEMS audit controls)
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1")
 endforeach()
 
-foreach(native_exit_case IN ITEMS exit-prefixes code-0 code-7 code-255 invalid-0 invalid-1 invalid-2 invalid-3 invalid-4 invalid-5 arity-0 arity-2 invalid-then-valid native-initializer native-no-finally exit-forged exit-ignored legacy-call-0 legacy-call-7 legacy-call-255 legacy-invalid legacy-initializer legacy-forged-257 legacy-forged-258 loop-vm loop-native block-vm block-native)
+foreach(native_exit_case IN ITEMS
+  exit-prefixes
+  code-0
+  code-7
+  code-255
+  invalid-0
+  invalid-1
+  invalid-2
+  invalid-3
+  invalid-4
+  invalid-5
+  arity-0
+  arity-2
+  invalid-then-valid
+  native-initializer
+  native-no-finally
+  exit-forged
+  exit-ignored
+  legacy-call-0
+  legacy-call-7
+  legacy-call-255
+  legacy-invalid
+  legacy-initializer
+  legacy-forged-257
+  legacy-forged-258
+  loop-vm
+  loop-native
+  block-vm
+  block-native
+)
   goat_scenario(integration.native_exit.${native_exit_case} "integration;native-exit-values-migration" TIMEOUT 110 COMMAND
     "$<TARGET_FILE:native_exit_scenarios>" "integration.native_exit.${native_exit_case}"
     "$<TARGET_FILE:module_dispatch_testing>" "${CMAKE_C_COMPILER}" "${PROJECT_SOURCE_DIR}"
@@ -246,7 +713,11 @@ foreach(native_values_case IN ITEMS abi-values unsafe-character-vm required-unsa
     "${CMAKE_C_COMPILER}" "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data"
     "${PROJECT_SOURCE_DIR}/test/data/module-native-values")
 endforeach()
-set(dispatch_consistency_ids integration.module_dispatch.identity integration.module_consistency.api integration.module_consistency.producer-identities)
+set(dispatch_consistency_ids
+  integration.module_dispatch.identity
+  integration.module_consistency.api
+  integration.module_consistency.producer-identities
+)
 foreach(dispatch_consistency_fixture dispatch consistency)
   set(dispatch_consistency_path "${PROJECT_SOURCE_DIR}/test/data/module-dispatch-consistency/${dispatch_consistency_fixture}.json")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dispatch_consistency_path}")
@@ -267,7 +738,17 @@ foreach(dispatch_consistency_id IN LISTS dispatch_consistency_ids)
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
 set(validation_ids)
-foreach(validation_fixed api file-default file-exact-limit file-archive-limit file-missing constructor.compiler constructor.loader constructor.inspect constructor.merge)
+foreach(validation_fixed
+  api
+  file-default
+  file-exact-limit
+  file-archive-limit
+  file-missing
+  constructor.compiler
+  constructor.loader
+  constructor.inspect
+  constructor.merge
+)
   list(APPEND validation_ids "integration.module_validation.${validation_fixed}")
 endforeach()
 set(validation_path "${PROJECT_SOURCE_DIR}/test/data/module-validation/scenarios.json")
@@ -283,7 +764,21 @@ foreach(validation_id IN LISTS validation_ids)
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/schema-source.json")
 endforeach()
 set(writer_ids integration.module_writer.api)
-foreach(writer_fixed new replace hardlink same-output missing-parent directory symlink fifo fault-write fault-close fault-validation fault-prepare fault-rename)
+foreach(writer_fixed
+  new
+  replace
+  hardlink
+  same-output
+  missing-parent
+  directory
+  symlink
+  fifo
+  fault-write
+  fault-close
+  fault-validation
+  fault-prepare
+  fault-rename
+)
   list(APPEND writer_ids "integration.module_writer.publication.${writer_fixed}")
 endforeach()
 set(writer_path "${PROJECT_SOURCE_DIR}/test/data/module-writer/scenarios.json")
@@ -319,8 +814,20 @@ foreach(snapshot_case files replace delete corrupt diamond versions invalid thro
     "$<TARGET_FILE:module_snapshot_scenarios>" integration.module_snapshot.${snapshot_case} "$<TARGET_FILE:module_snapshot_testing>"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors")
 endforeach()
-foreach(identity_case identical information corrupt-unused versions vm-first native-first different-native
-    corrupt-later fallback-missing extra-fallback mismatching-first hash-conflict)
+foreach(identity_case
+  identical
+  information
+  corrupt-unused
+  versions
+  vm-first
+  native-first
+  different-native
+  corrupt-later
+  fallback-missing
+  extra-fallback
+  mismatching-first
+  hash-conflict
+)
   goat_scenario(integration.module_identity.${identity_case} "integration;module-identity-serialization-migration" TIMEOUT 240 COMMAND
     "$<TARGET_FILE:module_identity_scenarios>" integration.module_identity.${identity_case} "$<TARGET_FILE:module_identity_testing>"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors")
@@ -360,9 +867,31 @@ foreach(shape RANGE 0 3)
     "$<TARGET_FILE:module_failed_prototypes_scenarios>" integration.module_failed_prototypes.shape_${shape} "$<TARGET_FILE:module_failed_prototypes_testing>"
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors")
 endforeach()
-foreach(include_case nested repeat lexical private lazy expression arguments closure-include
-    failed-callback same-content cycle-ready cycle-early-caught failed-repeated finally
-    throwing-function unicode empty outside invalid hardlinks symlinks diagnostic-mapping deep)
+foreach(include_case
+  nested
+  repeat
+  lexical
+  private
+  lazy
+  expression
+  arguments
+  closure-include
+  failed-callback
+  same-content
+  cycle-ready
+  cycle-early-caught
+  failed-repeated
+  finally
+  throwing-function
+  unicode
+  empty
+  outside
+  invalid
+  hardlinks
+  symlinks
+  diagnostic-mapping
+  deep
+)
   goat_scenario(integration.source_include.${include_case} "integration;imports-include-migration" TIMEOUT 240 COMMAND
     "$<TARGET_FILE:source_include_scenarios>" integration.source_include.${include_case}
     "$<TARGET_FILE:source_include_testing>" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
@@ -385,12 +914,46 @@ foreach(interface_line IN LISTS interface_ids)
     "$<TARGET_FILE:module_import_execution_testing>" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data"
     "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-foreach(source_case external-local external-first external-second relocation imported anonymous saved-failure unicode escaped-label frozen)
+foreach(source_case
+  external-local
+  external-first
+  external-second
+  relocation
+  imported
+  anonymous
+  saved-failure
+  unicode
+  escaped-label
+  frozen
+)
   goat_scenario(integration.module_source_diagnostics.${source_case} "integration;module-source-diagnostics-migration" TIMEOUT 240 COMMAND
     "$<TARGET_FILE:module_source_diagnostics_scenarios>" integration.module_source_diagnostics.${source_case} "$<TARGET_FILE:module_import_execution_testing>"
     "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-set(process_exit_cases arbiter unprepared prepare-race failed-prepare delayed-prepare fast-three error pipe-error write-stdout write-stderr write-both lock-stdout lock-stderr shared-budget race-00 race-01 race-02 race-03 race-04 race-05 race-06 race-07)
+set(process_exit_cases
+  arbiter
+  unprepared
+  prepare-race
+  failed-prepare
+  delayed-prepare
+  fast-three
+  error
+  pipe-error
+  write-stdout
+  write-stderr
+  write-both
+  lock-stdout
+  lock-stderr
+  shared-budget
+  race-00
+  race-01
+  race-02
+  race-03
+  race-04
+  race-05
+  race-06
+  race-07
+)
 foreach(process_exit_case IN LISTS process_exit_cases)
   goat_scenario(integration.process_exit.${process_exit_case} "integration;process-exit-migration" TIMEOUT 120 COMMAND
     "$<TARGET_FILE:process_exit_scenarios>" "integration.process_exit.${process_exit_case}"
@@ -490,8 +1053,45 @@ foreach(kind canonical hash)
     "$<TARGET_FILE:module_canonical_hash_scenarios>" native.module_${kind} "$<TARGET_FILE:module_json_testing>"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/schema-source.json")
 endforeach()
-# Original/C parity confirmed on all target configurations before Python removal (#376).
-set(cleanup_service_cases channel retry lazy startup-missing startup-exit startup-silent startup-late startup-delayed normal owner-quit owner-exit detached-client invalid-native-name killed-owner dead-cleaner-0 dead-cleaner-23 active-compiler child-deadline cleanup-race-00 cleanup-race-01 cleanup-race-02 cleanup-race-03 cleanup-race-04 cleanup-race-05 cleanup-race-06 cleanup-race-07 launch-race-00 launch-race-01 launch-race-02 launch-race-03 launch-race-04 launch-race-05 launch-race-06 launch-race-07 busy permanently-busy parallel-lifetime)
+set(cleanup_service_cases
+  channel
+  retry
+  lazy
+  startup-missing
+  startup-exit
+  startup-silent
+  startup-late
+  startup-delayed
+  normal
+  owner-quit
+  owner-exit
+  detached-client
+  invalid-native-name
+  killed-owner
+  dead-cleaner-0
+  dead-cleaner-23
+  active-compiler
+  child-deadline
+  cleanup-race-00
+  cleanup-race-01
+  cleanup-race-02
+  cleanup-race-03
+  cleanup-race-04
+  cleanup-race-05
+  cleanup-race-06
+  cleanup-race-07
+  launch-race-00
+  launch-race-01
+  launch-race-02
+  launch-race-03
+  launch-race-04
+  launch-race-05
+  launch-race-06
+  launch-race-07
+  busy
+  permanently-busy
+  parallel-lifetime
+)
 foreach(cleanup_service_case IN LISTS cleanup_service_cases)
   goat_scenario(integration.cleanup_service.${cleanup_service_case} "integration;process;cleanup-service-migration" TIMEOUT 180 COMMAND
     "$<TARGET_FILE:cleanup_service_scenarios>" "integration.cleanup_service.${cleanup_service_case}"
@@ -508,19 +1108,62 @@ goat_suite(format.reference "format" "${CMAKE_COMMAND}"
 goat_scenario(format.schema "format;module-schema" TIMEOUT 40 COMMAND
   "$<TARGET_FILE:module_schema_generator_testing>" check "$<TARGET_FILE:module_schema_generator>"
   "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
-foreach(scenario roundtrip stale missing reject-keyword reject-pattern reject-type reject-ref reject-float reject-duplicate
-    reject-array-items reject-ref-siblings reject-zero-items reject-zero-length reject-unique-nonstrings reject-ref-cycle reject-lossy-source)
+foreach(scenario
+  roundtrip
+  stale
+  missing
+  reject-keyword
+  reject-pattern
+  reject-type
+  reject-ref
+  reject-float
+  reject-duplicate
+  reject-array-items
+  reject-ref-siblings
+  reject-zero-items
+  reject-zero-length
+  reject-unique-nonstrings
+  reject-ref-cycle
+  reject-lossy-source
+)
   goat_scenario(format.schema.${scenario} "format;module-schema" TIMEOUT 40 COMMAND
     "$<TARGET_FILE:module_schema_generator_testing>" "${scenario}" "$<TARGET_FILE:module_schema_generator>"
     "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
 endforeach()
-foreach(scenario check roundtrip stale missing missing-input reject-unicode reject-special reject-property)
+foreach(scenario
+  check
+  roundtrip
+  stale
+  missing
+  missing-input
+  reject-unicode
+  reject-special
+  reject-property
+)
   goat_scenario(unicode.generator.${scenario} "unicode-generator" TIMEOUT 40 COMMAND
     "$<TARGET_FILE:unicode_generator_testing>" "${scenario}" "$<TARGET_FILE:unicode_generator>"
     "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
 endforeach()
 if(GOAT_TEST_ALLOC_FAILURE)
-  foreach(memory_case baseline persistent once after-last boundaries add-overflow multiply-overflow limit-exact limit-archive limit-root-expanded limit-dependency-expanded count20 count24 count28 count32 count36 declared-expanded)
+  foreach(memory_case
+    baseline
+    persistent
+    once
+    after-last
+    boundaries
+    add-overflow
+    multiply-overflow
+    limit-exact
+    limit-archive
+    limit-root-expanded
+    limit-dependency-expanded
+    count20
+    count24
+    count28
+    count32
+    count36
+    declared-expanded
+  )
     goat_scenario(fault.module_memory.${memory_case} "fault;module-memory-migration" TIMEOUT 330 COMMAND
       "$<TARGET_FILE:module_memory_scenarios>" "fault.module_memory.${memory_case}" "$<TARGET_FILE:module_memory_testing>"
       "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
@@ -529,7 +1172,12 @@ endif()
 goat_scenario(native.bytecode_v1 "native;standalone-bytecode" TIMEOUT 200 COMMAND
   "$<TARGET_FILE:bytecode_v1_testing>" native.bytecode_v1 "$<TARGET_FILE:goat>"
   "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
-foreach(native_integrity_case IN ITEMS sha256-binding substitution append-corruption preload-constructor)
+foreach(native_integrity_case IN ITEMS
+  sha256-binding
+  substitution
+  append-corruption
+  preload-constructor
+)
   goat_scenario(native.native_integrity.${native_integrity_case} "native;native-integrity-migration" TIMEOUT 390 COMMAND
     "$<TARGET_FILE:native_integrity_scenarios>" "native.native_integrity.${native_integrity_case}"
     "$<TARGET_FILE:goat>" "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data"
@@ -540,8 +1188,20 @@ foreach(scenario native.for native.index)
     "$<TARGET_FILE:loop_index_testing>" "${scenario}" "$<TARGET_FILE:goat>"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-# #384: original Python retired after full Debug/Release cross-platform parity.
-foreach(native_access_case IN ITEMS denied-none denied-all denied-compile retry-off retry-auto retry-required persisted compiler-fallback control-output control-report control-fallback control-bytecode)
+foreach(native_access_case IN ITEMS
+  denied-none
+  denied-all
+  denied-compile
+  retry-off
+  retry-auto
+  retry-required
+  persisted
+  compiler-fallback
+  control-output
+  control-report
+  control-fallback
+  control-bytecode
+)
   goat_scenario(integration.native_access.${native_access_case} "native;native-access-libm-migration" TIMEOUT 330 COMMAND
     "$<TARGET_FILE:native_access_scenarios>" "integration.native_access.${native_access_case}"
     "$<TARGET_FILE:goat>" "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
@@ -560,13 +1220,42 @@ foreach(native_libm_negative IN ITEMS output report host)
     "$<TARGET_FILE:native_libm_scenarios>" "integration.native_libm.negative-${native_libm_negative}"
     "$<TARGET_FILE:goat>" "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-# #385: originals retired only after complete Debug/Release cross-platform parity.
-foreach(native_string_case IN ITEMS external-sdk automatic-backend invalid-0 invalid-1 invalid-2 invalid-3 invalid-4 invalid-5 invalid-6 negative-output negative-invalid negative-host negative-cleanup)
+foreach(native_string_case IN ITEMS
+  external-sdk
+  automatic-backend
+  invalid-0
+  invalid-1
+  invalid-2
+  invalid-3
+  invalid-4
+  invalid-5
+  invalid-6
+  negative-output
+  negative-invalid
+  negative-host
+  negative-cleanup
+)
   goat_scenario(integration.native_runtime_strings.${native_string_case} "native;native-strings-migration" TIMEOUT 330 COMMAND
     "$<TARGET_FILE:native_runtime_strings_scenarios>" "integration.native_runtime_strings.${native_string_case}"
     "$<TARGET_FILE:goat>" "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-foreach(native_method_case IN ITEMS bounds types identity control-output control-saved-output control-stderr control-exit control-mode control-preparation control-bound control-attempts control-succeeded control-retries control-report-syntax control-policy)
+foreach(native_method_case IN ITEMS
+  bounds
+  types
+  identity
+  control-output
+  control-saved-output
+  control-stderr
+  control-exit
+  control-mode
+  control-preparation
+  control-bound
+  control-attempts
+  control-succeeded
+  control-retries
+  control-report-syntax
+  control-policy
+)
   goat_scenario(integration.native_string_methods.${native_method_case} "native;native-strings-migration" TIMEOUT 330 COMMAND
     "$<TARGET_FILE:native_string_method_scenarios>" "integration.native_string_methods.${native_method_case}"
     "$<TARGET_FILE:goat>" "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
@@ -577,8 +1266,38 @@ if(NOT WIN32 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data"
     -- -fsanitize=undefined -fno-sanitize-recover=all)
 endif()
-# #386: original Python parity passed before retiring its temporary route.
-foreach(native_saturation_case IN ITEMS vm-none-off vm-all-off vm-all-auto vm-all-required persisted helpers-builtin helpers-portable valid-minimum valid-spaced_minimum valid-double_negation valid-division valid-order valid-unchanged invalid-0 invalid-1 invalid-2 invalid-3 invalid-4 invalid-5 invalid-6 invalid-7 control-output control-report control-input control-oracle control-host control-partition control-invalid control-execution corpus)
+foreach(native_saturation_case IN ITEMS
+  vm-none-off
+  vm-all-off
+  vm-all-auto
+  vm-all-required
+  persisted
+  helpers-builtin
+  helpers-portable
+  valid-minimum
+  valid-spaced_minimum
+  valid-double_negation
+  valid-division
+  valid-order
+  valid-unchanged
+  invalid-0
+  invalid-1
+  invalid-2
+  invalid-3
+  invalid-4
+  invalid-5
+  invalid-6
+  invalid-7
+  control-output
+  control-report
+  control-input
+  control-oracle
+  control-host
+  control-partition
+  control-invalid
+  control-execution
+  corpus
+)
   set(native_saturation_timeout 330)
   if(native_saturation_case MATCHES "^(helpers-builtin|helpers-portable|control-host)$")
     set(native_saturation_timeout 390)
@@ -602,7 +1321,38 @@ foreach(native_runner_index RANGE 0 ${native_runner_last})
     "$<TARGET_FILE:goat>" "$<TARGET_FILE:native_runner_policy_testing>"
     "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
-foreach(native_runner_policy_case IN ITEMS output-good output-missing-nul output-missing-newline output-space output-extra-line report-good report-mode report-preparation report-bound-zero report-bound-count report-zero-calls report-attempts report-succeeded report-retries report-missing-mode report-missing-preparation report-missing-bound report-missing-attempts report-missing-succeeded report-missing-retries report-vm-good report-vm-native continuation report-unicode report-duplicates manifest-validation manifest-builtins manifest-reject-check selection-order selection-unknown)
+foreach(native_runner_policy_case IN ITEMS
+  output-good
+  output-missing-nul
+  output-missing-newline
+  output-space
+  output-extra-line
+  report-good
+  report-mode
+  report-preparation
+  report-bound-zero
+  report-bound-count
+  report-zero-calls
+  report-attempts
+  report-succeeded
+  report-retries
+  report-missing-mode
+  report-missing-preparation
+  report-missing-bound
+  report-missing-attempts
+  report-missing-succeeded
+  report-missing-retries
+  report-vm-good
+  report-vm-native
+  continuation
+  report-unicode
+  report-duplicates
+  manifest-validation
+  manifest-builtins
+  manifest-reject-check
+  selection-order
+  selection-unknown
+)
   goat_scenario(helpers.native_runner.${native_runner_policy_case} "native;native-runner-migration" TIMEOUT 45 COMMAND
     "$<TARGET_FILE:native_runner_policy_testing>" "helpers.native_runner.${native_runner_policy_case}"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
@@ -618,7 +1368,7 @@ goat_shell(native.binary_program "native" check_binary_program.sh $<TARGET_FILE:
 goat_shell(native.native_abi "native" check_native_abi.sh $<TARGET_FILE:goat> "${CMAKE_BINARY_DIR}/ctest/native_abi")
 goat_shell(native.c_module "native" check_c_module.sh $<TARGET_FILE:goat> "${CMAKE_BINARY_DIR}/ctest/c_module")
 goat_shell(native.c_generation "native" check_c_generation.sh $<TARGET_FILE:unit_testing> "${CMAKE_BINARY_DIR}/ctest/c_generation")
-# Original/C parity passed on 37ce62bb; keep performance separate and serial.
+# Run the performance measurement in its own directory and without competing tests.
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ctest/native performance")
 goat_scenario(integration.native_performance.benchmark "performance" PERFORMANCE TIMEOUT 2550 COMMAND
   "$<TARGET_FILE:native_performance_scenarios>" integration.native_performance.benchmark
@@ -641,7 +1391,6 @@ else()
     goat_shell(native.c_generation_x87 "native;x87" check_c_generation.sh $<TARGET_FILE:unit_testing> "${CMAKE_BINARY_DIR}/ctest/c-x87" -mfpmath=387)
   endif()
 endif()
-# #391: original/C parity passed on all nine platform contexts before retirement.
 goat_scenario(package.relocated "package;package-migration" TIMEOUT 1830 COMMAND
   "$<TARGET_FILE:package_scenarios>" integration.package.end-to-end
   "${CMAKE_BINARY_DIR}/packages" "$<TARGET_FILE:module_delivery_scenarios>"
@@ -676,7 +1425,20 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
   message(STATUS "CTest integration.native_performance.benchmark unavailable: configure a Release build")
 endif()
 
-set(context_cases same-image file-origin reexport relocation unicode canonical-direct canonical-alias frozen-direct frozen-alias source-direct source-alias native-alias)
+set(context_cases
+  same-image
+  file-origin
+  reexport
+  relocation
+  unicode
+  canonical-direct
+  canonical-alias
+  frozen-direct
+  frozen-alias
+  source-direct
+  source-alias
+  native-alias
+)
 foreach(constant main dir)
   foreach(form RANGE 0 11)
     list(APPEND context_cases reserved-${constant}-${form})
@@ -747,17 +1509,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()
 if(NOT goat_integration_count EQUAL goat_expected_integration_count)
-  message(FATAL_ERROR "Expected ${goat_expected_integration_count} integration scenarios (including four safe native retry cases for #316); found ${goat_integration_count}")
+  message(FATAL_ERROR "Expected ${goat_expected_integration_count} integration scenarios (including four native retry cases); found ${goat_integration_count}")
 endif()
 # Read-only frozen integrity check; ordinary consumers never generate inputs.
-# Historical IDs remain C aliases; recipe reproduction is an inactive #395 tool.
+# Keep the original CTest names as aliases for the reference-input checks.
 goat_scenario(tool.python-frozen-samples "tool;frozen-samples" TIMEOUT 60 COMMAND
   "$<TARGET_FILE:frozen_samples>" --check --data "${PROJECT_SOURCE_DIR}/test/data/python-samples")
 goat_scenario(tool.python-frozen-samples-self-test "tool;frozen-samples" TIMEOUT 180 COMMAND
   "$<TARGET_FILE:frozen_samples>" --self-test --data "${PROJECT_SOURCE_DIR}/test/data/python-samples"
   --build "${CMAKE_BINARY_DIR}")
 
-# #334: exact Python parity and deliberate corruptions of the independent oracle.
+# Check saturation values and confirm that corrupted reference calculations are detected.
 foreach(scenario parity reject-value reject-sign reject-clamp)
   goat_scenario(framework.integer-oracle.${scenario} "integer-oracle" TIMEOUT 30 COMMAND
     "$<TARGET_FILE:integer_oracle_testing>" "${scenario}"
@@ -769,8 +1531,30 @@ if(TARGET integer_oracle_ubsan_testing)
     "${PROJECT_SOURCE_DIR}/test/data/integer-oracle/python-results.tsv")
 endif()
 
-# #335: independent schema-driven JSON oracle; historical Python reference retired in #394.
-foreach(scenario strict_json canonical_bytes shapes gmod constants facts_normalization summaries summary_consistency dependency_versions hash_projection target guard_intersections normalization_preserves_distinctions hash_excludes_native_but_validates_it native_envelope edge_cases vectors metadata_edges target_edges guard_edges reference-artifacts)
+# Compare JSON validation and canonical bytes with the independent schema-driven implementation.
+foreach(scenario
+  strict_json
+  canonical_bytes
+  shapes
+  gmod
+  constants
+  facts_normalization
+  summaries
+  summary_consistency
+  dependency_versions
+  hash_projection
+  target
+  guard_intersections
+  normalization_preserves_distinctions
+  hash_excludes_native_but_validates_it
+  native_envelope
+  edge_cases
+  vectors
+  metadata_edges
+  target_edges
+  guard_edges
+  reference-artifacts
+)
   goat_scenario(format.oracle.${scenario} "format-oracle" TIMEOUT 40 COMMAND
     "$<TARGET_FILE:format_oracle_testing>" "${scenario}" "${CMAKE_BINARY_DIR}"
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/schema-source.json")
@@ -788,7 +1572,7 @@ if(TARGET format_oracle_ubsan_testing)
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/schema-source.json")
 endif()
 
-# #336: independent bytecode, ZIP, hash and declaration fixtures; read-only goldens.
+# Check bytecode, ZIP, hashes and declarations against fixed reference files.
 foreach(scenario bytecode modules fixtures vectors zip)
   goat_scenario(format.binary.${scenario} "format-oracle;format-binary" TIMEOUT 40 COMMAND
     "$<TARGET_FILE:format_binary_testing>" "${scenario}" "${CMAKE_BINARY_DIR}"
@@ -806,7 +1590,7 @@ if(TARGET format_binary_ubsan_testing)
     "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/schema-source.json")
 endif()
 
-# Stable scenario IDs for the shared execution/report migration (#337).
+# Check inspector report parsing against recorded executions.
 foreach(scenario parity parsing)
   goat_scenario(helpers.inspect.${scenario} "migration-helpers" TIMEOUT 40 COMMAND
     "$<TARGET_FILE:inspect_report_testing>" "${scenario}" "${CMAKE_BINARY_DIR}"
@@ -820,7 +1604,19 @@ goat_scenario(helpers.inspect.reject-mutant "migration-helpers" TIMEOUT 40 COMMA
   "${PROJECT_SOURCE_DIR}/docs/module-format-v1/inspect-report.schema.json"
   "${PROJECT_SOURCE_DIR}/docs/module-format-v1" accept-invalid)
 set_tests_properties(helpers.inspect.reject-mutant PROPERTIES WILL_FAIL TRUE)
-foreach(scenario real compile-failure capture environment mismatch expected-crlf invalid-utf8 missing-diagnostic unexpected-success unexpected-failure invalid-path)
+foreach(scenario
+  real
+  compile-failure
+  capture
+  environment
+  mismatch
+  expected-crlf
+  invalid-utf8
+  missing-diagnostic
+  unexpected-success
+  unexpected-failure
+  invalid-path
+)
   goat_scenario(helpers.execution.${scenario} "migration-helpers" TIMEOUT 90 COMMAND
     "$<TARGET_FILE:module_execution_testing>" "${scenario}" "${CMAKE_BINARY_DIR}"
     "${PROJECT_SOURCE_DIR}/test/data" "$<TARGET_FILE:module_import_execution_testing>")
@@ -832,13 +1628,28 @@ foreach(scenario native.characters native.unicode native.interactive)
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
 
-foreach(timed_execution_case IN ITEMS clock success nonzero boundary duration truncate-out truncate-err timeout crash start-error null-clock cleanup-failure descendant-exit descendant-timeout)
+foreach(timed_execution_case IN ITEMS
+  clock
+  success
+  nonzero
+  boundary
+  duration
+  truncate-out
+  truncate-err
+  timeout
+  crash
+  start-error
+  null-clock
+  cleanup-failure
+  descendant-exit
+  descendant-timeout
+)
   goat_scenario(framework.timed-execution.${timed_execution_case} "scenario-execution;native-performance-controls" TIMEOUT 30 COMMAND
     "$<TARGET_FILE:timed_execution_testing>" "${timed_execution_case}"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
 
-# #394: independent C integrity gate after full original/C parity.
+# Verify the bytes and manifest used by the reference-input tests.
 goat_scenario(tool.frozen-samples "tool;frozen-samples-c;migration-cleanup" TIMEOUT 60 COMMAND
   "$<TARGET_FILE:frozen_samples>" --check --data "${PROJECT_SOURCE_DIR}/test/data/python-samples")
 goat_scenario(tool.frozen-samples-self-test "tool;frozen-samples-c;migration-cleanup" TIMEOUT 180 COMMAND
@@ -851,7 +1662,20 @@ goat_scenario(format.vectors.controls "format;format-vectors;migration-cleanup" 
   "${CMAKE_COMMAND}" "-DGENERATOR=$<TARGET_FILE:format_vectors>" "-DROOT=${PROJECT_SOURCE_DIR}"
   "-DWORK=${CMAKE_BINARY_DIR}" -P "${PROJECT_SOURCE_DIR}/test/support/format_vectors_controls.cmake")
 
-foreach(operator_case lookup receiver continuation unwind nested builtin lexical lifetime builtin-gc result-trace builtin-policy failed-file)
+foreach(operator_case
+  lookup
+  receiver
+  continuation
+  unwind
+  nested
+  builtin
+  lexical
+  lifetime
+  builtin-gc
+  result-trace
+  builtin-policy
+  failed-file
+)
   goat_suite(component.operator_dispatch.${operator_case} "component;operator-dispatch"
     "$<TARGET_FILE:operator_dispatch_testing>" "${operator_case}")
 endforeach()
@@ -861,28 +1685,89 @@ foreach(operator_case conservative logical update runtime builtin mutation switc
     "$<TARGET_FILE:operator_analysis_testing>" "${operator_case}")
 endforeach()
 
-foreach(operator_case matrix arity values order invalid access updates continuation cleanup builtin lifetime builtin-regression)
+foreach(operator_case
+  matrix
+  arity
+  values
+  order
+  invalid
+  access
+  updates
+  continuation
+  cleanup
+  builtin
+  lifetime
+  builtin-regression
+)
   goat_suite(component.operator_arithmetic.${operator_case} "component;operator-arithmetic"
     "$<TARGET_FILE:operator_arithmetic_testing>" "${operator_case}")
 endforeach()
 
-foreach(operator_case IN ITEMS matrix fallback invalid lookup access independent truth identity
-    order continuation lifetime builtin builtin-regression)
+foreach(operator_case IN ITEMS
+  matrix
+  fallback
+  invalid
+  lookup
+  access
+  independent
+  truth
+  identity
+  order
+  continuation
+  lifetime
+  builtin
+  builtin-regression
+)
   goat_suite(component.operator_comparison.${operator_case} "component;operator-comparison"
     "$<TARGET_FILE:operator_comparison_testing>" "${operator_case}")
 endforeach()
 
-foreach(operator_case IN ITEMS matrix fallback lookup access order invalid continuation lifetime builtin failed-file wire)
+foreach(operator_case IN ITEMS
+  matrix
+  fallback
+  lookup
+  access
+  order
+  invalid
+  continuation
+  lifetime
+  builtin
+  failed-file
+  wire
+)
   goat_suite(component.operator_logical.${operator_case} "component;operator-logical"
     "$<TARGET_FILE:operator_logical_testing>" "${operator_case}")
 endforeach()
 
-foreach(operator_case IN ITEMS matrix order mutation analysis module fallback lookup continuation lifetime failed-file wire)
+foreach(operator_case IN ITEMS
+  matrix
+  order
+  mutation
+  analysis
+  module
+  fallback
+  lookup
+  continuation
+  lifetime
+  failed-file
+  wire
+)
   goat_suite(component.operator_index.${operator_case} "component;operator-index"
     "$<TARGET_FILE:operator_index_testing>" "${operator_case}")
 endforeach()
 
-foreach(operator_case IN ITEMS matrix order mutation updates early invalid unwind continuation builtin analysis)
+foreach(operator_case IN ITEMS
+  matrix
+  order
+  mutation
+  updates
+  early
+  invalid
+  unwind
+  continuation
+  builtin
+  analysis
+)
   goat_suite(component.operator_update.${operator_case} "component;operator-update"
     "$<TARGET_FILE:operator_update_testing>" "${operator_case}")
 endforeach()
@@ -892,12 +1777,69 @@ foreach(operator_case matrix order property bypass lookup lifetime continuation 
     "$<TARGET_FILE:operator_call_testing>" "${operator_case}")
 endforeach()
 
-foreach(continuation_case step-gc-no-replay step-gc-range step-gc-host-cancel step-gc-cancel-backend step-gc-init-cancel step-gc-init-cancel-direct step-gc-init-backend-direct temporaries step-gc-temporaries step-gc-mixed step-gc-method-gc step-gc-method-recursion step-gc-published-finally step-gc-trace step-gc-init-caller mixed unwind escape trace strict-bool recursion method-gc published-finally method-recursion method-unwind init-vm init-method init-caller init-static init-validation init-return init-unwind init-trace init-native-trace init-cancel-direct init-backend-direct init-cancel init-snapshot init-gc-closure init-gc-exception init-gc-reentrant no-replay range host-cancel cancel-backend)
+foreach(continuation_case
+  step-gc-no-replay
+  step-gc-range
+  step-gc-host-cancel
+  step-gc-cancel-backend
+  step-gc-init-cancel
+  step-gc-init-cancel-direct
+  step-gc-init-backend-direct
+  temporaries
+  step-gc-temporaries
+  step-gc-mixed
+  step-gc-method-gc
+  step-gc-method-recursion
+  step-gc-published-finally
+  step-gc-trace
+  step-gc-init-caller
+  mixed
+  unwind
+  escape
+  trace
+  strict-bool
+  recursion
+  method-gc
+  published-finally
+  method-recursion
+  method-unwind
+  init-vm
+  init-method
+  init-caller
+  init-static
+  init-validation
+  init-return
+  init-unwind
+  init-trace
+  init-native-trace
+  init-cancel-direct
+  init-backend-direct
+  init-cancel
+  init-snapshot
+  init-gc-closure
+  init-gc-exception
+  init-gc-reentrant
+  no-replay
+  range
+  host-cancel
+  cancel-backend
+)
   goat_suite(component.native_continuation.${continuation_case} "component;native-continuation"
     "$<TARGET_FILE:native_continuation_testing>" "${continuation_case}")
 endforeach()
 
-foreach(operator_case arithmetic comparison logical index call unwind examples composition init-modes init-trace)
+foreach(operator_case
+  arithmetic
+  comparison
+  logical
+  index
+  call
+  unwind
+  examples
+  composition
+  init-modes
+  init-trace
+)
   goat_scenario(native.operators.${operator_case} "native;native-operators;language-roundtrip" TIMEOUT 200 COMMAND
     "$<TARGET_FILE:native_operator_testing>" "native.operators.${operator_case}" "$<TARGET_FILE:goat>"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
@@ -912,7 +1854,7 @@ foreach(operator_case semantics trace initializer)
   endforeach()
 endforeach()
 
-# One discoverable gate for the final operator/arguments integration matrix (#505).
+# Group operator and argument tests under a common CTest label.
 # Preserve existing labels so Linux and Windows CI continue running these tests.
 get_property(operator_tests DIRECTORY PROPERTY TESTS)
 foreach(operator_test IN LISTS operator_tests)
@@ -960,7 +1902,32 @@ goat_suite(core.gc_ownership "core;gc-ownership" $<TARGET_FILE:unit_testing> --g
 
 goat_suite(core.gc_dispatch "core;integration;gc-boundary" $<TARGET_FILE:gc_dispatch_testing>)
 
-foreach(mode parked-return parked-exception joined-return joined-exception published-return published-exception mixed-return mixed-exception withdrawn-return withdrawn-exception republished-return republished-exception args-published-return args-published-exception args-mixed-return args-mixed-exception nested-args-published-return nested-args-published-exception nested-args-mixed-return nested-args-mixed-exception method-nested-args-published-return method-nested-args-published-exception method-nested-args-mixed-return method-nested-args-mixed-exception)
+foreach(mode
+  parked-return
+  parked-exception
+  joined-return
+  joined-exception
+  published-return
+  published-exception
+  mixed-return
+  mixed-exception
+  withdrawn-return
+  withdrawn-exception
+  republished-return
+  republished-exception
+  args-published-return
+  args-published-exception
+  args-mixed-return
+  args-mixed-exception
+  nested-args-published-return
+  nested-args-published-exception
+  nested-args-mixed-return
+  nested-args-mixed-exception
+  method-nested-args-published-return
+  method-nested-args-published-exception
+  method-nested-args-mixed-return
+  method-nested-args-mixed-exception
+)
   goat_suite(core.gc_dispatch.${mode} "core;integration;gc-boundary"
     $<TARGET_FILE:gc_dispatch_testing> ${mode})
   set_tests_properties(core.gc_dispatch.${mode} PROPERTIES TIMEOUT 30)
@@ -989,7 +1956,39 @@ foreach(scalar_case alias substring copy failure retry host-exception host-bad-s
   endforeach()
 endforeach()
 
-foreach(gc_case temporaries mixed unwind escape trace strict-bool recursion method-gc published-finally method-recursion method-unwind init-vm init-method init-caller init-static init-validation init-return init-unwind init-trace init-native-trace init-cancel-direct init-backend-direct init-cancel init-snapshot init-gc-closure init-gc-exception init-gc-reentrant no-replay range host-cancel cancel-backend)
+foreach(gc_case
+  temporaries
+  mixed
+  unwind
+  escape
+  trace
+  strict-bool
+  recursion
+  method-gc
+  published-finally
+  method-recursion
+  method-unwind
+  init-vm
+  init-method
+  init-caller
+  init-static
+  init-validation
+  init-return
+  init-unwind
+  init-trace
+  init-native-trace
+  init-cancel-direct
+  init-backend-direct
+  init-cancel
+  init-snapshot
+  init-gc-closure
+  init-gc-exception
+  init-gc-reentrant
+  no-replay
+  range
+  host-cancel
+  cancel-backend
+)
   goat_suite(core.gc_continuation.${gc_case} "core;gc-boundary;native-continuation"
     "$<TARGET_FILE:native_continuation_testing>" "${gc_case}" runtime)
 endforeach()
@@ -1016,14 +2015,126 @@ foreach(scalar_case alias substring copy failure retry host-exception host-bad-s
   set_tests_properties(core.gc_native_startup.${scalar_case} PROPERTIES TIMEOUT 30)
 endforeach()
 
-foreach(init_case success failure workers-success workers-failure recursive-success recursive-failure entry-success entry-failure property-read-success property-read-failure property-write-success property-write-failure property-check-success property-check-failure property-inherited-read-success property-inherited-read-failure property-inherited-write-success property-inherited-write-failure property-inherited-check-success property-inherited-check-failure property-inherited-shadow-read-success property-inherited-shadow-read-failure property-inherited-shadow-write-success property-inherited-shadow-write-failure property-inherited-shadow-check-success property-inherited-shadow-check-failure bound-capture-read-success bound-capture-read-failure bound-capture-write-success bound-capture-write-failure bound-capture-check-success bound-capture-check-failure bound-lexical-read-success bound-lexical-read-failure bound-lexical-write-success bound-lexical-write-failure bound-lexical-check-success bound-lexical-check-failure bound-capture-heap-success bound-capture-heap-failure bound-lexical-heap-success bound-lexical-heap-failure operator-add-success operator-add-failure operator-unary-success operator-unary-failure operator-not-success operator-not-failure operator-and-success operator-and-failure operator-or-success operator-or-failure operator-less-success operator-less-failure operator-opposite-success operator-opposite-failure operator-index-success operator-index-failure operator-setter-success operator-setter-failure operator-fallback-success operator-fallback-failure operator-fallback-write-success operator-fallback-write-failure origin-direct-success origin-direct-failure origin-method-success origin-method-failure origin-operator-success origin-operator-failure origin-callable-success origin-callable-failure origin-startup-success origin-startup-failure origin-builtin-success origin-builtin-failure observation-str-stable-success observation-str-stable-failure observation-str-remove-success observation-str-remove-failure observation-format-stable-success observation-format-stable-failure observation-format-remove-success observation-format-remove-failure observation-method-stable-success observation-method-stable-failure observation-method-remove-success observation-method-remove-failure observation-print-stable-success observation-print-stable-failure observation-print-remove-success observation-print-remove-failure observation-println-stable-success observation-println-stable-failure observation-println-remove-success observation-println-remove-failure)
+foreach(init_case
+  success
+  failure
+  workers-success
+  workers-failure
+  recursive-success
+  recursive-failure
+  entry-success
+  entry-failure
+  property-read-success
+  property-read-failure
+  property-write-success
+  property-write-failure
+  property-check-success
+  property-check-failure
+  property-inherited-read-success
+  property-inherited-read-failure
+  property-inherited-write-success
+  property-inherited-write-failure
+  property-inherited-check-success
+  property-inherited-check-failure
+  property-inherited-shadow-read-success
+  property-inherited-shadow-read-failure
+  property-inherited-shadow-write-success
+  property-inherited-shadow-write-failure
+  property-inherited-shadow-check-success
+  property-inherited-shadow-check-failure
+  bound-capture-read-success
+  bound-capture-read-failure
+  bound-capture-write-success
+  bound-capture-write-failure
+  bound-capture-check-success
+  bound-capture-check-failure
+  bound-lexical-read-success
+  bound-lexical-read-failure
+  bound-lexical-write-success
+  bound-lexical-write-failure
+  bound-lexical-check-success
+  bound-lexical-check-failure
+  bound-capture-heap-success
+  bound-capture-heap-failure
+  bound-lexical-heap-success
+  bound-lexical-heap-failure
+  operator-add-success
+  operator-add-failure
+  operator-unary-success
+  operator-unary-failure
+  operator-not-success
+  operator-not-failure
+  operator-and-success
+  operator-and-failure
+  operator-or-success
+  operator-or-failure
+  operator-less-success
+  operator-less-failure
+  operator-opposite-success
+  operator-opposite-failure
+  operator-index-success
+  operator-index-failure
+  operator-setter-success
+  operator-setter-failure
+  operator-fallback-success
+  operator-fallback-failure
+  operator-fallback-write-success
+  operator-fallback-write-failure
+  origin-direct-success
+  origin-direct-failure
+  origin-method-success
+  origin-method-failure
+  origin-operator-success
+  origin-operator-failure
+  origin-callable-success
+  origin-callable-failure
+  origin-startup-success
+  origin-startup-failure
+  origin-builtin-success
+  origin-builtin-failure
+  observation-str-stable-success
+  observation-str-stable-failure
+  observation-str-remove-success
+  observation-str-remove-failure
+  observation-format-stable-success
+  observation-format-stable-failure
+  observation-format-remove-success
+  observation-format-remove-failure
+  observation-method-stable-success
+  observation-method-stable-failure
+  observation-method-remove-success
+  observation-method-remove-failure
+  observation-print-stable-success
+  observation-print-stable-failure
+  observation-print-remove-success
+  observation-print-remove-failure
+  observation-println-stable-success
+  observation-println-stable-failure
+  observation-println-remove-success
+  observation-println-remove-failure
+)
   goat_suite(core.gc_module_initialization.${init_case} "core;gc-boundary;integration"
     "$<TARGET_FILE:gc_module_initialization_testing>" "${init_case}")
   set_tests_properties(core.gc_module_initialization.${init_case} PROPERTIES TIMEOUT 30)
 endforeach()
 
 # Remaining container serialization paths, including operator forms.
-foreach(serialization_case object-string-add object-char-add object-append array detached separator char-separator string-add char-add append builder-add shift compound self)
+foreach(serialization_case
+  object-string-add
+  object-char-add
+  object-append
+  array
+  detached
+  separator
+  char-separator
+  string-add
+  char-add
+  append
+  builder-add
+  shift
+  compound
+  self
+)
   foreach(graph_mode stable remove)
     foreach(outcome success failure)
       set(case_name "observation-serialize-${serialization_case}-${graph_mode}-${outcome}")
@@ -1065,7 +2176,20 @@ foreach(suite IN LISTS gc_acceptance_tests)
   endif()
 endforeach()
 
-foreach(mode formula accounting deferred vm no-stats module native disabled pressure pressure-vm pressure-native pressure-no-stats)
+foreach(mode
+  formula
+  accounting
+  deferred
+  vm
+  no-stats
+  module
+  native
+  disabled
+  pressure
+  pressure-vm
+  pressure-native
+  pressure-no-stats
+)
   goat_suite(core.gc_policy.${mode} "core;integration;gc-boundary;gc-acceptance" "$<TARGET_FILE:gc_policy_testing>" ${mode})
   set_tests_properties(core.gc_policy.${mode} PROPERTIES TIMEOUT 30)
 endforeach()
