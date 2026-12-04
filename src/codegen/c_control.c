@@ -61,13 +61,34 @@ c_generated_expression_t c_comparison(const node_t *node, c_generation_context_t
                    value.data,
                    equality && node->vtbl->type == NODE_NOT_EQUAL ? U"true" : U"false");
     } else if (integer_like || left.type == right.type) {
-        static const gchar_t *symbols[] = {U"<", U"<=", U">", U">=", U"==", U"!="};
+        static const gchar_t *const symbols[] = {
+            [COMPARE_LESS] = U"<",
+            [COMPARE_LEQ] = U"<=",
+            [COMPARE_GREATER] = U">",
+            [COMPARE_GREQ] = U">=",
+            [COMPARE_EQUAL] = U"==",
+            [COMPARE_NOT_EQUAL] = U"!=",
+        };
         add_source(prelude, 0, U"bool %s = %s %s %s;", value.data, a.data, symbols[kind], b.data);
     } else {
         context->helper_flags |= C_HELPER_COMPARISON;
         /* Helper bits: less=1, equal=2, greater=4, unordered=8. */
-        static const unsigned masks[] = {1, 3, 4, 6, 2, 13};
-        static const unsigned reversed[] = {4, 6, 1, 3, 2, 13};
+        static const unsigned masks[] = {
+            [COMPARE_LESS] = 1,
+            [COMPARE_LEQ] = 3,
+            [COMPARE_GREATER] = 4,
+            [COMPARE_GREQ] = 6,
+            [COMPARE_EQUAL] = 2,
+            [COMPARE_NOT_EQUAL] = 13,
+        };
+        static const unsigned reversed[] = {
+            [COMPARE_LESS] = 4,
+            [COMPARE_LEQ] = 6,
+            [COMPARE_GREATER] = 1,
+            [COMPARE_GREQ] = 3,
+            [COMPARE_EQUAL] = 2,
+            [COMPARE_NOT_EQUAL] = 13,
+        };
         bool integer_left = left.type == C_VALUE_INT64 || left.type == C_VALUE_CHAR;
         add_source(prelude,
                    0,

@@ -1,3 +1,7 @@
+/** @file zip_archive.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Reads and writes ZIP archives through bounded in-memory streams.
+ */
 #include "lib/archive/zip_archive.h"
 
 #include "unzip.h"
@@ -164,18 +168,20 @@ static zlib_filefunc64_def callbacks(memory_stream *s) {
 }
 
 const char *zip_status_string(zip_status_t status) {
-    static const char *const messages[] = {"success",
-                                           "invalid argument",
-                                           "out of memory",
-                                           "malformed ZIP",
-                                           "ZIP64 unsupported",
-                                           "multidisk ZIP unsupported",
-                                           "unsupported ZIP feature",
-                                           "capacity exceeded",
-                                           "size mismatch",
-                                           "CRC mismatch",
-                                           "invalid Deflate stream",
-                                           "local/central header mismatch"};
+    static const char *const messages[] = {
+        [ZIP_SUCCESS] = "success",
+        [ZIP_INVALID] = "invalid argument",
+        [ZIP_MEMORY] = "out of memory",
+        [ZIP_FORMAT] = "malformed ZIP",
+        [ZIP_ZIP64] = "ZIP64 unsupported",
+        [ZIP_MULTIDISK] = "multidisk ZIP unsupported",
+        [ZIP_UNSUPPORTED] = "unsupported ZIP feature",
+        [ZIP_CAPACITY] = "capacity exceeded",
+        [ZIP_SIZE] = "size mismatch",
+        [ZIP_CRC] = "CRC mismatch",
+        [ZIP_DEFLATE] = "invalid Deflate stream",
+        [ZIP_HEADER_MISMATCH] = "local/central header mismatch",
+    };
     return (unsigned)status < sizeof(messages) / sizeof(*messages) ? messages[status]
                                                                    : "unknown ZIP error";
 }

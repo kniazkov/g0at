@@ -2023,75 +2023,90 @@ static bool exec_MODULE_IMPORT(runtime_t *runtime, instruction_t instr, thread_t
     return execute_file_link(runtime, thread, module_files_import(files, instr.arg1));
 }
 
-/** @brief Array of instruction execution functions for the Goat virtual machine. */
-static instr_executor_t executors[] = {
-    exec_NOP,      /**< No operation - does nothing. */
-    exec_ARG,      /**< Argument push onto the argument stack. */
-    exec_END,      /**< Ends the program immediately. */
-    exec_JUMP,     /**< Unconditionally jumps to another instruction. */
-    exec_JIF,      /**< Jumps to another instruction if the stack contains `false`. */
-    exec_POP,      /**< Pops an object off the data stack. */
-    exec_DUP,      /**< Duplicates the top stack value. */
-    exec_NIL,      /**< Pushes a null object onto the data stack. */
-    exec_TRUE,     /**< Pushes the boolean value true onto the data stack. */
-    exec_FALSE,    /**< Pushes the boolean value false onto the data stack. */
-    exec_ILOAD32,  /**< Pushes a 32-bit integer onto the data stack. */
-    exec_ILOAD64,  /**< Pushes a 64-bit integer onto the data stack. */
-    exec_RLOAD,    /**< Pushes a 64-bit float onto the data stack. */
-    exec_SLOAD,    /**< Pushes a static string onto the data stack. */
-    exec_CLOAD,    /**< Pushes a character code onto the data stack. */
-    exec_VLOAD,    /**< Loads a variable value onto the data stack or `null` if undefined. */
-    exec_VAR,      /**< Declares a new mutable variable in current context. */
-    exec_CONST,    /**< Declares a new immutable constant in current context. */
-    exec_STORE,    /**< Stores to existing variable or creates new if not found. */
-    exec_GETPROP,  /**< Pushes the named property of the top object, or `null` if missing. */
-    exec_SETPROP,  /**< Stores the value below the top into the named property of the top object. */
-    exec_UPLUS,    /**< Applies unary plus to the top value. */
-    exec_UMINUS,   /**< Negates the top value. */
-    exec_INC,      /**< Applies numeric increment. */
-    exec_DEC,      /**< Applies numeric decrement. */
-    exec_LNOT,     /**< Negates truthiness. */
-    exec_BOOL,     /**< Converts truthiness or completes a retained logical selection. */
-    exec_BNOT,     /**< Inverts integer bits. */
-    exec_LAND,     /**< Selects &&, or short-circuits on absent handler and false LHS. */
-    exec_LOR,      /**< Selects ||, or short-circuits on absent handler and true LHS. */
-    exec_BAND,     /**< Computes integer bitwise AND. */
-    exec_BOR,      /**< Computes integer bitwise OR. */
-    exec_BXOR,     /**< Computes integer bitwise XOR. */
-    exec_SHL,      /**< Shifts integer bits left. */
-    exec_SHR,      /**< Shifts integer bits right with sign extension. */
-    exec_ADD,      /**< Adds the top two objects of the stack. */
-    exec_SUB,      /**< Subtracts the top two objects of the stack. */
-    exec_MUL,      /**< Multiplies the top two objects on the data stack. */
-    exec_DIVIDE,   /**< Divides the first object by the second on the data stack. */
-    exec_MODULO,   /**< Computes the modulo of the top two objects on the data stack. */
-    exec_POWER,    /**< Raises the first object to the power of the second. */
-    exec_LESS,     /**< Checks if first < second and pushes boolean result. */
-    exec_LEQ,      /**< Checks if first <= second and pushes boolean result. */
-    exec_GREATER,  /**< Checks if first > second and pushes boolean result. */
-    exec_GREQ,     /**< Checks if first >= second and pushes boolean result. */
-    exec_EQUAL,    /**< Pushes `true` if top two objects are equal. */
-    exec_DIFF,     /**< Pushes `true` if top two objects are not equal. */
-    exec_FUNC,     /**< Creates a new function object. */
-    exec_CALL,     /**< Calls a function with arguments from the data stack. */
-    exec_CALLM,    /**< Calls a method, passing the receiver to the callee. */
-    exec_RET,      /**< Returns from current function. */
-    exec_ENTER,    /**< Creates a new context, inheriting from the current one. */
-    exec_LEAVE,    /**< Restores the parent and pushes the departed context's data. */
-    exec_RESTORE,  /**< Restores the parent without a stack result. */
-    exec_TRY,      /**< Creates an exception-handler context. */
-    exec_THROW,    /**< Unwinds to the nearest exception handler. */
-    exec_GETINDEX, /**< Reads through the indexing virtual method. */
-    exec_SETINDEX, /**< Writes through the indexing virtual method. */
-    exec_ARRAY,    /**< Creates a new array. */
-    exec_INHERIT,  /**< Enters an explicitly derived object. */
-    exec_LOOP_ENTER,  exec_LOOP_JUMP,      exec_DUPN,          exec_ROTATE,
-    exec_SNAPSHOT,    exec_ITER_NEXT,      exec_FINALLY_ENTER, exec_FINALLY_LEAVE,
-    exec_FINALLY_END, exec_declaration,    exec_declaration,   exec_binding,
-    exec_binding,     exec_MODULE_INCLUDE, exec_MODULE_IMPORT, exec_reserved,
-    exec_reserved,    exec_write_check,    exec_CHECKINDEX,    exec_write_check,
-    exec_binding,     exec_BYTELOAD
-    // Additional opcodes can be added here in the future...
+/** @brief Instruction handlers indexed by the opcode stored in bytecode. */
+static const instr_executor_t executors[] = {
+    [NOP] = exec_NOP,
+    [ARG] = exec_ARG,
+    [END] = exec_END,
+    [JUMP] = exec_JUMP,
+    [JIF] = exec_JIF,
+    [POP] = exec_POP,
+    [DUP] = exec_DUP,
+    [NIL] = exec_NIL,
+    [TRUE] = exec_TRUE,
+    [FALSE] = exec_FALSE,
+    [ILOAD32] = exec_ILOAD32,
+    [ILOAD64] = exec_ILOAD64,
+    [RLOAD] = exec_RLOAD,
+    [SLOAD] = exec_SLOAD,
+    [CLOAD] = exec_CLOAD,
+    [VLOAD] = exec_VLOAD,
+    [VAR] = exec_VAR,
+    [CONST] = exec_CONST,
+    [STORE] = exec_STORE,
+    [GETPROP] = exec_GETPROP,
+    [SETPROP] = exec_SETPROP,
+    [UPLUS] = exec_UPLUS,
+    [UMINUS] = exec_UMINUS,
+    [INC] = exec_INC,
+    [DEC] = exec_DEC,
+    [LNOT] = exec_LNOT,
+    [BOOL] = exec_BOOL,
+    [BNOT] = exec_BNOT,
+    [LAND] = exec_LAND,
+    [LOR] = exec_LOR,
+    [BAND] = exec_BAND,
+    [BOR] = exec_BOR,
+    [BXOR] = exec_BXOR,
+    [SHL] = exec_SHL,
+    [SHR] = exec_SHR,
+    [ADD] = exec_ADD,
+    [SUB] = exec_SUB,
+    [MUL] = exec_MUL,
+    [DIVIDE] = exec_DIVIDE,
+    [MODULO] = exec_MODULO,
+    [POWER] = exec_POWER,
+    [LESS] = exec_LESS,
+    [LEQ] = exec_LEQ,
+    [GREATER] = exec_GREATER,
+    [GREQ] = exec_GREQ,
+    [EQUAL] = exec_EQUAL,
+    [DIFF] = exec_DIFF,
+    [FUNC] = exec_FUNC,
+    [CALL] = exec_CALL,
+    [CALLM] = exec_CALLM,
+    [RET] = exec_RET,
+    [ENTER] = exec_ENTER,
+    [LEAVE] = exec_LEAVE,
+    [RESTORE] = exec_RESTORE,
+    [TRY] = exec_TRY,
+    [THROW] = exec_THROW,
+    [GETINDEX] = exec_GETINDEX,
+    [SETINDEX] = exec_SETINDEX,
+    [ARRAY] = exec_ARRAY,
+    [INHERIT] = exec_INHERIT,
+    [LOOP_ENTER] = exec_LOOP_ENTER,
+    [LOOP_JUMP] = exec_LOOP_JUMP,
+    [DUPN] = exec_DUPN,
+    [ROTATE] = exec_ROTATE,
+    [SNAPSHOT] = exec_SNAPSHOT,
+    [ITER_NEXT] = exec_ITER_NEXT,
+    [FINALLY_ENTER] = exec_FINALLY_ENTER,
+    [FINALLY_LEAVE] = exec_FINALLY_LEAVE,
+    [FINALLY_END] = exec_FINALLY_END,
+    [DVAR] = exec_declaration,
+    [DCONST] = exec_declaration,
+    [BLOAD] = exec_binding,
+    [BSTORE] = exec_binding,
+    [MODULE_INCLUDE] = exec_MODULE_INCLUDE,
+    [MODULE_IMPORT] = exec_MODULE_IMPORT,
+    [MODULE_MAIN] = exec_reserved,
+    [MODULE_DIR] = exec_reserved,
+    [CHECKPROP] = exec_write_check,
+    [CHECKINDEX] = exec_CHECKINDEX,
+    [CHECKVAR] = exec_write_check,
+    [CHECKBOUND] = exec_binding,
+    [BYTELOAD] = exec_BYTELOAD,
 };
 
 /** @brief One native driver owns only its function; nested VM frames remain ordinary calls. */

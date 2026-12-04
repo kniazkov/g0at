@@ -432,41 +432,32 @@ static bool macros_match(const char *text, const goat_native_environment *env) {
         || has_macro(text, "__x86_64__") != (env->architecture == GOAT_ARCH_X86_64)
         || has_macro(text, "__i386__") != (env->architecture == GOAT_ARCH_X86))
         return false;
+
     /* Every supported baseline deliberately excludes these elevated settings. */
-    const char *extra[] = {"__AVX__",
-                           "__AVX2__",
-                           "__AVX512F__",
-                           "__FMA__",
-                           "__BMI__",
-                           "__BMI2__",
-                           "__SSE3__",
-                           "__SSSE3__",
-                           "__SSE4_1__",
-                           "__SSE4_2__",
-                           "__ARM_FEATURE_SVE",
-                           "__ARM_FEATURE_ATOMICS",
-                           "__ARM_FEATURE_CRYPTO",
-                           "__ARM_FEATURE_AES",
-                           "__ARM_FEATURE_SHA2",
-                           "__ARM_FEATURE_SVE2"};
-    const uint64_t bits[] = {GOAT_CPU_AVX,
-                             GOAT_CPU_AVX2,
-                             GOAT_CPU_AVX512F,
-                             GOAT_CPU_FMA,
-                             GOAT_CPU_BMI1,
-                             GOAT_CPU_BMI2,
-                             GOAT_CPU_SSE3,
-                             GOAT_CPU_SSSE3,
-                             GOAT_CPU_SSE4_1,
-                             GOAT_CPU_SSE4_2,
-                             GOAT_CPU_SVE,
-                             GOAT_CPU_LSE,
-                             GOAT_CPU_AES,
-                             GOAT_CPU_AES,
-                             GOAT_CPU_SHA2,
-                             GOAT_CPU_SVE2};
-    for (size_t i = 0; i < sizeof(extra) / sizeof(*extra); i++)
-        if (has_macro(text, extra[i]) != ((env->cpu_features & bits[i]) != 0))
+    static const struct {
+        const char *macro;
+        uint64_t feature;
+    } features[] = {
+        {"__AVX__", GOAT_CPU_AVX},
+        {"__AVX2__", GOAT_CPU_AVX2},
+        {"__AVX512F__", GOAT_CPU_AVX512F},
+        {"__FMA__", GOAT_CPU_FMA},
+        {"__BMI__", GOAT_CPU_BMI1},
+        {"__BMI2__", GOAT_CPU_BMI2},
+        {"__SSE3__", GOAT_CPU_SSE3},
+        {"__SSSE3__", GOAT_CPU_SSSE3},
+        {"__SSE4_1__", GOAT_CPU_SSE4_1},
+        {"__SSE4_2__", GOAT_CPU_SSE4_2},
+        {"__ARM_FEATURE_SVE", GOAT_CPU_SVE},
+        {"__ARM_FEATURE_ATOMICS", GOAT_CPU_LSE},
+        {"__ARM_FEATURE_CRYPTO", GOAT_CPU_AES},
+        {"__ARM_FEATURE_AES", GOAT_CPU_AES},
+        {"__ARM_FEATURE_SHA2", GOAT_CPU_SHA2},
+        {"__ARM_FEATURE_SVE2", GOAT_CPU_SVE2},
+    };
+
+    for (size_t i = 0; i < sizeof(features) / sizeof(*features); i++)
+        if (has_macro(text, features[i].macro) != ((env->cpu_features & features[i].feature) != 0))
             return false;
     const char *unmodeled[] =
         {"__POPCNT__", "__LZCNT__", "__F16C__", "__PCLMUL__", "__RDRND__", "__RDSEED__", "__SHA__"};

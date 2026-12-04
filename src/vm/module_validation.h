@@ -21,6 +21,9 @@ typedef enum {
     MODULE_CHECK_NATIVE
 } module_validation_check_t;
 
+/** @brief Shared diagnostic label for a validation step. */
+const char *module_validation_check_name(module_validation_check_t check);
+
 typedef enum {
     MODULE_CHECK_PASSED,
     MODULE_CHECK_FAILED,
@@ -85,7 +88,7 @@ typedef struct validated_module validated_module_t;
  * lookup or semantic re-analysis occurs, in any native mode. Native mode is
  * deliberately not an argument. NULL options use SIZE_MAX limits/no report.
  * Callbacks may observe independent errors; skipped checks are never successes.
- * Existing bytecode allocation uses the core fatal-OOM policy (#236).
+ * Existing bytecode allocation uses the core fatal-OOM policy.
  */
 module_validation_result_t validate_module(const void *data,
                                            size_t size,

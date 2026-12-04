@@ -23,17 +23,17 @@ typedef struct function_summary_t function_summary_t;
 typedef struct function_call_graph_t function_call_graph_t;
 
 typedef enum {
-    ANALYSIS_EVENT_ANY = 0, /**< Query wildcard; never recorded. */
-    ANALYSIS_VALUE_WRITE,
-    ANALYSIS_STATE_JOIN,
-    ANALYSIS_DECLARATION_SUMMARY,
-    ANALYSIS_UNREACHABLE,      /**< Subtree root; declarator and value are NULL. */
-    ANALYSIS_NODE_FLAGS,       /**< Final proof snapshot, including zero (no proof). */
-    ANALYSIS_FUNCTION_SUMMARY, /**< Function-body facts, independent of later analysis. */
-    ANALYSIS_CALL_EDGE,        /**< Call-site target; NULL callee means unknown or graph limit. */
-    ANALYSIS_CALL_GROUP,       /**< Strongly connected component membership. */
-    ANALYSIS_C_EXPRESSION,     /**< Per-signature pointwise C expression proof. */
-    ANALYSIS_LITERAL_VALUE     /**< Value at construction, before the result can escape. */
+    ANALYSIS_EVENT_ANY = 0,       /**< Query wildcard; never recorded. */
+    ANALYSIS_VALUE_WRITE,         /**< Value assigned to a declaration at this point. */
+    ANALYSIS_STATE_JOIN,          /**< Value of a declaration after merging control-flow paths. */
+    ANALYSIS_DECLARATION_SUMMARY, /**< Accumulated abstract value recorded for a declaration. */
+    ANALYSIS_UNREACHABLE,         /**< Subtree root; declarator and value are NULL. */
+    ANALYSIS_NODE_FLAGS,          /**< Final proof snapshot, including zero (no proof). */
+    ANALYSIS_FUNCTION_SUMMARY,    /**< Function-body facts, independent of later analysis. */
+    ANALYSIS_CALL_EDGE,    /**< Call-site target; NULL callee means unknown or graph limit. */
+    ANALYSIS_CALL_GROUP,   /**< Strongly connected component membership. */
+    ANALYSIS_C_EXPRESSION, /**< Per-signature pointwise C expression proof. */
+    ANALYSIS_LITERAL_VALUE /**< Value at construction, before the result can escape. */
 } analysis_event_kind_t;
 
 /** @brief One observation, not a mutable reference to an abstract state. */

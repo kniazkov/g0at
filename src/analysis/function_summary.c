@@ -100,21 +100,23 @@ static void append_effects(string_builder_t *builder, uint32_t effects) {
         append_static_string(builder, U"none");
     else {
         bool separator = false;
-        const uint32_t bits[] = {FUNCTION_EFFECT_INPUT,
-                                 FUNCTION_EFFECT_OUTPUT,
-                                 FUNCTION_EFFECT_EXTERNAL_READ,
-                                 FUNCTION_EFFECT_EXTERNAL_WRITE,
-                                 FUNCTION_EFFECT_UNKNOWN};
-        const gchar_t *names[] = {U"input",
-                                  U"output",
-                                  U"external-read",
-                                  U"external-write",
-                                  U"unknown"};
-        for (size_t i = 0; i < sizeof(bits) / sizeof(*bits); i++) {
-            if (effects & bits[i]) {
+
+        static const struct {
+            const gchar_t *name;
+            uint32_t flag;
+        } entries[] = {
+            {U"input", FUNCTION_EFFECT_INPUT},
+            {U"output", FUNCTION_EFFECT_OUTPUT},
+            {U"external-read", FUNCTION_EFFECT_EXTERNAL_READ},
+            {U"external-write", FUNCTION_EFFECT_EXTERNAL_WRITE},
+            {U"unknown", FUNCTION_EFFECT_UNKNOWN},
+        };
+
+        for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); i++) {
+            if (effects & entries[i].flag) {
                 if (separator)
                     append_char(builder, U'|');
-                append_string(builder, names[i]);
+                append_string(builder, entries[i].name);
                 separator = true;
             }
         }

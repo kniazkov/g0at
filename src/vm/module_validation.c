@@ -10,6 +10,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+const char *module_validation_check_name(module_validation_check_t check) {
+    static const char *const names[] = {
+        [MODULE_CHECK_INPUT] = "input",
+        [MODULE_CHECK_CONTAINER] = "container",
+        [MODULE_CHECK_BYTECODE] = "bytecode",
+        [MODULE_CHECK_NATIVE] = "native",
+    };
+    return names[check];
+}
+
 struct validated_module {
     goat_module_container *container;
     bytecode_t *code;

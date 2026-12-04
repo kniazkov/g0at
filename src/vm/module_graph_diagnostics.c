@@ -338,14 +338,16 @@ static bool render(const module_graph_diagnostic_t *d, void *context) {
     append(o, ": ");
     if (d->validation) {
         const module_validation_diagnostic_t *v = d->validation;
-        static const char *checks[] = {"input", "container", "bytecode", "native"};
         append(o,
                "validation.%s %s (detail %d)",
-               checks[v->check],
+               module_validation_check_name(v->check),
                v->state == MODULE_CHECK_SKIPPED ? "skipped" : "failed",
                v->detail);
         if (v->state == MODULE_CHECK_SKIPPED)
-            append(o, "; prerequisite %s/%d", checks[v->prerequisite], v->container_prerequisite);
+            append(o,
+                   "; prerequisite %s/%d",
+                   module_validation_check_name(v->prerequisite),
+                   v->container_prerequisite);
         else if (v->check == MODULE_CHECK_CONTAINER)
             append(o,
                    "; %s (ZIP %d, JSON %d)",
@@ -374,24 +376,28 @@ static bool render(const module_graph_diagnostic_t *d, void *context) {
     } else
         switch (d->kind) {
             case MODULE_GRAPH_SEARCH: {
-                static const char *causes[] = {"success",
-                                               "invalid search arguments",
-                                               "filesystem failure",
-                                               "module not found",
-                                               "invalid or corrupt module",
-                                               "module name/version mismatch",
-                                               "mainHash mismatch"};
+                static const char *const causes[] = {
+                    [MODULE_SEARCH_OK] = "success",
+                    [MODULE_SEARCH_ARGUMENT] = "invalid search arguments",
+                    [MODULE_SEARCH_IO] = "filesystem failure",
+                    [MODULE_SEARCH_NOT_FOUND] = "module not found",
+                    [MODULE_SEARCH_INVALID_MODULE] = "invalid or corrupt module",
+                    [MODULE_SEARCH_IDENTITY] = "module name/version mismatch",
+                    [MODULE_SEARCH_HASH] = "mainHash mismatch",
+                };
                 const module_search_error_t *e = &node->search;
                 append(o, "search: %s", causes[e->status]);
                 if (e->filesystem.status) {
-                    static const char *causes[] = {"success",
-                                                   "invalid path or object type",
-                                                   "path disappeared or link target missing",
-                                                   "access denied",
-                                                   "already exists",
-                                                   "unsupported filesystem operation",
-                                                   "filesystem object changed",
-                                                   "I/O failure"};
+                    static const char *const causes[] = {
+                        [FS_OK] = "success",
+                        [FS_INVALID] = "invalid path or object type",
+                        [FS_NOT_FOUND] = "path disappeared or link target missing",
+                        [FS_ACCESS] = "access denied",
+                        [FS_EXISTS] = "already exists",
+                        [FS_UNSUPPORTED] = "unsupported filesystem operation",
+                        [FS_CHANGED] = "filesystem object changed",
+                        [FS_IO] = "I/O failure",
+                    };
                     append(o,
                            "; %s (category %d), native code %lu, operation ",
                            causes[e->filesystem.status],

@@ -466,14 +466,20 @@ static void write_analysis(yyjson_mut_doc *doc, yyjson_mut_val *record, const no
             yyjson_mut_obj_add_val(doc, summary, "result", result);
         }
         yyjson_mut_val *effects = yyjson_mut_obj(doc), *may = yyjson_mut_arr(doc);
-        const char *names[] = {"input", "output", "externalRead", "externalWrite"};
-        const uint32_t bits[] = {FUNCTION_EFFECT_INPUT,
-                                 FUNCTION_EFFECT_OUTPUT,
-                                 FUNCTION_EFFECT_EXTERNAL_READ,
-                                 FUNCTION_EFFECT_EXTERNAL_WRITE};
-        for (size_t i = 0; i < 4; ++i)
-            if (s->effects & bits[i])
-                yyjson_mut_arr_add_str(doc, may, names[i]);
+
+        static const struct {
+            const char *name;
+            uint32_t flag;
+        } entries[] = {
+            {"input", FUNCTION_EFFECT_INPUT},
+            {"output", FUNCTION_EFFECT_OUTPUT},
+            {"externalRead", FUNCTION_EFFECT_EXTERNAL_READ},
+            {"externalWrite", FUNCTION_EFFECT_EXTERNAL_WRITE},
+        };
+
+        for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); ++i)
+            if (s->effects & entries[i].flag)
+                yyjson_mut_arr_add_str(doc, may, entries[i].name);
         yyjson_mut_obj_add_val(doc, effects, "may", may);
         yyjson_mut_obj_add_bool(doc,
                                 effects,

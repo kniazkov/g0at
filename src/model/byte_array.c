@@ -455,28 +455,30 @@ METHOD(index_method, "ByteArray.indexOf", index_of)
 METHOD(stream_method, "ByteArray.stream", open_byte_array_stream)
 METHOD(string_method, "ByteArray.toString", to_string)
 #undef METHOD
-static const gchar_t *names[] = {U"init",
-                                 U"append",
-                                 U"<<",
-                                 U"resize",
-                                 U"clear",
-                                 U"shrinkToFit",
-                                 U"slice",
-                                 U"copyTo",
-                                 U"fill",
-                                 U"indexOf",
-                                 U"toString",
-                                 U"stream"};
+static const builtin_method_entry_t methods[] = {
+    {U"init", &init_method},
+    {U"append", &append_method},
+    {U"<<", &append_method},
+    {U"resize", &resize_method},
+    {U"clear", &clear_method},
+    {U"shrinkToFit", &shrink_method},
+    {U"slice", &slice_method},
+    {U"copyTo", &copy_method},
+    {U"fill", &fill_method},
+    {U"indexOf", &index_method},
+    {U"toString", &string_method},
+    {U"stream", &stream_method},
+};
 
 static object_array_t get_keys(const object_t *obj) {
     enum {
-        count = sizeof(names) / sizeof(*names)
+        count = sizeof(methods) / sizeof(*methods)
     };
 
     static object_static_string_t storage[count];
     static object_t *keys[count];
     for (size_t i = 0; i < count; ++i)
-        keys[i] = get_static_string_object(&storage[i], names[i]);
+        keys[i] = get_static_string_object(&storage[i], methods[i].name);
     return (object_array_t){keys, count};
 }
 
@@ -485,33 +487,8 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
         return NULL;
     object_array_t keys = get_keys(obj);
     for (size_t i = 0; i < keys.size; ++i) {
-        if (!compare_objects_using_vtbl(key, keys.items[i])) {
-            switch (i) {
-                case 0:
-                    return get_init_method();
-                case 1:
-                case 2:
-                    return get_append_method();
-                case 3:
-                    return get_resize_method();
-                case 4:
-                    return get_clear_method();
-                case 5:
-                    return get_shrink_method();
-                case 6:
-                    return get_slice_method();
-                case 7:
-                    return get_copy_method();
-                case 8:
-                    return get_fill_method();
-                case 9:
-                    return get_index_method();
-                case 10:
-                    return get_string_method();
-                default:
-                    return get_stream_method();
-            }
-        }
+        if (!compare_objects_using_vtbl(key, keys.items[i]))
+            return methods[i].function->get_object();
     }
     return NULL;
 }
