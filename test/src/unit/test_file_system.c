@@ -8,6 +8,7 @@
 #include "test_file_system.h"
 
 #include "lib/files/binary_file.h"
+#include "lib/files/file_backend.h"
 #include "lib/files/file_system.h"
 #include "lib/files/file_system_internal.h"
 #include "lib/memory/allocate.h"
@@ -51,6 +52,117 @@ static bool content_is(const char *path, const char *expected) {
     bool ok = data && size == strlen(expected) && !memcmp(data, expected, size);
     FREE(data);
     return ok;
+}
+
+static bool backend_permissions(const char *path) {
+    fs_error_t error = {0};
+    ASSERT(!open_file_backend(path, FILE_OPEN_WRITE, &error) && error.status == FS_ACCESS);
+    clear_fs_error(&error);
+    file_backend_t *reader = open_file_backend(path, FILE_OPEN_READ, &error);
+    ASSERT(reader);
+    char data[4];
+    size_t n;
+    ASSERT(!write_file_backend(reader, "X", 1, &n, &error) && !n && error.native_code);
+    clear_fs_error(&error);
+    ASSERT(read_file_backend(reader, data, sizeof(data), &n, &error) && n == 4);
+    ASSERT(!memcmp(data, "safe", 4));
+    ASSERT(close_file_backend(&reader, &error));
+    return true;
+}
+
+typedef struct {
+    const char *path;
+    char byte;
+    bool created;
+} backend_writer_t;
+
+static void *race_backend_open(void *data) {
+    backend_writer_t *writer = data;
+    fs_error_t error = {0};
+    unsigned flags = FILE_OPEN_WRITE | FILE_OPEN_CREATE | FILE_OPEN_EXCLUSIVE;
+    file_backend_t *file = open_file_backend(writer->path, flags, &error);
+    writer->created = file != NULL;
+    if (!file && error.status != FS_EXISTS)
+        return NULL;
+    clear_fs_error(&error);
+    if (!close_file_backend(&file, NULL))
+        return NULL;
+    file = open_file_backend(writer->path, FILE_OPEN_WRITE | FILE_OPEN_APPEND, NULL);
+    if (!file)
+        return NULL;
+    bool ok = true;
+    for (int i = 0; i < 128 && ok; ++i) {
+        size_t used;
+        ok = write_file_backend(file, &writer->byte, 1, &used, NULL) && used == 1;
+    }
+    return close_file_backend(&file, NULL) && ok ? writer : NULL;
+}
+
+static bool backend_contract(const char *root) {
+    char *path = join_fs_path(root, "stream", NULL);
+    fs_error_t error = {0};
+    unsigned rw = FILE_OPEN_READ | FILE_OPEN_WRITE;
+    ASSERT(!open_file_backend(path, FILE_OPEN_WRITE, &error) && error.status == FS_NOT_FOUND);
+    char *nested = join_fs_path(path, "child", NULL);
+    ASSERT(!open_file_backend(nested, rw | FILE_OPEN_CREATE, &error)
+           && error.status == FS_NOT_FOUND);
+    FREE(nested);
+    clear_fs_error(&error);
+    backend_writer_t tasks[4];
+    os_thread_t *threads[4];
+    for (int i = 0; i < 4; ++i) {
+        tasks[i] = (backend_writer_t){path, (char)('A' + i), false};
+        ASSERT(create_os_thread(&threads[i], race_backend_open, &tasks[i], 0) == OS_THREAD_OK);
+    }
+    int winners = 0;
+    for (int i = 0; i < 4; ++i) {
+        void *result;
+        ASSERT(join_os_thread(threads[i], &result) == OS_THREAD_OK && result == &tasks[i]);
+        ASSERT(destroy_os_thread(threads[i]) == OS_THREAD_OK);
+        winners += tasks[i].created;
+    }
+    ASSERT(winners == 1);
+    size_t size;
+    char *bytes = read_binary_file(path, 512, &size);
+    ASSERT(bytes && size == 512);
+    unsigned counts[4] = {0};
+    for (size_t i = 0; i < size; ++i) {
+        ASSERT(bytes[i] >= 'A' && bytes[i] <= 'D');
+        ++counts[bytes[i] - 'A'];
+    }
+    FREE(bytes);
+    for (int i = 0; i < 4; ++i) {
+        ASSERT(counts[i] == 128);
+    }
+
+    file_backend_t *file = open_file_backend(path, rw | FILE_OPEN_CREATE, NULL);
+    char byte;
+    ASSERT(file && read_file_backend(file, &byte, 1, &size, NULL) && size == 1);
+    ASSERT(close_file_backend(&file, NULL));
+    file = open_file_backend(path, FILE_OPEN_WRITE, NULL);
+    ASSERT(file && write_file_backend(file, "X", 1, &size, NULL) && size == 1);
+    ASSERT(close_file_backend(&file, NULL));
+    bytes = read_binary_file(path, 512, &size);
+    ASSERT(bytes && size == 512 && bytes[0] == 'X');
+    FREE(bytes);
+    file = open_file_backend(path, FILE_OPEN_WRITE | FILE_OPEN_TRUNCATE, NULL);
+    const char binary[] = {0, '\r', '\n', 26};
+    ASSERT(file && write_file_backend(file, binary, sizeof(binary), &size, NULL) && size == 4);
+    ASSERT(flush_file_backend(file, NULL) && close_file_backend(&file, NULL));
+    file = open_file_backend(path, rw | FILE_OPEN_APPEND, NULL);
+    ASSERT(file && read_file_backend(file, &byte, 1, &size, NULL) && size == 1 && byte == 0);
+    ASSERT(write_file_backend(file, "!", 1, &size, NULL) && size == 1);
+    ASSERT(read_file_backend(file, &byte, 1, &size, NULL) && !size);
+    file_backend_t *other = open_file_backend(path, FILE_OPEN_WRITE | FILE_OPEN_APPEND, NULL);
+    ASSERT(other && write_file_backend(other, "?", 1, &size, NULL) && size == 1);
+    ASSERT(read_file_backend(file, &byte, 1, &size, NULL) && size == 1 && byte == '?');
+    ASSERT(close_file_backend(&other, NULL) && close_file_backend(&file, NULL));
+    ASSERT(!file && close_file_backend(&file, NULL));
+    bytes = read_binary_file(path, 6, &size);
+    ASSERT(bytes && size == 6 && !memcmp(bytes, binary, 4) && !memcmp(bytes + 4, "!?", 2));
+    FREE(bytes);
+    FREE(path);
+    return true;
 }
 
 static bool put(const char *path, const char *value) {
@@ -340,6 +452,8 @@ static bool linux_contract(const char *root) {
     ASSERT(remove_fs_entry(temp, NULL));
     FREE(temp);
     /* Real access denial, also when the suite itself runs as root. */
+    char *readonly = join_fs_path(root, "readonly", NULL);
+    ASSERT(put(readonly, "safe") && !chmod(readonly, 0444));
     ASSERT(!chmod(root, 0755));
     ASSERT(!chmod(outside, 0000));
     pid_t pid = fork();
@@ -354,6 +468,8 @@ static bool linux_contract(const char *root) {
             if (syscall(SYS_capset, &header, caps))
                 _exit(2);
         }
+        if (!backend_permissions(readonly))
+            _exit(1);
         fs_info_t denied;
         fs_error_t e = {0};
         bool failed = !inspect_fs_path(sentinel, true, &denied, &e) && e.status == FS_ACCESS;
@@ -369,6 +485,8 @@ static bool linux_contract(const char *root) {
     }
     int status;
     ASSERT(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    ASSERT(!chmod(readonly, 0600) && content_is(readonly, "safe"));
+    FREE(readonly);
     ASSERT(!chmod(outside, 0700));
     FREE(outside);
     FREE(sentinel);
@@ -397,6 +515,14 @@ static bool windows_contract(const char *root) {
     ASSERT(create_fs_directory(outside, NULL));
     char *sentinel = join_fs_path(outside, "sentinel", NULL);
     ASSERT(put(sentinel, "safe"));
+    wchar_t *readonly = fs_wide(sentinel);
+    DWORD attributes = GetFileAttributesW(readonly);
+    ASSERT(attributes != INVALID_FILE_ATTRIBUTES);
+    ASSERT(SetFileAttributesW(readonly, attributes | FILE_ATTRIBUTE_READONLY));
+    bool denied_write = backend_permissions(sentinel);
+    ASSERT(SetFileAttributesW(readonly, attributes));
+    FREE(readonly);
+    ASSERT(denied_write && content_is(sentinel, "safe"));
     char *tree = join_fs_path(root, "tree", NULL);
     ASSERT(create_fs_directory(tree, NULL));
     char *linkpath = join_fs_path(tree, "link", NULL);
@@ -741,6 +867,7 @@ bool run_file_system_tests(void) {
     ASSERT(!inspect_fs_path(missing, true, &info, &error) && error.status == FS_NOT_FOUND);
     clear_fs_error(&error);
     FREE(missing);
+    ASSERT(backend_contract(root));
     ASSERT(source_file_contract(root));
     ASSERT(temporary_concurrency(root));
     ASSERT(substitution(root));
