@@ -658,3 +658,4 @@ byte_array_mutation
 byte_array_ranges
 byte_array_stream
 nullable_flow
+integer_choices

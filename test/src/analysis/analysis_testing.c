@@ -27,6 +27,24 @@
 #include <string.h>
 
 static bool value_matches(const lattice_element_t *value, const char *text) {
+    if (!strncmp(text, "set=", 4)) {
+        if (value->type != LATTICE_INTEGER_RANGE)
+            return false;
+        const integer_set_t *members = ((const integer_range_element_t *)value)->members;
+        if (!members)
+            return false;
+        const char *cursor = text + 4;
+        for (size_t i = 0; i < members->count; ++i) {
+            int64_t n;
+            int used;
+            if (i && *cursor++ != ',')
+                return false;
+            if (sscanf(cursor, "%" SCNd64 "%n", &n, &used) != 1 || n != members->values[i])
+                return false;
+            cursor += used;
+        }
+        return !*cursor;
+    }
     if (!strncmp(text, "nullable:", 9))
         return value->type == LATTICE_NULLABLE
                && value_matches(((const nullable_element_t *)value)->non_null, text + 9);
@@ -47,6 +65,7 @@ static bool value_matches(const lattice_element_t *value, const char *text) {
     }
     if (sscanf(text, "range=%" SCNd64 ",%" SCNd64 "%n", &a, &b, &used) == 2 && !text[used]) {
         return value->type == LATTICE_INTEGER_RANGE
+               && !((const integer_range_element_t *)value)->members
                && ((const integer_range_element_t *)value)->min == a
                && ((const integer_range_element_t *)value)->max == b;
     }

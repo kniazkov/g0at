@@ -1,0 +1,15 @@
+var x=input()?1:3;
+var impossible=x==2;
+var possible=3==x;
+var reverse=input()?3:1;
+var repeated=input()?reverse:3;
+var maybe=input()?null:x;
+var sum=x+4;
+var four=input()?(input()?1:3):(input()?5:7);
+var five=input()?four:9;
+var items=[x];
+const identity=func(a){return a;};
+var returned=identity(x);
+var changing=x;
+for(var i=0;i<10;i++) changing=i;
+var widened=changing;
