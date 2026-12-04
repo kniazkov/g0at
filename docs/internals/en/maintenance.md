@@ -16,7 +16,8 @@ headers, tools, examples, tests and build scripts.
 - Give each enum member and each row of a dispatch table its own line. A row should
   show its key and handler or value together, including aliases and reserved entries.
   Use C designated initializers such as `[BLOAD] = exec_binding,` for enum-indexed
-  tables. Keep a long list of named build or test cases vertical. Compact numeric
+  tables. Use named struct fields for registrations and group long catalogs by purpose.
+  Keep a long list of named build or test cases vertical. Compact numeric
   vectors, short argument lists and literal input data can keep their natural layout.
 - Keep one convention from the first entry to the last. In a documented catalog,
   attach each description to the entry it explains. Align short descriptions within
@@ -29,7 +30,8 @@ headers, tools, examples, tests and build scripts.
 - Review the whole list after adding a member. Read the file summary without the issue
   open, check shared handlers and aliases, and remove comments about future additions.
   Run `bash scripts/check_style.sh` from the repository root. It checks clang-format 18,
-  hand-written C file headers and both VM tables against the published opcode list.
+  hand-written C file headers and the layout of named records in implementation tables.
+  It compares both VM tables with the published opcode list.
   Reviewers check the meaning of the descriptions and their agreement with the code.
 
 ## What belongs beside a declaration

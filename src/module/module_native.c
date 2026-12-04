@@ -15,13 +15,32 @@ typedef struct {
 } feature;
 
 static const feature features[] = {
-    {"i686", GOAT_CPU_I686},   {"sse2", GOAT_CPU_SSE2},     {"sse3", GOAT_CPU_SSE3},
-    {"ssse3", GOAT_CPU_SSSE3}, {"sse4_1", GOAT_CPU_SSE4_1}, {"sse4_2", GOAT_CPU_SSE4_2},
-    {"avx", GOAT_CPU_AVX},     {"avx2", GOAT_CPU_AVX2},     {"fma", GOAT_CPU_FMA},
-    {"bmi1", GOAT_CPU_BMI1},   {"bmi2", GOAT_CPU_BMI2},     {"avx512f", GOAT_CPU_AVX512F},
-    {"fp", GOAT_CPU_FP},       {"neon", GOAT_CPU_NEON},     {"aes", GOAT_CPU_AES},
-    {"sha1", GOAT_CPU_SHA1},   {"sha2", GOAT_CPU_SHA2},     {"crc32", GOAT_CPU_CRC32},
-    {"lse", GOAT_CPU_LSE},     {"sve", GOAT_CPU_SVE},       {"sve2", GOAT_CPU_SVE2}};
+    /* x86 architecture level and instruction set extensions. */
+    {.name = "i686", .bit = GOAT_CPU_I686},
+    {.name = "sse2", .bit = GOAT_CPU_SSE2},
+    {.name = "sse3", .bit = GOAT_CPU_SSE3},
+    {.name = "ssse3", .bit = GOAT_CPU_SSSE3},
+    {.name = "sse4_1", .bit = GOAT_CPU_SSE4_1},
+    {.name = "sse4_2", .bit = GOAT_CPU_SSE4_2},
+    {.name = "avx", .bit = GOAT_CPU_AVX},
+    {.name = "avx2", .bit = GOAT_CPU_AVX2},
+    {.name = "fma", .bit = GOAT_CPU_FMA},
+    {.name = "bmi1", .bit = GOAT_CPU_BMI1},
+    {.name = "bmi2", .bit = GOAT_CPU_BMI2},
+    {.name = "avx512f", .bit = GOAT_CPU_AVX512F},
+    /* Arm floating-point and SIMD instructions. */
+    {.name = "fp", .bit = GOAT_CPU_FP},
+    {.name = "neon", .bit = GOAT_CPU_NEON},
+    /* Cryptographic and checksum instructions. */
+    {.name = "aes", .bit = GOAT_CPU_AES},
+    {.name = "sha1", .bit = GOAT_CPU_SHA1},
+    {.name = "sha2", .bit = GOAT_CPU_SHA2},
+    {.name = "crc32", .bit = GOAT_CPU_CRC32},
+    /* Arm atomics and scalable vectors. */
+    {.name = "lse", .bit = GOAT_CPU_LSE},
+    {.name = "sve", .bit = GOAT_CPU_SVE},
+    {.name = "sve2", .bit = GOAT_CPU_SVE2},
+};
 
 static bool is(const yyjson_val *v, const char *text) {
     return yyjson_is_str(v) && yyjson_get_len(v) == strlen(text)

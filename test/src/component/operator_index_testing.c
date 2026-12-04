@@ -619,7 +619,10 @@ static operation_result_t failed_scope_handler(object_t **args, uint16_t count, 
 static void failed_file_case(void) {
     static const struct {
         const gchar_t *sign, *opposite, *source;
-    } operations[] = {{U"[]", NULL, U"target[rhs()];"}, {U"[]=", NULL, U"target[rhs()] = rhs();"}};
+    } operations[] = {
+        {.sign = U"[]", .source = U"target[rhs()];"},
+        {.sign = U"[]=", .source = U"target[rhs()] = rhs();"},
+    };
 
     static builtin_function_object_t handler_storage, rhs_storage;
     static const builtin_function_t rhs_descriptor = {.name = U"rhs", .execute = failed_rhs};
