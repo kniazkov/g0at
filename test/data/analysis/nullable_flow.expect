@@ -1,0 +1,6 @@
+one write 1 1 x nullable:int=7
+one write 2 2 y nullable:int=7
+last join 3 1 x nullable:int=7
+one write 4 4 z nullable:int=7
+one write 6 6 after nullable:int=7
+one write 9 9 widened nullable:integer

@@ -1,0 +1,9 @@
+var x=input()?7:null;
+var y=x;
+if(input()){if(input()){x=7;}}
+var z=x;
+while(input()){x=7;}
+var after=x;
+var changing=input()?7:null;
+for(var i=0;i<10;i++) changing=i;
+var widened=changing;

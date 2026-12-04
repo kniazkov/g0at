@@ -1,0 +1,2 @@
+const probe=func(){var x=input()?7:null; println(x);};
+probe(); probe();

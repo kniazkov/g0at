@@ -137,7 +137,7 @@ const lattice_element_t *interpret_function_call(const lattice_element_t *functi
     for (size_t i = 0; i < get_node_child_count(body) && state->control_flow == FLOW_NORMAL; i++)
         state = execute_node(get_node_child(body, i), state, caller->arena);
     if (state->control_flow == FLOW_NORMAL) {
-        result = lattice_join_coarse(caller->arena, result, make_null_element());
+        result = lattice_join(caller->arena, result, make_null_element());
         collect_abstract_return(state);
     }
     if (frame->exits) {

@@ -343,3 +343,4 @@ method_this_receiver
 array_literal_effects
 array_literal_throw
 array_element_domains
+nullable_flow

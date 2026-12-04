@@ -180,7 +180,7 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
             pair = private_pair;
         }
         pair->current = value;
-        pair->summary = lattice_join_coarse(state->arena, pair->summary, value);
+        pair->summary = lattice_join(state->arena, pair->summary, value);
         return old_value;
     } else {
         pair = (lattice_pair_t *)ALLOC(sizeof(lattice_pair_t));
@@ -238,10 +238,10 @@ static void join_abstract_state_entry(void *user_data, void *key, value_t ignore
                                      : make_bottom_element();
     lattice_pair_t *pair = ALLOC(sizeof(*pair));
     pair->refs = 0;
-    pair->current = lattice_join_coarse(context->result->arena, a, b);
-    pair->summary = lattice_join_coarse(context->result->arena,
-                                        left ? left->summary : make_bottom_element(),
-                                        right ? right->summary : make_bottom_element());
+    pair->current = lattice_join(context->result->arena, a, b);
+    pair->summary = lattice_join(context->result->arena,
+                                 left ? left->summary : make_bottom_element(),
+                                 right ? right->summary : make_bottom_element());
     set_in_avl_tree(context->result->values, key, (value_t){.ptr = pair});
 }
 
@@ -362,9 +362,9 @@ static void copy_call_entry(void *context, void *key, value_t value) {
     pair->refs = 0;
     pair->current = local_owner(key) == copy->function ? (old ? old->current : make_null_element())
                                                        : source->current;
-    pair->summary = lattice_join_coarse(copy->caller->arena,
-                                        old ? old->summary : make_bottom_element(),
-                                        source->summary);
+    pair->summary = lattice_join(copy->caller->arena,
+                                 old ? old->summary : make_bottom_element(),
+                                 source->summary);
     set_in_avl_tree(copy->caller->values, key, (value_t){.ptr = pair});
 }
 
@@ -412,6 +412,22 @@ typedef struct {
     bool stable;
 } loop_widening_t;
 
+static const lattice_element_t *widen_loop_value(const lattice_element_t *value) {
+    if (is_integer_lattice_element(value))
+        return make_integer_element();
+    if (is_real_lattice_element(value))
+        return make_real_element();
+    if (is_string_lattice_element(value))
+        return make_string_element();
+    if (is_boolean_lattice_element(value))
+        return make_boolean_element();
+    if (value->type == LATTICE_KNOWN_FUNCTION)
+        return make_function_element();
+    if (value->type == LATTICE_TYPED_ARRAY)
+        return make_array_element();
+    return value;
+}
+
 /** @brief Payload changes lose precision once, bounding numeric ascending chains. */
 static void widen_loop_entry(void *user_data, void *key, value_t value) {
     loop_widening_t *context = user_data;
@@ -420,23 +436,18 @@ static void widen_loop_entry(void *user_data, void *key, value_t value) {
         old = make_null_element();
     lattice_pair_t *pair = value.ptr;
     const lattice_element_t *next = pair->current;
-    if (next != old) {
-        if (is_integer_lattice_element(next))
-            next = make_integer_element();
-        else if (is_real_lattice_element(next))
-            next = make_real_element();
-        else if (is_string_lattice_element(next))
-            next = make_string_element();
-        else if (is_boolean_lattice_element(next))
-            next = make_boolean_element();
-        else if (next->type == LATTICE_KNOWN_FUNCTION)
-            next = make_function_element();
-        else if (next->type == LATTICE_TYPED_ARRAY)
-            next = make_array_element();
+    if (!lattice_equal(next, old)) {
+        if (next->type != LATTICE_NULLABLE)
+            next = widen_loop_value(next);
+        else if (old->type == LATTICE_NULLABLE) {
+            /* Adding null alone needs no widening. A changing payload does. */
+            const lattice_element_t *part = ((const nullable_element_t *)next)->non_null;
+            next = make_nullable_element(context->joined->arena, widen_loop_value(part));
+        }
     }
     pair->current = next;
-    pair->summary = lattice_join_coarse(context->joined->arena, pair->summary, next);
-    context->stable &= next == old;
+    pair->summary = lattice_join(context->joined->arena, pair->summary, next);
+    context->stable &= lattice_equal(next, old);
 }
 
 abstract_state_t *

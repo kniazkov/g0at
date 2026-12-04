@@ -27,6 +27,9 @@
 #include <string.h>
 
 static bool value_matches(const lattice_element_t *value, const char *text) {
+    if (!strncmp(text, "nullable:", 9))
+        return value->type == LATTICE_NULLABLE
+               && value_matches(((const nullable_element_t *)value)->non_null, text + 9);
     if (!strncmp(text, "array<", 6)) {
         char type[32];
         int end = 0;

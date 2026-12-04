@@ -6,7 +6,7 @@
       {
         "mode": "compile",
         "name": "scalars",
-        "code": "\n        println(\"initializer\");\n        external exact = 9007199254740993;\n        external minimum = -9223372036854775807 - 1;\n        external maximum = 9223372036854775807;\n        external text = \" a\\0b \"; external blank = \"\";\n        external no = false; external yes = true; external nothing = null;\n        external real = 1.5; external letter = 'Я';\n        const plus = 0.0; const minus = -0.0;\n        external plusZero = plus; external minusZero = minus;\n        external var mutable = 42;\n        public hidden = 9; const secret = 7;\n        external dynamic = readln();\n    ",
+        "code": "\n        println(\"initializer\");\n        external exact = 9007199254740993;\n        external minimum = -9223372036854775807 - 1;\n        external maximum = 9223372036854775807;\n        external text = \" a\\0b \"; external blank = \"\";\n        external no = false; external yes = true; external nothing = null;\n        external real = 1.5; external letter = 'Я';\n        const plus = 0.0; const minus = -0.0;\n        external plusZero = plus; external minusZero = minus;\n        external var mutable = 42;\n        public hidden = 9; const secret = 7;\n        external dynamic = readln(); external maybe = input() ? 7 : null;\n    ",
         "version": "1",
         "files": {},
         "dependencies": null,

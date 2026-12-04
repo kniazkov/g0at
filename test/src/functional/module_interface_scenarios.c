@@ -162,6 +162,7 @@ check_metadata(scenario_run_t *r, const char *name, const char *filename, yyjson
             "{\"mutable\":true}"};
         for (size_t i = 0; i < N(keys); i++)
             equal(r, yyjson_obj_get(fields, keys[i]), values[i]);
+        equal(r, yyjson_obj_get(fields, "maybe"), "{\"mutable\":false}");
         REQUIRE(!yyjson_obj_get(fields, "hidden") && !yyjson_obj_get(fields, "secret"));
         REQUIRE(yyjson_obj_get(fields, "dynamic")
                 && !yyjson_obj_get(yyjson_obj_get(fields, "dynamic"), "value"));
