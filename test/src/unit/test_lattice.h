@@ -6,6 +6,7 @@
 #pragma once
 #include <stdbool.h>
 
+bool test_bounded_integer_sets(void);
 bool test_lattice_examples();
 bool test_nullable_operators(void);
 bool test_lattice_nullable();

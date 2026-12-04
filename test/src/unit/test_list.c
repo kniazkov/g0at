@@ -303,6 +303,7 @@ static test_description_t test_list[] = {
     {"module interface values", test_module_interface_values},
     {"module interface calls", test_module_interface_calls},
     {"module interface references", test_module_interface_references},
+    {"bounded integer sets", test_bounded_integer_sets},
     {"lattice examples", test_lattice_examples},
     {"lattice boundaries", test_lattice_boundaries},
     {"lattice arrays", test_lattice_arrays},

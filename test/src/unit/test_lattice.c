@@ -10,6 +10,7 @@
 #include "analysis/c_contract.h"
 #include "analysis/comparison.h"
 #include "analysis/division.h"
+#include "analysis/integer_set.h"
 #include "analysis/lattice.h"
 #include "analysis/modulo.h"
 #include "analysis/multiplication.h"
@@ -361,5 +362,47 @@ bool test_lattice_laws() {
         destroy_arena(arena);
     }
     destroy_arena(values);
+    return true;
+}
+
+/** Build the reference subsets in either order to exercise canonicalization. */
+static integer_set_t integer_subset(unsigned mask, bool reverse) {
+    integer_set_t set = {0};
+    for (int i = 0; i < 5; ++i) {
+        int value = reverse ? 4 - i : i;
+        if (mask & (1u << value)) {
+            integer_set_t one = integer_set_range(value, value);
+            set = integer_set_union(&set, &one);
+        }
+    }
+    return set;
+}
+
+bool test_bounded_integer_sets(void) {
+    for (unsigned a = 0; a < 32; ++a) {
+        integer_set_t left = integer_subset(a, false);
+        for (unsigned b = 0; b < 32; ++b) {
+            integer_set_t right = integer_subset(b, true);
+            integer_set_t joined = integer_set_union(&left, &right);
+            integer_set_t common = integer_set_intersection(&left, &right);
+            ASSERT(joined.interval == ((a | b) == 31));
+            for (int v = -1; v <= 5; ++v) {
+                unsigned bit = v < 0 ? 0 : 1u << v;
+                ASSERT(integer_set_contains(&joined, v) == !!((a | b) & bit));
+                ASSERT(integer_set_contains(&common, v) == !!((a & b) & bit));
+            }
+            for (size_t i = 1; i < joined.count; ++i)
+                ASSERT(joined.values[i - 1] < joined.values[i]);
+        }
+    }
+    integer_set_t low = integer_set_range(INT64_MIN, INT64_MIN + 2);
+    integer_set_t high = integer_set_range(INT64_MAX - 1, INT64_MAX);
+    integer_set_t hull = integer_set_union(&low, &high);
+    ASSERT(hull.interval && hull.values[0] == INT64_MIN && hull.values[1] == INT64_MAX);
+    ASSERT(integer_set_contains(&hull, 0));
+    integer_set_t upper = integer_set_range(INT64_MAX - 4, INT64_MAX);
+    integer_set_t lower = integer_set_range(INT64_MIN, INT64_MAX - 2);
+    integer_set_t overlap = integer_set_intersection(&upper, &lower);
+    ASSERT(!overlap.interval && overlap.count == 3 && overlap.values[2] == INT64_MAX - 2);
     return true;
 }
