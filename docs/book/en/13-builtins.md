@@ -239,6 +239,29 @@ unchanged and raises an exception. Writing from the same array preserves the
 original source range even across overlap or growth. On an open memory stream
 `flush()` simply returns the stream.
 
+### File opening arguments (internal contract)
+
+The runtime validates `open(path[, mode])` arguments before any filesystem access.
+The public function is planned for the file-stream implementation. The path must
+be a nonempty string without U+0000. Only an omitted mode defaults to `"r"`.
+An explicit mode must be a nonempty string. Passing `null` for either argument
+is an error.
+
+| Flag | Requested behavior |
+| --- | --- |
+| `r` | Read |
+| `w` | Write |
+| `c` | Create the file if missing |
+| `t` | Truncate the file on open |
+| `a` | Append each write at the current end |
+| `x` | Require a newly created file |
+
+Flags may appear once each, in any order. At least one of `r` and `w` is required.
+The flags `c`, `t` and `a` require `w`. The flag `x` requires `c`. Both `a`
+and `x` are incompatible with `t`. Unknown characters, including `b` and `+`,
+are errors. For example, `w` requests an existing file for writing, `wc` also
+allows creation, and only `wct` among these three requests truncation.
+
 <a id="section-13-9"></a>
 
 ## 13.9. String methods and the str function
