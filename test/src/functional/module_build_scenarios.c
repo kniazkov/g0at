@@ -345,7 +345,9 @@ int main(int argc, char **argv) {
                                    "foreign-target",
                                    "only-dependency"};
 
-            enum { COUNT = sizeof(names) / sizeof(names[0]) };
+            enum {
+                COUNT = sizeof(names) / sizeof(names[0])
+            };
 
             configuration_t configs[COUNT];
             scenario_definition_t definitions[COUNT];

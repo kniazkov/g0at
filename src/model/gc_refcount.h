@@ -13,7 +13,11 @@
 typedef uint32_t gc_refcount_t;
 
 /** @brief Result of dropping an ordinary strong reference. */
-typedef enum { GC_REFCOUNT_INVALID, GC_REFCOUNT_LIVE, GC_REFCOUNT_LAST } gc_refcount_result_t;
+typedef enum {
+    GC_REFCOUNT_INVALID,
+    GC_REFCOUNT_LIVE,
+    GC_REFCOUNT_LAST
+} gc_refcount_result_t;
 
 /** @brief Retain an active value without wrapping or resurrecting a zero count. */
 static inline bool try_retain_gc_ref(gc_refcount_t *count) {

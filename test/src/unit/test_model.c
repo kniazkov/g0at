@@ -1057,7 +1057,9 @@ bool test_gc_iterative_mark(void) {
         DECREF(function);
     }
 
-    enum { WIDTH = 2048 };
+    enum {
+        WIDTH = 2048
+    };
 
     object_t **branches = ALLOC(WIDTH * sizeof(*branches));
     for (size_t i = 0; i < WIDTH; ++i) {
@@ -1292,7 +1294,9 @@ bool test_owning_gc_roots(void) {
     ASSERT(value.has_value && value.value == 456789);
 
     /* Reuse freed slots, but old copied handles still cannot remove a new registration. */
-    enum { MANY = 2048 };
+    enum {
+        MANY = 2048
+    };
 
     gc_root_handle_t *more = ALLOC(MANY * sizeof(*more));
 #ifdef GOAT_TEST_ALLOC_FAILURE
@@ -1391,7 +1395,11 @@ bool test_checked_gc_refcounts(void) {
     return true;
 }
 
-enum { LARGE_OBJECTS = 24, LARGE_FIELDS = 1024, LARGE_PROTOTYPES = 96 };
+enum {
+    LARGE_OBJECTS = 24,
+    LARGE_FIELDS = 1024,
+    LARGE_PROTOTYPES = 96
+};
 
 /** @brief Populates all four user-object vectors with more than a warm shell should keep. */
 static bool fill_large_pool_workload(process_t *proc, object_t **objects) {
@@ -1438,7 +1446,9 @@ bool test_gc_pool_budget(void) {
     /* A full real pool stays bounded even when the integer pool is empty. */
     trim_process_object_pools(proc);
 
-    enum { EXTRA = 17 };
+    enum {
+        EXTRA = 17
+    };
 
     object_t *reals[GOAT_POOL_TYPE_LIMIT + EXTRA];
     for (size_t i = 0; i < GOAT_POOL_TYPE_LIMIT + EXTRA; ++i)
@@ -1493,7 +1503,9 @@ bool test_gc_pool_budget(void) {
 }
 
 bool test_gc_pool_benchmark(void) {
-    enum { ITERATIONS = 100000 };
+    enum {
+        ITERATIONS = 100000
+    };
 
     size_t begin = get_allocated_memory_size();
     process_t *proc = create_process();
@@ -1635,7 +1647,12 @@ bool test_gc_statistics(void) {
 }
 
 bool test_gc_statistics_benchmark(void) {
-    enum { DEPTH = 20000, WIDTH = 4096, TRIALS = 9, CHURN = 100000 };
+    enum {
+        DEPTH = 20000,
+        WIDTH = 4096,
+        TRIALS = 9,
+        CHURN = 100000
+    };
 
     size_t memory_before = get_allocated_memory_size();
     process_t *proc = create_process();

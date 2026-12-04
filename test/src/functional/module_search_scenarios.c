@@ -27,7 +27,15 @@
 #endif
 #define N(a) (sizeof(a) / sizeof((a)[0]))
 
-enum { OK, ARGUMENT, IO, NOT_FOUND, INVALID, IDENTITY, HASH };
+enum {
+    OK,
+    ARGUMENT,
+    IO,
+    NOT_FOUND,
+    INVALID,
+    IDENTITY,
+    HASH
+};
 
 typedef struct {
     const char *exe, *vectors;

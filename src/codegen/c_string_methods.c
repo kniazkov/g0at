@@ -14,7 +14,12 @@
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 
-typedef enum { DIRECT, CHECKED, BUFFER, FORMAT } method_kind_t;
+typedef enum {
+    DIRECT,
+    CHECKED,
+    BUFFER,
+    FORMAT
+} method_kind_t;
 
 typedef struct {
     const builtin_function_t *builtin;

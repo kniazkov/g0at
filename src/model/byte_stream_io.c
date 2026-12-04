@@ -31,7 +31,9 @@ static bool snapshot(object_t **args, uint16_t count, byte_buffer_t *buffer) {
 }
 
 /* Bound each native read even when the caller supplied a huge Integer. */
-enum { chunk_size = 4096 };
+enum {
+    chunk_size = 4096
+};
 
 static bool read_bytes(const byte_stream_backend_t *backend,
                        void *payload,

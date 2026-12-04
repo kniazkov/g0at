@@ -695,7 +695,9 @@ int main(int argc, char **argv) {
         if (valid) {
             const char *names[] = {"produce", "verify", "controls"};
 
-            enum { COUNT = sizeof(names) / sizeof(names[0]) };
+            enum {
+                COUNT = sizeof(names) / sizeof(names[0])
+            };
 
             config_t configs[COUNT];
             scenario_definition_t definitions[COUNT];

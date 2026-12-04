@@ -13,7 +13,12 @@ struct goat_module_container {
     size_t native_count;
 };
 
-typedef enum { PART_JSON, PART_BYTECODE, PART_NATIVE, PART_DIRECTORY } part_kind;
+typedef enum {
+    PART_JSON,
+    PART_BYTECODE,
+    PART_NATIVE,
+    PART_DIRECTORY
+} part_kind;
 
 typedef struct {
     zip_entry_t central;

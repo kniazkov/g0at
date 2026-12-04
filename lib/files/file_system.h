@@ -29,7 +29,12 @@ typedef struct {
 } fs_error_t;
 
 /** @brief Object kind; Windows reparse points are always links when not followed. */
-typedef enum { FS_FILE, FS_DIRECTORY, FS_LINK, FS_OTHER } fs_kind_t;
+typedef enum {
+    FS_FILE,
+    FS_DIRECTORY,
+    FS_LINK,
+    FS_OTHER
+} fs_kind_t;
 
 typedef struct {
     fs_kind_t kind;

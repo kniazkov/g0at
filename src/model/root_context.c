@@ -36,7 +36,9 @@ static pair_t type_properties[] = {
 
 /** @brief Implements @ref object_vtbl_t::get_keys. */
 static object_array_t get_keys(const object_t *obj) {
-    enum { type_count = sizeof(type_properties) / sizeof(pair_t) };
+    enum {
+        type_count = sizeof(type_properties) / sizeof(pair_t)
+    };
 
     static object_static_string_t type_names[type_count];
     static object_t *keys[BUILTIN_FUNCTION_COUNT + 2 + type_count];

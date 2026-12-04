@@ -1433,7 +1433,10 @@ int main(int argc, char **argv) {
                                    "symlink-output",
                                    "legacy"};
 
-            enum { FIXED = sizeof(fixed) / sizeof(fixed[0]), COUNT = FIXED + 11 + 4 + 3 + 18 };
+            enum {
+                FIXED = sizeof(fixed) / sizeof(fixed[0]),
+                COUNT = FIXED + 11 + 4 + 3 + 18
+            };
 
             config_t configs[COUNT];
             scenario_definition_t definitions[COUNT];

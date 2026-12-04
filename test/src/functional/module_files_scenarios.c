@@ -13,7 +13,13 @@
 
 #define N(a) (sizeof(a) / sizeof((a)[0]))
 
-enum { OK, ARGUMENT, JSON, IMAGE, FILES };
+enum {
+    OK,
+    ARGUMENT,
+    JSON,
+    IMAGE,
+    FILES
+};
 
 typedef struct {
     unsigned char *data;

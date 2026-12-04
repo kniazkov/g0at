@@ -361,7 +361,9 @@ int main(int argc, char **argv) {
     if (mode && argc > 1 && (!strcmp(argv[1], "--compile") || !strcmp(argv[1], "--native")))
         result = probe(argc, argv, mode);
     else if (argc == 6 || (argc == 7 && scenario_keep_work_argument(argv[6]))) {
-        enum { COUNT = sizeof(kinds) / sizeof(kinds[0]) };
+        enum {
+            COUNT = sizeof(kinds) / sizeof(kinds[0])
+        };
 
         config_t configs[COUNT];
         scenario_definition_t defs[COUNT];

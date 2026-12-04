@@ -45,7 +45,9 @@ typedef struct {
     module_initialize_status_t status;
 } request_t;
 
-enum { PARKED_PAYLOAD = 730001 };
+enum {
+    PARKED_PAYLOAD = 730001
+};
 
 static bool execute(module_file_t *file, context_t *frame, void *data, exception_t *failure) {
     fixture_t *test = data;

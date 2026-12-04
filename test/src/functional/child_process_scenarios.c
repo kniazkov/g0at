@@ -543,7 +543,9 @@ int main(int argc, char **argv) {
                                "invalid-timeout-overflow",
                                "invalid-timeout-huge"};
 
-        enum { COUNT = sizeof(names) / sizeof(names[0]) };
+        enum {
+            COUNT = sizeof(names) / sizeof(names[0])
+        };
 
         config_t configs[COUNT];
         scenario_definition_t definitions[COUNT];

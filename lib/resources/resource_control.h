@@ -8,7 +8,11 @@
 typedef struct resource_control_t resource_control_t;
 
 /** @brief Closing rejects new operations even before the close callback starts. */
-typedef enum { RESOURCE_OPEN, RESOURCE_CLOSING, RESOURCE_CLOSED } resource_state_t;
+typedef enum {
+    RESOURCE_OPEN,
+    RESOURCE_CLOSING,
+    RESOURCE_CLOSED
+} resource_state_t;
 
 /** @brief Zero-initialize; unique operation lease, never copy or access after end.
  * Begin/end must run on the same OS thread. The lease owns an additional reference

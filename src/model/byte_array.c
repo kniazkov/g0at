@@ -469,7 +469,9 @@ static const gchar_t *names[] = {U"init",
                                  U"stream"};
 
 static object_array_t get_keys(const object_t *obj) {
-    enum { count = sizeof(names) / sizeof(*names) };
+    enum {
+        count = sizeof(names) / sizeof(*names)
+    };
 
     static object_static_string_t storage[count];
     static object_t *keys[count];

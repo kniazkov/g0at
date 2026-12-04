@@ -24,7 +24,11 @@ struct gc_participant_t {
     bool published;
 };
 
-typedef enum { GC_IDLE, GC_DEFERRED, GC_COLLECTED } gc_poll_result_t;
+typedef enum {
+    GC_IDLE,
+    GC_DEFERRED,
+    GC_COLLECTED
+} gc_poll_result_t;
 
 /** All calls require the process model lock. Tokens are zero-initialized, noncopyable.
  * Exclusive host ownership is a promise; this API cannot detect unregistered external clients.

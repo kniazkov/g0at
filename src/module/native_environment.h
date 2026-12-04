@@ -6,7 +6,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum { GOAT_OS_UNKNOWN, GOAT_OS_LINUX, GOAT_OS_WINDOWS } goat_native_os;
+typedef enum {
+    GOAT_OS_UNKNOWN,
+    GOAT_OS_LINUX,
+    GOAT_OS_WINDOWS
+} goat_native_os;
 
 typedef enum {
     GOAT_ARCH_UNKNOWN,

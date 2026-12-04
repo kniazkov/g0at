@@ -5,7 +5,12 @@
 #pragma once
 #include "lib/process/child_process.h"
 
-typedef enum { CHANNEL_OK, CHANNEL_TIMEOUT, CHANNEL_CLOSED, CHANNEL_ERROR } channel_status_t;
+typedef enum {
+    CHANNEL_OK,
+    CHANNEL_TIMEOUT,
+    CHANNEL_CLOSED,
+    CHANNEL_ERROR
+} channel_status_t;
 
 /* Zero is invalid. The second endpoint is explicitly inherited by start_child_process. */
 bool create_process_channel(uintptr_t pair[2]);

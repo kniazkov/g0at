@@ -139,7 +139,10 @@ static operation_result_t bootstrap(object_t **args, uint16_t count, thread_t *t
 static const builtin_function_t bootstrap_descriptor = {.name = U"bootstrap", .execute = bootstrap};
 static builtin_function_object_t bootstrap_object;
 
-enum { MEMORY_ITERATIONS = 512, TEMP_ITEMS = 64 * 1024 };
+enum {
+    MEMORY_ITERATIONS = 512,
+    TEMP_ITEMS = 64 * 1024
+};
 
 static bool no_join_mode;
 static size_t observed_samples, peak_working_delta, first_live, last_live, first_rss, last_rss;

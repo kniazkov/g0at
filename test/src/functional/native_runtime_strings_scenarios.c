@@ -601,7 +601,9 @@ int main(int argc, char **argv) {
                                             10000,
                                             300000};
 
-        enum { COUNT = sizeof(kinds) / sizeof(kinds[0]) };
+        enum {
+            COUNT = sizeof(kinds) / sizeof(kinds[0])
+        };
 
         config_t configs[COUNT];
         scenario_definition_t defs[COUNT];

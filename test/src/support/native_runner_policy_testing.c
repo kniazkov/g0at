@@ -287,7 +287,9 @@ int main(int argc, char **argv) {
 #endif
     int result = 1;
     if (argc == 4 || (argc == 5 && scenario_keep_work_argument(argv[4]))) {
-        enum { COUNT = sizeof(kinds) / sizeof(kinds[0]) };
+        enum {
+            COUNT = sizeof(kinds) / sizeof(kinds[0])
+        };
 
         scenario_definition_t defs[COUNT];
         char ids[COUNT][100];
