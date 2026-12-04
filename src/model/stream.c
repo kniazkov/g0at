@@ -66,25 +66,6 @@ close_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thre
     return operation_success(get_null_object());
 }
 
-/* Bounds are checked under the model lock while the ByteArray storage is stable. */
-static bool valid_byte_write(object_t **args, uint16_t count) {
-    if (!count || count > 3)
-        return false;
-    const byte_buffer_t *buffer = get_byte_array_storage(args[0]);
-    if (!buffer)
-        return false;
-    size_t available = buffer->length;
-    for (uint16_t i = 1; i < count; ++i) {
-        if (!is_integer_object(args[i]))
-            return false;
-        int64_t n = get_object_integer_value(args[i]).value;
-        if (n < 0 || (uint64_t)n > available)
-            return false;
-        available -= (size_t)n;
-    }
-    return true;
-}
-
 static bool valid_origin(object_t *value) {
     if (value->vtbl->type != TYPE_STRING)
         return false;
@@ -110,6 +91,8 @@ static operation_result_t dispatch(object_t *receiver,
         || stream->kind == STREAM_KIND_CLOSEABLE
         || (kind != STREAM_KIND_BASE && stream->kind != kind))
         return invalid_operation();
+    if (kind == STREAM_KIND_BYTE && op != STREAM_SEEK && op != STREAM_TELL)
+        return perform_byte_stream_io(stream, op, args, count, thread);
     unsigned needed;
     switch (op) {
         case STREAM_FLUSH:
@@ -126,10 +109,7 @@ static operation_result_t dispatch(object_t *receiver,
             needed = STREAM_READABLE;
             break;
         case STREAM_WRITE:
-            if (kind == STREAM_KIND_BYTE) {
-                if (!valid_byte_write(args, count))
-                    return invalid_argument();
-            } else if (count != 1 || args[0]->vtbl->type != TYPE_STRING)
+            if (count != 1 || args[0]->vtbl->type != TYPE_STRING)
                 return invalid_argument();
             needed = STREAM_WRITABLE;
             break;
@@ -188,6 +168,9 @@ interpret(abstract_state_t *state, const lattice_element_t *const *args, size_t 
 STREAM_METHOD(flush, STREAM_KIND_BASE, STREAM_FLUSH)
 STREAM_METHOD(byte_read, STREAM_KIND_BYTE, STREAM_READ)
 STREAM_METHOD(byte_write, STREAM_KIND_BYTE, STREAM_WRITE)
+STREAM_METHOD(read_one, STREAM_KIND_BYTE, STREAM_READ_BYTE)
+STREAM_METHOD(read_all, STREAM_KIND_BYTE, STREAM_READ_ALL)
+STREAM_METHOD(write_one, STREAM_KIND_BYTE, STREAM_WRITE_BYTE)
 STREAM_METHOD(seek, STREAM_KIND_BYTE, STREAM_SEEK)
 STREAM_METHOD(byte_tell, STREAM_KIND_BYTE, STREAM_TELL)
 STREAM_METHOD(text_read, STREAM_KIND_TEXT, STREAM_READ)
@@ -204,25 +187,28 @@ typedef struct {
 } member_t;
 
 /* A flag has no executor. Capability zero denotes the closed flag. */
-#define METHOD(owner, key, label, fn)                                                              \
+#define STREAM_MEMBER(owner, key, label, fn, wait)                                                 \
     {                                                                                              \
         U##key, owner, 0, {                                                                        \
-            .name = U##label, .execute = detached, .execute_method = fn,                           \
+            .reviewed_wait = wait, .name = U##label, .execute = detached, .execute_method = fn,    \
             .effects = BUILTIN_EFFECT_BINDINGS, .interpret = interpret                             \
         }                                                                                          \
     }
 
-enum { CLOSE_METHOD = 1 };
-
+#define METHOD(owner, key, label, fn) STREAM_MEMBER(owner, key, label, fn, false)
+#define WAIT_METHOD(owner, key, label, fn) STREAM_MEMBER(owner, key, label, fn, true)
 static const member_t members[] = {
     {U"closed", STREAM_KIND_CLOSEABLE, 0, {0}},
-    [CLOSE_METHOD] = METHOD(STREAM_KIND_CLOSEABLE, "close", "Closeable.close", close_stream),
+    WAIT_METHOD(STREAM_KIND_CLOSEABLE, "close", "Closeable.close", close_stream),
     {U"canRead", STREAM_KIND_BASE, STREAM_READABLE, {0}},
     {U"canWrite", STREAM_KIND_BASE, STREAM_WRITABLE, {0}},
     METHOD(STREAM_KIND_BASE, "flush", "Stream.flush", flush),
     {U"canSeek", STREAM_KIND_BYTE, STREAM_SEEKABLE, {0}},
-    METHOD(STREAM_KIND_BYTE, "read", "ByteStream.read", byte_read),
-    METHOD(STREAM_KIND_BYTE, "write", "ByteStream.write", byte_write),
+    WAIT_METHOD(STREAM_KIND_BYTE, "read", "ByteStream.read", byte_read),
+    WAIT_METHOD(STREAM_KIND_BYTE, "write", "ByteStream.write", byte_write),
+    WAIT_METHOD(STREAM_KIND_BYTE, "readByte", "ByteStream.readByte", read_one),
+    WAIT_METHOD(STREAM_KIND_BYTE, "readAll", "ByteStream.readAll", read_all),
+    WAIT_METHOD(STREAM_KIND_BYTE, "writeByte", "ByteStream.writeByte", write_one),
     METHOD(STREAM_KIND_BYTE, "seek", "ByteStream.seek", seek),
     METHOD(STREAM_KIND_BYTE, "tell", "ByteStream.tell", byte_tell),
     METHOD(STREAM_KIND_TEXT, "read", "StringStream.read", text_read),
@@ -231,6 +217,8 @@ static const member_t members[] = {
     METHOD(STREAM_KIND_TEXT, "writeLine", "StringStream.writeLine", write_line),
 };
 #undef METHOD
+#undef WAIT_METHOD
+#undef STREAM_MEMBER
 
 enum { member_count = sizeof(members) / sizeof(*members) };
 
@@ -338,11 +326,6 @@ object_t *get_byte_stream_proto(void) {
 
 object_t *get_string_stream_proto(void) {
     return prototype(STREAM_KIND_TEXT);
-}
-
-object_t *get_stream_close_method(void) {
-    prototype(STREAM_KIND_CLOSEABLE);
-    return methods[CLOSE_METHOD];
 }
 
 static object_array_t get_topology(const object_t *obj) {

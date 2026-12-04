@@ -17,14 +17,19 @@
 #include "vm/vm.h"
 
 #include <assert.h>
+#include <stdatomic.h>
+#include <string.h>
 
 typedef struct {
     os_mutex_t *model_lock;
     os_mutex_t *gate;
     os_condition_t *changed;
     bool released;
+    atomic_bool write_started;
     int status;
     unsigned closes, disposals;
+    size_t read_offset, written;
+    uint8_t output[32];
 } native_t;
 
 typedef struct {
@@ -54,6 +59,45 @@ static object_t *close_error(process_t *p, int status) {
     return create_string_object(p, STATIC_STRING(U"close failure"));
 }
 
+static int read_chunk(void *payload, uint8_t *out, size_t capacity, size_t *used) {
+    native_t *native = payload;
+    assert(capacity && !os_mutex_depth(native->model_lock));
+    static const uint8_t input[] = {42, 0, 255, 17, 18, 19, 20};
+    size_t remaining = sizeof(input) - native->read_offset;
+    *used = remaining < capacity ? remaining : capacity;
+    if (*used > 2)
+        *used = 2;
+    memcpy(out, input + native->read_offset, *used);
+    native->read_offset += *used;
+    return native->status && native->read_offset == 4 ? -1 : 0;
+}
+
+static int write_chunk(void *payload, const uint8_t *data, size_t length, size_t *used) {
+    native_t *native = payload;
+    assert(length && !os_mutex_depth(native->model_lock));
+    if (native->gate && !native->written) {
+        assert(lock_os_mutex(native->gate) == OS_THREAD_OK);
+        atomic_store(&native->write_started, true);
+        while (!native->released)
+            assert(wait_os_condition(native->changed, native->gate) == OS_THREAD_OK);
+        assert(unlock_os_mutex(native->gate) == OS_THREAD_OK);
+    }
+    if (native->status && native->written)
+        return -1;
+    *used = length > 2 ? 2 : length;
+    assert(native->written + *used <= sizeof(native->output));
+    memcpy(native->output + native->written, data, *used);
+    native->written += *used;
+    return 0;
+}
+
+static object_t *io_error(process_t *process, int status) {
+    assert(status == -1);
+    return create_string_object(process, STATIC_STRING(U"backend failure"));
+}
+
+static const byte_stream_backend_t bytes = {read_chunk, write_chunk, io_error};
+
 static void dispose(void *payload) {
     ++((native_t *)payload)->disposals;
 }
@@ -69,8 +113,7 @@ static operation_result_t perform(object_t *receiver,
             create_string_object(thread->process, STATIC_STRING(U"backend failure")));
     switch (op) {
         case STREAM_READ:
-            if (fixture->stream.kind == STREAM_KIND_BYTE)
-                return create_byte_array_literal(thread, (const uint8_t[]){42}, 1);
+            assert(fixture->stream.kind == STREAM_KIND_TEXT);
             return operation_success(create_string_object(thread->process, STATIC_STRING(U"a")));
         case STREAM_READ_LINE:
             return operation_success(create_string_object(thread->process, STATIC_STRING(U"line")));
@@ -78,6 +121,10 @@ static operation_result_t perform(object_t *receiver,
             fixture->position = get_object_integer_value(args[0]).value;
             break;
         case STREAM_TELL:
+            if (fixture->native.gate)
+                return operation_success(
+                    create_integer_object(thread->process,
+                                          atomic_load(&fixture->native.write_started)));
             return operation_success(create_integer_object(thread->process, fixture->position));
         case STREAM_WRITE:
         case STREAM_WRITE_LINE:
@@ -118,8 +165,14 @@ int main(int argc, char **argv) {
          .native.status = -17,
          .stream = {.kind = STREAM_KIND_BYTE,
                     .capabilities = STREAM_READABLE | STREAM_WRITABLE | STREAM_SEEKABLE}},
-        {.name = U"waiting", .stream.kind = STREAM_KIND_BASE}};
+        {.name = U"waiting", .stream.kind = STREAM_KIND_BASE},
+        {.name = U"paused",
+         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE | STREAM_SEEKABLE}}};
     native_t *waiting = &fixtures[4].native;
+    native_t *paused = &fixtures[5].native;
+    fixtures[5].unblocks = paused;
+    assert(create_os_mutex(&paused->gate) == OS_THREAD_OK);
+    assert(create_os_condition(&paused->changed) == OS_THREAD_OK);
     fixtures[1].unblocks = waiting;
     assert(create_os_mutex(&waiting->gate) == OS_THREAD_OK);
     assert(create_os_condition(&waiting->changed) == OS_THREAD_OK);
@@ -127,6 +180,7 @@ int main(int argc, char **argv) {
         fixture_t *fixture = &fixtures[i];
         fixture->stream.base = (object_t){.vtbl = get_byte_stream_proto()->vtbl, .process = p};
         fixture->stream.perform = perform;
+        fixture->stream.bytes = fixture->stream.kind == STREAM_KIND_BYTE ? &bytes : NULL;
         fixture->stream.close_error = close_error;
         fixture->native.model_lock = p->execution_mutex;
         fixture->stream.control = create_resource_control(&fixture->native, native_close, dispose);
@@ -160,14 +214,20 @@ int main(int argc, char **argv) {
     destroy_arena(arena);
     FREE_STRING(source);
     assert(!fixtures[0].flushes && !fixtures[0].writes);
-    assert(fixtures[1].writes == 1 && fixtures[1].flushes == 1);
+    const uint8_t expected[] = {0xaa, 1, 2, 3, 4, 5, 255};
+    assert(fixtures[1].native.written == sizeof(expected));
+    assert(!memcmp(expected, fixtures[1].native.output, sizeof(expected)));
+    assert(fixtures[1].flushes == 1 && fixtures[3].native.written == 2);
     assert(fixtures[2].writes == 3 && fixtures[2].flushes == 1);
+    assert(paused->written == 4 && !memcmp(paused->output, (uint8_t[]){1, 2, 3, 4}, 4));
     destroy_process(p);
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
         assert(fixtures[i].native.closes == 1);
         release_resource_control(fixtures[i].stream.control, NULL);
         assert(fixtures[i].native.disposals == 1);
     }
+    assert(destroy_os_condition(paused->changed) == OS_THREAD_OK);
+    assert(destroy_os_mutex(paused->gate) == OS_THREAD_OK);
     assert(destroy_os_condition(waiting->changed) == OS_THREAD_OK);
     assert(destroy_os_mutex(waiting->gate) == OS_THREAD_OK);
     assert(before == get_allocated_memory_size());

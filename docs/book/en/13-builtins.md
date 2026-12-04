@@ -200,7 +200,7 @@ prototypes. For example, `ByteStream.instanceOf(Stream)` and
 | --- | --- | --- |
 | `Closeable` | `Object` | `closed`, `close()` |
 | `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
-| `ByteStream` | `Stream` | `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `write(bytes[, offset[, length]])` |
+| `ByteStream` | `Stream` | `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
 | `StringStream` | `Stream` | `read(count)`, `readLine()`, `write(text)`, `writeLine([text])` |
 
 On a concrete stream each flag is a snapshot. A non-seekable byte stream rejects
@@ -212,6 +212,19 @@ The first `close()` claims the resource and returns `null` on success. Its calle
 receives any close error. As soon as closing starts, `closed` becomes true and
 all capability flags become false. Later close calls return `null`. Reading,
 writing, seeking and flushing a closed stream raise an exception.
+
+A byte stream returns at most `count` bytes from `read(count)`. A short result is valid.
+An empty result for a positive count means EOF. `read(0)` returns an empty ByteArray.
+`readByte()` returns an Integer from 0 to 255 or `null` at EOF. `readAll()` reads
+to EOF and keeps the stream open. A read error raises an exception and any bytes
+already consumed stay consumed.
+
+`write(bytes[, offset[, length]])` takes a snapshot of the selected range before I/O.
+The default range extends from offset zero or the supplied offset to the end.
+The method continues successful partial writes until the entire range is written.
+An error can leave a prefix written. Retrying the whole call can duplicate it.
+`writeByte(value)` accepts an Integer from 0 to 255. Both write methods return the
+receiver. Empty operations still require an open stream with the appropriate capability.
 
 <a id="section-13-9"></a>
 

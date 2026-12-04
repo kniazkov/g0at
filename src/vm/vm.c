@@ -6,7 +6,6 @@
 
 #include "vm.h"
 
-#include "builtins/array_methods.h"
 #include "builtins/registry.h"
 #include "gc.h"
 #include "gc_protocol.h"
@@ -26,7 +25,6 @@
 #include "model/module_file_declarations.h"
 #include "model/module_files.h"
 #include "model/operator.h"
-#include "model/stream.h"
 #include "model/string_builder.h"
 #include "model/thread.h"
 
@@ -1337,13 +1335,7 @@ static bool call_with_gc_scope(runtime_t *runtime,
                 abort();
             thread->gc_join_ready = true;
         }
-        if (get_function_access(func) || builtin_has_reviewed_callback(func)
-            || thread->gc_join_ready || func == get_function_print()
-            || func == get_function_println() || func == get_function_input()
-            || func == get_function_str() || func == get_function_format()
-            || func == get_function_clone() || func == get_function_flat()
-            || func == get_array_to_string_function()
-            || func == get_string_builder_append_function() || func == get_stream_close_method())
+        if (thread->gc_join_ready || function_accepts_gc_participant(func))
             thread->gc_call_participant = participant;
     }
     await_vm_call_origin(runtime, thread, func, receiver);
