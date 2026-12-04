@@ -6,7 +6,7 @@
 
 #include "analysis/lattice.h"
 #include "builtin_function.h"
-#include "byte_array.h"
+#include "byte_array_stream.h"
 #include "common_methods.h"
 #include "lib/memory/allocate.h"
 #include "module_files.h"
@@ -28,6 +28,16 @@ static operation_result_t self(object_t *receiver) {
     return operation_success(receiver);
 }
 
+static bool concrete(const stream_object_t *stream) {
+    return stream->control || is_byte_array_stream(stream);
+}
+
+static bool open_stream(const stream_object_t *stream) {
+    if (stream->control)
+        return resource_control_state(stream->control) == RESOURCE_OPEN;
+    return is_byte_array_stream(stream) && byte_array_stream_open(stream);
+}
+
 static operation_result_t
 close_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thread) {
     if (count)
@@ -35,6 +45,10 @@ close_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thre
     if (receiver->vtbl->type != TYPE_STREAM)
         return invalid_operation();
     stream_object_t *stream = (stream_object_t *)receiver;
+    if (is_byte_array_stream(stream)) {
+        close_byte_array_stream(stream);
+        return operation_success(get_null_object());
+    }
     resource_control_t *control = stream->control;
     if (!control)
         return invalid_operation();
@@ -87,8 +101,7 @@ static operation_result_t dispatch(object_t *receiver,
     if (receiver->vtbl->type != TYPE_STREAM)
         return invalid_operation();
     stream_object_t *stream = (stream_object_t *)receiver;
-    if (!stream->control || resource_control_state(stream->control) != RESOURCE_OPEN
-        || stream->kind == STREAM_KIND_CLOSEABLE
+    if (!open_stream(stream) || stream->kind == STREAM_KIND_CLOSEABLE
         || (kind != STREAM_KIND_BASE && stream->kind != kind))
         return invalid_operation();
     if (kind == STREAM_KIND_BYTE && op != STREAM_SEEK && op != STREAM_TELL)
@@ -229,7 +242,7 @@ static bool instance_owns(stream_kind_t kind, const member_t *member) {
 }
 
 static bool owns_member(const stream_object_t *stream, const member_t *member) {
-    return stream->control ? instance_owns(stream->kind, member) : member->owner == stream->kind;
+    return concrete(stream) ? instance_owns(stream->kind, member) : member->owner == stream->kind;
 }
 
 typedef struct {
@@ -242,7 +255,7 @@ static object_t *names[member_count], *methods[member_count];
 
 static object_array_t get_keys(const object_t *obj) {
     const stream_object_t *stream = (const stream_object_t *)obj;
-    stream_keys_t *row = &keys[stream->control != NULL][stream->kind];
+    stream_keys_t *row = &keys[concrete(stream)][stream->kind];
     return (object_array_t){row->keys, row->count};
 }
 
@@ -256,7 +269,7 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
             continue;
         if (methods[i])
             return methods[i];
-        bool open = stream->control && resource_control_state(stream->control) == RESOURCE_OPEN;
+        bool open = open_stream(stream);
         return get_boolean_object(
             member->capability ? open && (stream->capabilities & member->capability) : !open);
     }
@@ -303,6 +316,7 @@ static object_t *prototype(stream_kind_t kind) {
                     }
                 }
             }
+            initialize_byte_array_stream_vtbl(&vtbl);
             atomic_store(&ready, 2);
         } else {
             while (atomic_load(&ready) != 2) { /* Another process is initializing the table. */
@@ -334,7 +348,7 @@ static object_array_t get_topology(const object_t *obj) {
     size_t first = stream->kind == STREAM_KIND_CLOSEABLE ? 2
                    : stream->kind == STREAM_KIND_BASE    ? 1
                                                          : 0;
-    if (!stream->control)
+    if (!concrete(stream))
         ++first;
     return (object_array_t){chain + first, 4 - first};
 }

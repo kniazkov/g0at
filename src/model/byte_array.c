@@ -7,6 +7,7 @@
 #include "access.h"
 #include "analysis/lattice.h"
 #include "builtin_function.h"
+#include "byte_array_stream.h"
 #include "common_methods.h"
 #include "context.h"
 #include "lib/memory/allocate.h"
@@ -171,15 +172,36 @@ static bool byte_argument(object_t *arg, uint8_t *value) {
 }
 
 /** @brief Update the immutable public length after a successful mutation. */
-static operation_result_t finish_mutation(object_t *receiver, size_t before) {
+static void update_length(object_t *receiver, size_t before) {
     gc_policy_note_growth(receiver, before);
     field_cell_t *cell = get_own_field_cell(receiver, get_string_length());
     object_t *length =
         create_integer_object(receiver->process, (int64_t)get_byte_array_storage(receiver)->length);
     DECREF(cell->object);
     cell->object = length;
+}
+
+static operation_result_t finish_mutation(object_t *receiver, size_t before) {
+    update_length(receiver, before);
     INCREF(receiver);
     return operation_success(receiver);
+}
+
+bool write_byte_array_bytes(object_t *array, uint64_t position, const byte_buffer_t *input) {
+    if (!input->length)
+        return true;
+    if (position > byte_buffer_limit() || input->length > byte_buffer_limit() - position)
+        return false;
+    byte_buffer_t *storage = get_byte_array_storage(array);
+    size_t end = (size_t)position + input->length;
+    if (end > storage->length) {
+        size_t before = gc_policy_object_bytes(array);
+        if (!byte_buffer_resize(storage, end, 0))
+            return false;
+        update_length(array, before);
+    }
+    memcpy(storage->data + (size_t)position, input->data, input->length);
+    return true;
 }
 
 operation_result_t create_byte_array_literal(thread_t *thread, const uint8_t *bytes, size_t size) {
@@ -430,6 +452,7 @@ METHOD(slice_method, "ByteArray.slice", slice)
 METHOD(copy_method, "ByteArray.copyTo", copy_to)
 METHOD(fill_method, "ByteArray.fill", fill)
 METHOD(index_method, "ByteArray.indexOf", index_of)
+METHOD(stream_method, "ByteArray.stream", open_byte_array_stream)
 METHOD(string_method, "ByteArray.toString", to_string)
 #undef METHOD
 static const gchar_t *names[] = {U"init",
@@ -442,14 +465,17 @@ static const gchar_t *names[] = {U"init",
                                  U"copyTo",
                                  U"fill",
                                  U"indexOf",
-                                 U"toString"};
+                                 U"toString",
+                                 U"stream"};
 
 static object_array_t get_keys(const object_t *obj) {
-    static object_static_string_t storage[11];
-    static object_t *keys[11];
-    for (size_t i = 0; i < 11; ++i)
+    enum { count = sizeof(names) / sizeof(*names) };
+
+    static object_static_string_t storage[count];
+    static object_t *keys[count];
+    for (size_t i = 0; i < count; ++i)
         keys[i] = get_static_string_object(&storage[i], names[i]);
-    return (object_array_t){keys, 11};
+    return (object_array_t){keys, count};
 }
 
 static object_t *get_property(const object_t *obj, const object_t *key) {
@@ -478,8 +504,10 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
                     return get_fill_method();
                 case 9:
                     return get_index_method();
-                default:
+                case 10:
                     return get_string_method();
+                default:
+                    return get_stream_method();
             }
         }
     }

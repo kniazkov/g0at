@@ -57,3 +57,6 @@ bool snapshot_byte_array_range(const object_t *source,
                                size_t offset,
                                const size_t *length,
                                byte_buffer_t *output);
+
+/** Write independent snapshot bytes, growing and refreshing length under the model lock. */
+bool write_byte_array_bytes(object_t *array, uint64_t position, const byte_buffer_t *input);

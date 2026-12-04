@@ -1,0 +1,57 @@
+const check = func(ok) { if (!ok) throw "memory stream assertion"; };
+const twice = func(n) { return n * 2; };
+check(twice(21) == 42);
+const invalid = func(f, error) {
+    try { f(); } catch(e) { if (e == error) return; throw e; }
+    throw "expected exception";
+};
+var data = #01020304;
+var a = data.stream();
+var b = data.stream();
+check(a.instanceOf(ByteStream) && a.canSeek && a.canRead && a.canWrite && !a.closed);
+check(a.tell() == 0 && b.tell() == 0 && a.flush() == a);
+var prefix = a.read(2);
+check(prefix == #0102 && b.tell() == 0);
+prefix[0] = 9;
+check(b.readByte() == 1);
+check(a.seek(1).write(data, 0, 3) == a && data == #01010203);
+check(a.seek(3).write(data, 1) == a && data == #010102010203);
+check(a.readByte() == null && a.read(4).length == 0);
+data.append(255);
+check(a.readByte() == 255);
+var tail = b.seek(-2, "end").readAll();
+data[5] = 42;
+check(tail == #03ff);
+check(b.seek(-1, "current").tell() == 6);
+data.resize(2);
+check(b.tell() == 6 && b.readAll().length == 0);
+check(b.seek(10).write(data, 2).flush() == b && data.length == 2);
+b.writeByte(7);
+check(data.length == 11 && data == #0101000000000000000007);
+check(a.tell() == 7 && a.seek(10).readByte() == 7);
+invalid(func() { a.seek(-12, "current"); }, "INVALID_ARGUMENT");
+check(a.tell() == 11);
+a.seek(9223372036854775807);
+invalid(func() { a.seek(1, "current"); }, "INVALID_ARGUMENT");
+invalid(func() { a.writeByte(1); }, "INVALID_ARGUMENT");
+check(a.tell() == 9223372036854775807 && a.readByte() == null && data.length == 11);
+check(a.close() == null && a.close() == null);
+check(a.closed && !a.canSeek && !a.canRead && !a.canWrite && !b.closed);
+invalid(func() { a.flush(); }, "INVALID_OPERATION");
+invalid(func() { a.write(data); }, "INVALID_OPERATION");
+check(b.seek(0).readByte() == 1 && data[10] == 7);
+var temporary = (#abcd).stream();
+check(temporary.readAll() == #abcd);
+var shared = ByteArray -> { var view = null; };
+shared.view = shared.stream();
+var writer = spawn(func() { shared.view.writeByte(42); });
+join(writer);
+check(shared[0] == 42 && shared.view.tell() == 1);
+const cycle = func() {
+    var bytes = ByteArray -> { var streamRef = null; };
+    bytes.streamRef = bytes.stream();
+};
+var i = 0;
+while (i < 300) { cycle(); i += 1; }
+check(temporary.seek(0).readAll() == #abcd && shared.view.tell() == 1);
+println("ok");

@@ -37,10 +37,10 @@ typedef struct {
     object_t *(*error)(process_t *process, int status);
 } byte_stream_backend_t;
 
-/** Common header of TYPE_STREAM objects. Concrete owners keep their control
+/** Common header of TYPE_STREAM objects. Native resource owners keep their control
  * through explicit close and transfer it on destruction via release_model_resource.
- * The four abstract prototypes have no control. Concrete vtables provide their own
- * reference counting/tracing and retain the prototype's lookup and topology methods.
+ * ByteArray streams use managed storage and have no native control. Concrete vtables provide their
+ * own reference counting/tracing and retain the prototype's lookup and topology methods.
  */
 typedef struct {
     object_t base;
