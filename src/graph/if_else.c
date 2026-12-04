@@ -128,7 +128,7 @@ static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t 
     } else {
         abstract_state_t *left = clone_abstract_state(state);
         abstract_state_t *right = clone_abstract_state(state);
-        refine_integer_comparison_branches(&stmt->condition->base, left, right);
+        refine_comparison_branches(&stmt->condition->base, left, right);
         execute_statement(stmt->true_branch, left, arena);
         if (stmt->false_branch)
             execute_statement(stmt->false_branch, right, arena);
@@ -254,7 +254,7 @@ static instr_index_t generate_bytecode(node_t *node, code_builder_t *code, data_
  * value visits only the selected branch and marks the other subtree dead.
  *
  * Otherwise each branch receives a clone of the post-condition state. Both
- * clones can refine a lexical integer using the comparison outcome. Joining keeps current values
+ * clones can refine a lexical binding using the comparison outcome. Joining keeps current values
  * from continuing paths; a returning branch cannot constrain the next statement. The join owns a
  * new state, so this method destroys both clones and the old incoming state, then replaces the
  * caller's slot. The result is TOP because the if statement communicates its effects through state,
@@ -286,7 +286,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     } else {
         abstract_state_t *left = clone_abstract_state(*state);
         abstract_state_t *right = clone_abstract_state(*state);
-        refine_integer_comparison_branches(get_node_child(node, 0), left, right);
+        refine_comparison_branches(get_node_child(node, 0), left, right);
         visit_reachable_node(yes, &left, collector);
         if (no)
             visit_reachable_node(no, &right, collector);

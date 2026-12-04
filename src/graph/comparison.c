@@ -45,33 +45,25 @@ static node_t *ungroup(node_t *node) {
     return node;
 }
 
-/** Split a proven integer binding using an effect-free comparison against a literal. */
-void refine_integer_comparison_branches(node_t *condition,
-                                        abstract_state_t *yes,
-                                        abstract_state_t *no) {
-    condition = ungroup(condition);
-    node_type_t type = condition->vtbl->type;
-    if (type < NODE_LESS || type > NODE_NOT_EQUAL)
-        return;
-    node_t *left = ungroup(get_node_child(condition, 0));
-    node_t *right = ungroup(get_node_child(condition, 1));
-    bool reversed = right->vtbl->type == NODE_VARIABLE;
-    node_t *binding = reversed ? right : left;
-    node_t *literal = reversed ? left : right;
-    if (binding->vtbl->type != NODE_VARIABLE)
-        return;
+/** Null itself uses built-in comparison; only the non-null receiver can dispatch. */
+static bool comparison_may_dispatch(const lattice_element_t *receiver) {
+    if (receiver->type == LATTICE_NULLABLE)
+        receiver = ((const nullable_element_t *)receiver)->non_null;
+    return lattice_may_dispatch_operator(receiver);
+}
+
+static void refine_integer(const declarator_t *decl,
+                           const lattice_element_t *current,
+                           node_t *literal,
+                           comparison_kind_t kind,
+                           bool reversed,
+                           abstract_state_t *yes,
+                           abstract_state_t *no) {
     bool negative = literal->vtbl->type == NODE_UNARY_MINUS;
     if (negative || literal->vtbl->type == NODE_UNARY_PLUS)
         literal = ungroup(get_node_child(literal, 0));
     if (literal->vtbl->type != NODE_INTEGER)
         return;
-    const variable_t *variable = (const variable_t *)binding;
-    if (variable->dynamic_lookup || !variable->declarator
-        || variable->declarator == get_builtin_declarator() || is_arguments_name(variable->name)
-        || is_launch_constant_name(variable->name)
-        || (variable->name.length == 4 && !MEMCMP(variable->name.data, U"this", 4)))
-        return;
-    const lattice_element_t *current = get_from_abstract_state(yes, variable->declarator);
     if (!is_integer_lattice_element(current))
         return;
     int64_t n = integer_literal_value(literal);
@@ -86,13 +78,53 @@ void refine_integer_comparison_branches(node_t *condition,
                        : make_integer_range_element(arena, n + 1, INT64_MAX)};
     const comparison_order_t orders[] = {ORDER_LESS, ORDER_EQUAL, ORDER_GREATER};
     const lattice_element_t *paths[] = {make_bottom_element(), make_bottom_element()};
-    comparison_kind_t kind = node_comparison_kind(type);
     for (size_t i = 0; i < 3; ++i) {
         bool taken = comparison_matches(orders[reversed ? 2 - i : i], kind);
         paths[taken] = lattice_join(arena, paths[taken], lattice_meet(arena, current, parts[i]));
     }
-    refine_abstract_binding(yes, variable->declarator, paths[true]);
-    refine_abstract_binding(no, variable->declarator, paths[false]);
+    refine_abstract_binding(yes, decl, paths[true]);
+    refine_abstract_binding(no, decl, paths[false]);
+}
+
+/** Refine only a direct lexical read compared with a literal. */
+void refine_comparison_branches(node_t *condition, abstract_state_t *yes, abstract_state_t *no) {
+    condition = ungroup(condition);
+    node_type_t type = condition->vtbl->type;
+    if (type < NODE_LESS || type > NODE_NOT_EQUAL)
+        return;
+    node_t *left = ungroup(get_node_child(condition, 0));
+    node_t *right = ungroup(get_node_child(condition, 1));
+    bool reversed = right->vtbl->type == NODE_VARIABLE;
+    node_t *binding = reversed ? right : left;
+    node_t *literal = reversed ? left : right;
+    if (binding->vtbl->type != NODE_VARIABLE)
+        return;
+    const variable_t *variable = (const variable_t *)binding;
+    if (variable->dynamic_lookup || !variable->declarator
+        || variable->declarator == get_builtin_declarator() || is_arguments_name(variable->name)
+        || is_launch_constant_name(variable->name)
+        || (variable->name.length == 4 && !MEMCMP(variable->name.data, U"this", 4)))
+        return;
+    const lattice_element_t *current = get_from_abstract_state(yes, variable->declarator);
+    if (!current)
+        return;
+    if (literal->vtbl->type == NODE_NULL && current->type == LATTICE_NULLABLE) {
+        if ((type != NODE_EQUAL && type != NODE_NOT_EQUAL)
+            || (!reversed && comparison_may_dispatch(current)))
+            return;
+        const lattice_element_t *payload = ((const nullable_element_t *)current)->non_null;
+        bool equal = type == NODE_EQUAL;
+        refine_abstract_binding(equal ? yes : no, variable->declarator, make_null_element());
+        refine_abstract_binding(equal ? no : yes, variable->declarator, payload);
+        return;
+    }
+    refine_integer(variable->declarator,
+                   current,
+                   literal,
+                   node_comparison_kind(type),
+                   reversed,
+                   yes,
+                   no);
 }
 
 static const gchar_t *symbols[] = {U"<", U"<=", U">", U">=", U"==", U"!="};
@@ -123,7 +155,7 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     binary_operation_t *expr = (binary_operation_t *)node;
     const lattice_element_t *left = calculate_expression(expr->left_operand, state, arena);
     const lattice_element_t *right = calculate_expression(expr->right_operand, state, arena);
-    if (state->control_flow == FLOW_NORMAL && lattice_may_dispatch_operator(left))
+    if (state->control_flow == FLOW_NORMAL && comparison_may_dispatch(left))
         forget_abstract_values(state);
     return lattice_compare(left, right, node_comparison_kind(node->vtbl->type));
 }
@@ -154,7 +186,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     const lattice_element_t *left = visit_reachable_node(get_node_child(node, 0), state, collector);
     const lattice_element_t *right =
         visit_reachable_node(get_node_child(node, 1), state, collector);
-    if ((*state)->control_flow == FLOW_NORMAL && lattice_may_dispatch_operator(left))
+    if ((*state)->control_flow == FLOW_NORMAL && comparison_may_dispatch(left))
         forget_abstract_values(*state);
     const lattice_element_t *result =
         lattice_compare(left, right, node_comparison_kind(node->vtbl->type));

@@ -1,0 +1,13 @@
+one write 3 3 a null
+one write 3 3 untouched nullable:int=7
+one write 3 3 b int=7
+none write 3 1 x -
+one write 4 4 both nullable:int=7
+one write 5 5 again int=7
+one write 6 6 merged nullable:int=7
+one write 7 7 replaced int=9
+one write 8 8 changed nullable:int=9
+one write 10 10 result set=1,7
+one write 11 11 obj nullable:object
+one write 12 12 nil null
+one write 12 12 instance object

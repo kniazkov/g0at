@@ -1,0 +1,8 @@
+const probe=func(){var x=input()?7:null; if(x==null){println(x);}else{println(x);x=9;}println(x);};
+probe();probe();
+const obj={}; var calls=0;
+obj["=="]=func(rhs){calls++;return true;};
+var v=input()?null:obj;
+if(v==null){println(v==null);}
+println(calls);
+if(null!=v){println("object");}
