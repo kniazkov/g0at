@@ -1,0 +1,13 @@
+one write 1 1 x set=1,3
+one write 2 2 impossible false
+one write 3 3 possible boolean
+one write 4 4 reverse set=1,3
+one write 5 5 repeated set=1,3
+one write 6 6 maybe nullable:set=1,3
+one write 7 7 sum range=5,7
+one write 8 8 four set=1,3,5,7
+one write 9 9 five range=1,9
+one literal 10 0 array array<integer>
+one function 11 0 integer analyzed:integer
+one write 12 12 returned set=1,3
+one write 15 15 widened integer

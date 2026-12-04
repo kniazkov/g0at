@@ -12,6 +12,7 @@
 #include <assert.h>
 #include <goat/integer_range.h>
 #include <math.h>
+#include <string.h>
 
 /** @brief Top lattice element singleton. */
 static const lattice_element_t top_element = {.type = LATTICE_TOP};
@@ -93,6 +94,7 @@ const lattice_element_t *make_integer_range_element(arena_t *arena, int64_t min,
     element->base.type = LATTICE_INTEGER_RANGE;
     element->min = min;
     element->max = max;
+    element->members = NULL;
     return &element->base;
 }
 
@@ -358,119 +360,68 @@ static const lattice_element_t *lattice_join_integer(const lattice_element_t *ri
     return make_top_element();
 }
 
-/** @brief Joins INTEGER_RANGE with another lattice element. */
-static const lattice_element_t *lattice_join_integer_range(arena_t *arena,
-                                                           const lattice_element_t *left,
-                                                           const lattice_element_t *right) {
-    const integer_range_element_t *left_range = (const integer_range_element_t *)left;
-
-    switch (right->type) {
-        case LATTICE_BOTTOM:
-            return left;
-
-        case LATTICE_INTEGER_RANGE: {
-            const integer_range_element_t *right_range = (const integer_range_element_t *)right;
-
-            if (left_range->min <= right_range->min && left_range->max >= right_range->max) {
-                return left;
-            }
-
-            if (right_range->min <= left_range->min && right_range->max >= left_range->max) {
-                return right;
-            }
-
-            return make_integer_range_element(
-                arena,
-                left_range->min < right_range->min ? left_range->min : right_range->min,
-                left_range->max > right_range->max ? left_range->max : right_range->max);
-        }
-
-        case LATTICE_INTEGER_CONSTANT: {
-            const integer_constant_element_t *right_constant =
-                (const integer_constant_element_t *)right;
-
-            if (left_range->min <= right_constant->value
-                && left_range->max >= right_constant->value) {
-                return left;
-            }
-
-            return make_integer_range_element(
-                arena,
-                left_range->min < right_constant->value ? left_range->min : right_constant->value,
-                left_range->max > right_constant->value ? left_range->max : right_constant->value);
-        }
-
-        case LATTICE_INTEGER:
-            return make_integer_element();
-
-        case LATTICE_NUMERIC:
-        case LATTICE_REAL:
-        case LATTICE_REAL_CONSTANT:
-            return make_numeric_element();
-
-        case LATTICE_TOP:
-        case LATTICE_NULL:
-            return make_top_element();
-
-        case LATTICE_NOT_NULL:
-        case LATTICE_STRING:
-        case LATTICE_STRING_CONSTANT:
-        case LATTICE_CHAR:
-        case LATTICE_CHAR_CONSTANT:
-        case LATTICE_BOOLEAN:
-        case LATTICE_TRUE:
-        case LATTICE_FALSE:
-        case LATTICE_KNOWN_FUNCTION:
-        case LATTICE_FUNCTION:
-        case LATTICE_ARRAY:
-        case LATTICE_TYPED_ARRAY:
-        case LATTICE_BYTE_ARRAY:
-        case LATTICE_USER_DEFINED_OBJECT:
-            return make_not_null_element();
+/** Convert a bounded integer operand to the canonical finite-set representation. */
+static integer_set_t integer_members(const lattice_element_t *value) {
+    if (value->type == LATTICE_INTEGER_CONSTANT) {
+        int64_t n = ((const integer_constant_element_t *)value)->value;
+        return integer_set_range(n, n);
     }
-
-    return make_top_element();
+    const integer_range_element_t *range = (const integer_range_element_t *)value;
+    return range->members ? *range->members : integer_set_range(range->min, range->max);
 }
 
-/** @brief Joins INTEGER_CONSTANT with another lattice element. */
-static const lattice_element_t *lattice_join_integer_constant(arena_t *arena,
-                                                              const lattice_element_t *left,
-                                                              const lattice_element_t *right) {
-    const integer_constant_element_t *left_constant = (const integer_constant_element_t *)left;
+static bool same_members(const integer_set_t *a, const integer_set_t *b) {
+    return a->interval == b->interval && a->count == b->count
+           && !memcmp(a->values, b->values, a->count * sizeof(*a->values));
+}
 
+static const lattice_element_t *from_members(arena_t *arena, integer_set_t set) {
+    if (!set.count)
+        return make_bottom_element();
+    int64_t min = set.values[0], max = set.values[set.count - 1];
+    if (set.interval || (uint64_t)max - (uint64_t)min == set.count - 1)
+        return make_integer_range_element(arena, min, max);
+
+    typedef struct {
+        integer_range_element_t range;
+        integer_set_t members;
+    } sparse_range_t;
+
+    sparse_range_t *value = alloc_from_arena(arena, sizeof(*value));
+    value->members = set;
+    value->range = (integer_range_element_t){{LATTICE_INTEGER_RANGE}, min, max, &value->members};
+    return &value->range.base;
+}
+
+static const lattice_element_t *
+join_members(arena_t *arena, const lattice_element_t *left, const lattice_element_t *right) {
+    if (lattice_equal(left, right))
+        return left;
+    integer_set_t a = integer_members(left), b = integer_members(right);
+    integer_set_t joined = integer_set_union(&a, &b);
+    if (same_members(&a, &joined))
+        return left;
+    if (same_members(&b, &joined))
+        return right;
+    return from_members(arena, joined);
+}
+
+static bool range_contains(const integer_range_element_t *range, int64_t n) {
+    return range->members ? integer_set_contains(range->members, n)
+                          : n >= range->min && n <= range->max;
+}
+
+/** @brief Joins a bounded integer domain with another lattice element. */
+static const lattice_element_t *join_bounded_integer(arena_t *arena,
+                                                     const lattice_element_t *left,
+                                                     const lattice_element_t *right) {
     switch (right->type) {
         case LATTICE_BOTTOM:
             return left;
 
-        case LATTICE_INTEGER_CONSTANT: {
-            const integer_constant_element_t *right_constant =
-                (const integer_constant_element_t *)right;
-
-            if (left_constant->value == right_constant->value) {
-                return left;
-            }
-
-            return make_integer_range_element(
-                arena,
-                left_constant->value < right_constant->value ? left_constant->value
-                                                             : right_constant->value,
-                left_constant->value > right_constant->value ? left_constant->value
-                                                             : right_constant->value);
-        }
-
-        case LATTICE_INTEGER_RANGE: {
-            const integer_range_element_t *right_range = (const integer_range_element_t *)right;
-
-            if (right_range->min <= left_constant->value
-                && right_range->max >= left_constant->value) {
-                return right;
-            }
-
-            return make_integer_range_element(
-                arena,
-                left_constant->value < right_range->min ? left_constant->value : right_range->min,
-                left_constant->value > right_range->max ? left_constant->value : right_range->max);
-        }
+        case LATTICE_INTEGER_CONSTANT:
+        case LATTICE_INTEGER_RANGE:
+            return join_members(arena, left, right);
 
         case LATTICE_INTEGER:
             return make_integer_element();
@@ -566,7 +517,11 @@ bool lattice_equal(const lattice_element_t *left, const lattice_element_t *right
         case LATTICE_INTEGER_RANGE: {
             const integer_range_element_t *a = (const integer_range_element_t *)left;
             const integer_range_element_t *b = (const integer_range_element_t *)right;
-            return a->min == b->min && a->max == b->max;
+            if (a->min != b->min || a->max != b->max)
+                return false;
+            if (!a->members || !b->members)
+                return a->members == b->members;
+            return same_members(a->members, b->members);
         }
         case LATTICE_INTEGER_CONSTANT:
             return ((const integer_constant_element_t *)left)->value
@@ -1143,10 +1098,8 @@ lattice_join_coarse(arena_t *arena, const lattice_element_t *left, const lattice
             return lattice_join_integer(right);
 
         case LATTICE_INTEGER_RANGE:
-            return lattice_join_integer_range(arena, left, right);
-
         case LATTICE_INTEGER_CONSTANT:
-            return lattice_join_integer_constant(arena, left, right);
+            return join_bounded_integer(arena, left, right);
 
         case LATTICE_REAL:
             return lattice_join_real(right);
@@ -1301,37 +1254,20 @@ static const lattice_element_t *lattice_meet_integer_range(arena_t *arena,
             return left;
 
         case LATTICE_INTEGER_RANGE: {
-            const integer_range_element_t *right_range = (const integer_range_element_t *)right;
-
-            int64_t min = left_range->min > right_range->min ? left_range->min : right_range->min;
-
-            int64_t max = left_range->max < right_range->max ? left_range->max : right_range->max;
-
-            if (min > max) {
-                return make_bottom_element();
-            }
-
-            if (min == left_range->min && max == left_range->max) {
+            integer_set_t a = integer_members(left), b = integer_members(right);
+            integer_set_t common = integer_set_intersection(&a, &b);
+            if (same_members(&a, &common))
                 return left;
-            }
-
-            if (min == right_range->min && max == right_range->max) {
+            if (same_members(&b, &common))
                 return right;
-            }
-
-            if (min == max) {
-                return make_integer_constant_element(arena, min);
-            }
-
-            return make_integer_range_element(arena, min, max);
+            return from_members(arena, common);
         }
 
         case LATTICE_INTEGER_CONSTANT: {
             const integer_constant_element_t *right_constant =
                 (const integer_constant_element_t *)right;
 
-            if (left_range->min <= right_constant->value
-                && right_constant->value <= left_range->max) {
+            if (range_contains(left_range, right_constant->value)) {
                 return right;
             }
 
@@ -1376,8 +1312,7 @@ static const lattice_element_t *lattice_meet_integer_constant(const lattice_elem
         case LATTICE_INTEGER_RANGE: {
             const integer_range_element_t *right_range = (const integer_range_element_t *)right;
 
-            if (right_range->min <= left_constant->value
-                && left_constant->value <= right_range->max) {
+            if (range_contains(right_range, left_constant->value)) {
                 return left;
             }
 
@@ -2130,6 +2065,18 @@ string_value_t lattice_to_string(const lattice_element_t *element) {
 
         case LATTICE_INTEGER_RANGE: {
             const integer_range_element_t *range = (const integer_range_element_t *)element;
+            if (range->members) {
+                string_builder_t builder = {0};
+                append_char(&builder, U'{');
+                for (size_t i = 0; i < range->members->count; ++i) {
+                    if (i)
+                        append_char(&builder, U',');
+                    string_value_t n = format_string(U"%ld", range->members->values[i]);
+                    append_string_value(&builder, n);
+                    FREE_STRING(n);
+                }
+                return append_char(&builder, U'}');
+            }
             return format_string(U"[%ld..%ld]", range->min, range->max);
         }
 
@@ -2219,7 +2166,7 @@ abstract_truth_t lattice_truth(const lattice_element_t *value) {
             return ((const char_constant_element_t *)value)->value ? ABSTRACT_TRUE : ABSTRACT_FALSE;
         case LATTICE_INTEGER_RANGE: {
             const integer_range_element_t *range = (const integer_range_element_t *)value;
-            if (range->min > 0 || range->max < 0)
+            if (!range_contains(range, 0))
                 return ABSTRACT_TRUE;
             if (range->min == 0 && range->max == 0)
                 return ABSTRACT_FALSE;

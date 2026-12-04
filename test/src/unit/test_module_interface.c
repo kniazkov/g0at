@@ -220,6 +220,9 @@ bool test_module_interface_calls() {
     const lattice_element_t *result = interpret_imported_call(&function, args, 2, state, &effects);
     ASSERT(result->type == LATTICE_INTEGER_CONSTANT);
     ASSERT(((const integer_constant_element_t *)result)->value == 6 && !effects);
+    args[0] = lattice_join(arena, make_integer_constant_element(arena, 1), args[0]);
+    result = interpret_imported_call(&function, args, 1, state, &effects);
+    ASSERT(result->type == LATTICE_INTEGER_RANGE && !effects);
     args[0] = make_integer_range_element(arena, 1, 8);
     result = interpret_imported_call(&function, args, 1, state, &effects);
     ASSERT(result->type == LATTICE_INTEGER_RANGE && !effects);

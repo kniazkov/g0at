@@ -42,7 +42,16 @@ static bool equal(const lattice_element_t *a, const lattice_element_t *b) {
         case LATTICE_INTEGER_RANGE: {
             const integer_range_element_t *x = (const integer_range_element_t *)a;
             const integer_range_element_t *y = (const integer_range_element_t *)b;
-            return x->min == y->min && x->max == y->max;
+            if (x->min != y->min || x->max != y->max || !!x->members != !!y->members)
+                return false;
+            if (x->members) {
+                if (x->members->count != y->members->count)
+                    return false;
+                for (size_t i = 0; i < x->members->count; ++i)
+                    if (x->members->values[i] != y->members->values[i])
+                        return false;
+            }
+            return true;
         }
         case LATTICE_REAL_CONSTANT: {
             double x = ((const real_constant_element_t *)a)->value;
@@ -78,6 +87,8 @@ bool test_lattice_examples() {
     const lattice_element_t *one = make_integer_constant_element(arena, 1);
     const lattice_element_t *three = make_integer_constant_element(arena, 3);
     const lattice_element_t *r13 = make_integer_range_element(arena, 1, 3);
+    const lattice_element_t *choices = lattice_join(arena, one, three);
+    ASSERT(!lattice_equal(choices, r13));
     const lattice_element_t *r35 = make_integer_range_element(arena, 3, 5);
     const lattice_element_t *real = make_real_constant_element(arena, 1.0);
     const lattice_element_t *str = make_string_constant_element(arena, (string_view_t){U"a", 1});
@@ -88,7 +99,10 @@ bool test_lattice_examples() {
     struct {
         const lattice_element_t *left, *right, *join, *meet;
     } cases[] = {
-        {one, three, r13, make_bottom_element()},
+
+        {choices, make_integer_constant_element(arena, 2), r13, make_bottom_element()},
+        {choices, r13, r13, choices},
+        {choices, one, choices, one},
         {r13, r35, make_integer_range_element(arena, 1, 5), three},
         {r13, one, r13, one},
         {r13,
@@ -198,7 +212,10 @@ bool test_lattice_boundaries() {
     ASSERT(make_integer_range_element(arena, INT64_MIN, INT64_MAX)->type == LATTICE_INTEGER);
     const lattice_element_t *low = make_integer_constant_element(arena, INT64_MIN);
     const lattice_element_t *high = make_integer_constant_element(arena, INT64_MAX);
-    ASSERT(lattice_join(arena, low, high)->type == LATTICE_INTEGER);
+    const lattice_element_t *extremes = lattice_join(arena, low, high);
+    ASSERT(extremes->type == LATTICE_INTEGER_RANGE);
+    ASSERT(lattice_truth(extremes) == ABSTRACT_TRUE);
+    ASSERT(lattice_equal(lattice_meet(arena, extremes, high), high));
     ASSERT(equal(lattice_meet(arena,
                               make_integer_range_element(arena, INT64_MIN, 0),
                               make_integer_range_element(arena, 0, INT64_MAX)),
@@ -309,6 +326,11 @@ bool test_lattice_laws() {
         samples[count++] = make_integer_constant_element(values, integers[i]);
     }
     samples[count++] = make_integer_range_element(values, INT64_MIN, 0);
+    samples[count++] = lattice_join(values,
+                                    make_integer_constant_element(values, -1),
+                                    make_integer_constant_element(values, 1));
+    samples[count] = make_nullable_element(values, samples[count - 1]);
+    ++count;
     samples[count++] = make_integer_range_element(values, -2, 1);
     samples[count++] = make_integer_range_element(values, 0, INT64_MAX);
     samples[count++] = make_integer_range_element(values, 2, 3);

@@ -100,6 +100,17 @@ const lattice_element_t *lattice_compare(const lattice_element_t *left,
     if (lattice_may_dispatch_operator(left))
         return make_boolean_element();
     bool equality = kind == COMPARE_EQUAL || kind == COMPARE_NOT_EQUAL;
+    if (equality) {
+        const lattice_element_t *range = left->type == LATTICE_INTEGER_RANGE ? left : right;
+        const lattice_element_t *constant = range == left ? right : left;
+        if (range->type == LATTICE_INTEGER_RANGE && constant->type == LATTICE_INTEGER_CONSTANT) {
+            const integer_set_t *members = ((const integer_range_element_t *)range)->members;
+            if (members
+                && !integer_set_contains(members,
+                                         ((const integer_constant_element_t *)constant)->value))
+                return result(kind == COMPARE_NOT_EQUAL);
+        }
+    }
     int a = group(left->type), b = group(right->type);
     if (!equality && ((a && a > 3) || (b && b > 3) || (a && b && a != b)))
         return make_bottom_element();

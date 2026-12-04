@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "integer_set.h"
 #include "lib/collections/value.h"
 #include "lib/memory/arena.h"
 
@@ -113,6 +114,9 @@ typedef struct {
 
     /** @brief Inclusive upper bound. */
     int64_t max;
+
+    /** Exact members for a sparse range; NULL for a closed interval. */
+    const integer_set_t *members;
 } integer_range_element_t;
 
 /** @brief Integer constant lattice element. */
