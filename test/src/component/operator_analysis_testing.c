@@ -1,6 +1,6 @@
 /** @file operator_analysis_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Conservative operator analysis, without enabling VM operator dispatch (#495).
+ * @brief Checks the static analyzer's predictions for overloaded operators.
  */
 #ifdef NDEBUG
 #    undef NDEBUG

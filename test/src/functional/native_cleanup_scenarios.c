@@ -1,6 +1,6 @@
 /** @file native_cleanup_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent native owner/compiler/cleaner observations (#381).
+ * @brief Independent native owner/compiler/cleaner observations.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L

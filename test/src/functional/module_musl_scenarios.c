@@ -1,6 +1,6 @@
 /** @file module_musl_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real glibc/musl delivery acceptance (#390).
+ * @brief Checks module delivery and native variant selection across glibc and musl.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

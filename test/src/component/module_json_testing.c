@@ -1,3 +1,7 @@
+/** @file module_json_testing.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Checks strict module JSON parsing, canonical output, hashes and metadata merging.
+ */
 #include "lib/files/file_system.h"
 #include "module_hash.h"
 #include "module_information_merge.h"

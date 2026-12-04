@@ -2,7 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Independent archive/descriptor/graph fixture harness, without OS loading.
  */
-/* Keep component checks and assertion setup active against Release libraries (#365). */
+/* Keep component checks and assertion setup active against Release libraries. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

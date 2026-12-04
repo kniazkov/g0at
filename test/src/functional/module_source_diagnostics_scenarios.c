@@ -1,6 +1,6 @@
 /** @file module_source_diagnostics_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Immutable compiled source mappings and diagnostics (#363).
+ * @brief Immutable compiled source mappings and diagnostics.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

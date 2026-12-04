@@ -1,3 +1,7 @@
+/** @file module_hash.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Computes module identities from canonical metadata and bytecode.
+ */
 #include "module_hash.h"
 
 #include "lib/hash/sha256.h"

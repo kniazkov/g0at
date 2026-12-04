@@ -1,7 +1,7 @@
 /**
  * @file test_lib.h
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing extensions to the С standard library.
+ * @brief Checks memory allocation, collections and string utilities.
  */
 
 #pragma once

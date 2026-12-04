@@ -1,6 +1,6 @@
 /** @file native_exit_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent native exit service and worker interruption scenarios (#382).
+ * @brief Independent native exit service and worker interruption scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

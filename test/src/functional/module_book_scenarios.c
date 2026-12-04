@@ -1,6 +1,6 @@
 /** @file module_book_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Execute the published RU/EN tutorial and check Markdown navigation (#392).
+ * @brief Execute the published RU/EN tutorial and check Markdown navigation.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

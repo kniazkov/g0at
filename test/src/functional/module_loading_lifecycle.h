@@ -1,6 +1,6 @@
 /** @file module_loading_lifecycle.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Retained snapshots and real owner/cleaner lifecycle scenarios (#369).
+ * @brief Retained snapshots and real owner/cleaner lifecycle scenarios.
  */
 #pragma once
 #include "test/support/module_loading_fixture.h"

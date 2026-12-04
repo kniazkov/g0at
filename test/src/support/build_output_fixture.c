@@ -1,5 +1,8 @@
-/* Copyright 2026 Ivan Kniazkov
- * Distributed under the MIT license; see LICENSE.txt. */
+/** @file build_output_fixture.c
+ * @copyright 2026 Ivan Kniazkov
+ * Distributed under the MIT license; see LICENSE.txt.
+ * @brief Emits interleaved output from two parallel jobs to test build log grouping.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

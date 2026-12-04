@@ -1,6 +1,6 @@
 /** @file module_identity_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Module identity and first-archive native ownership (#354).
+ * @brief Module identity and first-archive native ownership.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

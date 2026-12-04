@@ -22,7 +22,7 @@ typedef enum goat_module_abi_error {
 /** Parse an owned/readable exact envelope snapshot, not an unchecked OS pointer.
  * All decoded JSON fields are validated before returning an owned document.
  * Unknown ABI is rejected, never reinterpreted using the current interface.
- * No DLL/SO is opened. #210 supplies mapped-region ownership checks before copying;
+ * The caller supplies a snapshot. The native loader checks mapped regions before copying it;
  * match_module_descriptor compares identity/target/specializations with the archive.
  */
 goat_module_abi_error goat_module_descriptor_read(const void *bytes, size_t size, yyjson_doc **out);

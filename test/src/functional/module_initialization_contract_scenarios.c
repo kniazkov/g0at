@@ -1,6 +1,6 @@
 /** @file module_initialization_contract_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Blocking initialization and original exception identity fixtures (#356).
+ * @brief Blocking initialization and original exception identity fixtures.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

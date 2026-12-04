@@ -1,6 +1,6 @@
 /** @file module_snapshot_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Pinned immutable module snapshots and synchronized mutation fixtures (#353).
+ * @brief Pinned immutable module snapshots and synchronized mutation fixtures.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L

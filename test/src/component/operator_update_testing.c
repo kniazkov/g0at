@@ -1,6 +1,6 @@
 /** @file operator_update_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Single-evaluation read-modify-write contracts (#500), also active in Release.
+ * @brief Single-evaluation read-modify-write contracts.
  */
 #ifdef NDEBUG
 #    undef NDEBUG

@@ -1,7 +1,7 @@
 /**
  * @file test_model.c
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing object model.
+ * @brief Checks runtime objects, VM execution and garbage collection.
  */
 
 #include "test_model.h"

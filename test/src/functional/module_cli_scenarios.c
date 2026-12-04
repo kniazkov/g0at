@@ -1,6 +1,6 @@
 /** @file module_cli_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real public CLI, publication, launch and compiler selection contracts (#371).
+ * @brief Real public CLI, publication, launch and compiler selection contracts.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L

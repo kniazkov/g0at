@@ -1,6 +1,6 @@
 /** @file module_exception_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent exception propagation fixtures for rules 26--35 (#356).
+ * @brief Checks exception propagation through module initializers and their callers.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

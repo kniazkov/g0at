@@ -1,6 +1,6 @@
 /** @file native_runner_policy_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent regression controls for the actual native runner policies (#383).
+ * @brief Checks how the native test runner reports backend selection, retries and failures.
  */
 #include "lib/files/file_system.h"
 #include "test/support/native_runner_policy.h"

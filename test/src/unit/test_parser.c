@@ -1,7 +1,7 @@
 /**
- * @file test_scanner.c
+ * @file test_parser.c
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing parser.
+ * @brief Checks bracket matching, function call syntax and exception parsing.
  */
 
 #include "graph/node.h"

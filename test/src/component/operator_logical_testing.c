@@ -1,6 +1,6 @@
 /** @file operator_logical_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Source-to-VM logical operator contracts (#498), also active in Release.
+ * @brief Source-to-VM logical operator contracts.
  */
 #ifdef NDEBUG
 #    undef NDEBUG

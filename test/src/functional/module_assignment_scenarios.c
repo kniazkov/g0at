@@ -1,6 +1,6 @@
 /** @file module_assignment_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Assignment access and exact evaluation-order rules 13--25 (#361).
+ * @brief Checks access rights and evaluation order when assigning across module boundaries.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

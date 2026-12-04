@@ -1,6 +1,6 @@
 /** @file module_library_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real loaded descriptor, adapter identity and image ownership fixtures (#368).
+ * @brief Real loaded descriptor, adapter identity and image ownership fixtures.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

@@ -1,6 +1,6 @@
 /** @file module_information_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Frozen information-field and interactive-merge contracts (#364).
+ * @brief Frozen information-field and interactive-merge contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

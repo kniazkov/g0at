@@ -1,6 +1,6 @@
 /** @file native_toolchains_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent real compiler discovery observations (#379).
+ * @brief Independent real compiler discovery observations.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L

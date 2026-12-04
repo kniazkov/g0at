@@ -1,3 +1,7 @@
+/** @file module_json.h
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Validates and normalizes JSON module descriptors before use.
+ */
 #pragma once
 
 #include "yyjson.h"

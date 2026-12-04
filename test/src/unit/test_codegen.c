@@ -1,9 +1,10 @@
-#include "lib/strings/string_ext.h"
 /**
  * @file test_codegen.c
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing code generator.
+ * @brief Checks bytecode construction, linking and code generation from syntax nodes.
  */
+
+#include "test_codegen.h"
 
 #include "codegen/code_builder.h"
 #include "codegen/data_builder.h"
@@ -11,7 +12,7 @@
 #include "codegen/source_builder.h"
 #include "graph/expression.h"
 #include "lib/memory/arena.h"
-#include "test_codegen.h"
+#include "lib/strings/string_ext.h"
 #include "test_macro.h"
 
 #include <memory.h>

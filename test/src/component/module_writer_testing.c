@@ -3,7 +3,7 @@
  * @brief Deterministic writer and atomic-publication component harness.
  */
 /* The component host performs setup/I/O inside assertions; keep those checks
- * active when linked to Release production libraries for #364 parity. */
+ * active when linked to Release production libraries. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

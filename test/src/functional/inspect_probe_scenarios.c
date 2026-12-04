@@ -1,6 +1,6 @@
 /** @file inspect_probe_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real native inspector probes, independent owner and janitor lifetime contracts (#373).
+ * @brief Real native inspector probes, independent owner and janitor lifetime contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

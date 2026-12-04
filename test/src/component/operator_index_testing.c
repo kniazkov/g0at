@@ -1,6 +1,6 @@
 /** @file operator_index_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Source-to-VM index handler contracts (#499), also active in Release.
+ * @brief Source-to-VM index handler contracts.
  */
 #ifdef NDEBUG
 #    undef NDEBUG

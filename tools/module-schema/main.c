@@ -1,5 +1,8 @@
-/* Copyright 2026 Ivan Kniazkov
- * Distributed under the MIT license; see LICENSE.txt. */
+/** @file tools/module-schema/main.c
+ * @copyright 2026 Ivan Kniazkov
+ * Distributed under the MIT license; see LICENSE.txt.
+ * @brief Generates the JSON schemas and C validation tables for module descriptors.
+ */
 #include "yyjson.h"
 
 #include <inttypes.h>

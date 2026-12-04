@@ -1,6 +1,6 @@
 /** @file test_access_cells.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Tests the internal stage-A model without enabling access-modifier syntax.
+ * @brief Checks field storage, lexical binding identity and the lifetime of captured cells.
  */
 #include "test_access_cells.h"
 

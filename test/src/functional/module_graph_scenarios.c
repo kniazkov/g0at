@@ -1,6 +1,6 @@
 /** @file module_graph_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Dependency graph preflight and diagnostics fixtures (#352).
+ * @brief Dependency graph preflight and diagnostics fixtures.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L

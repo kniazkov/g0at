@@ -1,6 +1,6 @@
 /** @file module_build_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real native producer, immutable archive and compiler-failure contracts (#368).
+ * @brief Real native producer, immutable archive and compiler-failure contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

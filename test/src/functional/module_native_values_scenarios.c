@@ -1,6 +1,6 @@
 /** @file module_native_values_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real same-bitness module ABI values and unsafe-character VM fallback (#382).
+ * @brief Real same-bitness module ABI values and unsafe-character VM fallback.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

@@ -2,7 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Common consumer fixtures for the nonexecuting validation API.
  */
-/* Keep test assertions and their setup active against Release libraries (#366). */
+/* Keep test assertions and their setup active against Release libraries. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

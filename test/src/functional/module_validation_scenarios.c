@@ -1,6 +1,6 @@
 /** @file module_validation_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Shared validation phases, snapshots and nonexecution contracts (#366).
+ * @brief Shared validation phases, snapshots and nonexecution contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

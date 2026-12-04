@@ -1,6 +1,6 @@
 /** @file module_merge_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent archive-local merge/publication contracts (#374).
+ * @brief Independent archive-local merge/publication contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

@@ -1,10 +1,11 @@
-#ifndef _WIN32
-#    define _POSIX_C_SOURCE 200809L
-#endif
 /** @file module_execution_testing.c
  * @copyright 2026 Ivan Kniazkov
  * @brief Real compile/run and negative helper contract tests.
  */
+
+#ifndef _WIN32
+#    define _POSIX_C_SOURCE 200809L
+#endif
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
 #include "test/support/module_execution.h"

@@ -2,7 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Module-local native IDs stay distinct across instances, names and versions.
  */
-/* Keep component checks and assertion setup active against Release libraries (#365). */
+/* Keep component checks and assertion setup active against Release libraries. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

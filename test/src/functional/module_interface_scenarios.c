@@ -1,6 +1,6 @@
 /** @file module_interface_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Producer interfaces and metadata-only consumer contracts (#362).
+ * @brief Producer interfaces and metadata-only consumer contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

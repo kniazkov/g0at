@@ -1,6 +1,6 @@
 /** @file process_exit_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent no-drain external watchdog for process exit contracts (#377).
+ * @brief Independent no-drain external watchdog for process exit contracts.
  */
 #ifndef _POSIX_C_SOURCE
 #    define _POSIX_C_SOURCE 200809L

@@ -1,6 +1,6 @@
 /** @file module_inspect_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Public inspector text/JSON contracts, replaying independent portable inputs (#372).
+ * @brief Public inspector text/JSON contracts, replaying independent portable inputs.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

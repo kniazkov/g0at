@@ -1,3 +1,7 @@
+/** @file module_container.h
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Module archive contents, validation results and ownership rules.
+ */
 #pragma once
 
 #include "lib/archive/zip_archive.h"

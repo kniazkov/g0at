@@ -1,3 +1,7 @@
+/** @file zip_testing.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Exercises ZIP archive round trips and rejection of damaged entries.
+ */
 #include "lib/archive/zip_archive.h"
 #include "lib/files/file_system.h"
 #include "yyjson.h"

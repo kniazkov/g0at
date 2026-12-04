@@ -1,6 +1,6 @@
 /** @file module_memory_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent allocation-failure and resource-limit scenarios (#370).
+ * @brief Independent allocation-failure and resource-limit scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

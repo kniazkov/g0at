@@ -1,6 +1,6 @@
 /** @file module_writer_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Deterministic archive profile and atomic publication contracts (#367).
+ * @brief Deterministic archive profile and atomic publication contracts.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L

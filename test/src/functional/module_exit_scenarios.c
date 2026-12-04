@@ -1,6 +1,6 @@
 /** @file module_exit_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Exact process statuses and dynamic module exit/return contracts (#377).
+ * @brief Exact process statuses and dynamic module exit/return contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

@@ -1,6 +1,6 @@
 /** @file module_import_execution_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real immutable import graphs, preflight and frozen execution (#362).
+ * @brief Real immutable import graphs, preflight and frozen execution.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

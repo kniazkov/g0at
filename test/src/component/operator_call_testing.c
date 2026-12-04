@@ -1,6 +1,6 @@
 /** @file operator_call_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Source-to-VM callable object contracts (#501), also active in Release.
+ * @brief Source-to-VM callable object contracts.
  */
 #ifdef NDEBUG
 #    undef NDEBUG

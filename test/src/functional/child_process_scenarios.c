@@ -1,6 +1,6 @@
 /** @file child_process_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Process primitive contracts with an independent external OS watchdog (#375).
+ * @brief Process primitive contracts with an independent external OS watchdog.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

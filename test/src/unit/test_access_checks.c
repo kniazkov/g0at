@@ -1,15 +1,17 @@
-#include "lib/files/file_system.h"
-#include "lib/strings/string_ext.h"
 /** @file test_access_checks.c
  * @copyright 2026 Ivan Kniazkov
  * @brief Exercises two artificial modules through real bytecode and shared model operations.
  */
+
+#include "test_access_checks.h"
+
 #include "analysis_test_support.h"
 #include "codegen/linker.h"
+#include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/strings/string_ext.h"
 #include "model/context.h"
 #include "model/thread.h"
-#include "test_access_checks.h"
 #include "test_macro.h"
 #include "vm/vm.h"
 
@@ -165,7 +167,7 @@ bool test_access_policy(void) {
 }
 
 /** @brief Compiles a real method body, then installs it in module A before running module B.
- * This bypasses only declaration syntax, which belongs to #164, not any access operation.
+ * Installing the method directly isolates runtime access checks from declaration parsing.
  */
 static void emit_functions(node_t *node, code_builder_t *builder, data_builder_t *data) {
     if (node->vtbl->type == NODE_FUNCTION_OBJECT)

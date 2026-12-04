@@ -1,3 +1,7 @@
+/** @file module_container_testing.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Checks module archive loading and rejection of malformed or inconsistent contents.
+ */
 #include "lib/files/file_system.h"
 #include "module_container.h"
 

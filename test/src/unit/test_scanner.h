@@ -1,7 +1,7 @@
 /**
  * @file test_scanner.h
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing scanner.
+ * @brief Checks token recognition, source positions and scanner diagnostics.
  */
 
 #pragma once

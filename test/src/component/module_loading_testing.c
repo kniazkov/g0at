@@ -2,7 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Real snapshot, cleaner, native loader and VM acceptance fixture.
  */
-/* Keep snapshot/search, stream and worker assertions active in Release (#369). */
+/* Keep snapshot/search, stream and worker assertions active in Release. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

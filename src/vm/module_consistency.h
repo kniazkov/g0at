@@ -36,7 +36,7 @@ module_consistency_status_t read_module_consistency(const goat_module_container 
 
 /** Compare an already safely copied embedded descriptor with exactly one archive
  * variant. Identity, mainHash, target, ABI and specialization records must agree.
- * cCompiler/library/hash are external only. #210 owns mapped-range safety/loading.
+ * The archive alone records cCompiler, library and hash. The native loader checks mapped ranges.
  * Container must have passed read_module_consistency. No symbol lookup occurs.
  */
 module_consistency_status_t match_module_descriptor(const goat_module_container *container,
@@ -58,7 +58,7 @@ module_consistency_status_t match_module_descriptor_metadata(const yyjson_val *m
  * resolve by exact name/version/mainHash, not global functionId or node position.
  * No filesystem lookup or initialization; unrelated nodes cannot satisfy refs.
  * Missing/ambiguous edges and duplicate module identities are errors. The caller
- * owns graph discovery/cycle policy (#189). This API only checks the supplied
+ * owns graph discovery/cycle policy. This API only checks the supplied
  * snapshot and never substitutes closures or transfers access rights.
  */
 module_consistency_status_t

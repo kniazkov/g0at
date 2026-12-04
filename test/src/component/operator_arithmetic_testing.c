@@ -1,6 +1,6 @@
 /** @file operator_arithmetic_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Source-to-VM arithmetic dispatch contracts (#496), also active in Release.
+ * @brief Source-to-VM arithmetic dispatch contracts.
  */
 #ifdef NDEBUG
 #    undef NDEBUG
@@ -423,7 +423,7 @@ static void updates_case(void) {
             U"try {--a;} catch(e){result=e==Exceptions.INVALID_OPERATION;}",
             DEC,
             false);
-    /* Simple variable writeback already exists; complex targets belong to #500. */
+    /* The compound assignment stores the overloaded addition result back in the variable. */
     program(U"var result=false; var a={}; a[\"+\"]=func(x){return x+5;}; "
             U"a[\"+=\"]=func(x){throw 1;}; a+=3; result=a==8;",
             ADD,

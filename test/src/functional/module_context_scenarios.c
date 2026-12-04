@@ -1,6 +1,6 @@
 /** @file module_context_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Launch-bound constants, canonical paths and synchronized retargets (#360).
+ * @brief Launch-bound constants, canonical paths and synchronized retargets.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L

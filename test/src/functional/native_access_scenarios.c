@@ -1,6 +1,6 @@
 /** @file native_access_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Frozen access/retry/compiler fallback scenarios from checks/access.py (#384).
+ * @brief Checks access failures, native retries and compiler fallback against fixed inputs.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

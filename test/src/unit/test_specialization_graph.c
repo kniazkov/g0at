@@ -1,8 +1,10 @@
-#include "graph/replacement.h"
 /** @file test_specialization_graph.c
  * @copyright 2026 Ivan Kniazkov
  * @brief Specialization views must not mutate or overstate shared proof caches.
  */
+
+#include "test_specialization_graph.h"
+
 #include "analysis/analysis.h"
 #include "analysis/function_summary.h"
 #include "analysis/properties.h"
@@ -10,10 +12,10 @@
 #include "cli/options.h"
 #include "goat/unicode.h"
 #include "graph/expression.h"
+#include "graph/replacement.h"
 #include "graph/visualization.h"
 #include "lib/memory/allocate.h"
 #include "test_macro.h"
-#include "test_specialization_graph.h"
 
 #include <stdio.h>
 

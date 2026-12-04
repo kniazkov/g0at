@@ -1,8 +1,8 @@
-#include "lib/strings/string_ext.h"
 /** @file string_proto.c
  * @copyright 2026 Ivan Kniazkov
  * @brief The built-in String prototype and its method/property lookup.
  */
+
 #include "analysis/lattice.h"
 #include "builtin_function.h"
 #include "builtins/registry.h"
@@ -10,6 +10,7 @@
 #include "common_methods.h"
 #include "goat/unicode.h"
 #include "lib/memory/allocate.h"
+#include "lib/strings/string_ext.h"
 #include "object.h"
 #include "thread.h"
 #include "vm/gc_protocol.h"

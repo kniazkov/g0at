@@ -1,7 +1,7 @@
 /**
- * @file test_scanner.h
+ * @file test_parser.h
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing parser.
+ * @brief Checks bracket matching, function call syntax and exception parsing.
  */
 
 #pragma once

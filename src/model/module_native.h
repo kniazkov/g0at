@@ -21,7 +21,7 @@ typedef struct module_native_entry_t {
 } module_native_entry_t;
 
 /** Called only for a unique applicable specialization, never while testing guards.
- * The host resolver validates actual library ABI/symbols (#210). It may cache the
+ * The host resolver validates actual library ABI/symbols. It may cache the
  * loaded library. False means a load/ABI lookup failure before adapter entry.
  * The execution lock is held; a blocking loader may suspend/resume it itself.
  */
@@ -34,7 +34,7 @@ typedef bool (*module_native_resolver_t)(void *state,
  * false without taking state ownership on invalid/repeated/late binding. Success
  * takes state ownership, released exactly once by cleanup (if non-NULL).
  * No library is opened. required affects selected load failures, not absence of a
- * matching call. Main-program required preflight belongs to loader #210.
+ * matching call. The loader checks the main program before starting it in required mode.
  */
 bool bind_module_files_native(module_files_t *files,
                               const yyjson_val *variant,
@@ -57,10 +57,10 @@ void destroy_module_native_binding(module_native_binding_t *binding);
 
 /** Internal dispatch result. FALLBACK never consumes/re-evaluates arguments. */
 typedef enum {
-    MODULE_NATIVE_FALLBACK,
-    MODULE_NATIVE_RETRY, /**< Pure resource failure: replay this call with native disabled. */
-    MODULE_NATIVE_COMPLETE,
-    MODULE_NATIVE_ERROR
+    MODULE_NATIVE_FALLBACK, /**< Execute the call in the VM. */
+    MODULE_NATIVE_RETRY,    /**< Pure resource failure: replay this call with native disabled. */
+    MODULE_NATIVE_COMPLETE, /**< The adapter has completed the call. */
+    MODULE_NATIVE_ERROR,    /**< Native dispatch failed and cannot resume in the VM. */
 } module_native_call_status_t;
 
 /** Called only after normal VM access/file checks; module/body/file identify code.

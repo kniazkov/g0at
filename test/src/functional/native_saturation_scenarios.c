@@ -1,6 +1,6 @@
 /** @file native_saturation_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Exact independent saturation oracle, frozen operands and original compiler drivers (#386).
+ * @brief Exact independent saturation oracle, frozen operands and original compiler drivers.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

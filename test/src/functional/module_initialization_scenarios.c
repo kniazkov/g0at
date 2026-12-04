@@ -1,6 +1,6 @@
 /** @file module_initialization_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief One-shot initialization, interruption and saved failure fixtures (#355).
+ * @brief One-shot initialization, interruption and saved failure fixtures.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

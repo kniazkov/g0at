@@ -2,7 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Exercise the production mapped-range loader with controlled real images.
  */
-/* Preserve metadata setup and mapped-range assertions against Release libraries (#368). */
+/* Preserve metadata setup and mapped-range assertions against Release libraries. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

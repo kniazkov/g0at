@@ -1,6 +1,6 @@
 /** @file module_loading_cases.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent noninteractive lazy-loading scenarios (#369).
+ * @brief Independent noninteractive lazy-loading scenarios.
  */
 #pragma once
 #include "test/support/module_loading_fixture.h"

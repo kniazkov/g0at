@@ -1,10 +1,11 @@
-#ifndef _WIN32
-#    define _POSIX_C_SOURCE 200809L
-#endif
 /** @file process_watch_testing.c
  * @copyright 2026 Ivan Kniazkov
  * @brief Independent native fixtures for the process observer; no Goat process operations.
  */
+
+#ifndef _WIN32
+#    define _POSIX_C_SOURCE 200809L
+#endif
 #include "test/support/process_watch.h"
 
 #include <stdio.h>

@@ -1,6 +1,6 @@
 /** @file cleanup_service_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent owner/cleaner acceptance scenarios (#376).
+ * @brief Independent owner/cleaner acceptance scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

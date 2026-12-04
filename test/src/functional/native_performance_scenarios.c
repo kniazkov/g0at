@@ -1,6 +1,6 @@
 /** @file native_performance_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Precompiled call-tree benchmark, independent oracle and rejection controls (#387).
+ * @brief Precompiled call-tree benchmark, independent oracle and rejection controls.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

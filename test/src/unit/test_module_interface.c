@@ -65,7 +65,7 @@ bool test_module_interface_values() {
     return true;
 }
 
-/** Const bindings and pure results do not establish deep independence (#231). */
+/** Const bindings and pure results do not establish deep independence. */
 static bool test_contract_invalidation(void) {
     const char *contracts[] = {
         "{\"when\":{},\"result\":{\"type\":\"array\"},"
@@ -125,7 +125,7 @@ static bool test_contract_invalidation(void) {
     return true;
 }
 
-/** Scalar observations cannot select a custom-dispatch contract (#504). */
+/** Scalar observations cannot select a custom-dispatch contract. */
 static bool test_operator_contract_selection(void) {
     arena_t *arena = create_arena(8);
     yyjson_doc *doc =
