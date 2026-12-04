@@ -6,10 +6,8 @@
 #include "binary_operation.h"
 #include "lib/collections/comparison.h"
 
-/** Refine the two post-condition states for a direct integer comparison. */
-void refine_integer_comparison_branches(node_t *condition,
-                                        abstract_state_t *yes,
-                                        abstract_state_t *no);
+/** Refine the two post-condition states for a direct comparison against an integer or null. */
+void refine_comparison_branches(node_t *condition, abstract_state_t *yes, abstract_state_t *no);
 
 comparison_kind_t node_comparison_kind(node_type_t type);
 expression_t *create_comparison_node(arena_t *arena,

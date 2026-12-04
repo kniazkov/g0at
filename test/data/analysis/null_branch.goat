@@ -1,0 +1,12 @@
+var x=input()?7:null;
+var alias=x;
+if(x==null){var a=x; var untouched=alias;}else{var b=x;}
+var both=x;
+if(null!=x){var again=x;}
+var merged=x;
+if((x)!=null){x=9; var replaced=x;}
+var changed=x;
+const probe=func(){var local=input()?7:null; if(local==null)return 1; return local;};
+var result=probe();
+var obj=input()?{}:null;
+if(null==obj){var nil=obj;}else{var instance=obj;}

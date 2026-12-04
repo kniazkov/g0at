@@ -1,0 +1,3 @@
+var obj=input()?{}:null;
+var marker=42;
+if(obj!=null){var unknown=obj; var effect=marker;}
