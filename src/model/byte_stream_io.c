@@ -3,6 +3,7 @@
  * @brief Synchronous byte transfers independent of the concrete resource.
  */
 #include "byte_array.h"
+#include "byte_array_stream.h"
 #include "module_files.h"
 #include "stream.h"
 #include "vm/gc_protocol.h"
@@ -79,11 +80,12 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
                                           thread_t *thread) {
     bool writing = op == STREAM_WRITE || op == STREAM_WRITE_BYTE;
     const byte_stream_backend_t *backend = stream->bytes;
-    if (!(stream->capabilities & (writing ? STREAM_WRITABLE : STREAM_READABLE)) || !backend
-        || (writing ? !backend->write : !backend->read))
+    if (!(stream->capabilities & (writing ? STREAM_WRITABLE : STREAM_READABLE))
+        || (!is_byte_array_stream(stream)
+            && (!backend || (writing ? !backend->write : !backend->read))))
         return operation_exception(get_exception_invalid_operation());
     byte_buffer_t buffer = {0};
-    uint64_t size = op == STREAM_READ_BYTE ? 1 : chunk_size;
+    uint64_t size = op == STREAM_READ_BYTE ? 1 : UINT64_MAX;
     switch (op) {
         case STREAM_READ:
             if (count != 1 || !nonnegative(args[0], &size))
@@ -113,6 +115,11 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
                 goto invalid;
     }
 
+    if (is_byte_array_stream(stream)) {
+        operation_result_t result = transfer_byte_array_stream(stream, op, &buffer, size, thread);
+        byte_buffer_destroy(&buffer);
+        return result;
+    }
     resource_control_t *control = stream->control;
     process_t *p = thread->process;
     module_initializer_pause_t pause = {0};

@@ -226,6 +226,19 @@ An error can leave a prefix written. Retrying the whole call can duplicate it.
 `writeByte(value)` accepts an Integer from 0 to 255. Both write methods return the
 receiver. Empty operations still require an open stream with the appropriate capability.
 
+Each call to `bytes.stream()` opens a readable, writable and seekable byte stream at
+position zero over the same ByteArray. Each stream has its own cursor and closes
+independently. Writes immediately update the array. Reads return independent
+bytes and check the current length each time, including after EOF. Shrinking
+the array leaves the cursor in place.
+
+`seek(offset[, origin])` counts bytes from `"begin"` (default), `"current"` or
+`"end"`. Seeking beyond the end leaves the length unchanged. The next nonempty
+write fills the gap with zeroes. A negative or overflowing target leaves the cursor
+unchanged and raises an exception. Writing from the same array preserves the
+original source range even across overlap or growth. On an open memory stream
+`flush()` simply returns the stream.
+
 <a id="section-13-9"></a>
 
 ## 13.9. String methods and the str function
