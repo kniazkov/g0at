@@ -262,6 +262,13 @@ and `x` are incompatible with `t`. Unknown characters, including `b` and `+`,
 are errors. For example, `w` requests an existing file for writing, `wc` also
 allows creation, and only `wct` among these three requests truncation.
 
+The binary file backend uses OS-level append and exclusive creation. Each
+successful system write in append mode lands at the then-current end. A large
+Goat write can span multiple system writes, so other open handles may write in
+between. Flush drains user-space buffering only. The backend uses unbuffered
+system calls and does not request durable storage. Close consumes the handle
+even when the OS reports an error.
+
 <a id="section-13-9"></a>
 
 ## 13.9. String methods and the str function
