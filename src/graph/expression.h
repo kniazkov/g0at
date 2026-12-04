@@ -147,6 +147,9 @@ node_t *create_static_string_node(arena_t *arena, const gchar_t *data, size_t le
 /** @brief Creates a new integer literal node. */
 node_t *create_integer_node(arena_t *arena, int64_t value);
 
+/** Read the stored value of a NODE_INTEGER literal. */
+int64_t integer_literal_value(const node_t *node);
+
 /** @brief Creates a real number literal expression node. */
 node_t *create_real_number_node(arena_t *arena, double value);
 

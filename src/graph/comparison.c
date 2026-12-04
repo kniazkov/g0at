@@ -13,7 +13,9 @@
 #include "common_methods.h"
 #include "lib/memory/allocate.h"
 #include "lib/memory/arena.h"
+#include "lib/numbers/integer_math.h"
 #include "lib/strings/string_ext.h"
+#include "variable.h"
 
 #include <assert.h>
 
@@ -35,6 +37,62 @@ comparison_kind_t node_comparison_kind(node_type_t type) {
             assert(false);
             return COMPARE_EQUAL;
     }
+}
+
+static node_t *ungroup(node_t *node) {
+    while (node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        node = get_node_child(node, 0);
+    return node;
+}
+
+/** Split a proven integer binding using an effect-free comparison against a literal. */
+void refine_integer_comparison_branches(node_t *condition,
+                                        abstract_state_t *yes,
+                                        abstract_state_t *no) {
+    condition = ungroup(condition);
+    node_type_t type = condition->vtbl->type;
+    if (type < NODE_LESS || type > NODE_NOT_EQUAL)
+        return;
+    node_t *left = ungroup(get_node_child(condition, 0));
+    node_t *right = ungroup(get_node_child(condition, 1));
+    bool reversed = right->vtbl->type == NODE_VARIABLE;
+    node_t *binding = reversed ? right : left;
+    node_t *literal = reversed ? left : right;
+    if (binding->vtbl->type != NODE_VARIABLE)
+        return;
+    bool negative = literal->vtbl->type == NODE_UNARY_MINUS;
+    if (negative || literal->vtbl->type == NODE_UNARY_PLUS)
+        literal = ungroup(get_node_child(literal, 0));
+    if (literal->vtbl->type != NODE_INTEGER)
+        return;
+    const variable_t *variable = (const variable_t *)binding;
+    if (variable->dynamic_lookup || !variable->declarator
+        || variable->declarator == get_builtin_declarator() || is_arguments_name(variable->name)
+        || is_launch_constant_name(variable->name)
+        || (variable->name.length == 4 && !MEMCMP(variable->name.data, U"this", 4)))
+        return;
+    const lattice_element_t *current = get_from_abstract_state(yes, variable->declarator);
+    if (!is_integer_lattice_element(current))
+        return;
+    int64_t n = integer_literal_value(literal);
+    if (negative)
+        n = subtract_int64_saturating(0, n);
+    arena_t *arena = yes->arena;
+    const lattice_element_t *parts[] = {
+        n == INT64_MIN ? make_bottom_element()
+                       : make_integer_range_element(arena, INT64_MIN, n - 1),
+        make_integer_constant_element(arena, n),
+        n == INT64_MAX ? make_bottom_element()
+                       : make_integer_range_element(arena, n + 1, INT64_MAX)};
+    const comparison_order_t orders[] = {ORDER_LESS, ORDER_EQUAL, ORDER_GREATER};
+    const lattice_element_t *paths[] = {make_bottom_element(), make_bottom_element()};
+    comparison_kind_t kind = node_comparison_kind(type);
+    for (size_t i = 0; i < 3; ++i) {
+        bool taken = comparison_matches(orders[reversed ? 2 - i : i], kind);
+        paths[taken] = lattice_join(arena, paths[taken], lattice_meet(arena, current, parts[i]));
+    }
+    refine_abstract_binding(yes, variable->declarator, paths[true]);
+    refine_abstract_binding(no, variable->declarator, paths[false]);
 }
 
 static const gchar_t *symbols[] = {U"<", U"<=", U">", U">=", U"==", U"!="};
