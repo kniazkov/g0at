@@ -1,0 +1,18 @@
+var x=input()?1:3;
+if (x<2) { var a=x; } else { var b=x; }
+var both=x;
+if ((2)<=(x)) {var high=x;} else {var low=x;}
+if (x!=1) {var three=x;} else {var one=x;}
+if (x==2) {var dead=x;}
+var edge=input()?9223372036854775807:1;
+if(edge>=9223372036854775807){var max=edge;}else{var rest=edge;}
+var neg=input()?-3:2;
+if(neg<=-2){var negative=neg;}else{var positive=neg;}
+var xmin=input()?(-9223372036854775807-1):0;
+if(xmin<0){var min=xmin;}
+if(x<(x=2)){var assigned=x;}else{var other=x;}
+if(xmin<=-9223372036854775808){var floor=xmin;}else{var above=xmin;}
+var choices=input()?3:(input()?1:5);
+if(choices!=3){var endpoints=choices;}else{var middle=choices;}
+const choose=func(){var local=input()?1:3; if(local>2)return local; return local*2;};
+var result=choose();

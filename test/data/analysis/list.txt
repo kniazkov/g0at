@@ -345,3 +345,4 @@ array_literal_throw
 array_element_domains
 nullable_flow
 integer_choices
+integer_branch

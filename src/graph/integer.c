@@ -113,3 +113,7 @@ node_t *create_integer_node(arena_t *arena, int64_t value) {
     expr->element.value = value;
     return &expr->base.base;
 }
+
+int64_t integer_literal_value(const node_t *node) {
+    return ((const integer_t *)node)->element.value;
+}

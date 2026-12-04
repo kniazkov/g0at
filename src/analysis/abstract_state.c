@@ -153,6 +153,31 @@ bool requires_concurrency_safe_optimization(const node_t *node) {
     return false;
 }
 
+static lattice_pair_t *
+writable_pair(abstract_state_t *state, const declarator_t *declarator, lattice_pair_t *pair) {
+    if (pair->refs > 1) {
+        lattice_pair_t *private_pair = ALLOC(sizeof(*private_pair));
+        *private_pair = *pair;
+        private_pair->refs = 0; // set_in_avl_tree takes the new reference
+        set_in_avl_tree(state->values, (void *)declarator, (value_t){.ptr = private_pair});
+        pair = private_pair;
+    }
+    return pair;
+}
+
+void refine_abstract_binding(abstract_state_t *state,
+                             const declarator_t *declarator,
+                             const lattice_element_t *value) {
+    if (value->type == LATTICE_BOTTOM) {
+        state->control_flow = FLOW_UNREACHABLE;
+        return;
+    }
+    lattice_pair_t *pair = get_from_avl_tree(state->values, (void *)declarator).ptr;
+    assert(pair);
+    if (!lattice_equal(pair->current, value))
+        writable_pair(state, declarator, pair)->current = value;
+}
+
 const lattice_element_t *set_in_abstract_state(abstract_state_t *state,
                                                const declarator_t *declarator,
                                                const lattice_element_t *value) {
@@ -172,13 +197,7 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
         (lattice_pair_t *)get_from_avl_tree(state->values, (void *)declarator).ptr;
     if (pair) {
         const lattice_element_t *old_value = pair->current;
-        if (pair->refs > 1) {
-            lattice_pair_t *private_pair = ALLOC(sizeof(*private_pair));
-            *private_pair = *pair;
-            private_pair->refs = 0; // set_in_avl_tree takes the new reference
-            set_in_avl_tree(state->values, (void *)declarator, (value_t){.ptr = private_pair});
-            pair = private_pair;
-        }
+        pair = writable_pair(state, declarator, pair);
         pair->current = value;
         pair->summary = lattice_join(state->arena, pair->summary, value);
         return old_value;

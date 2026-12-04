@@ -142,6 +142,12 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
 /** @brief Records current values after merging branches at node. */
 void collect_joined_abstract_state(const abstract_state_t *state, const node_t *node);
 
+/** Narrow an existing binding on one path without recording an assignment or changing its summary.
+ */
+void refine_abstract_binding(abstract_state_t *state,
+                             const declarator_t *declarator,
+                             const lattice_element_t *value);
+
 /** @brief Invalidates facts after an unknown call. */
 void forget_abstract_values(abstract_state_t *state);
 
