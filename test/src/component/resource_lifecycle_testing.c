@@ -5,10 +5,13 @@
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif
+#include "cli/execution.h"
 #include "lib/memory/allocate.h"
 #include "model/array.h"
 #include "model/array_internal.h"
+#include "model/context.h"
 #include "model/resource_release.h"
+#include "model/thread.h"
 #include "vm/gc.h"
 
 #include <assert.h>
@@ -77,9 +80,66 @@ static void link_owner(size_t from, size_t to) {
     DECREF(result.value);
 }
 
+static void install_owner(process_t *p, size_t i) {
+    object_t *obj = create_array_object(p, (object_array_t){0});
+    if (!array_methods.release) {
+        array_methods = methods = *obj->vtbl;
+        methods.sweep = sweep;
+        methods.release = release;
+        methods.finalize_last_ref = finalize;
+    }
+    obj->vtbl = &methods;
+    owners[i].object = obj;
+}
+
+static int interactive_close(void *data) {
+    payload_t *payload = data;
+    assert(!os_mutex_depth(execution_lock));
+    assert(!payload->closes++);
+    return -1; /* Automatic close must not replace the previous exception. */
+}
+
+static void interactive(void) {
+    process_t *p = create_process();
+    configure_cli_execution(p);
+    assert(p->gc_policy.enabled && p->resource_cleanup_enabled);
+    thread_t *thread = p->main_thread;
+    execution_lock = p->execution_mutex;
+    interactive_session_t session = {0};
+    prepare_interactive_line(p, &session, 0);
+    for (size_t i = 0; i < 3; ++i) {
+        install_owner(p, i);
+        owners[i].control = create_resource_control(&payloads[i], interactive_close, dispose);
+        assert(owners[i].control);
+    }
+    assert(push_object_onto_stack(thread->data_stack, owners[0].object) != BAD_STACK_INDEX);
+    thread->exception.value = owners[1].object;
+    assert(create_object_property(session.variables, get_string_length(), owners[2].object, false)
+           == MSTAT_OK);
+    DECREF(owners[2].object);
+    /* Simulate an uncaught exception: only the registered session root keeps the bindings. */
+    thread->context = destroy_context(thread->context);
+    assert(thread->context == get_root_context());
+    prepare_interactive_line(p, &session, 42);
+    assert(!thread->exception.value && !thread->data_stack->size && thread->instr_id == 42);
+    assert(thread->context->data == session.variables
+           && get_object_property(session.variables, get_string_length()) == owners[2].object);
+    for (size_t i = 0; i < 2; ++i)
+        assert(!owners[i].object && payloads[i].closes == 1 && payloads[i].disposals == 1);
+    assert(!payloads[2].closes);
+    thread->context = destroy_context(thread->context);
+    destroy_process(p);
+    assert(!owners[2].object && payloads[2].closes == 1 && payloads[2].disposals == 1);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     size_t before = get_allocated_memory_size();
+    if (!strcmp(argv[1], "interactive")) {
+        interactive();
+        assert(get_allocated_memory_size() == before);
+        return 0;
+    }
     bool shutdown = strstr(argv[1], "shutdown") != NULL;
     bool rooted = strstr(argv[1], "rooted") != NULL;
     bool reverse = strstr(argv[1], "reverse") != NULL;
@@ -100,15 +160,7 @@ int main(int argc, char **argv) {
     }
     for (size_t step = 0; step < 3; ++step) {
         size_t i = reverse ? 2 - step : step;
-        object_t *obj = create_array_object(p, (object_array_t){0});
-        if (!step) {
-            array_methods = methods = *obj->vtbl;
-            methods.sweep = sweep;
-            methods.release = release;
-            methods.finalize_last_ref = finalize;
-        }
-        obj->vtbl = &methods;
-        owners[i].object = obj;
+        install_owner(p, i);
     }
     link_owner(1, 2);
     link_owner(2, 1);

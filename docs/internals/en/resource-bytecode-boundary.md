@@ -573,3 +573,13 @@ The `core.resource_lifecycle` tests cover both sweep orders, a rooted or
 unreachable lower owner, shared wrappers, explicit and automatic close, and
 independent flush and close failures. The worker tests force a second cycle
 collection and close while the first sweep callback is waiting.
+
+## CLI ownership between runs
+
+The module runner (source and saved bytecode) and the REPL enable resource
+cleanup when configuring their exclusively owned process. Between REPL commands
+all workers from the previous run have joined. The CLI holds the execution lock
+while restoring the session context, updating its root and dropping stack and
+exception values. It detaches the resulting cleanup batch, unlocks, then drains
+it before starting the next command. The registered session root survives until
+process destruction, including when input ends immediately after an exception.
