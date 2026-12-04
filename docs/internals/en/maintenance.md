@@ -2,6 +2,36 @@
 
 [Contents](index.md) · [Русский](../ru/maintenance.md)
 
+## Source readability
+
+A reviewer should be able to open a file, identify its job and trace a table entry
+to the code that uses it. Apply these checks across the compiler, runtime, public
+headers, tools, examples, tests and build scripts.
+
+- Start each hand-written C source or header with a Doxygen file comment. Give its
+  actual filename in `@file`. In `@brief`, describe the operation or contract in
+  one English sentence. For example, `gc_admission.h` checks whether the test VM
+  may collect garbage after an `ARRAY` instruction. Keep issue history in Git or
+  in a linked design note. Spell out unfamiliar project terms where they first matter.
+- Give each enum member and each row of a dispatch table its own line. A row should
+  show its key and handler or value together, including aliases and reserved entries.
+  Use C designated initializers such as `[BLOAD] = exec_binding,` for enum-indexed
+  tables. Keep a long list of named build or test cases vertical. Compact numeric
+  vectors, short argument lists and literal input data can keep their natural layout.
+- Keep one convention from the first entry to the last. In a documented catalog,
+  attach each description to the entry it explains. Align short descriptions within
+  a group. Move details that exceed the line width into the surrounding documentation.
+  Keep the operation's meaning in one place. For opcodes it lives in `opcodes.h`,
+  while the dispatch and disassembly tables show their respective mappings.
+- Preserve published numeric values, ordering with runtime meaning, and exact fixture
+  bytes. Change generated files through their generators and upstream code through
+  the project's dependency workflow.
+- Review the whole list after adding a member. Read the file summary without the issue
+  open, check shared handlers and aliases, and remove comments about future additions.
+  Run `bash scripts/check_style.sh` from the repository root. It checks clang-format 18,
+  hand-written C file headers and both VM tables against the published opcode list.
+  Reviewers check the meaning of the descriptions and their agreement with the code.
+
 ## What belongs beside a declaration
 
 State why a function exists and which stage calls it. Add non-obvious ownership,
