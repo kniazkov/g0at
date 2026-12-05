@@ -1,0 +1,1 @@
+var u=0; for (; u<10; u++) { u=unknown(); } var unknown_value=u;

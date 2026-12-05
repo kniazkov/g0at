@@ -162,11 +162,19 @@ void reset_abstract_call_locals(abstract_state_t *state, const node_t *function)
 /** @brief Invalidates shared captures after self-call, preserving the caller's own locals. */
 void forget_captured_abstract_values(abstract_state_t *state, const node_t *function);
 
+/** @brief Candidate counter interval used only while it contains the joined loop head. */
+typedef struct {
+    const declarator_t *binding;
+    const lattice_element_t *range;
+} loop_counter_t;
+
 /** @brief Joins a loop back edge and widens changing payloads to type domains.
  * Returns a new state; stable means its current facts match the previous head.
  */
-abstract_state_t *
-widen_loop_state(const abstract_state_t *head, const abstract_state_t *back_edge, bool *stable);
+abstract_state_t *widen_loop_state(const abstract_state_t *head,
+                                   const abstract_state_t *back_edge,
+                                   loop_counter_t counter,
+                                   bool *stable);
 
 /** @brief Conservatively detects capabilities that can start asynchronous program code. */
 bool requires_concurrency_safe_optimization(const struct node_t *root);

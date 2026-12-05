@@ -11,12 +11,14 @@
 #include "codegen/data_builder.h"
 #include "codegen/source_builder.h"
 #include "common_methods.h"
+#include "comparison.h"
 #include "expression.h"
 #include "lib/memory/allocate.h"
 #include "lib/memory/arena.h"
 #include "lib/strings/string_ext.h"
 #include "loop.h"
 #include "statement.h"
+#include "variable.h"
 
 #include <stdlib.h>
 
@@ -70,6 +72,40 @@ static void accumulate(abstract_state_t **target, const abstract_state_t *source
     *target = joined;
 }
 
+/** @brief Propose [start, limit] for a lexical counter in a strict, unit-step for loop. */
+static loop_counter_t counter_range(node_t *node, abstract_state_t *state) {
+    node_t *condition = get_child(node, 1);
+    node_t *step = get_child(node, 2);
+    if (node->vtbl->type != NODE_FOR || condition->vtbl->type != NODE_LESS
+        || step->vtbl->type != NODE_STATEMENT_EXPRESSION)
+        return (loop_counter_t){0};
+    node_t *update = get_node_child(step, 0);
+    node_t *left = get_node_child(condition, 0);
+    node_t *right = get_node_child(condition, 1);
+    if (!update
+        || (update->vtbl->type != NODE_POSTFIX_INCREMENT
+            && update->vtbl->type != NODE_PREFIX_INCREMENT)
+        || left->vtbl->type != NODE_VARIABLE)
+        return (loop_counter_t){0};
+    node_t *operand = get_node_child(update, 0);
+    if (operand->vtbl->type != NODE_VARIABLE)
+        return (loop_counter_t){0};
+    variable_t *read = (variable_t *)left;
+    variable_t *write = (variable_t *)operand;
+    if (read->dynamic_lookup || write->dynamic_lookup || !read->declarator
+        || read->declarator == get_builtin_declarator() || read->declarator != write->declarator)
+        return (loop_counter_t){0};
+    const lattice_element_t *value = get_from_abstract_state(state, read->declarator);
+    if (!value || value->type != LATTICE_INTEGER_CONSTANT)
+        return (loop_counter_t){0};
+    int64_t start = ((const integer_constant_element_t *)value)->value;
+    int64_t limit;
+    if (!comparison_integer_literal(right, &limit) || start >= limit)
+        return (loop_counter_t){0};
+    return (loop_counter_t){read->declarator,
+                            make_integer_range_element(state->arena, start, limit)};
+}
+
 /** @brief Computes loop invariants while keeping breaks and continues out of ordinary joins. */
 static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
     if (state->control_flow != FLOW_NORMAL)
@@ -80,6 +116,7 @@ static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t 
     bool post = node->vtbl->type == NODE_DO_WHILE;
     abstract_loop_t *outer = state->loop;
     abstract_state_t *head = clone_abstract_state(state), *exits = NULL;
+    loop_counter_t counter = counter_range(node, state);
     bool stable = false;
     for (size_t pass = 0; pass < 16 && *state->call_budget; pass++) {
         --*state->call_budget;
@@ -89,7 +126,12 @@ static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t 
         if (!post) {
             abstract_truth_t truth = lattice_truth(
                 calculate_expression((expression_t *)get_child(node, 1), back, arena));
-            if (truth != ABSTRACT_TRUE && truth != ABSTRACT_NEVER)
+            if (counter.binding && truth == ABSTRACT_EITHER && back->control_flow == FLOW_NORMAL) {
+                abstract_state_t *done = clone_abstract_state(back);
+                refine_comparison_branches(get_child(node, 1), back, done);
+                accumulate(&exits, done);
+                destroy_abstract_state(done);
+            } else if (truth != ABSTRACT_TRUE && truth != ABSTRACT_NEVER)
                 accumulate(&exits, back);
             if (truth == ABSTRACT_FALSE || truth == ABSTRACT_NEVER)
                 back->control_flow = FLOW_UNREACHABLE;
@@ -114,7 +156,7 @@ static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t 
             }
         }
         back->loop = outer;
-        abstract_state_t *next = widen_loop_state(head, back, &stable);
+        abstract_state_t *next = widen_loop_state(head, back, counter, &stable);
         destroy_abstract_state(back);
         destroy_abstract_state(transfers.breaks);
         destroy_abstract_state(transfers.continues);

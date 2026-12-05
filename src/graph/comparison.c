@@ -52,6 +52,18 @@ static bool comparison_may_dispatch(const lattice_element_t *receiver) {
     return lattice_may_dispatch_operator(receiver);
 }
 
+bool comparison_integer_literal(node_t *literal, int64_t *value) {
+    literal = ungroup(literal);
+    bool negative = literal->vtbl->type == NODE_UNARY_MINUS;
+    if (negative || literal->vtbl->type == NODE_UNARY_PLUS)
+        literal = ungroup(get_node_child(literal, 0));
+    if (literal->vtbl->type != NODE_INTEGER)
+        return false;
+    int64_t n = integer_literal_value(literal);
+    *value = negative ? subtract_int64_saturating(0, n) : n;
+    return true;
+}
+
 static void refine_integer(const declarator_t *decl,
                            const lattice_element_t *current,
                            node_t *literal,
@@ -59,16 +71,9 @@ static void refine_integer(const declarator_t *decl,
                            bool reversed,
                            abstract_state_t *yes,
                            abstract_state_t *no) {
-    bool negative = literal->vtbl->type == NODE_UNARY_MINUS;
-    if (negative || literal->vtbl->type == NODE_UNARY_PLUS)
-        literal = ungroup(get_node_child(literal, 0));
-    if (literal->vtbl->type != NODE_INTEGER)
+    int64_t n;
+    if (!is_integer_lattice_element(current) || !comparison_integer_literal(literal, &n))
         return;
-    if (!is_integer_lattice_element(current))
-        return;
-    int64_t n = integer_literal_value(literal);
-    if (negative)
-        n = subtract_int64_saturating(0, n);
     arena_t *arena = yes->arena;
     const lattice_element_t *parts[] = {
         n == INT64_MIN ? make_bottom_element()

@@ -429,6 +429,7 @@ typedef struct {
     const abstract_state_t *head;
     abstract_state_t *joined;
     bool stable;
+    loop_counter_t counter;
 } loop_widening_t;
 
 static const lattice_element_t *widen_loop_value(const lattice_element_t *value) {
@@ -456,7 +457,11 @@ static void widen_loop_entry(void *user_data, void *key, value_t value) {
     lattice_pair_t *pair = value.ptr;
     const lattice_element_t *next = pair->current;
     if (!lattice_equal(next, old)) {
-        if (next->type != LATTICE_NULLABLE)
+        if (key == context->counter.binding
+            && lattice_equal(lattice_meet(context->joined->arena, next, context->counter.range),
+                             next))
+            next = context->counter.range;
+        else if (next->type != LATTICE_NULLABLE)
             next = widen_loop_value(next);
         else if (old->type == LATTICE_NULLABLE) {
             /* Adding null alone needs no widening. A changing payload does. */
@@ -469,12 +474,15 @@ static void widen_loop_entry(void *user_data, void *key, value_t value) {
     context->stable &= lattice_equal(next, old);
 }
 
-abstract_state_t *
-widen_loop_state(const abstract_state_t *head, const abstract_state_t *back_edge, bool *stable) {
+abstract_state_t *widen_loop_state(const abstract_state_t *head,
+                                   const abstract_state_t *back_edge,
+                                   loop_counter_t counter,
+                                   bool *stable) {
     abstract_state_t *joined = join_abstract_states(head, back_edge);
     loop_widening_t context = {head,
                                joined,
-                               head->builtin_bindings_unknown == joined->builtin_bindings_unknown};
+                               head->builtin_bindings_unknown == joined->builtin_bindings_unknown,
+                               counter};
     avl_tree_for_each(joined->values, widen_loop_entry, &context);
     *stable = context.stable;
     return joined;

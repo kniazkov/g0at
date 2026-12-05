@@ -1,0 +1,7 @@
+var i=0; for (; i<10; i++) {} println(i);
+var z=12; for (; z<10; z++) {} println(z);
+var m=9223372036854775806; for (; m<9223372036854775807; ++m) {} println(m);
+var b=0; for (; b<10; b++) { if(b==3) break; } println(b);
+var s=0; for (; s<10; s+=3) {} println(s);
+var k=0; for (; k<10; k++) { if(k==7) k=20; } println(k);
+var n=-12; for (; n < -2; n++) {} println(n);
