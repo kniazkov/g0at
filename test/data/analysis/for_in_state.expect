@@ -1,0 +1,6 @@
+one write 1 1 after int=42
+one write 2 2 skipped int=1
+one write 3 3 early int=3
+one write 4 4 total integer
+one write 5 5 outer int=7
+one write 6 6 exitValue set=0,9
