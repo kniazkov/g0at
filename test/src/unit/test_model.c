@@ -20,9 +20,9 @@
 #include "model/stream.h"
 #include "model/string_builder.h"
 #include "model/thread.h"
+#include "test/support/gc_admission.h"
 #include "test_macro.h"
 #include "vm/gc.h"
-#include "vm/gc_admission.h"
 #include "vm/gc_stats.h"
 #include "vm/vm.h"
 
