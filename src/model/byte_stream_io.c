@@ -80,7 +80,7 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
                                           object_t **args,
                                           uint16_t count,
                                           thread_t *thread) {
-    bool writing = op == STREAM_WRITE || op == STREAM_WRITE_BYTE;
+    bool writing = op == STREAM_WRITE || op == STREAM_WRITE_BYTE || op == STREAM_FLUSH;
     const byte_stream_backend_t *backend = stream->bytes;
     if (!(stream->capabilities & (writing ? STREAM_WRITABLE : STREAM_READABLE))
         || (!is_byte_array_stream(stream)
@@ -132,13 +132,17 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
         size_t depth = process_execution_suspend(p);
         resource_operation_t lease = {0};
         if (begin_resource_operation(control, &lease)) {
-            ok = writing ? write_bytes(backend, lease.payload, &buffer, &status)
-                         : read_bytes(backend,
-                                      lease.payload,
-                                      size < chunk_size ? (size_t)size : chunk_size,
-                                      op == STREAM_READ_ALL,
-                                      &buffer,
-                                      &status);
+            if (op == STREAM_FLUSH) {
+                status = backend->flush(lease.payload);
+                ok = !status;
+            } else
+                ok = writing ? write_bytes(backend, lease.payload, &buffer, &status)
+                             : read_bytes(backend,
+                                          lease.payload,
+                                          size < chunk_size ? (size_t)size : chunk_size,
+                                          op == STREAM_READ_ALL,
+                                          &buffer,
+                                          &status);
             end_resource_operation(&lease, NULL);
         }
         process_execution_resume(p, depth);

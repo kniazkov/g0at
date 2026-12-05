@@ -8,6 +8,7 @@
 #include "builtin_function.h"
 #include "byte_array_stream.h"
 #include "common_methods.h"
+#include "file_stream.h"
 #include "lib/memory/allocate.h"
 #include "module_files.h"
 #include "vm/gc_protocol.h"
@@ -113,6 +114,8 @@ static operation_result_t dispatch(object_t *receiver,
                 return invalid_argument();
             if (!(stream->capabilities & STREAM_WRITABLE))
                 return self(receiver);
+            if (stream->bytes && stream->bytes->flush)
+                return perform_byte_stream_io(stream, op, args, count, thread);
             needed = STREAM_WRITABLE;
             break;
         case STREAM_READ:
@@ -215,7 +218,7 @@ static const member_t members[] = {
     WAIT_METHOD(STREAM_KIND_CLOSEABLE, "close", "Closeable.close", close_stream),
     {U"canRead", STREAM_KIND_BASE, STREAM_READABLE, {0}},
     {U"canWrite", STREAM_KIND_BASE, STREAM_WRITABLE, {0}},
-    METHOD(STREAM_KIND_BASE, "flush", "Stream.flush", flush),
+    WAIT_METHOD(STREAM_KIND_BASE, "flush", "Stream.flush", flush),
     {U"canSeek", STREAM_KIND_BYTE, STREAM_SEEKABLE, {0}},
     WAIT_METHOD(STREAM_KIND_BYTE, "read", "ByteStream.read", byte_read),
     WAIT_METHOD(STREAM_KIND_BYTE, "write", "ByteStream.write", byte_write),
@@ -318,6 +321,7 @@ static object_t *prototype(stream_kind_t kind) {
                     }
                 }
             }
+            initialize_file_stream_vtbl(&vtbl);
             initialize_byte_array_stream_vtbl(&vtbl);
             atomic_store(&ready, 2);
         } else {

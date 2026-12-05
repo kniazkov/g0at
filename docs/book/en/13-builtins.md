@@ -239,10 +239,10 @@ unchanged and raises an exception. Writing from the same array preserves the
 original source range even across overlap or growth. On an open memory stream
 `flush()` simply returns the stream.
 
-### File opening arguments (internal contract)
+### Opening a binary file
 
 The runtime validates `open(path[, mode])` arguments before any filesystem access.
-The public function is planned for the file-stream implementation. The path must
+Each successful call returns an independent ByteStream. Its access flags reflect the requested mode. A later read can observe file growth after EOF. File positioning is currently unavailable (`canSeek == false`). The path must
 be a nonempty string without U+0000. Only an omitted mode defaults to `"r"`.
 An explicit mode must be a nonempty string. Passing `null` for either argument
 is an error.

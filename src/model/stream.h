@@ -39,6 +39,7 @@ typedef struct {
     int (*read)(void *payload, uint8_t *out, size_t capacity, size_t *transferred);
     int (*write)(void *payload, const uint8_t *data, size_t length, size_t *transferred);
     object_t *(*error)(process_t *process, int status);
+    int (*flush)(void *payload);
 } byte_stream_backend_t;
 
 /** Common header of TYPE_STREAM objects. Native resource owners keep their control
