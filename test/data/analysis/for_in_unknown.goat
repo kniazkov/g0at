@@ -1,0 +1,4 @@
+var lost=42;
+var callbacks=[func(){lost=7;}];
+for (v in [1]) callbacks[0]();
+var effect=lost;

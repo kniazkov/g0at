@@ -1,6 +1,6 @@
-one write 2 1 calls int=1
-one write 2 2 inside integer
-none write 3 3 skipped -
-one write 5 5 snapshot top
-one write 6 6 mixed not_null
-one write 7 7 keyValue top
+one write 4 3 calls int=1
+last write 4 4 inside integer
+none write 5 5 skipped -
+last write 2 2 snapshot top
+last write 6 6 mixed not_null
+last write 7 7 keyValue top
