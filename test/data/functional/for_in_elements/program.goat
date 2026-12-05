@@ -1,0 +1,8 @@
+var calls=0;
+for (const v in [++calls,2]) println(v);
+println(calls);
+for (const v in []) println("unexpected");
+var values=[3,4];
+for (const v in values) { values.clear(); values.push("changed"); println(v); }
+for (const v in [1,"mixed"]) println(v);
+for (const key in {var a=1;}) println(key);

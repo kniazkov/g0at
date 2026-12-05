@@ -397,14 +397,27 @@ create_while_node(arena_t *arena, expression_t *condition, statement_t *body, bo
 static abstract_state_t *execute_for_in(node_t *node, abstract_state_t *state, arena_t *arena) {
     if (state->control_flow != FLOW_NORMAL)
         return state;
-    calculate_expression((expression_t *)get_child(node, 0), state, arena);
+    node_t *source_node = get_child(node, 0);
+    const lattice_element_t *source =
+        calculate_immediate_expression((expression_t *)source_node, state, arena);
     if (state->control_flow != FLOW_NORMAL)
         return state;
+
+    /* The VM snapshots array elements before the first iteration. */
+    const lattice_element_t *item = make_top_element();
+    if (source_node->vtbl->type == NODE_ARRAY && source->type == LATTICE_TYPED_ARRAY) {
+        lattice_type_t type = ((const typed_array_element_t *)source)->element_type;
+        if (type == LATTICE_BOTTOM)
+            return state;
+        lattice_element_t *domain = alloc_from_arena(state->arena, sizeof(*domain));
+        domain->type = type;
+        item = domain;
+    }
     forget_abstract_values(state);
     abstract_state_t *body = clone_abstract_state(state);
     abstract_loop_t transfers = {0};
     body->loop = &transfers;
-    set_in_abstract_state(body, ((for_t *)node)->iteration, make_top_element());
+    set_in_abstract_state(body, ((for_t *)node)->iteration, item);
     execute_node(get_child(node, 3), body, arena);
     destroy_abstract_state(body);
     destroy_abstract_state(transfers.breaks);

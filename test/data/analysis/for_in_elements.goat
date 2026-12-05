@@ -1,0 +1,7 @@
+var calls=0;
+for (const v in [++calls,2]) { var inside=v; }
+for (const v in []) { var skipped=v; }
+var values=[3,4];
+for (const v in values) { values.push("changed"); var snapshot=v; }
+for (const v in [1,"mixed"]) { var mixed=v; }
+for (const key in {var a=1;}) { var keyValue=key; }

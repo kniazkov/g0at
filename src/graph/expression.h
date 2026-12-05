@@ -76,9 +76,9 @@ static inline const lattice_element_t *propagated_expression_value(const node_t 
     return value;
 }
 
-/** @brief Calculates the abstract lattice element represented by an expression. */
+/** @brief Evaluates an expression for immediate consumption, before its value escapes. */
 static inline const lattice_element_t *
-calculate_expression(expression_t *expr, abstract_state_t *state, arena_t *arena) {
+calculate_immediate_expression(expression_t *expr, abstract_state_t *state, arena_t *arena) {
     if (state->control_flow != FLOW_NORMAL)
         return make_bottom_element();
     const lattice_element_t *value = calculate_node(&expr->base, state, arena);
@@ -86,6 +86,13 @@ calculate_expression(expression_t *expr, abstract_state_t *state, arena_t *arena
     if (value->type == LATTICE_BOTTOM && state->control_flow == FLOW_NORMAL) {
         state->control_flow = FLOW_UNREACHABLE;
     }
+    return value;
+}
+
+/** @brief Calculates the value that may propagate beyond this expression. */
+static inline const lattice_element_t *
+calculate_expression(expression_t *expr, abstract_state_t *state, arena_t *arena) {
+    const lattice_element_t *value = calculate_immediate_expression(expr, state, arena);
     return propagated_expression_value(&expr->base, value);
 }
 
