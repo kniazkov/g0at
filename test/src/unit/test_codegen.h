@@ -1,7 +1,7 @@
 /**
  * @file test_codegen.h
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing code generator.
+ * @brief Checks bytecode construction, linking and code generation from syntax nodes.
  */
 
 #pragma once

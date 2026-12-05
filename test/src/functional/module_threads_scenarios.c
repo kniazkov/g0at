@@ -1,6 +1,6 @@
 /** @file module_threads_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Production VM threads, initializer restrictions and shared lifetime (#378).
+ * @brief Production VM threads, initializer restrictions and shared lifetime.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

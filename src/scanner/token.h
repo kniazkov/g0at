@@ -16,59 +16,52 @@ typedef struct token_t token_t;
 typedef struct token_list_t token_list_t;
 typedef struct node_t node_t;
 
-/**
- * @brief Enum for different token types.
- *
- * This enum represents the different types of tokens (lexemes) that can be encountered during
- * lexical analysis.
- */
+/** @brief Token kinds produced by the scanner and by successive parsing rules. */
 typedef enum {
-    TOKEN_IDENTIFIER,        /**< An identifier (variable, function name, etc.) */
-    TOKEN_BRACKET,           /**< A bracket (e.g., '(', ')', '{', '}', '[', ']', etc.) */
-    TOKEN_OPERATOR,          /**< An operator (e.g., '+', '-', '*', '/', '=', '==', etc.) */
-    TOKEN_COMMA,             /**< Comma ',' used in parameter lists, array literals, etc. */
-    TOKEN_SEMICOLON,         /**< Semicolon ';' used as statement terminator */
-    TOKEN_INTEGER_MAGNITUDE, /**< 2^63, valid only as the operand of a unary minus. */
-    TOKEN_ERROR,             /**< An invalid token (error case) */
+    TOKEN_IDENTIFIER,        /**< Variable, function or other identifier. */
+    TOKEN_BRACKET,           /**< Single opening or closing bracket. */
+    TOKEN_OPERATOR,          /**< Operator symbol. */
+    TOKEN_COMMA,             /**< Comma separating arguments or elements. */
+    TOKEN_SEMICOLON,         /**< Semicolon terminating a statement. */
+    TOKEN_INTEGER_MAGNITUDE, /**< Magnitude 2^63, valid only as the operand of unary minus. */
+    TOKEN_ERROR,             /**< Invalid token carrying a scanner diagnostic. */
 
-    TOKEN_VAR,   /**< The 'var' keyword for variable declarations */
-    TOKEN_CONST, /**< The 'const' keyword for constant declarations */
-    TOKEN_PUBLIC,
-    TOKEN_EXTERNAL,
-    TOKEN_PROTECTED,
-    TOKEN_PRIVATE, /**< Declaration visibility modifiers. */
-    TOKEN_FUNC,    /**< The 'func' keyword for function declarations */
-    TOKEN_RETURN,  /**< The 'return' keyword used in return statements */
-    TOKEN_SWITCH,
-    TOKEN_CASE,
-    TOKEN_DEFAULT,
-    TOKEN_COLON,
-    TOKEN_WHILE,
-    TOKEN_DO,
-    TOKEN_BREAK,
-    TOKEN_CONTINUE,
-    TOKEN_IN,            /**< Collection iteration separator. */
-    TOKEN_FOR,           /**< The C-style for keyword. */
-    TOKEN_IF,            /**< The 'if' keyword used in if-else statements */
-    TOKEN_TRY,           /**< The try keyword. */
-    TOKEN_CATCH,         /**< The catch keyword. */
-    TOKEN_FINALLY,       /**< The finally keyword. */
-    TOKEN_THROW,         /**< The throw keyword. */
+    TOKEN_VAR,           /**< Mutable variable declaration keyword. */
+    TOKEN_CONST,         /**< Constant declaration keyword. */
+    TOKEN_PUBLIC,        /**< Public declaration modifier. */
+    TOKEN_EXTERNAL,      /**< External declaration modifier. */
+    TOKEN_PROTECTED,     /**< Protected declaration modifier. */
+    TOKEN_PRIVATE,       /**< Private declaration modifier. */
+    TOKEN_FUNC,          /**< Function literal keyword. */
+    TOKEN_RETURN,        /**< Function return keyword. */
+    TOKEN_SWITCH,        /**< Multi-way branch keyword. */
+    TOKEN_CASE,          /**< Case label in a switch. */
+    TOKEN_DEFAULT,       /**< Default branch in a switch. */
+    TOKEN_COLON,         /**< Colon after a switch label. */
+    TOKEN_WHILE,         /**< Loop condition keyword. */
+    TOKEN_DO,            /**< Start of a post-test loop. */
+    TOKEN_BREAK,         /**< Exit from the nearest loop. */
+    TOKEN_CONTINUE,      /**< Advance to the next loop iteration. */
+    TOKEN_IN,            /**< Separator between a binding and a collection in a for-in loop. */
+    TOKEN_FOR,           /**< Loop header keyword. */
+    TOKEN_IF,            /**< Conditional branch keyword. */
+    TOKEN_TRY,           /**< Start of a protected statement. */
+    TOKEN_CATCH,         /**< Exception handler keyword. */
+    TOKEN_FINALLY,       /**< Cleanup handler keyword. */
+    TOKEN_THROW,         /**< Exception-raising keyword. */
     TOKEN_CATCH_BINDING, /**< Validated catch identifier in parentheses. */
-    TOKEN_ELSE,          /**< The 'else' keyword used in if-else statements */
+    TOKEN_ELSE,          /**< Alternative branch keyword. */
 
-    TOKEN_BRACKET_PAIR,           /**< A pair of brackets and all tokens between them */
-    TOKEN_EXPRESSION,             /**< An expression token, which contains an attached
-                                       syntax tree node */
-    TOKEN_STATEMENT,              /**< A statement (e.g., assignment, control structures, etc.) */
-    TOKEN_PROTOTYPE_ITEMS,        /**< Explicit prototype list, not a runtime array. */
+    TOKEN_BRACKET_PAIR,           /**< Matched brackets and the tokens between them. */
+    TOKEN_EXPRESSION,             /**< Expression with an attached syntax tree node. */
+    TOKEN_STATEMENT,              /**< Parsed statement. */
+    TOKEN_PROTOTYPE_ITEMS,        /**< Explicit prototype operands. */
     TOKEN_ARRAY_ITEMS,            /**< Unprocessed array literal elements. */
     TOKEN_INDEX_ARGS,             /**< Unprocessed index expressions. */
-    TOKEN_FCALL_ARGS,             /**< Unprocessed function call arguments */
-    TOKEN_STATEMENT_LIST,         /**< Unprocessed statement list */
-    TOKEN_EXPRESSION_IN_BRACKETS, /**< Unprocessed expression in brackets */
-    TOKEN_FUNCTION_BODY,          /**< Unprocessed function body */
-    // Other token types can be added here in the future
+    TOKEN_FCALL_ARGS,             /**< Unprocessed function call arguments. */
+    TOKEN_STATEMENT_LIST,         /**< Unprocessed sequence of statements. */
+    TOKEN_EXPRESSION_IN_BRACKETS, /**< Unprocessed expression enclosed in brackets. */
+    TOKEN_FUNCTION_BODY,          /**< Unprocessed function body. */
 } token_type_t;
 
 /**

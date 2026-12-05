@@ -158,33 +158,34 @@ object_t *get_string_builder_append_function(void) {
     return get_builder_append();
 }
 
-static const gchar_t *names[] = {U"init", U"append", U"clear", U"toString", U"+", U"<<"};
+static const builtin_method_entry_t methods[] = {
+    {U"init", &builder_init},
+    {U"append", &builder_append},
+    {U"clear", &builder_clear},
+    {U"toString", &builder_string},
+    {U"+", &builder_append},
+    {U"<<", &builder_append},
+};
 
 static object_array_t get_keys(const object_t *obj) {
-    static object_static_string_t storage[6];
-    static object_t *keys[6];
-    for (size_t i = 0; i < 6; i++)
-        keys[i] = get_static_string_object(&storage[i], names[i]);
-    return (object_array_t){keys, 6};
+    enum {
+        count = sizeof(methods) / sizeof(*methods)
+    };
+
+    static object_static_string_t storage[count];
+    static object_t *keys[count];
+    for (size_t i = 0; i < count; ++i)
+        keys[i] = get_static_string_object(&storage[i], methods[i].name);
+    return (object_array_t){keys, count};
 }
 
 static object_t *get_property(const object_t *obj, const object_t *key) {
-    object_array_t keys = get_keys(obj);
     if (key->vtbl->type != TYPE_STRING)
         return NULL;
-    for (size_t i = 0; i < keys.size; i++) {
-        if (!compare_objects_using_vtbl(key, keys.items[i])) {
-            switch (i) {
-                case 0:
-                    return get_builder_init();
-                case 2:
-                    return get_builder_clear();
-                case 3:
-                    return get_builder_string();
-                default:
-                    return get_builder_append();
-            }
-        }
+    object_array_t keys = get_keys(obj);
+    for (size_t i = 0; i < keys.size; ++i) {
+        if (!compare_objects_using_vtbl(key, keys.items[i]))
+            return methods[i].function->get_object();
     }
     return NULL;
 }

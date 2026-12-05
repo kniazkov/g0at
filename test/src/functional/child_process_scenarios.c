@@ -1,6 +1,6 @@
 /** @file child_process_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Process primitive contracts with an independent external OS watchdog (#375).
+ * @brief Process primitive contracts with an independent external OS watchdog.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
@@ -543,7 +543,9 @@ int main(int argc, char **argv) {
                                "invalid-timeout-overflow",
                                "invalid-timeout-huge"};
 
-        enum { COUNT = sizeof(names) / sizeof(names[0]) };
+        enum {
+            COUNT = sizeof(names) / sizeof(names[0])
+        };
 
         config_t configs[COUNT];
         scenario_definition_t definitions[COUNT];

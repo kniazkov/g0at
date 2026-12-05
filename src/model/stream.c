@@ -233,7 +233,9 @@ static const member_t members[] = {
 #undef WAIT_METHOD
 #undef STREAM_MEMBER
 
-enum { member_count = sizeof(members) / sizeof(*members) };
+enum {
+    member_count = sizeof(members) / sizeof(*members)
+};
 
 static bool instance_owns(stream_kind_t kind, const member_t *member) {
     return !member->method.execute

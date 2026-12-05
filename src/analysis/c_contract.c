@@ -82,24 +82,29 @@ void analyze_function_c_contracts(node_t *root) {
 string_value_t c_blockers_to_string(uint32_t blockers) {
     if (!blockers)
         return STATIC_STRING(U"none");
-    const uint32_t bits[] = {C_BLOCKER_ANALYSIS,
-                             C_BLOCKER_PARAMETERS,
-                             C_BLOCKER_RETURN,
-                             C_BLOCKER_EFFECTS,
-                             C_BLOCKER_CAPTURES,
-                             C_BLOCKER_BODY,
-                             C_BLOCKER_ACCESS};
-    const gchar_t *names[] =
-        {U"analysis", U"parameters", U"return", U"effects", U"captures", U"body", U"access"};
+
+    static const struct {
+        const gchar_t *name;
+        uint32_t flag;
+    } entries[] = {
+        {U"analysis", C_BLOCKER_ANALYSIS},
+        {U"parameters", C_BLOCKER_PARAMETERS},
+        {U"return", C_BLOCKER_RETURN},
+        {U"effects", C_BLOCKER_EFFECTS},
+        {U"captures", C_BLOCKER_CAPTURES},
+        {U"body", C_BLOCKER_BODY},
+        {U"access", C_BLOCKER_ACCESS},
+    };
+
     string_builder_t builder;
     init_string_builder(&builder, 0);
     bool separator = false;
     string_value_t result = EMPTY_STRING_VALUE;
-    for (size_t i = 0; i < sizeof(bits) / sizeof(*bits); i++) {
-        if (blockers & bits[i]) {
+    for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); i++) {
+        if (blockers & entries[i].flag) {
             if (separator)
                 append_char(&builder, U'|');
-            result = append_string(&builder, names[i]);
+            result = append_string(&builder, entries[i].name);
             separator = true;
         }
     }

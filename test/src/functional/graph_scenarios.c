@@ -1,6 +1,6 @@
 /** @file graph_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Graph SVG artifact validation and adversarial XML controls (#393).
+ * @brief Graph SVG artifact validation and adversarial XML controls.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

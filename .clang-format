@@ -10,6 +10,7 @@ BreakBeforeBraces: Attach
 IndentCaseLabels: true
 IndentPPDirectives: AfterHash
 AllowShortBlocksOnASingleLine: Never
+AllowShortEnumsOnASingleLine: false
 AllowShortFunctionsOnASingleLine: None
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false

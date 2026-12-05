@@ -1,6 +1,6 @@
 /** @file module_delivery_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent producer-to-compiler-free-consumer acceptance (#388).
+ * @brief Independent producer-to-compiler-free-consumer acceptance.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
@@ -1111,7 +1111,9 @@ int main(int argc, char **argv) {
                                           "end-to-end",
                                           "controls"};
 
-            enum { COUNT = sizeof(names) / sizeof(names[0]) };
+            enum {
+                COUNT = sizeof(names) / sizeof(names[0])
+            };
 
             config_t configs[COUNT];
             scenario_definition_t definitions[COUNT];

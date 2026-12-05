@@ -1,6 +1,6 @@
 /** @file package_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Relocated release acceptance, independent of Python (#391).
+ * @brief Runs the packaged tools after relocating the release directory.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

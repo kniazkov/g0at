@@ -26,7 +26,12 @@ static os_condition_t *changed;
 static unsigned arrived, generation;
 static const unsigned rounds = 1000;
 
-static enum { FILL, RESIZE, PAIR, SELF } mode;
+static enum {
+    FILL,
+    RESIZE,
+    PAIR,
+    SELF
+} mode;
 
 /* Every round starts with three live OS threads attempting the same shared lock.
    Never wait on this barrier while holding model protection. */

@@ -58,13 +58,25 @@ static void test_ready_barrier(const char *directory) {
 #endif
 
 const char *inspect_probe_state_name(inspect_probe_state_t state) {
-    static const char *const names[] = {"passed", "failed", "crashed", "timeout"};
+    static const char *const names[] = {
+        [INSPECT_PROBE_PASSED] = "passed",
+        [INSPECT_PROBE_FAILED] = "failed",
+        [INSPECT_PROBE_CRASHED] = "crashed",
+        [INSPECT_PROBE_TIMEOUT] = "timeout",
+    };
     return (unsigned)state < sizeof(names) / sizeof(*names) ? names[state] : "failed";
 }
 
 const char *inspect_probe_stage_name(inspect_probe_stage_t stage) {
-    static const char *const names[] =
-        {"start", "load", "descriptor", "symbols", "unload", "exit", "capture"};
+    static const char *const names[] = {
+        [INSPECT_PROBE_START] = "start",
+        [INSPECT_PROBE_LOAD] = "load",
+        [INSPECT_PROBE_DESCRIPTOR] = "descriptor",
+        [INSPECT_PROBE_SYMBOLS] = "symbols",
+        [INSPECT_PROBE_UNLOAD] = "unload",
+        [INSPECT_PROBE_EXIT] = "exit",
+        [INSPECT_PROBE_CAPTURE] = "capture",
+    };
     return (unsigned)stage < sizeof(names) / sizeof(*names) ? names[stage] : "start";
 }
 

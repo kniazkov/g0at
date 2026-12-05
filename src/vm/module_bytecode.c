@@ -215,14 +215,16 @@ finish:
 }
 
 const char *module_bytecode_status_string(module_bytecode_status_t status) {
-    static const char *const names[] = {"ok",
-                                        "invalid argument",
-                                        "invalid module JSON",
-                                        "invalid bytecode image",
-                                        "file table mismatch",
-                                        "function table mismatch",
-                                        "parameter name mismatch",
-                                        "import/dependency mismatch",
-                                        "external interface mismatch"};
+    static const char *const names[] = {
+        [MODULE_BYTECODE_OK] = "ok",
+        [MODULE_BYTECODE_ARGUMENT] = "invalid argument",
+        [MODULE_BYTECODE_JSON] = "invalid module JSON",
+        [MODULE_BYTECODE_IMAGE] = "invalid bytecode image",
+        [MODULE_BYTECODE_FILES] = "file table mismatch",
+        [MODULE_BYTECODE_FUNCTIONS] = "function table mismatch",
+        [MODULE_BYTECODE_PARAMETERS] = "parameter name mismatch",
+        [MODULE_BYTECODE_IMPORTS] = "import/dependency mismatch",
+        [MODULE_BYTECODE_EXTERNALS] = "external interface mismatch",
+    };
     return (unsigned)status < sizeof(names) / sizeof(names[0]) ? names[status] : "unknown status";
 }

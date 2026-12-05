@@ -1,6 +1,6 @@
 /** @file native_string_method_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Frozen string-method error, retry and identity scenarios (#385).
+ * @brief Frozen string-method error, retry and identity scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
@@ -38,7 +38,7 @@ static const char *kinds[] = {"bounds",
                               "all"};
 static const char *keys[] = {"mode", "preparation", "bound", "attempts", "succeeded", "retries"};
 static const char *bounds[] = {"required", "ready", "3", "10", "4", "6"};
-/* #503 also enters bad/missing string calls through continuation drivers. Their
+/* Continuation drivers also enter invalid or missing string method calls. Their
  * original exceptions still propagate, so only the valid call succeeds. */
 static const char *types[] = {"required", "ready", "3", "3", "1", "0"};
 /* The shadowed trim function and its plain caller now have native continuations,
@@ -618,7 +618,9 @@ int main(int argc, char **argv) {
     if (mode && argc > 1 && !strcmp(argv[1], "--lang"))
         result = probe(argc, argv, mode);
     else if (argc == 6 || (argc == 7 && scenario_keep_work_argument(argv[6]))) {
-        enum { COUNT = sizeof(kinds) / sizeof(*kinds) };
+        enum {
+            COUNT = sizeof(kinds) / sizeof(*kinds)
+        };
 
         config_t configs[COUNT];
         scenario_definition_t defs[COUNT];

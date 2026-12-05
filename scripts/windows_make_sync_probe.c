@@ -1,7 +1,8 @@
-/* Copyright 2026 Ivan Kniazkov
+/** @file windows_make_sync_probe.c
+ * @copyright 2026 Ivan Kniazkov
  * Distributed under the MIT license; see LICENSE.txt.
+ * @brief Inspects the Windows mutex handle inherited by a GNU Make child process.
  */
-/* Read-only inherited-handle inspection; self-control creates only a local mutex. */
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>

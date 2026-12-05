@@ -37,7 +37,10 @@ typedef enum {
 
 typedef struct declarator_t declarator_t;
 
-typedef enum { FUNCTION_CAPTURE_READ = 1, FUNCTION_CAPTURE_WRITE = 2 } function_capture_access_t;
+typedef enum {
+    FUNCTION_CAPTURE_READ = 1,
+    FUNCTION_CAPTURE_WRITE = 2
+} function_capture_access_t;
 
 /** @brief One external binding; names distinguish predefined bindings sharing a declarator. */
 typedef struct function_capture_t {

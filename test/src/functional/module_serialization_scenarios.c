@@ -1,6 +1,6 @@
 /** @file module_serialization_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief OS-thread initialization publication and exclusion fixtures (#354).
+ * @brief OS-thread initialization publication and exclusion fixtures.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

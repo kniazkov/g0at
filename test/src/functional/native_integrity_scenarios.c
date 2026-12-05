@@ -1,6 +1,6 @@
 /** @file native_integrity_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent SHA binding and pre-load rejection observations (#380).
+ * @brief Independent SHA binding and pre-load rejection observations.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

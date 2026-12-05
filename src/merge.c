@@ -91,10 +91,9 @@ static void validation_error(const module_validation_diagnostic_t *d, void *cont
         return;
     fputs("goat-merge: source ", stderr);
     quoted(stderr, d->archive, strlen(d->archive));
-    static const char *checks[] = {"input", "container", "bytecode", "native"};
     fprintf(stderr,
             ": %s validation failed (detail %d, system %d)",
-            checks[d->check],
+            module_validation_check_name(d->check),
             d->detail,
             d->system_error);
     if (d->entry.data) {

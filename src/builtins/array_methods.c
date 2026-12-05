@@ -354,7 +354,9 @@ static const builtin_function_t methods[] = {
 static builtin_function_object_t objects[sizeof(methods) / sizeof(*methods)];
 
 object_array_t get_array_method_keys(void) {
-    enum { count = sizeof(methods) / sizeof(*methods) };
+    enum {
+        count = sizeof(methods) / sizeof(*methods)
+    };
 
     static object_static_string_t names[count];
     static object_t *keys[count];
@@ -369,7 +371,9 @@ object_t *get_array_method(const object_t *key) {
     if (key->vtbl->type != TYPE_STRING)
         return NULL;
 
-    enum { count = sizeof(methods) / sizeof(*methods) };
+    enum {
+        count = sizeof(methods) / sizeof(*methods)
+    };
 
     object_array_t names = get_array_method_keys();
     for (size_t i = 0; i < count; i++)

@@ -5,7 +5,13 @@
 #pragma once
 #include <stdint.h>
 
-typedef enum { BIT_AND, BIT_OR, BIT_XOR, BIT_SHIFT_LEFT, BIT_SHIFT_RIGHT } bitwise_kind_t;
+typedef enum {
+    BIT_AND,
+    BIT_OR,
+    BIT_XOR,
+    BIT_SHIFT_LEFT,
+    BIT_SHIFT_RIGHT
+} bitwise_kind_t;
 
 static inline int64_t integer_from_bits(uint64_t bits) {
     return bits <= INT64_MAX ? (int64_t)bits : INT64_MIN + (int64_t)(bits - (UINT64_C(1) << 63));

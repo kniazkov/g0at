@@ -14,7 +14,7 @@ typedef struct module_files_t module_files_t;
 typedef struct module_file_t module_file_t;
 
 /** Validate metadata/file links and the entire image before creating any scopes.
- * This internal model API does not replace archive/hash/native validation (#185).
+ * This internal model API does not replace archive/hash/native validation.
  * On success the process owns the set until destroy_process; inputs may be freed.
  * One image is stored per set, never one image per include/file. Separate calls
  * create distinct module instances, even for identical names/bytes. Loader cache
@@ -76,7 +76,7 @@ bool module_file_external(const module_file_t *file);
 /** Fresh execution frame using the SAME persistent file scope. The caller is
  * only the control-flow predecessor: its locals, receiver and access grants are
  * not inherited. Builtins remain available. Does not execute or initialize the
- * file; the initialization state machine decides whether entry may run (#196).
+ * file; the initialization state machine decides whether entry may run.
  * NULL arguments or a caller from another process return NULL.
  */
 context_t *create_module_file_context(module_file_t *file, context_t *caller);

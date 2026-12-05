@@ -1,6 +1,6 @@
 /** @file native_libm_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Native libm observations, frozen original inputs and independent host oracles (#384).
+ * @brief Native libm observations, frozen original inputs and independent host oracles.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

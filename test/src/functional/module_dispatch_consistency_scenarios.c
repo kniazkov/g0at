@@ -1,6 +1,6 @@
 /** @file module_dispatch_consistency_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real per-call dispatch and cross-part identity contracts (#365).
+ * @brief Real per-call dispatch and cross-part identity contracts.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

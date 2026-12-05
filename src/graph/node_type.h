@@ -8,205 +8,88 @@
 
 #include <stdbool.h>
 
-/** @brief Enumeration of node types in the abstract syntax tree (AST). */
+/** @brief Syntax node kinds. The predicates below rely on contiguous ranges. */
 typedef enum {
-    /** @brief Root node type. */
-    NODE_ROOT = 0,
+    NODE_ROOT = 0,      /**< Program root. */
+    NODE_ARGUMENT_LIST, /**< Formal parameters of a function. */
+    NODE_FUNCTION_BODY, /**< Function body sharing the call's lexical scope. */
 
-    /** @brief Function argument list node type. */
-    NODE_ARGUMENT_LIST,
+    NODE_ARGUMENT,            /**< Declaration of a single formal parameter. */
+    NODE_VARIABLE_DECLARATOR, /**< Declaration of one mutable binding. */
+    NODE_CONSTANT_DECLARATOR, /**< Declaration of one constant binding. */
 
-    /**
-     * @brief Function body node type.
-     *
-     * Unlike a regular statement list, it does not create an additional lexical environment during
-     * bytecode generation.
-     */
-    NODE_FUNCTION_BODY,
+    NODE_STATEMENT_LIST,           /**< Sequence of statements in a block. */
+    NODE_NULL,                     /**< The singleton null value. */
+    NODE_TRUE,                     /**< Boolean literal `true`. */
+    NODE_FALSE,                    /**< Boolean literal `false`. */
+    NODE_STATIC_STRING,            /**< String literal. */
+    NODE_MODULE_IMPORT,            /**< Import of a module bound to an exact version. */
+    NODE_MODULE_INCLUDE,           /**< Include of a resolved source file. */
+    NODE_INTEGER,                  /**< Integer literal. */
+    NODE_REAL,                     /**< Real-number literal. */
+    NODE_CHARACTER,                /**< Character literal. */
+    NODE_BYTE_ARRAY,               /**< Byte array literal. */
+    NODE_VARIABLE,                 /**< Variable reference. */
+    NODE_EXPRESSION_PARENTHESIZED, /**< Expression enclosed in parentheses. */
+    NODE_EXPRESSION_DELETION,      /**< Archived expression with no executable value. */
+    NODE_EXPRESSION_REPLACEMENT,   /**< Original and simplified forms of an expression. */
+    NODE_FUNCTION_OBJECT,          /**< Function literal that captures the current lexical scope. */
+    NODE_FUNCTION_CALL,            /**< Call expression. */
+    NODE_MEMBER_ACCESS,            /**< Named property read or assignment target. */
+    NODE_INHERITANCE,              /**< Object construction with explicit prototypes. */
+    NODE_PROTOTYPE_LIST,      /**< Explicit prototype operands that do not allocate an array. */
+    NODE_ARRAY,               /**< Array literal. */
+    NODE_INDEX_ACCESS,        /**< Indexed read or assignment target. */
+    NODE_SIMPLE_ASSIGNMENT,   /**< Assignment to a target. */
+    NODE_COMPOUND_ASSIGNMENT, /**< Read, operate and write back to the same target. */
+    NODE_CONDITIONAL,        /**< Conditional expression that evaluates only the selected branch. */
+    NODE_ADDITION,           /**< Binary `+`. */
+    NODE_SUBTRACTION,        /**< Binary `-`. */
+    NODE_PREFIX_INCREMENT,   /**< Prefix `++`, yielding the updated value. */
+    NODE_PREFIX_DECREMENT,   /**< Prefix `--`, yielding the updated value. */
+    NODE_POSTFIX_INCREMENT,  /**< Postfix `++`, yielding the previous value. */
+    NODE_POSTFIX_DECREMENT,  /**< Postfix `--`, yielding the previous value. */
+    NODE_LOGICAL_NOT,        /**< Logical negation. */
+    NODE_BOOLEAN_CONVERSION, /**< Conversion to a boolean value. */
+    NODE_BITWISE_NOT,        /**< Bitwise inversion. */
+    NODE_LOGICAL_AND,        /**< Logical AND. */
+    NODE_LOGICAL_OR,         /**< Logical OR. */
+    NODE_BITWISE_AND,        /**< Bitwise AND. */
+    NODE_BITWISE_OR,         /**< Bitwise OR. */
+    NODE_BITWISE_XOR,        /**< Bitwise exclusive OR. */
+    NODE_SHIFT_LEFT,         /**< Left shift. */
+    NODE_SHIFT_RIGHT,        /**< Right shift. */
+    NODE_UNARY_PLUS,         /**< Unary plus. */
+    NODE_UNARY_MINUS,        /**< Unary minus. */
+    NODE_MULTIPLICATION,     /**< Multiplication. */
+    NODE_DIVISION,           /**< Division. */
+    NODE_MODULO,             /**< Remainder. */
+    NODE_POWER,              /**< Exponentiation. */
+    NODE_LESS,               /**< Less-than comparison. */
+    NODE_LESS_OR_EQUAL,      /**< Less-than-or-equal comparison. */
+    NODE_GREATER,            /**< Greater-than comparison. */
+    NODE_GREATER_OR_EQUAL,   /**< Greater-than-or-equal comparison. */
+    NODE_EQUAL,              /**< Equality comparison. */
+    NODE_NOT_EQUAL,          /**< Inequality comparison. */
 
-    /* Declarators introduce one name each. */
-
-    /** @brief Function argument node type. */
-    NODE_ARGUMENT,
-
-    /** @brief Variable declarator node type. */
-    NODE_VARIABLE_DECLARATOR,
-
-    /** @brief Constant declarator node type. */
-    NODE_CONSTANT_DECLARATOR,
-
-    /* Expressions produce values. */
-
-    /** @brief Statement list node type. */
-    NODE_STATEMENT_LIST,
-
-    /**
-     * @brief Null literal node type.
-     *
-     * This node type represents a null literal in the source code, indicating the absence of a
-     * value. The node contains no additional data as null is a singleton value.
-     */
-    NODE_NULL,
-
-    /** @brief Boolean literal `true` node type. */
-    NODE_TRUE,
-
-    /** @brief Boolean literal `false` node type. */
-    NODE_FALSE,
-
-    /** @brief Static string node type. */
-    NODE_STATIC_STRING,
-
-    NODE_MODULE_IMPORT,  /**< Resolved exact-version module import. */
-    NODE_MODULE_INCLUDE, /**< Resolved literal source include. */
-
-    /** @brief Integer literal node type. */
-    NODE_INTEGER,
-
-    /** @brief Real number node type. */
-    NODE_REAL,
-
-    /** @brief Character literal node type. */
-    NODE_CHARACTER,
-    NODE_BYTE_ARRAY, /**< Compact byte literal. */
-
-    /** @brief Variable node type. */
-    NODE_VARIABLE,
-
-    /** @brief Parenthesized expression node type. */
-    NODE_EXPRESSION_PARENTHESIZED,
-
-    NODE_EXPRESSION_DELETION,    /**< Archived expression with no executable value. */
-    NODE_EXPRESSION_REPLACEMENT, /**< Original and simplified expressions. */
-
-    /**
-     * @brief Function object expression node type.
-     *
-     * When evaluated, it produces a callable function capturing its lexical scope.
-     */
-    NODE_FUNCTION_OBJECT,
-
-    /** @brief Function call node type. */
-    NODE_FUNCTION_CALL,
-
-    /** @brief Member access node type (named property read or write target). */
-    NODE_MEMBER_ACCESS,
-
-    NODE_INHERITANCE,    /**< Prototype-based object construction. */
-    NODE_PROTOTYPE_LIST, /**< Explicit prototype operands; no runtime array. */
-    NODE_ARRAY,          /**< Array literal. */
-
-    NODE_INDEX_ACCESS, /**< Indexed read or assignment target. */
-
-    /** @brief Simple assignment operation node type. */
-    NODE_SIMPLE_ASSIGNMENT,
-    NODE_COMPOUND_ASSIGNMENT, /**< Read, operate, and write a retained target. */
-    NODE_CONDITIONAL,         /**< Lazy conditional expression. */
-
-    /** @brief Addition operation node type. */
-    NODE_ADDITION,
-
-    /** @brief Subtraction operation node type. */
-    NODE_SUBTRACTION,
-
-    NODE_PREFIX_INCREMENT,  /**< Prefix increment. */
-    NODE_PREFIX_DECREMENT,  /**< Prefix decrement. */
-    NODE_POSTFIX_INCREMENT, /**< Postfix increment. */
-    NODE_POSTFIX_DECREMENT, /**< Postfix decrement. */
-
-    NODE_LOGICAL_NOT,
-    NODE_BOOLEAN_CONVERSION,
-    NODE_BITWISE_NOT,
-    NODE_LOGICAL_AND,
-    NODE_LOGICAL_OR,
-    NODE_BITWISE_AND,
-    NODE_BITWISE_OR,
-    NODE_BITWISE_XOR,
-    NODE_SHIFT_LEFT,
-    NODE_SHIFT_RIGHT,
-
-    NODE_UNARY_PLUS,  /**< Unary numeric identity. */
-    NODE_UNARY_MINUS, /**< Unary numeric negation. */
-
-    /** @brief Multiplication operation node type. */
-    NODE_MULTIPLICATION,
-
-    /** @brief Division operation node type. */
-    NODE_DIVISION,
-
-    /** @brief Modulo (remainder) operation node type. */
-    NODE_MODULO,
-
-    /** @brief Exponentiation operation node type. */
-    NODE_POWER,
-
-    /** @brief Less-than comparison node type. */
-    NODE_LESS,
-
-    /** @brief Less-than-or-equal comparison node type. */
-    NODE_LESS_OR_EQUAL,
-
-    /** @brief Greater-than comparison node type. */
-    NODE_GREATER,
-
-    /** @brief Greater-than-or-equal comparison node type. */
-    NODE_GREATER_OR_EQUAL,
-
-    /** @brief Equality comparison node type. */
-    NODE_EQUAL,
-
-    /** @brief Inequality comparison node type. */
-    NODE_NOT_EQUAL,
-
-    /* Statements control execution and side effects. */
-
-    /** @brief Statement expression node type. */
-    NODE_STATEMENT_EXPRESSION,
-
+    NODE_STATEMENT_EXPRESSION,  /**< Expression evaluated as a statement. */
     NODE_STATEMENT_DELETION,    /**< Archived statement with no executable code. */
-    NODE_STATEMENT_REPLACEMENT, /**< Original and simplified statements. */
+    NODE_STATEMENT_REPLACEMENT, /**< Original and simplified forms of a statement. */
+    NODE_VARIABLE_DECLARATION,  /**< Variable declaration statement. */
+    NODE_CONSTANT_DECLARATION,  /**< Constant declaration statement. */
+    NODE_RETURN,                /**< Return from the current function. */
+    NODE_BREAK,                 /**< Exit from the nearest enclosing loop. */
+    NODE_CONTINUE,              /**< Continue the nearest enclosing loop. */
+    NODE_THROW,                 /**< Raise an exception. */
+    NODE_SWITCH,                /**< Ordered multi-way branch without fallthrough. */
+    NODE_TRY_CATCH,             /**< Exception handler with a catch binding. */
+    NODE_TRY_FINALLY,           /**< Protected statement with unconditional cleanup. */
 
-    /** @brief Variable declaration statement node type. */
-    NODE_VARIABLE_DECLARATION,
-
-    /** @brief Constant declaration statement node type. */
-    NODE_CONSTANT_DECLARATION,
-
-    /** @brief Return statement node type. */
-    NODE_RETURN,
-
-    NODE_BREAK,    /**< Exit the nearest enclosing loop. */
-    NODE_CONTINUE, /**< Continue the nearest enclosing loop. */
-    /** @brief Explicit throw statement. */
-    NODE_THROW,
-
-    /** @brief Exception-handling statement. */
-    NODE_SWITCH, /**< Ordered multi-way branch without fallthrough. */
-    NODE_TRY_CATCH,
-    NODE_TRY_FINALLY,
-
-    /** @brief Conditional branch statement node type. */
-    NODE_IF_ELSE,
-
-    /** @brief Classic `for` loop statement node type. */
-    NODE_FOR,
-
-    /** @brief `for-in` loop statement node type. */
-    NODE_FOR_IN,
-
-    /**
-     * @brief `while` loop statement node type.
-     *
-     * A `while` loop with a condition checked before each iteration.
-     */
-    NODE_WHILE,
-
-    /**
-     * @brief `do-while` loop statement node type.
-     *
-     * A `do-while` loop with a condition checked after each iteration.
-     */
-    NODE_DO_WHILE,
+    NODE_IF_ELSE,  /**< Conditional branch statement. */
+    NODE_FOR,      /**< Loop with an initializer, condition and step. */
+    NODE_FOR_IN,   /**< Loop over elements of a collection. */
+    NODE_WHILE,    /**< Loop that tests its condition before the body. */
+    NODE_DO_WHILE, /**< Loop that tests its condition after the body. */
 } node_type_t;
 
 /**

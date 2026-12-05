@@ -22,4 +22,7 @@ fi
 printf 'Checking %d tracked C sources and headers.\n' "${#files[@]}"
 "$formatter" --style="file:$repo_root/.clang-format" \
     --dry-run --Werror --ferror-limit=0 "${files[@]}"
+awk -f scripts/check_source_layout.awk "${files[@]}"
+awk -f scripts/check_opcode_tables.awk docs/module-format-v1/opcodes.json \
+    src/vm/opcodes.h src/vm/vm.c src/vm/bytecode.c
 printf 'Code style check passed.\n'

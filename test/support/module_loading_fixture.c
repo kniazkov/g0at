@@ -1,6 +1,6 @@
 /** @file module_loading_fixture.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real compiler fixtures and independent archive mutation for loading (#369).
+ * @brief Real compiler fixtures and independent archive mutation for loading.
  */
 #include "test/support/module_loading_fixture.h"
 

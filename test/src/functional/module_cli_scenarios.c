@@ -1,6 +1,6 @@
 /** @file module_cli_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real public CLI, publication, launch and compiler selection contracts (#371).
+ * @brief Real public CLI, publication, launch and compiler selection contracts.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L
@@ -1433,7 +1433,10 @@ int main(int argc, char **argv) {
                                    "symlink-output",
                                    "legacy"};
 
-            enum { FIXED = sizeof(fixed) / sizeof(fixed[0]), COUNT = FIXED + 11 + 4 + 3 + 18 };
+            enum {
+                FIXED = sizeof(fixed) / sizeof(fixed[0]),
+                COUNT = FIXED + 11 + 4 + 3 + 18
+            };
 
             config_t configs[COUNT];
             scenario_definition_t definitions[COUNT];

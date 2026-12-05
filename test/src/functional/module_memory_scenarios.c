@@ -1,6 +1,6 @@
 /** @file module_memory_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent allocation-failure and resource-limit scenarios (#370).
+ * @brief Independent allocation-failure and resource-limit scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
@@ -277,7 +277,9 @@ int main(int argc, char **argv) {
                                    "count36",
                                    "declared-expanded"};
 
-            enum { COUNT = sizeof(kinds) / sizeof(kinds[0]) };
+            enum {
+                COUNT = sizeof(kinds) / sizeof(kinds[0])
+            };
 
             configuration_t configs[COUNT];
             scenario_definition_t definitions[COUNT];

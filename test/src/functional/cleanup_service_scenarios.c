@@ -1,6 +1,6 @@
 /** @file cleanup_service_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent owner/cleaner acceptance scenarios (#376).
+ * @brief Independent owner/cleaner acceptance scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
@@ -591,7 +591,9 @@ int main(int argc, char **argv) {
                                "permanently-busy",
                                "parallel-lifetime"};
 
-        enum { COUNT = sizeof(names) / sizeof(names[0]) };
+        enum {
+            COUNT = sizeof(names) / sizeof(names[0])
+        };
 
         config_t configs[COUNT];
         scenario_definition_t defs[COUNT];

@@ -1,6 +1,6 @@
 /** @file module_failed_prototypes_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent failed-prototype fixtures for rules 41--45 (#357).
+ * @brief Checks property access through prototypes whose module initialization failed.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

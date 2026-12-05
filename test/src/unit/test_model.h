@@ -1,7 +1,7 @@
 /**
  * @file test_model.h
  * @copyright 2026 Ivan Kniazkov
- * @brief A set of tests for testing object model.
+ * @brief Checks runtime objects, VM execution and garbage collection.
  */
 
 #pragma once

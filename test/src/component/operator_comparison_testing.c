@@ -1,6 +1,6 @@
 /** @file operator_comparison_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Source-to-VM comparison and negation contracts (#497), also active in Release.
+ * @brief Source-to-VM comparison and negation contracts.
  */
 #ifdef NDEBUG
 #    undef NDEBUG

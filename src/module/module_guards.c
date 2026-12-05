@@ -26,8 +26,14 @@ static bool is(const yyjson_val *value, const char *text) {
 }
 
 uint32_t goat_module_scalar_tag(const yyjson_val *type) {
-    static const char *const names[] =
-        {"null", "integer", "real", "string", "boolean", "character"};
+    static const char *const names[] = {
+        [GOAT_MODULE_NULL] = "null",
+        [GOAT_MODULE_INTEGER] = "integer",
+        [GOAT_MODULE_REAL] = "real",
+        [GOAT_MODULE_STRING] = "string",
+        [GOAT_MODULE_BOOLEAN] = "boolean",
+        [GOAT_MODULE_CHARACTER] = "character",
+    };
     for (uint32_t i = 0; i < sizeof(names) / sizeof(*names); i++)
         if (is(type, names[i]))
             return i;

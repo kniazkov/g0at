@@ -1,7 +1,7 @@
 /**
  * @file gc_admission.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Private, read-only policy for the first GC-10 candidate boundary.
+ * @brief Checks when the test VM may collect garbage after an ARRAY instruction.
  */
 
 #pragma once
@@ -13,10 +13,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/** @brief Proven dispatcher provenance, not inferred from lock depth or thread count. */
-typedef enum { GC_DISPATCH_UNPROVEN = 0, GC_DISPATCH_STANDALONE_OUTER } gc_dispatch_origin_t;
+/** @brief Identifies the dispatch loop that finished the instruction. */
+typedef enum {
+    GC_DISPATCH_UNPROVEN = 0,
+    GC_DISPATCH_STANDALONE_OUTER
+} gc_dispatch_origin_t;
 
-/** @brief Evidence established by the reviewed dispatcher bridge. */
+/** @brief Execution state reported by the dispatcher after an instruction returns. */
 typedef struct {
     gc_dispatch_origin_t origin;
     uint8_t opcode;
@@ -27,14 +30,14 @@ typedef struct {
     bool no_other_clients;    /**< No other client may mutate the model. */
 } gc_admission_boundary_t;
 
-/** @brief Select only the reviewed standalone post-ARRAY candidate. */
+/** @brief Checks that the outer standalone dispatcher completed ARRAY with its result rooted. */
 static inline bool gc_admission_matches_site(gc_admission_boundary_t boundary) {
     return boundary.origin == GC_DISPATCH_STANDALONE_OUTER && boundary.opcode == ARRAY
            && boundary.dispatch_continues && boundary.ordinary_flow && boundary.transfers_published
            && boundary.no_other_clients;
 }
 
-/** @brief Original single-participant contract. */
+/** @brief Checks the post-ARRAY site in executions where no worker has started. */
 static inline bool gc_admission_matches_boundary(gc_admission_boundary_t boundary) {
     return gc_admission_matches_site(boundary) && boundary.no_worker_started;
 }

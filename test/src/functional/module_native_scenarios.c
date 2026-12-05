@@ -14,7 +14,13 @@
 
 #define N(a) (sizeof(a) / sizeof((a)[0]))
 
-enum { OK, ARGUMENT, INVALID, NO_MATCH, AMBIGUOUS };
+enum {
+    OK,
+    ARGUMENT,
+    INVALID,
+    NO_MATCH,
+    AMBIGUOUS
+};
 
 typedef struct {
     unsigned char *data;

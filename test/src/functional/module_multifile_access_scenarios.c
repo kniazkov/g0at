@@ -1,6 +1,6 @@
 /** @file module_multifile_access_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief AC-01--AC-28 across real includes/imports, host VM and public CLI (#359).
+ * @brief Checks field access across includes and imports in the VM and command-line tools.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

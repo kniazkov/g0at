@@ -1,6 +1,6 @@
 /** @file native_requirements_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent frozen native-image inspection and runtime stack scenarios (#379).
+ * @brief Independent frozen native-image inspection and runtime stack scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

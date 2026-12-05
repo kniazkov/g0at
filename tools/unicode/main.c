@@ -1,5 +1,8 @@
-/* Copyright 2026 Ivan Kniazkov
- * Distributed under the MIT license; see LICENSE.txt. */
+/** @file tools/unicode/main.c
+ * @copyright 2026 Ivan Kniazkov
+ * Distributed under the MIT license; see LICENSE.txt.
+ * @brief Builds Unicode character tables and verifies their source data checksums.
+ */
 #include "lib/hash/sha256.h"
 
 #include <ctype.h>

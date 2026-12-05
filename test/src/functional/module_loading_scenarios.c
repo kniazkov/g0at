@@ -1,6 +1,6 @@
 /** @file module_loading_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent real lazy-loading and cleaner lifecycle scenarios (#369).
+ * @brief Independent real lazy-loading and cleaner lifecycle scenarios.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

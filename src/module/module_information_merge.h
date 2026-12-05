@@ -1,3 +1,7 @@
+/** @file module_information_merge.h
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Merges descriptive metadata and resolves conflicts during module assembly.
+ */
 #pragma once
 
 #include "module_json.h"

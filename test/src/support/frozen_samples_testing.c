@@ -1,6 +1,6 @@
 /** @file frozen_samples_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Read-only integrity gate for the independently frozen #330 inputs.
+ * @brief Verifies the manifest and exact bytes of reference inputs for the format tests.
  * The manifest anchor pins ALL provenance, formatting, lengths and digests, not
  * just values read from a potentially altered manifest. Historical source hashes
  * describe the baseline, not the current (now migrated) source tree. This is an

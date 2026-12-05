@@ -2,7 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Production VM dispatch with controlled module-v1 adapters, without OS loading.
  */
-/* Keep component checks and assertion setup active against Release libraries (#365). */
+/* Keep component checks and assertion setup active against Release libraries. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

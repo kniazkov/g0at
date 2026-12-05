@@ -1,6 +1,6 @@
 /** @file module_incomplete_scopes_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent incomplete-scope fixtures for rules 36--40 (#357).
+ * @brief Checks access to scopes whose module initialization is still in progress.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

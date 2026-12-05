@@ -1,6 +1,6 @@
 /** @file module_loading_cases.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real lazy-loading, terminal failure and per-module isolation contracts (#369).
+ * @brief Real lazy-loading, terminal failure and per-module isolation contracts.
  */
 #include "module_loading_cases.h"
 

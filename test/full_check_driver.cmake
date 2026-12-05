@@ -25,12 +25,26 @@ project(full_check_fixture C)
 enable_testing()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_executable(goat dummy.c)
-foreach(target goat-inspect goat-merge functional_testing package_scenarios module_delivery_scenarios module_json_testing)
+foreach(target
+  goat-inspect
+  goat-merge
+  functional_testing
+  package_scenarios
+  module_delivery_scenarios
+  module_json_testing
+)
   add_custom_command(TARGET goat POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy
     "$<TARGET_FILE:goat>" "${CMAKE_BINARY_DIR}/${target}${CMAKE_EXECUTABLE_SUFFIX}")
   add_custom_target(${target} DEPENDS goat)
 endforeach()
-foreach(target module_memory_scenarios module_json_scenarios module_canonical_hash_scenarios format_binary_ubsan_testing format_oracle_ubsan_testing integer_oracle_ubsan_testing)
+foreach(target
+  module_memory_scenarios
+  module_json_scenarios
+  module_canonical_hash_scenarios
+  format_binary_ubsan_testing
+  format_oracle_ubsan_testing
+  integer_oracle_ubsan_testing
+)
   add_custom_target(${target} DEPENDS module_json_testing)
 endforeach()
 # Exercise real CPack, including the direct Windows invocation.
@@ -97,7 +111,13 @@ foreach(control success test build publish)
     message(FATAL_ERROR "Full check swallowed the ${control} failure")
   endif()
   file(READ "$ENV{FULL_CHECK_DIR}/summary.txt" summary)
-  foreach(phase release-tests release-package-test release-performance host-unicode-tests host-module-schema-tests)
+  foreach(phase
+    release-tests
+    release-package-test
+    release-performance
+    host-unicode-tests
+    host-module-schema-tests
+  )
     if(NOT summary MATCHES "PASS ${phase}\n")
       message(FATAL_ERROR "Missing independent phase ${phase}: ${control}")
     endif()

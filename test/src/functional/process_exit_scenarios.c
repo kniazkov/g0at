@@ -1,6 +1,6 @@
 /** @file process_exit_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent no-drain external watchdog for process exit contracts (#377).
+ * @brief Independent no-drain external watchdog for process exit contracts.
  */
 #ifndef _POSIX_C_SOURCE
 #    define _POSIX_C_SOURCE 200809L
@@ -574,7 +574,9 @@ int main(int argc, char **argv) {
                                "race-02",         "race-03",       "race-04",      "race-05",
                                "race-06",         "race-07"};
 
-        enum { COUNT = sizeof(names) / sizeof(names[0]) };
+        enum {
+            COUNT = sizeof(names) / sizeof(names[0])
+        };
 
         config_t configs[COUNT];
         scenario_definition_t defs[COUNT];

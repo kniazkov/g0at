@@ -1,6 +1,6 @@
 /** @file native_runner_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Manifest-driven real-native differential runner (#383).
+ * @brief Manifest-driven real-native differential runner.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

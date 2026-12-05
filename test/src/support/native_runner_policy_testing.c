@@ -1,6 +1,6 @@
 /** @file native_runner_policy_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent regression controls for the actual native runner policies (#383).
+ * @brief Checks how the native test runner reports backend selection, retries and failures.
  */
 #include "lib/files/file_system.h"
 #include "test/support/native_runner_policy.h"
@@ -287,7 +287,9 @@ int main(int argc, char **argv) {
 #endif
     int result = 1;
     if (argc == 4 || (argc == 5 && scenario_keep_work_argument(argv[4]))) {
-        enum { COUNT = sizeof(kinds) / sizeof(kinds[0]) };
+        enum {
+            COUNT = sizeof(kinds) / sizeof(kinds[0])
+        };
 
         scenario_definition_t defs[COUNT];
         char ids[COUNT][100];

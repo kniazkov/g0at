@@ -1,6 +1,6 @@
 /** @file module_exception_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent exception propagation fixtures for rules 26--35 (#356).
+ * @brief Checks exception propagation through module initializers and their callers.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
@@ -84,7 +84,15 @@ fixture(scenario_run_t *r, configuration_t *c, unsigned padding, bool external, 
             op(i, 0, 0);
         uint32_t entry = (uint32_t)i->ni, body = 0;
 
-        enum { SUCCESS, CATCH, REPLACE, THROW, FINALLY, FINALLY_REPLACE, FUNCTION } mode = SUCCESS;
+        enum {
+            SUCCESS,
+            CATCH,
+            REPLACE,
+            THROW,
+            FINALLY,
+            FINALLY_REPLACE,
+            FUNCTION
+        } mode = SUCCESS;
 
         if ((rule >= 26 && rule <= 28 && file == 0) || (rule == 33 && file == 1))
             mode = rule == 33 ? REPLACE : CATCH;

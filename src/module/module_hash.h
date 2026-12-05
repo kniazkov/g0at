@@ -1,3 +1,7 @@
+/** @file module_hash.h
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Hash inputs and digest representations for modules and native variants.
+ */
 #pragma once
 
 #include "module_json.h"

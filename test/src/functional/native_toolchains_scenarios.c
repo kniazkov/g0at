@@ -1,6 +1,6 @@
 /** @file native_toolchains_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent real compiler discovery observations (#379).
+ * @brief Independent real compiler discovery observations.
  */
 #ifndef _WIN32
 #    define _POSIX_C_SOURCE 200809L
@@ -592,7 +592,9 @@ int main(int argc, char **argv) {
 #endif
     int result = 1;
     if (argc == 7 || (argc == 8 && scenario_keep_work_argument(argv[7]))) {
-        enum { COUNT = sizeof(kinds) / sizeof(kinds[0]) };
+        enum {
+            COUNT = sizeof(kinds) / sizeof(kinds[0])
+        };
 
         config_t configs[COUNT];
         scenario_definition_t defs[COUNT];

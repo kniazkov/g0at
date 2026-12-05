@@ -1,6 +1,6 @@
 /** @file module_loading_fixture.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Scenario-owned real producer/custom native loading fixtures (#369).
+ * @brief Scenario-owned real producer/custom native loading fixtures.
  */
 #pragma once
 #include "test/support/execution.h"

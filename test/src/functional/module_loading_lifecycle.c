@@ -11,7 +11,14 @@
 #include <string.h>
 #define REQUIRE(x) scenario_require(r, (x), #x)
 
-typedef enum { FROZEN, CONTINUED, LATE, NONRETURNING, KILLED, HELD } lifecycle_kind_t;
+typedef enum {
+    FROZEN,
+    CONTINUED,
+    LATE,
+    NONRETURNING,
+    KILLED,
+    HELD
+} lifecycle_kind_t;
 
 typedef struct {
     const char *name;

@@ -1,3 +1,7 @@
+/** @file module_container.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Reads module archives and validates their layout, metadata and content hashes.
+ */
 #include "module_container.h"
 
 #include "lib/hash/sha256.h"
@@ -13,7 +17,12 @@ struct goat_module_container {
     size_t native_count;
 };
 
-typedef enum { PART_JSON, PART_BYTECODE, PART_NATIVE, PART_DIRECTORY } part_kind;
+typedef enum {
+    PART_JSON,
+    PART_BYTECODE,
+    PART_NATIVE,
+    PART_DIRECTORY
+} part_kind;
 
 typedef struct {
     zip_entry_t central;
@@ -55,20 +64,22 @@ zip_failure(goat_container_error *error, zip_status_t zip, size_t index) {
 }
 
 const char *goat_container_status_string(goat_container_status status) {
-    static const char *const text[] = {"success",
-                                       "invalid argument",
-                                       "out of memory",
-                                       "size limit",
-                                       "invalid ZIP",
-                                       "invalid ZIP layout",
-                                       "unsafe path",
-                                       "duplicate path",
-                                       "non-regular file",
-                                       "missing required part",
-                                       "undeclared file",
-                                       "invalid metadata",
-                                       "main hash mismatch",
-                                       "native hash mismatch"};
+    static const char *const text[] = {
+        [GOAT_CONTAINER_OK] = "success",
+        [GOAT_CONTAINER_INVALID] = "invalid argument",
+        [GOAT_CONTAINER_MEMORY] = "out of memory",
+        [GOAT_CONTAINER_LIMIT] = "size limit",
+        [GOAT_CONTAINER_ZIP] = "invalid ZIP",
+        [GOAT_CONTAINER_LAYOUT] = "invalid ZIP layout",
+        [GOAT_CONTAINER_PATH] = "unsafe path",
+        [GOAT_CONTAINER_DUPLICATE] = "duplicate path",
+        [GOAT_CONTAINER_FILE_TYPE] = "non-regular file",
+        [GOAT_CONTAINER_REQUIRED] = "missing required part",
+        [GOAT_CONTAINER_UNDECLARED] = "undeclared file",
+        [GOAT_CONTAINER_JSON] = "invalid metadata",
+        [GOAT_CONTAINER_MAIN_HASH] = "main hash mismatch",
+        [GOAT_CONTAINER_NATIVE_HASH] = "native hash mismatch",
+    };
     return (unsigned)status < sizeof(text) / sizeof(*text) ? text[status]
                                                            : "unknown container error";
 }

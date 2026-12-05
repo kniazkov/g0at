@@ -9,7 +9,9 @@
 #include <stdint.h>
 
 /** The fifth distinct value widens the union to its inclusive interval hull. */
-enum { INTEGER_SET_LIMIT = 4 };
+enum {
+    INTEGER_SET_LIMIT = 4
+};
 
 /** Exact sets store sorted, unique members. Intervals store their two endpoints.
  * Initialize with {0} for the empty set or use integer_set_range for a nonempty one.

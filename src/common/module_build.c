@@ -10,6 +10,7 @@
 #include "lib/hash/sha256.h"
 #include "lib/memory/allocate.h"
 #include "module/module_hash.h"
+#include "module/module_native.h"
 #include "vm/binary.h"
 
 #include <stdio.h>
@@ -70,18 +71,6 @@ static yyjson_mut_val *version(yyjson_mut_doc *doc, goat_native_version value) {
 }
 
 static yyjson_doc *target_document(const goat_native_environment *environment) {
-    static const struct {
-        uint64_t bit;
-        const char *name;
-    } features[] = {
-        {GOAT_CPU_I686, "i686"},   {GOAT_CPU_SSE2, "sse2"},     {GOAT_CPU_SSE3, "sse3"},
-        {GOAT_CPU_SSSE3, "ssse3"}, {GOAT_CPU_SSE4_1, "sse4_1"}, {GOAT_CPU_SSE4_2, "sse4_2"},
-        {GOAT_CPU_AVX, "avx"},     {GOAT_CPU_AVX2, "avx2"},     {GOAT_CPU_FMA, "fma"},
-        {GOAT_CPU_BMI1, "bmi1"},   {GOAT_CPU_BMI2, "bmi2"},     {GOAT_CPU_AVX512F, "avx512f"},
-        {GOAT_CPU_FP, "fp"},       {GOAT_CPU_NEON, "neon"},     {GOAT_CPU_AES, "aes"},
-        {GOAT_CPU_SHA1, "sha1"},   {GOAT_CPU_SHA2, "sha2"},     {GOAT_CPU_CRC32, "crc32"},
-        {GOAT_CPU_LSE, "lse"},     {GOAT_CPU_SVE, "sve"},       {GOAT_CPU_SVE2, "sve2"}};
-
     if (!environment->os_version.known || !environment->runtime_version.known)
         return NULL;
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
@@ -102,9 +91,9 @@ static yyjson_doc *target_document(const goat_native_environment *environment) {
     yyjson_mut_obj_add_str(doc, root, "endian", "little");
     yyjson_mut_val *cpu = yyjson_mut_arr(doc);
     yyjson_mut_obj_add_val(doc, root, "cpuFeatures", cpu);
-    for (size_t i = 0; i < sizeof(features) / sizeof(*features); ++i)
-        if (environment->cpu_features & features[i].bit)
-            yyjson_mut_arr_add_str(doc, cpu, features[i].name);
+    for (uint64_t bit = 1; bit <= GOAT_CPU_SVE2; bit <<= 1)
+        if (environment->cpu_features & bit)
+            yyjson_mut_arr_add_str(doc, cpu, goat_native_cpu_feature_name(bit));
     yyjson_mut_val *runtime = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_val(doc, root, "runtime", runtime);
     yyjson_mut_obj_add_str(doc,

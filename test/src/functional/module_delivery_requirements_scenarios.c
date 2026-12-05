@@ -1,6 +1,6 @@
 /** @file module_delivery_requirements_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Real compiler flags, selector compatibility and exact runtime floors (#389).
+ * @brief Real compiler flags, selector compatibility and exact runtime floors.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
@@ -1139,7 +1139,9 @@ int main(int argc, char **argv) {
                                    "verify-floor",
                                    "controls"};
 
-            enum { COUNT = sizeof(names) / sizeof(names[0]) };
+            enum {
+                COUNT = sizeof(names) / sizeof(names[0])
+            };
 
             config_t configs[COUNT];
             scenario_definition_t definitions[COUNT];

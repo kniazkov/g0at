@@ -1,3 +1,7 @@
+/** @file module_json_internal.h
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Private integer, Unicode and normalization helpers for module JSON.
+ */
 #pragma once
 
 #include "module_json.h"

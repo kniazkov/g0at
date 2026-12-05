@@ -13,7 +13,11 @@ typedef enum {
     STREAM_KIND_TEXT
 } stream_kind_t;
 
-typedef enum { STREAM_READABLE = 1, STREAM_WRITABLE = 2, STREAM_SEEKABLE = 4 } stream_capability_t;
+typedef enum {
+    STREAM_READABLE = 1,
+    STREAM_WRITABLE = 2,
+    STREAM_SEEKABLE = 4
+} stream_capability_t;
 
 typedef enum {
     STREAM_FLUSH,

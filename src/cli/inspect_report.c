@@ -63,9 +63,14 @@ diagnostic(report_t *r, const char *severity, const char *code, const char *mess
     return o;
 }
 
-static const char *checks[] = {"input", "container", "bytecode", "native"};
-static const char *container_checks[] =
-    {"layout", "content", "json", "declarations", "native_hash", "main_hash"};
+static const char *const container_checks[] = {
+    [GOAT_CONTAINER_CHECK_LAYOUT] = "layout",
+    [GOAT_CONTAINER_CHECK_CONTENT] = "content",
+    [GOAT_CONTAINER_CHECK_JSON] = "json",
+    [GOAT_CONTAINER_CHECK_DECLARATIONS] = "declarations",
+    [GOAT_CONTAINER_CHECK_NATIVE_HASH] = "native_hash",
+    [GOAT_CONTAINER_CHECK_MAIN_HASH] = "main_hash",
+};
 
 static const char *validation_code(const module_validation_diagnostic_t *v) {
     if (v->state == MODULE_CHECK_SKIPPED)
@@ -157,16 +162,20 @@ static bool graph_diagnostic(const module_graph_diagnostic_t *d, void *context) 
             : v->check == MODULE_CHECK_NATIVE    ? goat_native_status_string(v->native.status)
                                                  : "Cannot read or retain archive input.";
     } else {
-        static const char *codes[] = {NULL,
-                                      "DEPENDENCY_HASH_MISMATCH",
-                                      "DEPENDENCY_HASH_CONFLICT",
-                                      "DEPENDENCY_CYCLE",
-                                      "REFERENCE_INVALID"};
-        static const char *messages[] = {"Module lookup or validation failed.",
-                                         "Pinned main hash differs.",
-                                         "Dependency requests pin conflicting hashes.",
-                                         "Dependency cycle detected.",
-                                         "External function reference is invalid."};
+        static const char *const codes[] = {
+            [MODULE_GRAPH_SEARCH] = NULL,
+            [MODULE_GRAPH_HASH] = "DEPENDENCY_HASH_MISMATCH",
+            [MODULE_GRAPH_CONFLICT] = "DEPENDENCY_HASH_CONFLICT",
+            [MODULE_GRAPH_CYCLE] = "DEPENDENCY_CYCLE",
+            [MODULE_GRAPH_REFERENCE] = "REFERENCE_INVALID",
+        };
+        static const char *const messages[] = {
+            [MODULE_GRAPH_SEARCH] = "Module lookup or validation failed.",
+            [MODULE_GRAPH_HASH] = "Pinned main hash differs.",
+            [MODULE_GRAPH_CONFLICT] = "Dependency requests pin conflicting hashes.",
+            [MODULE_GRAPH_CYCLE] = "Dependency cycle detected.",
+            [MODULE_GRAPH_REFERENCE] = "External function reference is invalid.",
+        };
         code = d->kind == MODULE_GRAPH_SEARCH ? search_code(node->search.status) : codes[d->kind];
         message = messages[d->kind];
     }
@@ -190,10 +199,10 @@ static bool graph_diagnostic(const module_graph_diagnostic_t *d, void *context) 
     if (d->reference)
         add(r, o, "reference", yyjson_mut_strncpy(r->doc, d->reference, d->reference_length));
     if (v) {
-        text(r, o, "check", checks[v->check]);
+        text(r, o, "check", module_validation_check_name(v->check));
         if (v->state == MODULE_CHECK_SKIPPED) {
             yyjson_mut_val *p = object(r);
-            text(r, p, "check", checks[v->prerequisite]);
+            text(r, p, "check", module_validation_check_name(v->prerequisite));
             text(r, p, "containerCheck", container_checks[v->container_prerequisite]);
             add(r, o, "prerequisite", p);
         }
@@ -223,9 +232,24 @@ static yyjson_mut_val *
 target_json(report_t *r, const goat_native_environment *t, bool explicit_target) {
     if (!t)
         return yyjson_mut_null(r->doc);
-    const char *os[] = {"unknown", "linux", "windows"};
-    const char *arch[] = {"unknown", "x86", "x86_64", "aarch64"};
-    const char *runtime[] = {"unknown", "glibc", "musl", "msvcrt", "ucrt"};
+    static const char *const os[] = {
+        [GOAT_OS_UNKNOWN] = "unknown",
+        [GOAT_OS_LINUX] = "linux",
+        [GOAT_OS_WINDOWS] = "windows",
+    };
+    static const char *const arch[] = {
+        [GOAT_ARCH_UNKNOWN] = "unknown",
+        [GOAT_ARCH_X86] = "x86",
+        [GOAT_ARCH_X86_64] = "x86_64",
+        [GOAT_ARCH_AARCH64] = "aarch64",
+    };
+    static const char *const runtime[] = {
+        [GOAT_RUNTIME_UNKNOWN] = "unknown",
+        [GOAT_RUNTIME_GLIBC] = "glibc",
+        [GOAT_RUNTIME_MUSL] = "musl",
+        [GOAT_RUNTIME_MSVCRT] = "msvcrt",
+        [GOAT_RUNTIME_UCRT] = "ucrt",
+    };
     yyjson_mut_val *o = object(r), *cpu = array(r);
     text(r, o, "source", explicit_target ? "explicit" : "current");
     text(r, o, "os", os[t->os]);

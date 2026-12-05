@@ -118,9 +118,8 @@ run_probe(package_configure "${CMAKE_COMMAND}" -S "${package_source}" -B "${pack
   "-DSYNC_PROBE=${PROBE_DIR}/probe.exe")
 get_filename_component(cmake_bin "${CMAKE_COMMAND}" DIRECTORY)
 find_program(PROBE_CPACK NAMES cpack HINTS "${cmake_bin}" REQUIRED)
-# Record failures/timeouts as experiment outcomes. This diagnostic must not
-# claim that completion fixes #507 or that a failed experimental path fails
-# the production preinstall/direct-CPack workaround.
+# Record the status of each packaging experiment separately from the production
+# preinstall/direct-CPack path. A timeout is a recorded experiment outcome.
 function(observe_package label)
   execute_process(COMMAND ${ARGN}
     WORKING_DIRECTORY "${package_build}"

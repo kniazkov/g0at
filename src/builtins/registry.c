@@ -14,7 +14,9 @@ const builtin_function_t *const *get_builtin_functions(size_t *count) {
 }
 
 object_array_t get_builtin_context_keys(void) {
-    enum { count = sizeof(functions) / sizeof(*functions) };
+    enum {
+        count = sizeof(functions) / sizeof(*functions)
+    };
 
     static object_static_string_t names[count];
     static object_t *keys[count + 2];

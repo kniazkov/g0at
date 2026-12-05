@@ -1,6 +1,6 @@
 /** @file module_function_provenance_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Function/field provenance rules 1--12 across real source and module boundaries (#360).
+ * @brief Checks which file or module grants access to a function or field.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

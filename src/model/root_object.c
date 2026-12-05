@@ -1,4 +1,3 @@
-#include "lib/strings/string_ext.h"
 /**
  * @file root_object.c
  * @copyright 2026 Ivan Kniazkov
@@ -8,6 +7,7 @@
 #include "builtins/registry.h"
 #include "common_methods.h"
 #include "goat/unicode.h"
+#include "lib/strings/string_ext.h"
 #include "object.h"
 
 /** @brief Implements @ref object_vtbl_t::get_prototypes. */

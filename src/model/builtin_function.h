@@ -54,6 +54,12 @@ typedef struct builtin_function_t {
     object_t *(*get_object)(void);
 } builtin_function_t;
 
+/** @brief Lookup name for a prototype method. Aliases share the same function object. */
+typedef struct {
+    const gchar_t *name;
+    const builtin_function_t *function;
+} builtin_method_entry_t;
+
 /** @brief Static storage for a native singleton, owned by its definition file. */
 typedef struct {
     object_t base;

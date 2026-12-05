@@ -1,6 +1,6 @@
 /** @file c_contract.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Preconditions for the first numeric C subset; no body lowering yet.
+ * @brief Classifies native value representations and records what blocks C code generation.
  */
 #pragma once
 
@@ -19,13 +19,13 @@ typedef enum {
 
 /** @brief Failed or pending checks; BODY remains until an entire body is proven. */
 typedef enum {
-    C_BLOCKER_ANALYSIS = 1,
-    C_BLOCKER_PARAMETERS = 2,
-    C_BLOCKER_RETURN = 4,
-    C_BLOCKER_EFFECTS = 8,
-    C_BLOCKER_CAPTURES = 16,
-    C_BLOCKER_BODY = 32,
-    C_BLOCKER_ACCESS = 64 /**< Requires VM access/receiver/capture semantics. */
+    C_BLOCKER_ANALYSIS = 1,   /**< Analysis has not established a usable signature. */
+    C_BLOCKER_PARAMETERS = 2, /**< A parameter lacks a supported native representation. */
+    C_BLOCKER_RETURN = 4,     /**< The return value lacks a supported native representation. */
+    C_BLOCKER_EFFECTS = 8,    /**< The function has unsupported effects. */
+    C_BLOCKER_CAPTURES = 16,  /**< A captured binding cannot be supplied to native code. */
+    C_BLOCKER_BODY = 32,      /**< The whole function body still needs a lowering proof. */
+    C_BLOCKER_ACCESS = 64     /**< Requires VM access/receiver/capture semantics. */
 } c_blocker_t;
 
 /** @brief Classifies the representation of an interface value, not an expression's semantics. */

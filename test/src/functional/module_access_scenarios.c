@@ -1,6 +1,6 @@
 /** @file module_access_scenarios.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Independent basic module-access fixtures (#358).
+ * @brief Checks field access rights within and across modules.
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"

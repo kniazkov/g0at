@@ -44,7 +44,9 @@ enum {
     GOAT_NATIVE_HOST_EXCEPTION = 6
 };
 
-enum { GOAT_NATIVE_PURE = 1 };
+enum {
+    GOAT_NATIVE_PURE = 1
+};
 
 #    ifdef __cplusplus
 extern "C" {

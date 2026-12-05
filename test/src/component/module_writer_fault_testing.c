@@ -2,7 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Execute the production writer with deterministic publication failures.
  */
-/* Partial-write injection must run against Release libraries too (#367). */
+/* Partial-write injection must run against Release libraries too. */
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif

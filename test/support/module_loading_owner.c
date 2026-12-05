@@ -1,6 +1,6 @@
 /** @file module_loading_owner.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Full-output owner pumping and independent cleaner/owner observation (#369).
+ * @brief Full-output owner pumping and independent cleaner/owner observation.
  */
 #ifndef _GNU_SOURCE
 #    define _GNU_SOURCE
@@ -711,7 +711,7 @@ static const child_result_t *pump(loading_owner_t *o) {
     return result;
 }
 
-/* Byte-exact protocol transport and independently bounded observation for #375. */
+/* Transports exact protocol bytes and bounds each observation independently. */
 static bool output_closed(loading_owner_t *o, size_t channel) {
 #ifdef _WIN32
     return !o->output[channel];
