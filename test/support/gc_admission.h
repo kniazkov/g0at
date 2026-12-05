@@ -8,7 +8,7 @@
 
 #include "model/process.h"
 #include "model/thread.h"
-#include "opcodes.h"
+#include "vm/opcodes.h"
 
 #include <stdbool.h>
 #include <stdint.h>

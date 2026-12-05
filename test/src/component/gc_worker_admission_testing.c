@@ -3,12 +3,12 @@
  * @brief Deterministic real-worker refusal at the test dispatcher boundary.
  */
 #include "codegen/linker.h"
+#include "gc_admission_testing.h"
 #include "lib/memory/allocate.h"
 #include "model/array.h"
 #include "model/builtin_function.h"
 #include "model/context.h"
 #include "model/thread.h"
-#include "vm/gc_admission_testing.h"
 #include "vm/gc_stats.h"
 
 #include <stdio.h>

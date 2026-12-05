@@ -6,8 +6,8 @@
 #ifndef GOAT_TEST_GC_DISPATCH
 #    error "GC dispatcher probes are only available in the dedicated test host"
 #endif
-#include "gc_protocol.h"
-#include "vm.h"
+#include "vm/gc_protocol.h"
+#include "vm/vm.h"
 
 /** @brief One run-scoped request at the first post-ARRAY boundary, including refusal.
  * The host must own the process and all inputs exclusively for the complete run.

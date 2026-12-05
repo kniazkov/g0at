@@ -3,12 +3,12 @@
  * @brief A real dispatcher collection, not a direct model-only GC call.
  */
 #include "codegen/linker.h"
+#include "gc_admission_testing.h"
 #include "lib/memory/allocate.h"
 #include "model/array.h"
 #include "model/builtin_function.h"
 #include "model/context.h"
 #include "model/thread.h"
-#include "vm/gc_admission_testing.h"
 #include "vm/gc_stats.h"
 
 #include <stdio.h>
