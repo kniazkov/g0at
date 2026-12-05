@@ -1,0 +1,63 @@
+/** @file execution.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Manage CLI execution and the resource boundary between REPL commands.
+ */
+#include "execution.h"
+
+#include "model/context.h"
+#include "model/resource_release.h"
+#include "model/thread.h"
+#include "vm/gc_policy.h"
+
+#include <stdlib.h>
+
+void configure_cli_execution(process_t *process) {
+    process_execution_enter(process);
+    bool ready = configure_gc_policy(process, GC_POLICY_DEFAULT_MIN_BYTES, true)
+                 && configure_resource_cleanup(process, true, true);
+    process_execution_leave(process);
+    if (!ready)
+        abort();
+}
+
+void prepare_interactive_line(process_t *process,
+                              interactive_session_t *session,
+                              instr_index_t entry) {
+    thread_t *thread = process->main_thread;
+    process_execution_enter(process);
+    resource_release_scope_t scope = {0};
+    enter_resource_release_scope(&scope, process, true);
+    /* Restore a clean top-level frame while keeping the session context alive. */
+    while (thread->context != get_root_context()
+           && thread->context->previous != get_root_context()) {
+        thread->context = destroy_context(thread->context);
+    }
+    if (thread->context == get_root_context()) {
+        /* The session context was unwound by an uncaught exception. Recreate it so that
+           its data object keeps its identity: functions created earlier hold a reference
+           to that object as their closure environment, and declaring new variables must
+           extend the very same object rather than a child of it. */
+        thread->context = create_context(process, thread->context, NULL);
+        if (session->variables != NULL) {
+            DECREF(thread->context->data);
+            INCREF(session->variables);
+            thread->context->data = session->variables;
+        }
+    }
+    /* Keep the session data rooted across exception unwinding. */
+    if (session->variables != thread->context->data) {
+        unregister_gc_root(process, session->root);
+        session->variables = thread->context->data;
+        session->root = register_gc_root(process, session->variables);
+    }
+    while (thread->data_stack->size) {
+        object_t *value = pop_object_from_stack(thread->data_stack);
+        DECREF(value);
+    }
+    thread->instr_id = entry;
+    thread->args_count = 0;
+    clear_exception(&thread->exception);
+    resource_cleanup_batch_t cleanup = leave_resource_release_scope(&scope);
+    process_execution_leave(process);
+    drain_resource_cleanup_batch(&cleanup);
+}

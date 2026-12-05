@@ -203,8 +203,22 @@ static void basic(suite_t *s) {
         REQUIRE(status == 4);
     else if (!strncmp(kind, "timeout-", 8)) {
         REQUIRE(status == 3 && integer(r, v, "ms") < 6000);
-        if (!strcmp(mode, "continuous"))
-            REQUIRE(*text(r, get(v, "out")) && *text(r, get(v, "err")));
+        if (!strcmp(mode, "continuous")) {
+            /* Startup consumes the same deadline as output. Either pipe may still be empty. */
+            bytes_t expected = fixture_bytes(r, "capture-prefix.bin");
+            const char *streams[] = {"out", "err"};
+            for (size_t i = 0; i < 2; ++i) {
+                bytes_t captured = unhex(r, get(v, streams[i]));
+                REQUIRE(captured.size <= expected.size);
+                scenario_require_bytes(r,
+                                       streams[i],
+                                       expected.data,
+                                       captured.size,
+                                       captured.data,
+                                       captured.size,
+                                       false);
+            }
+        }
     } else {
         if (!strcmp(kind, "tree-exit"))
             REQUIRE(status == 1 && code == 0);

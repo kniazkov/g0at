@@ -20,7 +20,7 @@ All names below have the prefix `integration.child_process.`.
 | `capture-exact`, `capture-over`, `capture-large` | 69–74 | Exact 65,536-byte stdout/stderr prefix; truncation at 65,537/1,048,576 only |
 | `arguments` | 75–77 | Exact UTF-8/NUL argument roundtrip, leading/trailing empty argument |
 | `missing`, `expired`, `stop` | 78–80 | Start-error, expired-deadline and stopped statuses |
-| `timeout-pause`, `timeout-continuous`, `timeout-budget`, `timeout-tree` | 81–85 | Timeout status, <6,000ms, continuous output on both streams |
+| `timeout-pause`, `timeout-continuous`, `timeout-budget`, `timeout-tree` | 81–85 | Timeout status, <6,000ms, exact available prefix on each stream for the continuous writer (possibly empty when the deadline expires during startup) |
 | `crash`, `tree-exit`, `tree-fail`, `tree-crash` | 86–94 | Exact normal exit where specified; crash otherwise; result survives |
 | `owner-isolation` | 139–160 | Two independent three-PID trees survive separate successful/failing/crashing/timed probes; all probe PIDs disappear; killed owner tree disappears and reaches EOF while unrelated tree remains alive |
 | `owner-group-term` | 163–174 | SIGTERM to owner's independent POSIX session group preserves cleanup and EOF |

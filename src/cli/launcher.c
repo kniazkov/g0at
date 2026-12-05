@@ -10,6 +10,7 @@
 #include "c_output.h"
 #include "codegen/linker.h"
 #include "codegen/source_builder.h"
+#include "execution.h"
 #include "goat/unicode.h"
 #include "graph/node.h"
 #include "graph/visualization.h"
@@ -29,7 +30,6 @@
 #include "resources/messages.h"
 #include "scanner/scanner.h"
 #include "vm/gc.h"
-#include "vm/gc_policy.h"
 #include "vm/vm.h"
 
 #include <stdio.h>
@@ -72,12 +72,7 @@ static void print_compilation_errors(compilation_error_t *error, unsigned int li
  */
 static int run_interactive(options_t *opt) {
     process_t *process = create_process();
-    /* The CLI exclusively owns this process, unlike arbitrary embedding hosts. */
-    process_execution_enter(process);
-    bool policy_ready = configure_gc_policy(process, GC_POLICY_DEFAULT_MIN_BYTES, true);
-    process_execution_leave(process);
-    if (!policy_ready)
-        abort();
+    configure_cli_execution(process);
     thread_t *thread = process->main_thread;
 
     /* Bytecode accumulates into a session-wide image because Goat function objects reference the
@@ -85,11 +80,7 @@ static int run_interactive(options_t *opt) {
     code_builder_t *session_code = create_code_builder();
     data_builder_t *session_data = create_data_builder();
     unsigned int line_counter = 0;
-    /* A strong reference to the session context data object. An uncaught exception unwinds all
-       contexts to the root one; holding this reference keeps the declared variables alive so the
-       session can be recreated on top of them. */
-    object_t *session_vars = NULL; /* Borrowed from session_root. */
-    gc_root_handle_t session_root = {0};
+    interactive_session_t session = {0};
 
     while (!process->exit_requested) {
         if (!stdout_at_line_start()) {
@@ -205,7 +196,7 @@ static int run_interactive(options_t *opt) {
                session, so per-line optimization is disabled. */
             options_t line_options = *opt;
             line_options.optimization_level = OPTIMIZATION_NONE;
-            line_options.session_object = session_vars;
+            line_options.session_object = session.variables;
             error = analyze(root_node, &memory, &line_options, NULL);
             compilation_error_severity_t severity = get_most_severe_compilation_error(error);
             if (severity > WARNING) {
@@ -247,37 +238,7 @@ static int run_interactive(options_t *opt) {
                 FREE_STRING(text);
             }
 
-            /* Restore a clean top-level frame while keeping the session context alive. */
-            while (thread->context != get_root_context()
-                   && thread->context->previous != get_root_context()) {
-                thread->context = destroy_context(thread->context);
-            }
-            if (thread->context == get_root_context()) {
-                /* The session context was unwound by an uncaught exception. Recreate it so that
-                   its data object keeps its identity: functions created earlier hold a reference
-                   to that object as their closure environment, and declaring new variables must
-                   extend the very same object rather than a child of it. */
-                thread->context = create_context(process, thread->context, NULL);
-                if (session_vars != NULL) {
-                    DECREF(thread->context->data);
-                    INCREF(session_vars);
-                    thread->context->data = session_vars;
-                }
-            }
-            /* Keep the session data rooted across exception unwinding. */
-            if (session_vars != thread->context->data) {
-                unregister_gc_root(process, session_root);
-                session_vars = thread->context->data;
-                session_root = register_gc_root(process, session_vars);
-            }
-            while (thread->data_stack->size > 0) {
-                object_t *value = pop_object_from_stack(thread->data_stack);
-                DECREF(value);
-            }
-            thread->instr_id = entry;
-            thread->args_count = 0;
-            clear_exception(&thread->exception);
-
+            prepare_interactive_line(process, &session, entry);
             run(process, bytecode);
             if (thread->exception.value) {
                 function_access_t observer;
@@ -312,7 +273,6 @@ static int run_interactive(options_t *opt) {
         FREE_STRING(line);
     }
 
-    unregister_gc_root(process, session_root);
     destroy_code_builder(session_code);
     destroy_data_builder(session_data);
     int status = process->exit_requested ? process->exit_code : 0;
