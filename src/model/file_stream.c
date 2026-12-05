@@ -63,6 +63,52 @@ static object_t *io_error(process_t *p, int status) {
     return create_string_object(p, format_string(U"File I/O error (%d)", status));
 }
 
+/* Dispatch has validated the argument types and origin spelling under the model lock. */
+static operation_result_t position_stream(object_t *receiver,
+                                          stream_operation_t op,
+                                          object_t **args,
+                                          uint16_t count,
+                                          thread_t *thread) {
+    file_origin_t origin = op == STREAM_TELL ? FILE_FROM_CURRENT : FILE_FROM_BEGIN;
+    int64_t offset = count ? get_object_integer_value(args[0]).value : 0;
+    if (count == 2) {
+        string_value_t name = convert_object_to_string(args[1]);
+        if (string_view_equals(VALUE_TO_VIEW(name), VALUE_TO_VIEW(STATIC_STRING(U"end"))))
+            origin = FILE_FROM_END;
+        else if (string_view_equals(VALUE_TO_VIEW(name), VALUE_TO_VIEW(STATIC_STRING(U"current"))))
+            origin = FILE_FROM_CURRENT;
+        FREE_STRING(name);
+    }
+    process_t *p = thread->process;
+    resource_control_t *control = ((stream_object_t *)receiver)->control;
+    module_initializer_pause_t pause = {0};
+    if (os_mutex_depth(p->initialization_mutex) && !pause_module_initializer(p, &pause))
+        return operation_exception(get_exception_invalid_operation());
+    gc_participant_t *wait = gc_call_wait_begin(thread);
+    size_t depth = process_execution_suspend(p);
+    resource_operation_t lease = {0};
+    int64_t position = 0;
+    fs_error_t error = {0};
+    bool ok = begin_resource_operation(control, &lease);
+    if (ok) {
+        payload_t *payload = lease.payload;
+        ok = position_file_backend(payload->file, origin, offset, &position, &error);
+        end_resource_operation(&lease, NULL);
+    }
+    process_execution_resume(p, depth);
+    resume_module_initializer(&pause);
+    gc_call_wait_end(wait);
+    if (!ok) {
+        object_t *failure = error.status == FS_INVALID ? get_exception_invalid_argument()
+                            : error.native_code        ? io_error(p, (int)error.native_code)
+                                                       : get_exception_invalid_operation();
+        clear_fs_error(&error);
+        return operation_exception(failure);
+    }
+    return operation_success(op == STREAM_TELL ? create_integer_object(p, position)
+                                               : get_null_object());
+}
+
 static const byte_stream_backend_t bytes = {.read = read_bytes,
                                             .write = write_bytes,
                                             .error = io_error,
@@ -149,6 +195,7 @@ operation_result_t open_file_stream(object_t **args, uint16_t count, thread_t *t
         }
     } else
         FREE(payload);
+    bool seekable = control && file_backend_can_seek(payload->file);
     FREE(options.path);
     process_execution_resume(p, depth);
     resume_module_initializer(&pause);
@@ -172,6 +219,9 @@ operation_result_t open_file_stream(object_t **args, uint16_t count, thread_t *t
     stream->stream.control = control;
     stream->stream.bytes = &bytes;
     stream->stream.close_error = io_error;
+    stream->stream.perform = position_stream;
+    if (seekable)
+        stream->stream.capabilities |= STREAM_SEEKABLE;
     if (options.flags & FILE_OPEN_READ)
         stream->stream.capabilities |= STREAM_READABLE;
     if (options.flags & FILE_OPEN_WRITE)

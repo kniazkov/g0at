@@ -10,6 +10,22 @@ typedef struct file_backend_t file_backend_t;
 
 /** Open a validated, terminated UTF-8 path using flags from parse_file_open_mode(). */
 file_backend_t *open_file_backend(const char *path, unsigned flags, fs_error_t *error);
+
+typedef enum {
+    FILE_FROM_BEGIN,
+    FILE_FROM_CURRENT,
+    FILE_FROM_END
+} file_origin_t;
+
+/** True for regular, positionable files. Call while the handle is exclusively owned. */
+bool file_backend_can_seek(file_backend_t *file);
+/** Move the shared byte cursor; offset zero from current also queries its position. */
+bool position_file_backend(file_backend_t *file,
+                           file_origin_t origin,
+                           int64_t offset,
+                           int64_t *position,
+                           fs_error_t *error);
+
 /** Single transfers may be short. An empty successful read at EOF can be retried after growth. */
 bool read_file_backend(file_backend_t *file,
                        void *data,
