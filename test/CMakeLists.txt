@@ -1139,3 +1139,8 @@ target_link_libraries(file_open_arguments_testing PRIVATE core)
 add_dependencies(unit_testing file_open_arguments_testing)
 add_test(NAME core.file_open_arguments COMMAND file_open_arguments_testing)
 set_tests_properties(core.file_open_arguments PROPERTIES LABELS "core;file-system" TIMEOUT 30)
+
+add_test(NAME integration.file_stream COMMAND "${CMAKE_COMMAND}"
+  -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/file.goat
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/file-stream -P "${CMAKE_CURRENT_SOURCE_DIR}/file_stream.cmake")
+set_tests_properties(integration.file_stream PROPERTIES LABELS "integration;file-system" TIMEOUT 30)

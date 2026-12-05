@@ -1,0 +1,48 @@
+const check = func(ok) { if (!ok) throw "file stream assertion"; };
+const rejected = func(f) {
+    try { f(); } catch(e) { return; }
+    throw "expected file exception";
+};
+var out = open("bytes.bin", "wct");
+check(out.instanceOf(ByteStream) && out.canWrite && !out.canRead && !out.canSeek);
+check(out.write(#001aff).flush() == out);
+var a = open("bytes.bin");
+var b = open("bytes.bin", "rw");
+check(a.canRead && !a.canWrite && !a.closed);
+check(b.readByte() == 0 && b.writeByte(33) == b && b.readByte() == 255);
+check(a.readAll() == #0021ff && a.readByte() == null);
+out.writeByte(19);
+check(a.readByte() == 19 && b.read(1) == #13);
+rejected(func() { a.seek(0); });
+rejected(func() { a.tell(); });
+check(a.close() == null && a.close() == null && !a.canRead && a.closed);
+rejected(func() { a.read(0); });
+check(!b.closed && b.close() == null && out.close() == null);
+rejected(func() { open("readonly.bin","w"); });
+var ro = open("readonly.bin");
+check(!ro.canWrite && ro.canRead);
+rejected(func() { ro.write(#ff); });
+check(ro.readAll() == #73616665 && ro.close() == null);
+const transient = func() { var f = open("bytes.bin"); return f.readByte(); };
+check(transient() == 0);
+rejected(func() { throw open("bytes.bin"); });
+const write_block = func(f, byte) {
+    var i = 0;
+    while (i < 40) { f.writeByte(byte); i += 1; }
+};
+var shared = open("thread.bin", "wct");
+var worker = spawn(func() { write_block(shared, 17); });
+write_block(shared, 34);
+join(worker);
+shared.close();
+var snapshot = open("thread.bin").readAll();
+check(snapshot.length == 80);
+var ones = 0;
+var twos = 0;
+var i = 0;
+while (i < snapshot.length) {
+    if (snapshot[i] == 17) ones += 1;
+    if (snapshot[i] == 34) twos += 1;
+    i += 1;
+}
+check(ones == 40 && twos == 40);
