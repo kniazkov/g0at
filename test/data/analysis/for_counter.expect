@@ -1,0 +1,10 @@
+one write 1 1 after int=10
+one write 2 2 zero int=12
+one write 3 3 edge int=9223372036854775807
+one write 4 4 huge int=9223372036854775807
+one write 5 5 early range=0,10
+one write 6 6 changed range=10,9223372036854775807
+one write 7 7 stride integer
+one write 8 8 saturated integer
+one write 9 9 escaped range=10,9223372036854775807
+one write 10 10 negative int=-2

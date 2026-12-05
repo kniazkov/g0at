@@ -6,6 +6,9 @@
 #include "binary_operation.h"
 #include "lib/collections/comparison.h"
 
+/** Read a signed integer literal used as a comparison bound. */
+bool comparison_integer_literal(node_t *literal, int64_t *value);
+
 /** Refine the two post-condition states for a direct comparison against an integer or null. */
 void refine_comparison_branches(node_t *condition, abstract_state_t *yes, abstract_state_t *no);
 

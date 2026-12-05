@@ -348,3 +348,5 @@ integer_choices
 integer_branch
 null_branch
 null_branch_dispatch
+for_counter
+for_counter_unknown
