@@ -9,6 +9,7 @@
 #include "goat/unicode.h"
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/strings/stream_codec.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -232,55 +233,23 @@ char *encode_utf8(const gchar_t *wstr) {
 string_value_t decode_utf8_n(const char *str, size_t length) {
     if (!str)
         return NULL_STRING_VALUE;
-    const char *end = str + length;
+    stream_decoder_t decoder = {.encoding = STREAM_UTF8};
     string_builder_t builder;
     init_string_builder(&builder, 0);
     string_value_t result = EMPTY_STRING_VALUE;
-    while (str < end) {
-        unsigned char first = (unsigned char)*str++;
-        uint32_t scalar;
-        uint32_t minimum;
-        unsigned int remaining;
-        if (first < 0x80) {
-            scalar = first;
-            minimum = 0;
-            remaining = 0;
-        } else if (first >= 0xC2 && first <= 0xDF) {
-            scalar = first & 0x1F;
-            minimum = 0x80;
-            remaining = 1;
-        } else if (first >= 0xE0 && first <= 0xEF) {
-            scalar = first & 0x0F;
-            minimum = 0x800;
-            remaining = 2;
-        } else if (first >= 0xF0 && first <= 0xF4) {
-            scalar = first & 0x07;
-            minimum = 0x10000;
-            remaining = 3;
-        } else {
-            goto error;
+    while (length) {
+        size_t used;
+        gchar_t scalar;
+        if (decode_stream_scalar(&decoder, (const uint8_t *)str, length, true, &used, &scalar)
+            != STREAM_DECODE_SCALAR) {
+            FREE(builder.data);
+            return NULL_STRING_VALUE;
         }
-        for (unsigned int i = 0; i < remaining; i++) {
-            if (str == end)
-                goto error;
-            unsigned char next = (unsigned char)*str;
-            if ((next & 0xC0) != 0x80) {
-                goto error;
-            }
-            str++;
-            scalar = (scalar << 6) | (next & 0x3F);
-        }
-        /* Reject overlong encodings, surrogate code points, and values above Unicode. */
-        if (scalar < minimum || scalar > 0x10FFFF || (scalar >= 0xD800 && scalar <= 0xDFFF)) {
-            goto error;
-        }
-        { result = append_char(&builder, (gchar_t)scalar); }
+        result = append_char(&builder, scalar);
+        str += used;
+        length -= used;
     }
     return result;
-
-error:
-    FREE(builder.data);
-    return NULL_STRING_VALUE;
 }
 
 string_value_t decode_utf8(const char *str) {

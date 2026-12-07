@@ -18,7 +18,7 @@ if [[ ${OS:-} == Windows_NT ]]; then
     shared=(-shared -Wl,--exclude-all-symbols)
     libs=(-lbcrypt -ladvapi32 -lshell32 -lm)
     file_sources=("$repo_root/lib/files/file_system.c" "$repo_root/lib/files/file_system_windows.c"
-                  "$repo_root/lib/strings/string_ext.c" "$repo_root/lib/strings/unicode.c"
+                  "$repo_root/lib/strings/stream_codec.c" "$repo_root/lib/strings/string_ext.c" "$repo_root/lib/strings/unicode.c"
                   "$repo_root/lib/numbers/number_format.c")
     compiler_env="$(cygpath -am "$compiler")"
 fi
