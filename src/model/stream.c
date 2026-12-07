@@ -140,10 +140,16 @@ static operation_result_t dispatch(object_t *receiver,
                 return invalid_argument();
             needed = STREAM_SEEKABLE;
             break;
+        case STREAM_READ_CHAR:
         case STREAM_READ_LINE:
             if (count)
                 return invalid_argument();
             needed = STREAM_READABLE;
+            break;
+        case STREAM_WRITE_CHAR:
+            if (count != 1 || !is_character_object(args[0]))
+                return invalid_argument();
+            needed = STREAM_WRITABLE;
             break;
         case STREAM_WRITE_LINE:
             if (count > 1 || (count && args[0]->vtbl->type != TYPE_STRING))
@@ -156,13 +162,19 @@ static operation_result_t dispatch(object_t *receiver,
     if (!(stream->capabilities & needed) || !stream->perform)
         return invalid_operation();
     operation_result_t result = stream->perform(receiver, op, args, count, thread);
-    if (!result.is_exception
-        && (op == STREAM_FLUSH || op == STREAM_WRITE || op == STREAM_WRITE_LINE
-            || op == STREAM_SEEK)) {
-        DECREF(result.value);
-        return self(receiver);
+    if (result.is_exception)
+        return result;
+    switch (op) {
+        case STREAM_FLUSH:
+        case STREAM_WRITE:
+        case STREAM_WRITE_LINE:
+        case STREAM_WRITE_CHAR:
+        case STREAM_SEEK:
+            DECREF(result.value);
+            return self(receiver);
+        default:
+            return result;
     }
-    return result;
 }
 
 static operation_result_t detached(object_t **args, uint16_t count, thread_t *thread) {
@@ -189,6 +201,8 @@ STREAM_METHOD(read_all, STREAM_KIND_BYTE, STREAM_READ_ALL)
 STREAM_METHOD(write_one, STREAM_KIND_BYTE, STREAM_WRITE_BYTE)
 STREAM_METHOD(seek, STREAM_KIND_BYTE, STREAM_SEEK)
 STREAM_METHOD(byte_tell, STREAM_KIND_BYTE, STREAM_TELL)
+STREAM_METHOD(read_char, STREAM_KIND_TEXT, STREAM_READ_CHAR)
+STREAM_METHOD(write_char, STREAM_KIND_TEXT, STREAM_WRITE_CHAR)
 STREAM_METHOD(text_read, STREAM_KIND_TEXT, STREAM_READ)
 STREAM_METHOD(text_write, STREAM_KIND_TEXT, STREAM_WRITE)
 STREAM_METHOD(read_line, STREAM_KIND_TEXT, STREAM_READ_LINE)
@@ -227,6 +241,8 @@ static const member_t members[] = {
     WAIT_METHOD(STREAM_KIND_BYTE, "writeByte", "ByteStream.writeByte", write_one),
     WAIT_METHOD(STREAM_KIND_BYTE, "seek", "ByteStream.seek", seek),
     WAIT_METHOD(STREAM_KIND_BYTE, "tell", "ByteStream.tell", byte_tell),
+    WAIT_METHOD(STREAM_KIND_TEXT, "readChar", "StringStream.readChar", read_char),
+    WAIT_METHOD(STREAM_KIND_TEXT, "writeChar", "StringStream.writeChar", write_char),
     METHOD(STREAM_KIND_TEXT, "read", "StringStream.read", text_read),
     METHOD(STREAM_KIND_TEXT, "write", "StringStream.write", text_write),
     METHOD(STREAM_KIND_TEXT, "readLine", "StringStream.readLine", read_line),

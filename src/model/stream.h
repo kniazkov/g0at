@@ -29,7 +29,9 @@ typedef enum {
     STREAM_WRITE_LINE,
     STREAM_READ_BYTE,
     STREAM_READ_ALL,
-    STREAM_WRITE_BYTE
+    STREAM_WRITE_BYTE,
+    STREAM_READ_CHAR,
+    STREAM_WRITE_CHAR
 } stream_operation_t;
 
 /** Native transfers run under one operation lease outside the model lock.

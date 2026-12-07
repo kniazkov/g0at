@@ -201,7 +201,9 @@ true
 | `Closeable` | `Object` | `closed`, `close()` |
 | `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
 | `ByteStream` | `Stream` | `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
-| `StringStream` | `Stream` | `read(count)`, `readLine()`, `write(text)`, `writeLine([text])` |
+| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+
+Метод `readChar()` возвращает один `Character` или `null` в конце потока. Метод `writeChar(value)` принимает ровно один `Character` и возвращает сам поток. Оба метода передают CR и LF как отдельные символы.
 
 У конкретного потока каждый признак отражает состояние на момент обращения.
 Если у байтового потока `canSeek == false`, методы `seek` и `tell` выбрасывают
