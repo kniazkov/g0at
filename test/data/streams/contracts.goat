@@ -35,6 +35,24 @@ expect(func() { reader.write(#aa, 1); }, "INVALID_OPERATION");
 check(writer.write(#000102030405,1).write(#ff,1,0).writeByte(255) == writer);
 check(text.write("hello").writeLine().writeLine("ok").flush() == text);
 check(text.read(1) == "a" && text.readLine() == "line");
+check(text.writeChar('\r').writeChar('\n').writeChar('😀') == text);
+check(text.readChar() == '\r' && text.readChar() == '\n');
+var supplementary = text.readChar();
+check(supplementary.instanceOf(Character) && supplementary == '😀');
+check(text.readChar() == null);
+expect(func() { text.readChar(1); }, "INVALID_ARGUMENT");
+expect(func() { text.writeChar(); }, "INVALID_ARGUMENT");
+expect(func() { text.writeChar('A', 'B'); }, "INVALID_ARGUMENT");
+expect(func() { text.writeChar("A"); }, "INVALID_ARGUMENT");
+expect(func() { text.writeChar(65); }, "INVALID_ARGUMENT");
+expect(func() { text.writeChar(null); }, "INVALID_ARGUMENT");
+expect(func() { textInput.writeChar('A'); }, "INVALID_OPERATION");
+expect(func() { textOutput.readChar(); }, "INVALID_OPERATION");
+expect(func() { badText.readChar(); }, "backend failure");
+expect(func() { badText.writeChar('A'); }, "backend failure");
+expect(func() { badText.close(); }, "close failure");
+textInput.close();
+textOutput.close();
 expect(func() { text.write(#aa); }, "INVALID_ARGUMENT");
 expect(func() { text.writeLine(null); }, "INVALID_ARGUMENT");
 
@@ -60,6 +78,9 @@ check(waiting.close() == null);
 writer.flush();
 join(worker);
 check(writer.close() == null && text.close() == null);
+
+expect(func() { text.readChar(); }, "INVALID_OPERATION");
+expect(func() { text.writeChar('A'); }, "INVALID_OPERATION");
 
 var original = #000102030405;
 var copying = spawn(func() { paused.write(original, 1, 4); });

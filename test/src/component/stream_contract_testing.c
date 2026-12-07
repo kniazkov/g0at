@@ -39,6 +39,8 @@ typedef struct {
     native_t *unblocks;
     unsigned flushes, writes;
     int64_t position;
+    gchar_t characters[3];
+    size_t read_chars, written_chars;
 } fixture_t;
 
 static int native_close(void *payload) {
@@ -115,6 +117,18 @@ static operation_result_t perform(object_t *receiver,
         case STREAM_READ:
             assert(fixture->stream.kind == STREAM_KIND_TEXT);
             return operation_success(create_string_object(thread->process, STATIC_STRING(U"a")));
+        case STREAM_WRITE_CHAR:
+            assert(count == 1 && is_character_object(args[0]));
+            assert(fixture->written_chars < sizeof(fixture->characters) / sizeof(gchar_t));
+            fixture->characters[fixture->written_chars++] = get_object_integer_value(args[0]).value;
+            break;
+        case STREAM_READ_CHAR:
+            assert(!count);
+            if (fixture->read_chars == fixture->written_chars)
+                return operation_success(get_null_object());
+            return operation_success(
+                create_character_object(thread->process,
+                                        fixture->characters[fixture->read_chars++]));
         case STREAM_READ_LINE:
             return operation_success(create_string_object(thread->process, STATIC_STRING(U"line")));
         case STREAM_SEEK:
@@ -167,7 +181,14 @@ int main(int argc, char **argv) {
                     .capabilities = STREAM_READABLE | STREAM_WRITABLE | STREAM_SEEKABLE}},
         {.name = U"waiting", .stream.kind = STREAM_KIND_BASE},
         {.name = U"paused",
-         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE | STREAM_SEEKABLE}}};
+         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE | STREAM_SEEKABLE}},
+        {.name = U"textInput",
+         .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_READABLE}},
+        {.name = U"textOutput",
+         .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_WRITABLE}},
+        {.name = U"badText",
+         .native.status = -17,
+         .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_READABLE | STREAM_WRITABLE}}};
     native_t *waiting = &fixtures[4].native;
     native_t *paused = &fixtures[5].native;
     fixtures[5].unblocks = paused;

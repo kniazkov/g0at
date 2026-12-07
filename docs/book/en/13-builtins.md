@@ -201,7 +201,9 @@ prototypes. For example, `ByteStream.instanceOf(Stream)` and
 | `Closeable` | `Object` | `closed`, `close()` |
 | `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
 | `ByteStream` | `Stream` | `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
-| `StringStream` | `Stream` | `read(count)`, `readLine()`, `write(text)`, `writeLine([text])` |
+| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+
+`readChar()` returns one `Character`, or `null` at end of stream. `writeChar(value)` takes exactly one `Character` and returns the stream. Both methods preserve CR and LF as individual characters.
 
 On a concrete stream each flag is a snapshot. A non-seekable byte stream rejects
 both `seek` and `tell` with `INVALID_OPERATION`. Byte writes require a `ByteArray`.
