@@ -1,0 +1,219 @@
+/** @file encoded_stream.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Lifetime and character dispatch of a byte stream's encoding view.
+ */
+#include "encoded_stream.h"
+
+#include "byte_array_stream.h"
+#include "gc_refcount.h"
+#include "lib/memory/allocate.h"
+#include "object_state.h"
+#include "process.h"
+#include "resource_release.h"
+#include "thread.h"
+
+typedef struct {
+    stream_object_t stream;
+    stream_encoding_t encoding;
+    os_mutex_t *gate;
+    stream_object_t *memory; /* Managed source. Files share their native control instead. */
+    object_t *gc_next;
+    gc_refcount_t refs;
+    object_state_t state;
+} encoded_stream_t;
+
+static object_vtbl_t vtbl;
+
+bool is_encoded_stream(const stream_object_t *stream) {
+    return stream->base.vtbl == &vtbl;
+}
+
+os_mutex_t *encoded_stream_gate(const stream_object_t *stream) {
+    return is_encoded_stream(stream) ? ((const encoded_stream_t *)stream)->gate : NULL;
+}
+
+bool encoded_memory_stream_open(const stream_object_t *stream) {
+    stream_object_t *source = ((const encoded_stream_t *)stream)->memory;
+    return source && byte_array_stream_open(source);
+}
+
+void close_encoded_memory_stream(stream_object_t *stream) {
+    encoded_stream_t *text = (encoded_stream_t *)stream;
+    if (text->memory) {
+        stream_object_t *source = text->memory;
+        text->memory = NULL;
+        close_byte_array_stream(source);
+        DECREF(&source->base);
+    }
+}
+
+static void release(object_t *obj) {
+    stream_object_t *stream = (stream_object_t *)obj;
+    if (stream->control) {
+        process_t *p = obj->process;
+        resource_cleanup_batch_t *batch = p->destruction_batch;
+        if (!batch)
+            batch = model_resource_cleanup_batch(p);
+        request_resource_close(stream->control, batch);
+        release_model_resource(p, &stream->control);
+    }
+    if (destroy_os_mutex(((encoded_stream_t *)obj)->gate) != OS_THREAD_OK)
+        abort();
+    remove_object_from_list(&obj->process->objects, obj);
+    FREE(obj);
+}
+
+static void retain(object_t *obj) {
+    retain_gc_ref(&((encoded_stream_t *)obj)->refs);
+}
+
+static void drop(object_t *obj) {
+    encoded_stream_t *text = (encoded_stream_t *)obj;
+    if (text->state != DYING && release_gc_ref(&text->refs)) {
+        text->state = DYING;
+        enqueue_last_ref_release(obj);
+    }
+}
+
+static void finalize(object_t *obj) {
+    close_encoded_memory_stream((stream_object_t *)obj);
+    release(obj);
+}
+
+static void mark(object_t *obj, object_t **pending) {
+    encoded_stream_t *text = (encoded_stream_t *)obj;
+    if (text->state == UNMARKED) {
+        text->state = MARKED;
+        text->gc_next = *pending;
+        *pending = obj;
+    }
+}
+
+static object_t **gc_link(object_t *obj) {
+    return &((encoded_stream_t *)obj)->gc_next;
+}
+
+static void visit(object_t *obj, gc_edge_visitor_t visitor, void *data) {
+    stream_object_t *source = ((encoded_stream_t *)obj)->memory;
+    if (source)
+        visitor(&source->base, true, data);
+}
+
+static void reconcile(object_t *obj) {
+    encoded_stream_t *text = (encoded_stream_t *)obj;
+    if (text->state == UNMARKED && text->memory) {
+        close_marked_byte_array_stream(text->memory);
+        drop_swept_reference(obj->process, &text->memory->base);
+        text->memory = NULL;
+    }
+}
+
+static void drop_swept(object_t *obj) {
+    encoded_stream_t *text = (encoded_stream_t *)obj;
+    if (text->state == MARKED)
+        drop_swept_gc_ref(&text->refs);
+}
+
+static bool sweep(object_t *obj) {
+    encoded_stream_t *text = (encoded_stream_t *)obj;
+    if (text->state == UNMARKED) {
+        release(obj);
+        return true;
+    }
+    text->state = UNMARKED;
+    return false;
+}
+
+static size_t owned_bytes(const object_t *obj) {
+    return sizeof(encoded_stream_t);
+}
+
+void initialize_encoded_stream_vtbl(const object_vtbl_t *prototype) {
+    vtbl = *prototype;
+    vtbl.inc_ref = retain;
+    vtbl.dec_ref = drop;
+    vtbl.finalize_last_ref = finalize;
+    vtbl.release = release;
+    vtbl.mark = mark;
+    vtbl.gc_link = gc_link;
+    vtbl.visit_gc_edges = visit;
+    vtbl.reconcile_swept_edges = reconcile;
+    vtbl.drop_swept_reference = drop_swept;
+    vtbl.sweep = sweep;
+    vtbl.gc_owned_payload = owned_bytes;
+}
+
+static bool matches(string_view_t name, const char *ascii) {
+    if (name.length != strlen(ascii))
+        return false;
+    for (size_t i = 0; i < name.length; ++i) {
+        gchar_t c = name.data[i];
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+        if (c != (unsigned char)ascii[i])
+            return false;
+    }
+    return true;
+}
+
+static operation_result_t
+perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, thread_t *thread) {
+    encoded_stream_t *text = (encoded_stream_t *)obj;
+    if (op == STREAM_FLUSH && text->memory)
+        return operation_success(get_null_object());
+    if (op != STREAM_READ_CHAR && op != STREAM_WRITE_CHAR)
+        return operation_exception(get_exception_invalid_operation());
+    if (!text->memory)
+        return transfer_stream_character(&text->stream, text->encoding, op, args, thread);
+    /* Managed transfers never suspend the model lock. */
+    if (lock_os_mutex(text->gate) != OS_THREAD_OK)
+        abort();
+    operation_result_t result =
+        transfer_stream_character(text->memory, text->encoding, op, args, thread);
+    if (unlock_os_mutex(text->gate) != OS_THREAD_OK)
+        abort();
+    return result;
+}
+
+operation_result_t
+open_encoded_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thread) {
+    if (receiver->vtbl->type != TYPE_STREAM)
+        return operation_exception(get_exception_invalid_operation());
+    stream_object_t *source = (stream_object_t *)receiver;
+    if (source->kind != STREAM_KIND_BYTE || !stream_is_open(source))
+        return operation_exception(get_exception_invalid_operation());
+    if (count != 1 || args[0]->vtbl->type != TYPE_STRING)
+        return operation_exception(get_exception_invalid_argument());
+    string_value_t value = convert_object_to_string(args[0]);
+    string_view_t name = VALUE_TO_VIEW(value);
+    bool ascii = matches(name, "ascii");
+    bool valid = ascii || matches(name, "utf8") || matches(name, "utf-8");
+    FREE_STRING(value);
+    if (!valid)
+        return operation_exception(get_exception_invalid_argument());
+    process_t *p = thread->process;
+    if (source->control && !model_resource_cleanup_batch(p))
+        return operation_exception(get_exception_invalid_operation());
+    encoded_stream_t *text = CALLOC(sizeof(*text));
+    if (create_os_mutex(&text->gate) != OS_THREAD_OK) {
+        FREE(text);
+        return operation_exception(get_exception_invalid_operation());
+    }
+    text->encoding = ascii ? STREAM_ASCII : STREAM_UTF8;
+    text->refs = 1;
+    text->stream.base = (object_t){.process = p, .vtbl = &vtbl};
+    text->stream.kind = STREAM_KIND_TEXT;
+    text->stream.capabilities = source->capabilities & (STREAM_READABLE | STREAM_WRITABLE);
+    text->stream.perform = perform;
+    if (source->control) {
+        retain_resource_control(source->control);
+        text->stream.control = source->control;
+        text->stream.bytes = source->bytes;
+        text->stream.close_error = source->close_error;
+    } else {
+        INCREF(receiver);
+        text->memory = source;
+    }
+    add_object_to_list(&p->objects, &text->stream.base);
+    return operation_success(&text->stream.base);
+}

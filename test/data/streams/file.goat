@@ -61,3 +61,71 @@ while (i < snapshot.length) {
     i += 1;
 }
 check(ones == 40 && twos == 40);
+
+const characters = func(source) {
+    rejected(func() { source.encodedAs(); });
+    rejected(func() { source.encodedAs(null); });
+    rejected(func() { source.encodedAs("utf-16"); });
+    rejected(func() { source.encodedAs("ascii\0"); });
+    check(source.tell() == 1 && !source.closed);
+    var text = source.encodedAs("UtF-8");
+    check(text.instanceOf(StringStream) && text.canRead && text.canWrite);
+    check(source.tell() == 1);
+    check(text.readChar() == 'é' && text.readChar() == null);
+    check(text.writeChar('😀').flush() == text);
+    source.seek(3);
+    check(text.readChar() == '😀');
+    source.seek(2);
+    rejected(func() { text.readChar(); });
+    text.close();
+    check(source.closed && text.closed && !text.canRead && !text.canWrite);
+    rejected(func() { source.encodedAs("utf8"); });
+};
+var memory = #00c3a9.stream();
+characters(memory.seek(1));
+var disk = open("encoding.bin", "rwct");
+characters(disk.write(#00c3a9).seek(1));
+
+const borrow = func(s) { var t = s.encodedAs("UTF8"); };
+var m = #00.stream();
+borrow(m);
+check(m.closed);
+var d = open("encoding.bin");
+borrow(d);
+check(d.closed);
+var raw = #417f80.stream();
+var ascii = raw.encodedAs("aScIi");
+check(ascii.readChar() == 'A');
+rejected(func() { ascii.writeChar('é'); });
+check(raw.tell() == 1);
+raw.seek(2);
+rejected(func() { ascii.readChar(); });
+raw.close();
+check(ascii.closed && ascii.close() == null);
+var truncated = #f09f98.stream().encodedAs("utf8");
+rejected(func() { truncated.readChar(); });
+truncated.close();
+
+var onlyRead = open("encoding.bin").encodedAs("ascii");
+check(onlyRead.canRead && !onlyRead.canWrite);
+rejected(func() { onlyRead.writeChar('A'); });
+onlyRead.close();
+var writer = open("parallel-text.bin", "wct").encodedAs("utf8");
+check(!writer.canRead && writer.canWrite);
+rejected(func() { writer.readChar(); });
+const emit = func(c) { var n = 0; while (n < 40) { writer.writeChar(c); n += 1; } };
+var other = spawn(func() { emit('😀'); });
+emit('é');
+join(other);
+writer.close();
+var reader = open("parallel-text.bin").encodedAs("utf8");
+var shortChars = 0;
+var longChars = 0;
+var ch = reader.readChar();
+while (ch != null) {
+    if (ch == 'é') shortChars += 1;
+    if (ch == '😀') longChars += 1;
+    ch = reader.readChar();
+}
+check(shortChars == 40 && longChars == 40);
+reader.close();

@@ -4,10 +4,12 @@
  */
 #include "byte_array.h"
 #include "byte_array_stream.h"
+#include "encoded_stream.h"
 #include "module_files.h"
 #include "stream.h"
 #include "vm/gc_protocol.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static bool nonnegative(object_t *value, uint64_t *out) {
@@ -75,6 +77,108 @@ static bool write_bytes(const byte_stream_backend_t *backend,
     return true;
 }
 
+/* One lease covers the complete character, including short transfers. A concurrent
+ * direct byte operation or close cannot split a scalar in two. */
+static operation_result_t native_transfer(stream_object_t *stream,
+                                          stream_operation_t op,
+                                          bool writing,
+                                          byte_buffer_t *buffer,
+                                          uint64_t size,
+                                          stream_encoding_t encoding,
+                                          thread_t *thread) {
+    const byte_stream_backend_t *backend = stream->bytes;
+    resource_control_t *control = stream->control;
+    os_mutex_t *view_gate = encoded_stream_gate(stream);
+    process_t *p = thread->process;
+    module_initializer_pause_t pause = {0};
+    bool ok = false;
+    int status = 0;
+    stream_decode_result_t decoded = STREAM_DECODE_MORE;
+    gchar_t scalar = 0;
+    if (!os_mutex_depth(p->initialization_mutex) || pause_module_initializer(p, &pause)) {
+        gc_participant_t *wait = gc_call_wait_begin(thread);
+        size_t depth = process_execution_suspend(p);
+        if (view_gate && lock_os_mutex(view_gate) != OS_THREAD_OK)
+            abort();
+        resource_operation_t lease = {0};
+        if (begin_resource_operation(control, &lease)) {
+            if (op == STREAM_FLUSH) {
+                status = backend->flush(lease.payload);
+                ok = !status;
+            } else if (op == STREAM_READ_CHAR) {
+                stream_decoder_t decoder = {.encoding = encoding};
+                do {
+                    uint8_t byte;
+                    size_t got = 0, used;
+                    status = backend->read(lease.payload, &byte, 1, &got);
+                    if (status || got > 1)
+                        break;
+                    decoded = decode_stream_scalar(&decoder, &byte, got, !got, &used, &scalar);
+                } while (decoded == STREAM_DECODE_MORE);
+                ok = decoded == STREAM_DECODE_SCALAR || decoded == STREAM_DECODE_END;
+            } else
+                ok = writing ? write_bytes(backend, lease.payload, buffer, &status)
+                             : read_bytes(backend,
+                                          lease.payload,
+                                          size < chunk_size ? (size_t)size : chunk_size,
+                                          op == STREAM_READ_ALL,
+                                          buffer,
+                                          &status);
+            end_resource_operation(&lease, NULL);
+        }
+        if (view_gate && unlock_os_mutex(view_gate) != OS_THREAD_OK)
+            abort();
+        process_execution_resume(p, depth);
+        resume_module_initializer(&pause);
+        gc_call_wait_end(wait);
+    }
+    operation_result_t result;
+    if (decoded == STREAM_DECODE_INVALID)
+        return operation_exception(get_exception_invalid_argument());
+    if (!ok)
+        result = operation_exception(status && backend->error ? backend->error(p, status)
+                                                              : get_exception_invalid_operation());
+    else if (writing) {
+        INCREF(&stream->base);
+        result = operation_success(&stream->base);
+    } else if (op == STREAM_READ_CHAR) {
+        result = operation_success(
+            decoded == STREAM_DECODE_END ? get_null_object() : create_character_object(p, scalar));
+    } else if (op == STREAM_READ_BYTE) {
+        result = operation_success(buffer->length ? create_integer_object(p, buffer->data[0])
+                                                  : get_null_object());
+    } else
+        result = create_byte_array_literal(thread, buffer->data, buffer->length);
+    return result;
+}
+
+operation_result_t transfer_stream_character(stream_object_t *source,
+                                             stream_encoding_t encoding,
+                                             stream_operation_t op,
+                                             object_t **args,
+                                             thread_t *thread) {
+    bool memory = is_byte_array_stream(source);
+    if (op == STREAM_READ_CHAR && memory)
+        return read_byte_array_character(source, encoding);
+    byte_buffer_t buffer = {0};
+    bool writing = op == STREAM_WRITE_CHAR;
+    if (!memory && (!source->bytes || (writing ? !source->bytes->write : !source->bytes->read)))
+        return operation_exception(get_exception_invalid_operation());
+    if (writing) {
+        gchar_t scalar = (gchar_t)get_object_integer_value(args[0]).value;
+        buffer.data =
+            (uint8_t *)encode_stream_text(encoding, (string_view_t){&scalar, 1}, &buffer.length);
+        if (!buffer.data)
+            return operation_exception(get_exception_invalid_argument());
+        buffer.capacity = buffer.length;
+    }
+    operation_result_t result =
+        memory ? transfer_byte_array_stream(source, STREAM_WRITE, &buffer, 0, thread)
+               : native_transfer(source, op, writing, &buffer, 0, encoding, thread);
+    byte_buffer_destroy(&buffer);
+    return result;
+}
+
 operation_result_t perform_byte_stream_io(stream_object_t *stream,
                                           stream_operation_t op,
                                           object_t **args,
@@ -122,45 +226,8 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
         byte_buffer_destroy(&buffer);
         return result;
     }
-    resource_control_t *control = stream->control;
-    process_t *p = thread->process;
-    module_initializer_pause_t pause = {0};
-    bool ok = false;
-    int status = 0;
-    if (!os_mutex_depth(p->initialization_mutex) || pause_module_initializer(p, &pause)) {
-        gc_participant_t *wait = gc_call_wait_begin(thread);
-        size_t depth = process_execution_suspend(p);
-        resource_operation_t lease = {0};
-        if (begin_resource_operation(control, &lease)) {
-            if (op == STREAM_FLUSH) {
-                status = backend->flush(lease.payload);
-                ok = !status;
-            } else
-                ok = writing ? write_bytes(backend, lease.payload, &buffer, &status)
-                             : read_bytes(backend,
-                                          lease.payload,
-                                          size < chunk_size ? (size_t)size : chunk_size,
-                                          op == STREAM_READ_ALL,
-                                          &buffer,
-                                          &status);
-            end_resource_operation(&lease, NULL);
-        }
-        process_execution_resume(p, depth);
-        resume_module_initializer(&pause);
-        gc_call_wait_end(wait);
-    }
-    operation_result_t result;
-    if (!ok)
-        result = operation_exception(status && backend->error ? backend->error(p, status)
-                                                              : get_exception_invalid_operation());
-    else if (writing) {
-        INCREF(&stream->base);
-        result = operation_success(&stream->base);
-    } else if (op == STREAM_READ_BYTE) {
-        result = operation_success(buffer.length ? create_integer_object(p, buffer.data[0])
-                                                 : get_null_object());
-    } else
-        result = create_byte_array_literal(thread, buffer.data, buffer.length);
+    operation_result_t result =
+        native_transfer(stream, op, writing, &buffer, size, STREAM_UTF8, thread);
     byte_buffer_destroy(&buffer);
     return result;
 invalid:

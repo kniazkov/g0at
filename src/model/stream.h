@@ -67,6 +67,7 @@ typedef struct {
                                   thread_t *thread);
 } stream_object_t;
 
+bool stream_is_open(const stream_object_t *stream);
 object_t *get_closeable_proto(void);
 object_t *get_stream_proto(void);
 object_t *get_byte_stream_proto(void);
