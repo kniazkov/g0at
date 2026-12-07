@@ -107,10 +107,8 @@ static loop_counter_t counter_range(node_t *node, abstract_state_t *state) {
 }
 
 /** @brief Computes loop invariants while keeping breaks and continues out of ordinary joins. */
-static abstract_state_t *iterate(node_t *node,
-                                abstract_state_t *state,
-                                arena_t *arena,
-                                const lattice_element_t *item) {
+static abstract_state_t *
+iterate(node_t *node, abstract_state_t *state, arena_t *arena, const lattice_element_t *item) {
     bool post = node->vtbl->type == NODE_DO_WHILE;
     abstract_loop_t *outer = state->loop;
     abstract_state_t *head = clone_abstract_state(state), *exits = NULL;
