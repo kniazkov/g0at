@@ -59,6 +59,9 @@ bool test_utf8_invalid_sequences();
 
 /** @brief Tests explicit scalar ranges and Unicode boundaries. */
 bool test_unicode_strings(void);
+
+/** Strict incremental text codecs. */
+bool test_stream_codecs(void);
 /** @brief Tests pinned simple/full/contextual casing. */
 bool test_unicode_case(void);
 /** @brief Tests UTF-32LE bytes and direct checked loading. */

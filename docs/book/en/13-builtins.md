@@ -276,6 +276,13 @@ If an unreachable cycle holds the file, garbage collection triggers its close.
 Automatic close errors are silent and preserve any exception already in flight.
 Call `close()` explicitly when you need to handle a close error.
 
+The internal stream decoder accepts UTF-8 and ASCII. Each request consumes at most
+one Unicode scalar. A UTF-8 sequence can span input chunks. Reaching EOF mid-sequence
+or encountering malformed bytes reports an encoding error. A valid scalar is returned
+even if the next buffered byte is invalid. ASCII accepts only U+0000 through U+007F.
+Encoding validates the complete text before any bytes are written. UTF-8 preserves
+an explicit U+FEFF on both input and output and never inserts a BOM.
+
 <a id="section-13-9"></a>
 
 ## 13.9. String methods and the str function

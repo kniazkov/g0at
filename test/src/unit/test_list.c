@@ -209,6 +209,7 @@ static test_description_t test_list[] = {
     {"string builder", test_string_builder},
     {"string geometric growth", test_string_geometric_growth},
     {"UTF-8 roundtrip", test_utf8_roundtrip},
+    {"Stream text codecs", test_stream_codecs},
     {"Unicode strings", test_unicode_strings},
     {"Unicode casing", test_unicode_case},
     {"Unicode binary", test_unicode_binary},
