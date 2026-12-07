@@ -265,3 +265,43 @@ bool test_abstract_state_loop_widening() {
     destroy_arena(arena);
     return true;
 }
+
+bool test_abstract_allocation_identity() {
+    arena_t *arena = create_arena(8);
+    declarator_t a = {0}, alias = {0}, b = {0};
+    abstract_state_t *head = create_abstract_state(arena);
+    const lattice_element_t *object = make_user_defined_object_element();
+    const allocation_identity_t *first = create_allocation_identity(arena, &a.base);
+    const allocation_identity_t *other = create_allocation_identity(arena, &b.base);
+    set_in_abstract_state(head, &a, object);
+    record_binding_identity(head, &a, first);
+    set_in_abstract_state(head, &alias, object);
+    record_binding_identity(head, &alias, get_binding_identity(head, &a));
+    set_in_abstract_state(head, &b, object);
+    record_binding_identity(head, &b, other);
+    ASSERT(first != other && get_binding_identity(head, &alias) == first);
+
+    abstract_state_t *branch = clone_abstract_state(head);
+    const allocation_identity_t *again = create_allocation_identity(arena, &a.base);
+    ASSERT(again != first);
+    record_binding_identity(branch, &a, again);
+    ASSERT(get_binding_identity(head, &a) == first);
+    set_in_abstract_state(branch, &b, object);
+    ASSERT(!get_binding_identity(branch, &b) && get_binding_identity(head, &b) == other);
+    bool stable;
+    abstract_state_t *joined = widen_loop_state(head, branch, (loop_counter_t){0}, &stable);
+    ASSERT(!stable && !get_binding_identity(joined, &a));
+    ASSERT(get_binding_identity(joined, &alias) == first && !get_binding_identity(joined, &b));
+    branch->control_flow = FLOW_RETURN;
+    abstract_state_t *continuing = join_abstract_states(head, branch);
+    ASSERT(get_binding_identity(continuing, &a) == first);
+    forget_abstract_values(continuing);
+    ASSERT(!get_binding_identity(continuing, &a) && get_binding_identity(head, &a) == first);
+
+    destroy_abstract_state(continuing);
+    destroy_abstract_state(joined);
+    destroy_abstract_state(branch);
+    destroy_abstract_state(head);
+    destroy_arena(arena);
+    return true;
+}
