@@ -130,6 +130,30 @@ static const gchar_t *operation(const node_t *node) {
     return U"read";
 }
 
+/** Resolve access for a known own cell using the same grants as the static access pass. */
+static access_proof_t own_access(const node_t *observer, const declarator_t *decl) {
+    if (has_private_slot(observer, decl->name))
+        return ACCESS_PROOF_UNKNOWN;
+    if (decl->modifier == ACCESS_EXTERNAL)
+        return ACCESS_PROOF_ALLOWED;
+    if (decl->modifier == ACCESS_PUBLIC || decl->modifier == ACCESS_FILE)
+        return same_source_tree(observer, &decl->base) ? ACCESS_PROOF_ALLOWED
+                                                       : ACCESS_PROOF_UNKNOWN;
+    /* A lexical template does not identify a particular factory activation. */
+    if (!within(observer->scope, decl->base.scope)
+        && (decl->modifier == ACCESS_PRIVATE || !may_have_inherited_grants(observer)))
+        return ACCESS_PROOF_DENIED;
+    return ACCESS_PROOF_UNKNOWN;
+}
+
+const declarator_t *
+readable_own_field(const node_t *site, const node_t *observer, string_view_t name) {
+    if (enclosing_function(site) != enclosing_function(observer))
+        return NULL;
+    const declarator_t *decl = own_declaration(site, name);
+    return decl && own_access(observer, decl) == ACCESS_PROOF_ALLOWED ? decl : NULL;
+}
+
 void analyze_access(node_t *node, arena_t *errors, compilation_error_t **list) {
     node->access_proof = ACCESS_PROOF_NONE;
     const declarator_t *decl = NULL;
@@ -163,20 +187,8 @@ void analyze_access(node_t *node, arena_t *errors, compilation_error_t **list) {
         }
         if (name.data)
             decl = own_declaration(object, name);
-        if (decl) {
-            if (has_private_slot(node, name))
-                node->access_proof = ACCESS_PROOF_UNKNOWN;
-            else if (decl->modifier == ACCESS_EXTERNAL)
-                node->access_proof = ACCESS_PROOF_ALLOWED;
-            else if (decl->modifier == ACCESS_PUBLIC || decl->modifier == ACCESS_FILE)
-                node->access_proof = same_source_tree(node, &decl->base) ? ACCESS_PROOF_ALLOWED
-                                                                         : ACCESS_PROOF_UNKNOWN;
-            else if (within(node->scope, decl->base.scope))
-                /* A lexical template is not proof of a particular factory activation. */
-                node->access_proof = ACCESS_PROOF_UNKNOWN;
-            else if (decl->modifier == ACCESS_PRIVATE || !may_have_inherited_grants(node))
-                node->access_proof = ACCESS_PROOF_DENIED;
-        }
+        if (decl)
+            node->access_proof = own_access(node, decl);
     }
     if (node->access_proof == ACCESS_PROOF_DENIED) {
         const node_t *declaration = &decl->base;

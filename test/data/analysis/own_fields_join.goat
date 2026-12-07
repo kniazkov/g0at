@@ -1,0 +1,4 @@
+var flag=input();
+var p={var x=7;}; var q={var x=9;};
+var chosen=p; if(flag) chosen=q;
+var uncertain=chosen.x;

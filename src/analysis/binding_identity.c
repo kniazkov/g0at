@@ -7,7 +7,7 @@
 #include "graph/loop.h"
 #include "graph/variable.h"
 
-/** A constructor containing only literal field initializers cannot publish its receiver. */
+/** Scalar literals and direct lexical stores of them cannot publish the receiver. */
 static bool closed_initializer(const node_t *node) {
     node_type_t type = node->vtbl->type;
     switch (type) {
@@ -19,6 +19,16 @@ static bool closed_initializer(const node_t *node) {
         case NODE_REAL:
         case NODE_CHARACTER:
             return true;
+        case NODE_SIMPLE_ASSIGNMENT: {
+            const node_t *target = get_node_child(node, 0);
+            if (target->vtbl->type != NODE_VARIABLE)
+                return false;
+            const variable_t *var = (const variable_t *)target;
+            return !var->dynamic_lookup && var->declarator
+                   && var->declarator != get_builtin_declarator()
+                   && closed_initializer(get_node_child(node, 1));
+        }
+        case NODE_EXPRESSION_PARENTHESIZED:
         case NODE_STATEMENT_LIST:
         case NODE_VARIABLE_DECLARATION:
         case NODE_CONSTANT_DECLARATION:

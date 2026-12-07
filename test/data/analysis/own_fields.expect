@@ -1,0 +1,7 @@
+one write 1 1 coordinate int=7
+one write 2 2 copied int=7
+one write 3 3 other int=9
+one write 4 4 absent top
+one write 6 5 counter int=3
+one write 6 6 changed int=3
+one write 6 6 observed int=3

@@ -1,0 +1,2 @@
+var p={var x=7;}; var alias=p;
+alias.x=11; var stale=p.x;

@@ -1,0 +1,6 @@
+const p={var x=7;}; var alias=p; const q={var x=9;};
+println(p.x); println(alias.x); println(q.x);
+var counter=0; const assigned={var x=(counter=3);}; println(assigned.x); println(counter);
+var calls=0; const side={var x=++calls;}; println(side.x); println(calls);
+var child=p -> {}; println(child.x);
+alias.x=11; println(p.x);

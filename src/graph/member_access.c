@@ -7,6 +7,7 @@
 #include "member_access.h"
 
 #include "analysis/abstract_state.h"
+#include "analysis/access.h"
 #include "analysis/module_interface.h"
 #include "analysis/reachability.h"
 #include "codegen/c_string_methods.h"
@@ -123,6 +124,29 @@ static c_generated_expression_t generate_c_code(const node_t *node,
                                       .value = STATIC_STRING(U"((int64_t)g_argument_count)")};
 }
 
+/** The identity identifies a single execution of the literal. Its field declarators
+ * hold the values written during that execution in this abstract state. */
+static const lattice_element_t *member_value(const member_access_t *member,
+                                             const lattice_element_t *receiver,
+                                             abstract_state_t *state,
+                                             const node_t *read,
+                                             arena_t *arena) {
+    const node_t *object = &member->object->base;
+    while (object->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        object = get_node_child(object, 0);
+    if (receiver->type == LATTICE_USER_DEFINED_OBJECT && object->vtbl->type == NODE_VARIABLE) {
+        const variable_t *var = (const variable_t *)object;
+        const allocation_identity_t *id = var->declarator && !var->dynamic_lookup
+                                              ? get_binding_identity(state, var->declarator)
+                                              : NULL;
+        const declarator_t *field = id ? readable_own_field(id->site, read, member->name) : NULL;
+        const lattice_element_t *value = field ? get_from_abstract_state(state, field) : NULL;
+        if (value)
+            return value;
+    }
+    return module_interface_member_at(receiver, member->name, arena, read);
+}
+
 /** @brief The immutable string length property, in host gchar_t units. */
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const member_access_t *member = (const member_access_t *)node;
@@ -137,7 +161,7 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
         if (value->type == LATTICE_STRING)
             return make_integer_element();
     }
-    return module_interface_member_at(value, member->name, arena, node);
+    return member_value(member, value, state, node, arena);
 }
 
 static const lattice_element_t *
@@ -147,7 +171,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
         return make_integer_element();
     const lattice_element_t *object =
         visit_reachable_node((node_t *)member->object, state, collector);
-    return module_interface_member_at(object, member->name, (*state)->arena, node);
+    return member_value(member, object, *state, node, (*state)->arena);
 }
 
 static bool can_generate_c_code(const node_t *node,

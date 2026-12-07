@@ -1,0 +1,6 @@
+const p={var x=7;}; var coordinate=p.x;
+var alias=p; var copied=(alias).x;
+const q={var x=9;}; var other=q.x;
+var absent=p.missing;
+var counter=0;
+const side={var x=(counter=3);}; var changed=counter; var observed=side.x;

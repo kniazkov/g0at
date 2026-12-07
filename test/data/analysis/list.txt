@@ -353,3 +353,7 @@ for_counter_unknown
 for_in_elements
 for_in_state
 for_in_unknown
+own_fields
+own_fields_unknown
+own_fields_join
+own_fields_mutation
