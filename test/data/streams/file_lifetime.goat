@@ -1,0 +1,41 @@
+const check = func(ok) { if (!ok) throw "file lifetime assertion"; };
+const file = func() { return open("lifetime.bin", "rwc"); };
+const local = func() { var f = file(); };
+local();
+check(closes() == 1);
+
+const inner = func() { var f = file(); throw "original"; };
+const outer = func() { var f = file(); inner(); };
+failNextClose();
+var caught = false;
+try { outer(); } catch(e) { caught = e == "original"; }
+check(caught && closes() == 3);
+
+var kept = file();
+check(closes() == 3 && kept.writeByte(42).seek(0).readByte() == 42);
+kept = null;
+check(closes() == 4);
+var saved = [];
+const save = func() { saved.push(file()); };
+save();
+check(saved[0].readByte() == 42 && closes() == 4);
+saved[0].close();
+saved = null;
+check(closes() == 5);
+
+const cycle = func() { var a = [file()]; a.push(a); };
+cycle();
+check(closes() == 5);
+requestCollection();
+check(closes() == 6);
+
+delayNextClose();
+var worker = spawn(local);
+while (!closeWaiting()) {}
+requestCollection();
+resumeClose();
+join(worker);
+check(closes() == 7);
+
+// The last stream remains reachable until the host tears down the process.
+var atShutdown = file();

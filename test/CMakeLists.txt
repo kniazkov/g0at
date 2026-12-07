@@ -1144,3 +1144,20 @@ add_test(NAME integration.file_stream COMMAND "${CMAKE_COMMAND}"
   -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/file.goat
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/file-stream -P "${CMAKE_CURRENT_SOURCE_DIR}/file_stream.cmake")
 set_tests_properties(integration.file_stream PROPERTIES LABELS "integration;file-system" TIMEOUT 30)
+
+# Observe native closes from the real stream implementation in this executable only.
+add_library(file_stream_lifetime_fixture OBJECT ../src/model/file_stream.c)
+target_compile_definitions(file_stream_lifetime_fixture PRIVATE close_file_backend=observed_file_close)
+target_link_libraries(file_stream_lifetime_fixture PRIVATE core)
+add_executable(file_stream_lifetime_testing src/component/file_stream_lifetime_testing.c
+  src/unit/analysis_test_support.c $<TARGET_OBJECTS:file_stream_lifetime_fixture>)
+target_link_libraries(file_stream_lifetime_testing PRIVATE goat_validation m)
+add_dependencies(unit_testing file_stream_lifetime_testing)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/file-stream-lifetime")
+add_test(NAME integration.file_stream_lifetime COMMAND "${CMAKE_COMMAND}"
+  -DPROGRAM=$<TARGET_FILE:file_stream_lifetime_testing>
+  -DMODE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/file_lifetime.goat
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+set_tests_properties(integration.file_stream_lifetime PROPERTIES
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/file-stream-lifetime"
+  LABELS "integration;file-system;resource-boundary" TIMEOUT 30)

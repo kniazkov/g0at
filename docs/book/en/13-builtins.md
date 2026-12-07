@@ -269,6 +269,13 @@ between. Flush drains user-space buffering only. The backend uses unbuffered
 system calls and does not request durable storage. Close consumes the handle
 even when the OS reports an error.
 
+When a function returns or an exception unwinds its frame, the runtime closes
+a local file before cleanup finishes if that frame held the last reference.
+A file returned to the caller or stored in a reachable object stays usable.
+If an unreachable cycle holds the file, garbage collection triggers its close.
+Automatic close errors are silent and preserve any exception already in flight.
+Call `close()` explicitly when you need to handle a close error.
+
 <a id="section-13-9"></a>
 
 ## 13.9. String methods and the str function
