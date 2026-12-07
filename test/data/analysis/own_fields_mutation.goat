@@ -1,2 +1,5 @@
-var p={var x=7;}; var alias=p;
-alias.x=11; var stale=p.x;
+var flag=input();
+var p={var x=7; var y=3;}; var alias=p; var other={var x=5;};
+alias.x=11; var updated=p.x; var untouched=other.x; var sibling=p.y;
+if(flag) alias.x=17;
+var joined=p.x; var alsoJoined=alias.x;

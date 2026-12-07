@@ -1,0 +1,2 @@
+var key=input(); var p={var x=1;};
+p[key]=8; var unknown=p.x;

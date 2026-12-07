@@ -25,5 +25,9 @@ typedef struct member_access_t {
     string_view_t name;
 } member_access_t;
 
+/** Resolve an accessible own cell of a single tracked allocation without evaluating the receiver.
+ */
+const declarator_t *tracked_own_field(const node_t *access, const abstract_state_t *state);
+
 /** @brief Creates a new member access expression node. */
 expression_t *create_member_access_node(arena_t *arena, expression_t *object, string_view_t name);

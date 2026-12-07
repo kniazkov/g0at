@@ -1,0 +1,3 @@
+var first={var x=1;}; var second={var x=2;}; var q=first;
+q.x=(q=second).x+10;
+var observed=q.x;

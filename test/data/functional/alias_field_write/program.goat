@@ -1,0 +1,4 @@
+var p={var x=1;}; var q=p; var other={var x=3;};
+q.x=9; println(p.x); println(other.x);
+q.x=(q=other).x+10; println(p.x); println(q.x);
+q["x"]=5; println(other.x);

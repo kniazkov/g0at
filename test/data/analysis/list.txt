@@ -357,3 +357,7 @@ own_fields
 own_fields_unknown
 own_fields_join
 own_fields_mutation
+own_field_receiver
+own_field_unknown_write
+own_field_dynamic_write
+own_field_escape
