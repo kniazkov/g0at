@@ -242,7 +242,7 @@ original source range even across overlap or growth. On an open memory stream
 ### Opening a binary file
 
 The runtime validates `open(path[, mode])` arguments before any filesystem access.
-Each successful call returns an independent ByteStream. Its access flags reflect the requested mode. A later read can observe file growth after EOF. File positioning is currently unavailable (`canSeek == false`). The path must
+Each successful call returns an independent ByteStream. Its access flags reflect the requested mode. A later read can observe file growth after EOF. Regular files support byte positioning. `tell()` reports the shared read/write cursor. `seek(offset[, origin])` counts from `"begin"` (default), `"current"` or `"end"` and returns the stream. Seeking past EOF leaves the size unchanged until a nonempty write, which fills the gap with zeros. Append writes always land at EOF. The path must
 be a nonempty string without U+0000. Only an omitted mode defaults to `"r"`.
 An explicit mode must be a nonempty string. Passing `null` for either argument
 is an error.

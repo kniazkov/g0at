@@ -2,6 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Ordinary binary files backed by synchronous OS handles.
  */
+#define _FILE_OFFSET_BITS 64
 #ifndef _GNU_SOURCE
 #    define _GNU_SOURCE
 #endif
@@ -10,6 +11,7 @@
 #include "file_system_internal.h"
 #include "lib/memory/allocate.h"
 
+#include <errno.h>
 #include <string.h>
 #ifdef _WIN32
 #    include <windows.h>
@@ -19,7 +21,7 @@ typedef HANDLE native_file_t;
 static native_file_t open_native(const char *path, unsigned flags) {
     DWORD access = flags & FILE_OPEN_READ ? GENERIC_READ : 0;
     if (flags & FILE_OPEN_APPEND)
-        access |= FILE_APPEND_DATA;
+        access |= FILE_APPEND_DATA | FILE_READ_ATTRIBUTES;
     else if (flags & FILE_OPEN_WRITE)
         access |= GENERIC_WRITE;
     DWORD disposition = OPEN_EXISTING;
@@ -45,9 +47,9 @@ static native_file_t open_native(const char *path, unsigned flags) {
     return h;
 }
 #else
-#    include <errno.h>
 #    include <fcntl.h>
 #    include <limits.h>
+#    include <sys/stat.h>
 #    include <unistd.h>
 typedef int native_file_t;
 #    define BAD_FILE (-1)
@@ -89,6 +91,62 @@ file_backend_t *open_file_backend(const char *path, unsigned flags, fs_error_t *
     file->handle = handle;
     strcpy(file->path, path);
     return file;
+}
+
+bool file_backend_can_seek(file_backend_t *file) {
+#ifdef _WIN32
+    if (GetFileType(file->handle) != FILE_TYPE_DISK)
+        return false;
+#else
+    struct stat info;
+    if (fstat(file->handle, &info) || !S_ISREG(info.st_mode))
+        return false;
+#endif
+    int64_t position;
+    return position_file_backend(file, FILE_FROM_CURRENT, 0, &position, NULL);
+}
+
+bool position_file_backend(file_backend_t *file,
+                           file_origin_t origin,
+                           int64_t offset,
+                           int64_t *position,
+                           fs_error_t *error) {
+    int64_t base = 0;
+#ifdef _WIN32
+    LARGE_INTEGER value = {0};
+    if (origin == FILE_FROM_END && !GetFileSizeEx(file->handle, &value))
+        return fs_native_error(error, "size", file->path);
+    if (origin == FILE_FROM_CURRENT
+        && !SetFilePointerEx(file->handle, (LARGE_INTEGER){0}, &value, FILE_CURRENT))
+        return fs_native_error(error, "tell", file->path);
+    base = value.QuadPart;
+#else
+    if (origin == FILE_FROM_END) {
+        struct stat info;
+        if (fstat(file->handle, &info))
+            return fs_native_error(error, "size", file->path);
+        base = info.st_size;
+    } else if (origin == FILE_FROM_CURRENT) {
+        base = lseek(file->handle, 0, SEEK_CUR);
+        if (base < 0)
+            return fs_native_error(error, "tell", file->path);
+    }
+#endif
+    if (base < 0 || offset < -base || offset > INT64_MAX - base)
+        return fs_fail(error, FS_INVALID, EINVAL, "seek", file->path);
+    int64_t target = base + offset;
+    if (origin != FILE_FROM_CURRENT || offset) {
+#ifdef _WIN32
+        value.QuadPart = target;
+        if (!SetFilePointerEx(file->handle, value, NULL, FILE_BEGIN))
+            return fs_native_error(error, "seek", file->path);
+#else
+        if (lseek(file->handle, target, SEEK_SET) < 0)
+            return fs_native_error(error, "seek", file->path);
+#endif
+    }
+    *position = target;
+    return true;
 }
 
 bool read_file_backend(file_backend_t *file,
