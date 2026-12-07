@@ -1,0 +1,6 @@
+var fixed=42; for (const v in [1,2]) { var copy=v; } var after=fixed;
+var empty=1; for (v in []) empty=2; var skipped=empty;
+var stop=3; for (v in [1]) {break; stop=4;} var early=stop;
+var count=0; for (v in [1,2]) {count++; continue; count="bad";} var total=count;
+var nested=7; for (v in [1,2]) {for (w in [3]) break;} var outer=nested;
+var changed=0; for (v in [1,2]) {changed=9; break;} var exitValue=changed;

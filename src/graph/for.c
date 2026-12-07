@@ -107,12 +107,8 @@ static loop_counter_t counter_range(node_t *node, abstract_state_t *state) {
 }
 
 /** @brief Computes loop invariants while keeping breaks and continues out of ordinary joins. */
-static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
-    if (state->control_flow != FLOW_NORMAL)
-        return state;
-    execute_node(get_child(node, 0), state, arena);
-    if (state->control_flow != FLOW_NORMAL)
-        return state;
+static abstract_state_t *
+iterate(node_t *node, abstract_state_t *state, arena_t *arena, const lattice_element_t *item) {
     bool post = node->vtbl->type == NODE_DO_WHILE;
     abstract_loop_t *outer = state->loop;
     abstract_state_t *head = clone_abstract_state(state), *exits = NULL;
@@ -123,7 +119,11 @@ static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t 
         abstract_loop_t transfers = {0};
         abstract_state_t *back = clone_abstract_state(head);
         back->loop = &transfers;
-        if (!post) {
+        if (item) {
+            /* The snapshot may be exhausted at this head, including on entry. */
+            accumulate(&exits, back);
+            set_in_abstract_state(back, ((for_t *)node)->iteration, item);
+        } else if (!post) {
             abstract_truth_t truth = lattice_truth(
                 calculate_expression((expression_t *)get_child(node, 1), back, arena));
             if (counter.binding && truth == ABSTRACT_EITHER && back->control_flow == FLOW_NORMAL) {
@@ -187,6 +187,15 @@ static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t 
     destroy_abstract_state(exits);
     destroy_abstract_state(head);
     return state;
+}
+
+static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
+    if (state->control_flow != FLOW_NORMAL)
+        return state;
+    execute_node(get_child(node, 0), state, arena);
+    if (state->control_flow != FLOW_NORMAL)
+        return state;
+    return iterate(node, state, arena, NULL);
 }
 
 /** @brief Does not turn first-iteration observations into proofs for later iterations. */
@@ -413,17 +422,7 @@ static abstract_state_t *execute_for_in(node_t *node, abstract_state_t *state, a
         domain->type = type;
         item = domain;
     }
-    forget_abstract_values(state);
-    abstract_state_t *body = clone_abstract_state(state);
-    abstract_loop_t transfers = {0};
-    body->loop = &transfers;
-    set_in_abstract_state(body, ((for_t *)node)->iteration, item);
-    execute_node(get_child(node, 3), body, arena);
-    destroy_abstract_state(body);
-    destroy_abstract_state(transfers.breaks);
-    destroy_abstract_state(transfers.continues);
-    forget_abstract_values(state);
-    return state;
+    return iterate(node, state, arena, item);
 }
 
 static const lattice_element_t *
