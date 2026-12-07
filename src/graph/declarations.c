@@ -7,6 +7,7 @@
 #include "declarations.h"
 
 #include "analysis/abstract_state.h"
+#include "analysis/binding_identity.h"
 #include "analysis/c_body.h"
 #include "analysis/lattice.h"
 #include "analysis/reachability.h"
@@ -217,7 +218,11 @@ declarator_reachability(node_t *node, abstract_state_t **state, analysis_collect
         get_node_child_count(node) ? visit_reachable_node(get_node_child(node, 0), state, collector)
                                    : make_null_element();
     if ((*state)->control_flow == FLOW_NORMAL) {
-        set_in_abstract_state(*state, (declarator_t *)node, value);
+        write_expression_binding(*state,
+                                 (declarator_t *)node,
+                                 value,
+                                 get_node_child_count(node) ? get_node_child(node, 0) : NULL,
+                                 node);
     }
     return value;
 }
@@ -305,7 +310,11 @@ static abstract_state_t *vdecln_execute(node_t *node, abstract_state_t *state, a
             const lattice_element_t *element = calculate_expression(vdr->initial, state, arena);
             if (state->control_flow != FLOW_NORMAL)
                 break;
-            set_in_abstract_state(state, &vdr->base, element);
+            write_expression_binding(state,
+                                     &vdr->base,
+                                     element,
+                                     &vdr->initial->base,
+                                     &vdr->base.base);
         } else {
             set_in_abstract_state(state, &vdr->base, make_null_element());
         }
@@ -779,7 +788,7 @@ static abstract_state_t *cdecln_execute(node_t *node, abstract_state_t *state, a
         const lattice_element_t *element = calculate_expression(cdr->initial, state, arena);
         if (state->control_flow != FLOW_NORMAL)
             break;
-        set_in_abstract_state(state, &cdr->base, element);
+        write_expression_binding(state, &cdr->base, element, &cdr->initial->base, &cdr->base.base);
     }
     return state;
 }

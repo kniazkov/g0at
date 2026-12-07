@@ -664,3 +664,4 @@ null_branch
 for_counter
 for_in_elements
 for_in_state
+object_identity
