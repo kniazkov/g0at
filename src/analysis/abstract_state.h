@@ -95,6 +95,20 @@ abstract_state_t *create_abstract_state(arena_t *arena);
  */
 abstract_state_t *clone_abstract_state(const abstract_state_t *state);
 
+/** One abstract evaluation of an allocation site. Identity is the arena-owned token's address. */
+typedef struct {
+    const struct node_t *site;
+} allocation_identity_t;
+
+const allocation_identity_t *create_allocation_identity(arena_t *arena, const struct node_t *site);
+
+/** Attach identity after writing an object binding. Ordinary writes discard the old identity. */
+void record_binding_identity(abstract_state_t *state,
+                             const declarator_t *decl,
+                             const allocation_identity_t *identity);
+const allocation_identity_t *get_binding_identity(const abstract_state_t *state,
+                                                  const declarator_t *decl);
+
 /**
  * @brief Sets the current abstract value for a declarator.
  * @return Previous current abstract value if the declarator was already present, otherwise NULL.

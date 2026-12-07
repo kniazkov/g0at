@@ -12,3 +12,6 @@ bool test_abstract_state_join_isolation();
 bool test_abstract_state_clone_metadata();
 bool test_abstract_state_branch_program();
 bool test_abstract_state_loop_widening();
+
+/** Allocation observations survive only compatible continuing paths. */
+bool test_abstract_allocation_identity();

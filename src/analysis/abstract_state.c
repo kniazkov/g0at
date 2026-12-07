@@ -44,6 +44,7 @@ typedef struct {
 
     /** @brief Accumulated abstract value observed for the declaration. */
     const lattice_element_t *summary;
+    const allocation_identity_t *identity;
 } lattice_pair_t;
 
 /**
@@ -165,6 +166,28 @@ writable_pair(abstract_state_t *state, const declarator_t *declarator, lattice_p
     return pair;
 }
 
+const allocation_identity_t *create_allocation_identity(arena_t *arena, const node_t *site) {
+    allocation_identity_t *identity = alloc_from_arena(arena, sizeof(*identity));
+    identity->site = site;
+    return identity;
+}
+
+const allocation_identity_t *get_binding_identity(const abstract_state_t *state,
+                                                  const declarator_t *decl) {
+    if (state->concurrent_bindings)
+        return NULL;
+    const lattice_pair_t *pair = get_from_avl_tree(state->values, (void *)decl).ptr;
+    return pair ? pair->identity : NULL;
+}
+
+void record_binding_identity(abstract_state_t *state,
+                             const declarator_t *decl,
+                             const allocation_identity_t *identity) {
+    lattice_pair_t *pair = get_from_avl_tree(state->values, (void *)decl).ptr;
+    if (pair && pair->current->type == LATTICE_USER_DEFINED_OBJECT && !state->concurrent_bindings)
+        writable_pair(state, decl, pair)->identity = identity;
+}
+
 void refine_abstract_binding(abstract_state_t *state,
                              const declarator_t *declarator,
                              const lattice_element_t *value) {
@@ -198,12 +221,14 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
     if (pair) {
         const lattice_element_t *old_value = pair->current;
         pair = writable_pair(state, declarator, pair);
+        pair->identity = NULL;
         pair->current = value;
         pair->summary = lattice_join(state->arena, pair->summary, value);
         return old_value;
     } else {
         pair = (lattice_pair_t *)ALLOC(sizeof(lattice_pair_t));
         pair->refs = 0; // will be increased by AVL tree
+        pair->identity = NULL;
         pair->current = value;
         pair->summary = value;
         set_in_avl_tree(state->values, (void *)declarator, (value_t){.ptr = (void *)pair});
@@ -257,6 +282,15 @@ static void join_abstract_state_entry(void *user_data, void *key, value_t ignore
                                      : make_bottom_element();
     lattice_pair_t *pair = ALLOC(sizeof(*pair));
     pair->refs = 0;
+    const allocation_identity_t *left_id = left ? left->identity : NULL;
+    const allocation_identity_t *right_id = right ? right->identity : NULL;
+    pair->identity = NULL;
+    if (!context->result->concurrent_bindings && context->result->control_flow == FLOW_NORMAL) {
+        if (context->left->control_flow != FLOW_NORMAL)
+            pair->identity = right_id;
+        else if (context->right->control_flow != FLOW_NORMAL || left_id == right_id)
+            pair->identity = left_id;
+    }
     pair->current = lattice_join(context->result->arena, a, b);
     pair->summary = lattice_join(context->result->arena,
                                  left ? left->summary : make_bottom_element(),
@@ -355,7 +389,7 @@ static void forget_entry(void *context, void *key, value_t value) {
         && !local_owner(&decl->base)) {
         const lattice_pair_t *pair = value.ptr;
         const lattice_element_t *shared = forget_array_elements(pair->current);
-        if (shared != pair->current)
+        if (shared != pair->current || pair->identity)
             set_in_abstract_state(context, key, shared);
         return;
     }
@@ -379,6 +413,7 @@ static void copy_call_entry(void *context, void *key, value_t value) {
     lattice_pair_t *old = get_from_avl_tree(copy->caller->values, key).ptr;
     lattice_pair_t *pair = ALLOC(sizeof(*pair));
     pair->refs = 0;
+    pair->identity = NULL;
     pair->current = local_owner(key) == copy->function ? (old ? old->current : make_null_element())
                                                        : source->current;
     pair->summary = lattice_join(copy->caller->arena,
@@ -401,7 +436,7 @@ static void reset_local(void *context, void *key, value_t value) {
     if (local_owner(key) == copy->function) {
         lattice_pair_t *old = value.ptr;
         lattice_pair_t *pair = ALLOC(sizeof(*pair));
-        *pair = (lattice_pair_t){0, make_null_element(), old->summary};
+        *pair = (lattice_pair_t){.current = make_null_element(), .summary = old->summary};
         set_in_avl_tree(copy->caller->values, key, (value_t){.ptr = pair});
     }
 }
@@ -471,7 +506,8 @@ static void widen_loop_entry(void *user_data, void *key, value_t value) {
     }
     pair->current = next;
     pair->summary = lattice_join(context->joined->arena, pair->summary, next);
-    context->stable &= lattice_equal(next, old);
+    context->stable &=
+        lattice_equal(next, old) && pair->identity == get_binding_identity(context->head, key);
 }
 
 abstract_state_t *widen_loop_state(const abstract_state_t *head,
