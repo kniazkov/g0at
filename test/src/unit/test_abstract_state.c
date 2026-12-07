@@ -8,6 +8,7 @@
 #include "analysis/abstract_state.h"
 #include "analysis/analysis.h"
 #include "analysis/lattice.h"
+#include "analysis/reachability.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
 #include "graph/declarations.h"
@@ -302,6 +303,77 @@ bool test_abstract_allocation_identity() {
     destroy_abstract_state(joined);
     destroy_abstract_state(branch);
     destroy_abstract_state(head);
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_object_identity_program() {
+    arena_t *arena = create_arena(8);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"var a={var x=1;}; var alias=(a); var b={var x=1;}; var copy=null;"
+                      U"copy=a; a=a; var published=[alias];"));
+    ASSERT(root);
+    options_t *options = create_options();
+    options->optimization_level = OPTIMIZATION_NONE;
+    ASSERT(!analyze(root, &memory, options, NULL));
+    declarator_t *a = (declarator_t *)get_node_child(get_node_child(root, 0), 0);
+    declarator_t *alias = (declarator_t *)get_node_child(get_node_child(root, 1), 0);
+    declarator_t *b = (declarator_t *)get_node_child(get_node_child(root, 2), 0);
+    declarator_t *copy = (declarator_t *)get_node_child(get_node_child(root, 3), 0);
+    for (int pass = 0; pass < 2; ++pass) {
+        abstract_state_t *state = create_abstract_state(arena);
+        for (size_t i = 0; i < get_node_child_count(root); ++i) {
+            node_t *stmt = get_node_child(root, i);
+            if (pass)
+                visit_reachable_node(stmt, &state, NULL);
+            else
+                execute_node(stmt, state, arena);
+            if (i == 5) {
+                const allocation_identity_t *id = get_binding_identity(state, a);
+                ASSERT(id && get_binding_identity(state, alias) == id
+                       && get_binding_identity(state, copy) == id);
+                ASSERT(get_binding_identity(state, b) && get_binding_identity(state, b) != id);
+            }
+        }
+        ASSERT(!get_binding_identity(state, a) && !get_binding_identity(state, alias));
+        ASSERT(!get_binding_identity(state, copy) && get_binding_identity(state, b));
+        destroy_abstract_state(state);
+    }
+    destroy_options(options);
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_object_identity_boundaries() {
+    arena_t *arena = create_arena(8);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"var a={}; var b={}; var joined=a; if(input()) joined=b;"
+                      U"var repeated=null; for(v in [1,2]) repeated={};"
+                      U"const make=func(){return {};}; var result=make();"
+                      U"var callback=input()?func(x){}:func(x){}; callback(a);"));
+    ASSERT(root);
+    options_t *options = create_options();
+    options->optimization_level = OPTIMIZATION_NONE;
+    ASSERT(!analyze(root, &memory, options, NULL));
+    abstract_state_t *state = create_abstract_state(arena);
+    const size_t observations[][2] = {{3, 2}, {5, 4}, {7, 7}, {9, 0}};
+    size_t next = 0;
+    for (size_t i = 0; i < get_node_child_count(root); ++i) {
+        execute_node(get_node_child(root, i), state, arena);
+        /* Observe each loss immediately, before a later call could also invalidate it. */
+        if (next < 4 && i == observations[next][0]) {
+            size_t declaration = observations[next++][1];
+            const node_t *binding = get_node_child(get_node_child(root, declaration), 0);
+            ASSERT(!get_binding_identity(state, (const declarator_t *)binding));
+        }
+    }
+    ASSERT(next == 4);
+    destroy_abstract_state(state);
+    destroy_options(options);
     destroy_arena(arena);
     return true;
 }

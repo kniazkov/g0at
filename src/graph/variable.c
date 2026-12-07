@@ -7,6 +7,7 @@
 #include "variable.h"
 
 #include "analysis/abstract_state.h"
+#include "analysis/binding_identity.h"
 #include "analysis/c_body.h"
 #include "analysis/function_effects.h"
 #include "analysis/lattice.h"
@@ -63,6 +64,7 @@ static relation_type_t get_relation_type(const node_t *node, size_t index) {
 /** @brief Implements @ref node_vtbl_t::calculate. */
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const variable_t *expr = (const variable_t *)node;
+    observe_reference_read(state, node);
     /* The container is always an array, but formal-parameter summaries do not
      * describe its actual arity or element values (including extra arguments). */
     if (is_arguments_name(expr->name))
@@ -150,6 +152,7 @@ generate_variable_write_check(const node_t *node, code_builder_t *code, data_bui
 static const lattice_element_t *
 analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
     const variable_t *var = (const variable_t *)node;
+    observe_reference_read(*state, node);
     if (is_arguments_name(var->name) || var->dynamic_lookup)
         return make_top_element();
     if (var->name.length == 4 && !MEMCMP(var->name.data, U"this", 4))

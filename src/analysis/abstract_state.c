@@ -188,6 +188,23 @@ void record_binding_identity(abstract_state_t *state,
         writable_pair(state, decl, pair)->identity = identity;
 }
 
+typedef struct {
+    abstract_state_t *state;
+    const allocation_identity_t *id;
+} escaped_allocation_t;
+
+static void forget_alias(void *context, void *key, value_t value) {
+    escaped_allocation_t *escape = context;
+    lattice_pair_t *pair = value.ptr;
+    if (pair->identity == escape->id)
+        writable_pair(escape->state, key, pair)->identity = NULL;
+}
+
+void forget_allocation_identity(abstract_state_t *state, const allocation_identity_t *id) {
+    escaped_allocation_t escape = {state, id};
+    avl_tree_for_each(state->values, forget_alias, &escape);
+}
+
 void refine_abstract_binding(abstract_state_t *state,
                              const declarator_t *declarator,
                              const lattice_element_t *value) {

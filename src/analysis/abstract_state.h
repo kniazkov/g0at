@@ -102,6 +102,9 @@ typedef struct {
 
 const allocation_identity_t *create_allocation_identity(arena_t *arena, const struct node_t *site);
 
+/** Drop this identity from every alias in the current state when its reference escapes. */
+void forget_allocation_identity(abstract_state_t *state, const allocation_identity_t *id);
+
 /** Attach identity after writing an object binding. Ordinary writes discard the old identity. */
 void record_binding_identity(abstract_state_t *state,
                              const declarator_t *decl,

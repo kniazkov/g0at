@@ -53,6 +53,12 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     return make_user_defined_object_element();
 }
 
+static const lattice_element_t *
+analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
+    visit_reachable_children(node, state, collector);
+    return make_user_defined_object_element();
+}
+
 /** @brief Implements @ref node_vtbl_t::generate_goat_code. */
 static string_value_t generate_goat_code(const node_t *node) {
     const statement_list_t *list = (const statement_list_t *)node;
@@ -111,7 +117,7 @@ static bool replace_child(node_t *node, node_t *old_child, node_t *new_child) {
 /** @brief Virtual table for the statement_list node operations. */
 static node_vtbl_t statement_list_vtbl = {
     .type = NODE_STATEMENT_LIST,
-    .analyze_reachability = visit_reachable_children,
+    .analyze_reachability = analyze_reachability,
     .is_pure = children_are_pure,
     .simplify = no_simplification,
     .collect_direct_effects = collect_child_effects,

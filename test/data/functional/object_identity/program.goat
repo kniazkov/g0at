@@ -1,0 +1,6 @@
+var a={var x=1;}; var alias=(a); var b={var x=1;};
+alias.x=7; println(a.x); println(b.x);
+const make=func(){return {var x=1;};};
+var first=make(); var second=make(); first.x=9; println(second.x);
+var items=[]; for (v in [1,2]) items.push({var x=1;});
+items[0].x=5; println(items[1].x);

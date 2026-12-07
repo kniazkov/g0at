@@ -5,6 +5,7 @@
  */
 
 #include "analysis/abstract_state.h"
+#include "analysis/binding_identity.h"
 #include "analysis/c_body.h"
 #include "analysis/function_effects.h"
 #include "analysis/lattice.h"
@@ -66,7 +67,11 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
             return make_bottom_element();
         }
         if (var->declarator)
-            set_in_abstract_state_at(state, var->declarator, value, node);
+            write_expression_binding(state,
+                                     var->declarator,
+                                     value,
+                                     var->dynamic_lookup ? NULL : &expr->right_operand->base,
+                                     node);
     }
     if (state->control_flow == FLOW_NORMAL
         && expr->left_operand->base.base.vtbl->type != NODE_VARIABLE) {
@@ -143,7 +148,12 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
         if (target->vtbl->type == NODE_VARIABLE) {
             const declarator_t *decl = ((variable_t *)target)->declarator;
             if (decl)
-                set_in_abstract_state(*state, decl, value);
+                write_expression_binding(
+                    *state,
+                    decl,
+                    value,
+                    ((variable_t *)target)->dynamic_lookup ? NULL : get_node_child(node, 1),
+                    &decl->base);
         } else {
             forget_abstract_values(*state);
         }

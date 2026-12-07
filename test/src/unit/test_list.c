@@ -314,6 +314,8 @@ static test_description_t test_list[] = {
     {"abstract state clone lifetimes", test_abstract_state_clone_lifetimes},
     {"abstract state many declarations", test_abstract_state_many_declarations},
     {"abstract allocation identity", test_abstract_allocation_identity},
+    {"object identity in Goat expressions", test_object_identity_program},
+    {"object identity at merges and calls", test_object_identity_boundaries},
     {"abstract state join isolation", test_abstract_state_join_isolation},
     {"abstract state clone metadata", test_abstract_state_clone_metadata},
     {"abstract state loop widening", test_abstract_state_loop_widening},
