@@ -4,7 +4,12 @@
  */
 #pragma once
 #include "common/compilation_error.h"
+#include "graph/declarations.h"
 #include "graph/node.h"
+
+/** Returns the unambiguous own field when its cell is accessible at the read. */
+const declarator_t *
+readable_own_field(const node_t *site, const node_t *observer, string_view_t name);
 
 /** @brief Rejects definite denials; all other operations retain their VM checks. */
 void analyze_access(node_t *root, arena_t *errors, compilation_error_t **list);
