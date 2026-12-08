@@ -1,0 +1,6 @@
+var shared=3;
+var cb=func(){shared=8;};
+if(input()) cb=func(){shared=9;};
+const f=func(callback){var local=41; callback(); return local;};
+var result=f(cb);
+var changed=shared;

@@ -146,7 +146,7 @@ const lattice_element_t *interpret_c_call(const node_t *site,
     context->calls = call;
     if (!target) {
         *state->type_analysis_incomplete = true;
-        forget_abstract_values(state);
+        forget_unknown_call_values(state, site);
         return make_top_element();
     }
     /* Purity excludes writes into the caller; return domains carry no concrete-call facts. */

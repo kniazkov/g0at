@@ -203,6 +203,8 @@ create_function_summary_set(arena_t *arena, const node_t *function, size_t param
 
 void reset_function_summary_set(function_summary_set_t *set) {
     set->head = set->tail = NULL;
+    set->local_scope_checked = false;
+    set->local_scope_private = false;
     set->stores_analyzed = false;
     set->field_write_count = 0;
     set->field_writes = NULL;

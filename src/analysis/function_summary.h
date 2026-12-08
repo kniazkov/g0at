@@ -125,6 +125,9 @@ typedef struct function_summary_set_t {
     size_t parameter_count;
     function_summary_t *head;
     function_summary_t *tail;
+    /** Syntactic proof that calls in this body cannot publish the activation. */
+    bool local_scope_checked;
+    bool local_scope_private;
     bool stores_analyzed;
     size_t field_write_count;
     const parameter_field_write_t *field_writes;

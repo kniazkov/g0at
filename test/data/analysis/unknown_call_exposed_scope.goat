@@ -1,0 +1,4 @@
+var cb=func(scope){scope.local=9;};
+if(input()) cb=func(scope){};
+const f=func(callback){var local=41; callback(this); return local;};
+var result=f(cb);

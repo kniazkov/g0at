@@ -192,7 +192,7 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     observe_function_call(state->call_graph_node, node, function, args, expr->args_count);
     if (identities)
         check_arguments(node, args, state, identities);
-    return interpret_call_with_arguments(function, args, expr->args_count, state, identities);
+    return interpret_call_with_arguments(node, function, args, expr->args_count, state, identities);
 }
 
 /** @brief Implements @ref node_vtbl_t::generate_goat_code. */
@@ -303,7 +303,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
         check_arguments(node, args, *state, identities);
         return apply_setter_writes(callee, identities, count, *state);
     }
-    forget_abstract_values(*state);
+    forget_unknown_call_values(*state, node);
     return make_top_element();
 }
 

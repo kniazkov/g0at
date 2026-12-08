@@ -173,7 +173,7 @@ const lattice_element_t *interpret_recursive_call(const node_t *site,
         target = NULL;
     if (!target || target->status == FUNCTION_INCONCLUSIVE) {
         *state->type_analysis_incomplete = true;
-        forget_abstract_values(state);
+        forget_unknown_call_values(state, site);
         return make_top_element();
     }
     if (state->c_expressions) {
