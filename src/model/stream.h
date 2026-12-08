@@ -34,11 +34,16 @@ typedef enum {
     STREAM_WRITE_CHAR
 } stream_operation_t;
 
+typedef int (*stream_read_bytes_t)(void *payload,
+                                   uint8_t *out,
+                                   size_t capacity,
+                                   size_t *transferred);
+
 /** Native transfers run under one operation lease outside the model lock.
  * Return zero on success and set transferred to the accepted prefix size.
  * A successful empty read means EOF. A nonempty write must make progress. */
 typedef struct {
-    int (*read)(void *payload, uint8_t *out, size_t capacity, size_t *transferred);
+    stream_read_bytes_t read;
     int (*write)(void *payload, const uint8_t *data, size_t length, size_t *transferred);
     object_t *(*error)(process_t *process, int status);
     int (*flush)(void *payload);

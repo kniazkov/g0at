@@ -21,4 +21,5 @@ operation_result_t transfer_byte_array_stream(stream_object_t *stream,
 
 /** During GC reconciliation, close a surviving source of an unreachable wrapper. */
 void close_marked_byte_array_stream(stream_object_t *source);
-operation_result_t read_byte_array_character(stream_object_t *source, stream_encoding_t encoding);
+/** Copy bytes from the current cursor under the model lock. */
+int read_byte_array_chunk(void *payload, uint8_t *out, size_t capacity, size_t *used);

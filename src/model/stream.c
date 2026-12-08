@@ -147,6 +147,7 @@ static operation_result_t dispatch(object_t *receiver,
                 return invalid_argument();
             needed = STREAM_SEEKABLE;
             break;
+        case STREAM_READ_ALL:
         case STREAM_READ_CHAR:
         case STREAM_READ_LINE:
             if (count)
@@ -210,6 +211,7 @@ STREAM_METHOD(seek, STREAM_KIND_BYTE, STREAM_SEEK)
 STREAM_METHOD(byte_tell, STREAM_KIND_BYTE, STREAM_TELL)
 STREAM_METHOD(read_char, STREAM_KIND_TEXT, STREAM_READ_CHAR)
 STREAM_METHOD(write_char, STREAM_KIND_TEXT, STREAM_WRITE_CHAR)
+STREAM_METHOD(text_read_all, STREAM_KIND_TEXT, STREAM_READ_ALL)
 STREAM_METHOD(text_read, STREAM_KIND_TEXT, STREAM_READ)
 STREAM_METHOD(text_write, STREAM_KIND_TEXT, STREAM_WRITE)
 STREAM_METHOD(read_line, STREAM_KIND_TEXT, STREAM_READ_LINE)
@@ -251,7 +253,8 @@ static const member_t members[] = {
     WAIT_METHOD(STREAM_KIND_BYTE, "tell", "ByteStream.tell", byte_tell),
     WAIT_METHOD(STREAM_KIND_TEXT, "readChar", "StringStream.readChar", read_char),
     WAIT_METHOD(STREAM_KIND_TEXT, "writeChar", "StringStream.writeChar", write_char),
-    METHOD(STREAM_KIND_TEXT, "read", "StringStream.read", text_read),
+    WAIT_METHOD(STREAM_KIND_TEXT, "readAll", "StringStream.readAll", text_read_all),
+    WAIT_METHOD(STREAM_KIND_TEXT, "read", "StringStream.read", text_read),
     METHOD(STREAM_KIND_TEXT, "write", "StringStream.write", text_write),
     METHOD(STREAM_KIND_TEXT, "readLine", "StringStream.readLine", read_line),
     METHOD(STREAM_KIND_TEXT, "writeLine", "StringStream.writeLine", write_line),

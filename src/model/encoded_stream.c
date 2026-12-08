@@ -161,15 +161,16 @@ perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, t
     encoded_stream_t *text = (encoded_stream_t *)obj;
     if (op == STREAM_FLUSH && text->memory)
         return operation_success(get_null_object());
-    if (op != STREAM_READ_CHAR && op != STREAM_WRITE_CHAR)
+    if (op != STREAM_READ_CHAR && op != STREAM_WRITE_CHAR && op != STREAM_READ
+        && op != STREAM_READ_ALL)
         return operation_exception(get_exception_invalid_operation());
     if (!text->memory)
-        return transfer_stream_character(&text->stream, text->encoding, op, args, thread);
+        return transfer_encoded_stream(&text->stream, text->encoding, op, args, thread);
     /* Managed transfers never suspend the model lock. */
     if (lock_os_mutex(text->gate) != OS_THREAD_OK)
         abort();
     operation_result_t result =
-        transfer_stream_character(text->memory, text->encoding, op, args, thread);
+        transfer_encoded_stream(text->memory, text->encoding, op, args, thread);
     if (unlock_os_mutex(text->gate) != OS_THREAD_OK)
         abort();
     return result;
