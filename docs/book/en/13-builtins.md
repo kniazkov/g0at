@@ -203,6 +203,14 @@ prototypes. For example, `ByteStream.instanceOf(Stream)` and
 | `ByteStream` | `Stream` | `encodedAs(encoding)`, `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
 | `StringStream` | `Stream` | `readChar()`, `read(count)`, `readAll()`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
 
+On an encoded view, `write(text)` writes the string verbatim. `writeLine(text)`
+also appends the current line ending, even when the string already ends in a newline.
+`writeLine()` writes just the ending. The default is LF on Linux and CRLF on Windows.
+Call `lineEnding("\n")`, `lineEnding("\r\n")` or `lineEnding("\r")` to change it
+for subsequent lines on this view. All three methods return the view. The complete
+string must be representable in the encoding before any bytes are written. An I/O
+error can leave a written prefix.
+
 `read(count)` returns a string of up to `count` Unicode code points. The count must be
 a nonnegative integer. On a readable open stream, `read(0)` returns `""` without
 consuming input. CR and LF count separately. `readAll()` reads from the current

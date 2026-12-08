@@ -89,3 +89,8 @@ original.fill(0);
 paused.flush();
 join(copying);
 paused.close();
+
+var shortText = shortWriter.encodedAs("ascii");
+expect(func() { shortText.writeLine("abc"); }, "backend failure");
+check(!shortText.closed);
+expect(func() { shortText.close(); }, "close failure");

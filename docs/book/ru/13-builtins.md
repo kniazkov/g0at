@@ -203,6 +203,14 @@ true
 | `ByteStream` | `Stream` | `encodedAs(encoding)`, `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
 | `StringStream` | `Stream` | `readChar()`, `read(count)`, `readAll()`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
 
+На обёртке `write(text)` записывает строку как есть. Метод `writeLine(text)`
+добавляет выбранное окончание строки, даже если текст уже заканчивается переводом строки.
+Вызов `writeLine()` записывает только окончание. По умолчанию это LF в Linux и CRLF
+в Windows. Вызовы `lineEnding("\n")`, `lineEnding("\r\n")` и `lineEnding("\r")` меняют
+окончание для следующих строк этой обёртки. Все три метода возвращают обёртку.
+Перед записью проверяется представимость всей строки в выбранной кодировке. При ошибке
+ввода-вывода часть байтов может оказаться записанной.
+
 `read(count)` возвращает строку длиной до `count` кодовых точек Unicode. Аргумент
 должен быть неотрицательным целым числом. На открытом потоке с доступом для чтения
 `read(0)` возвращает `""` и сохраняет позицию. CR и LF считаются отдельно.

@@ -159,6 +159,13 @@ static operation_result_t dispatch(object_t *receiver,
                 return invalid_argument();
             needed = STREAM_WRITABLE;
             break;
+        case STREAM_LINE_ENDING:
+            if (!is_encoded_stream(stream))
+                return invalid_operation();
+            if (count != 1 || args[0]->vtbl->type != TYPE_STRING)
+                return invalid_argument();
+            needed = 0;
+            break;
         case STREAM_WRITE_LINE:
             if (count > 1 || (count && args[0]->vtbl->type != TYPE_STRING))
                 return invalid_argument();
@@ -167,7 +174,7 @@ static operation_result_t dispatch(object_t *receiver,
         default:
             return invalid_operation();
     }
-    if (!(stream->capabilities & needed) || !stream->perform)
+    if ((needed && !(stream->capabilities & needed)) || !stream->perform)
         return invalid_operation();
     operation_result_t result = stream->perform(receiver, op, args, count, thread);
     if (result.is_exception)
@@ -177,6 +184,7 @@ static operation_result_t dispatch(object_t *receiver,
         case STREAM_WRITE:
         case STREAM_WRITE_LINE:
         case STREAM_WRITE_CHAR:
+        case STREAM_LINE_ENDING:
         case STREAM_SEEK:
             DECREF(result.value);
             return self(receiver);
@@ -215,6 +223,7 @@ STREAM_METHOD(text_read_all, STREAM_KIND_TEXT, STREAM_READ_ALL)
 STREAM_METHOD(text_read, STREAM_KIND_TEXT, STREAM_READ)
 STREAM_METHOD(text_write, STREAM_KIND_TEXT, STREAM_WRITE)
 STREAM_METHOD(read_line, STREAM_KIND_TEXT, STREAM_READ_LINE)
+STREAM_METHOD(line_ending, STREAM_KIND_TEXT, STREAM_LINE_ENDING)
 STREAM_METHOD(write_line, STREAM_KIND_TEXT, STREAM_WRITE_LINE)
 #undef STREAM_METHOD
 
@@ -255,9 +264,10 @@ static const member_t members[] = {
     WAIT_METHOD(STREAM_KIND_TEXT, "writeChar", "StringStream.writeChar", write_char),
     WAIT_METHOD(STREAM_KIND_TEXT, "readAll", "StringStream.readAll", text_read_all),
     WAIT_METHOD(STREAM_KIND_TEXT, "read", "StringStream.read", text_read),
-    METHOD(STREAM_KIND_TEXT, "write", "StringStream.write", text_write),
+    WAIT_METHOD(STREAM_KIND_TEXT, "write", "StringStream.write", text_write),
     METHOD(STREAM_KIND_TEXT, "readLine", "StringStream.readLine", read_line),
-    METHOD(STREAM_KIND_TEXT, "writeLine", "StringStream.writeLine", write_line),
+    WAIT_METHOD(STREAM_KIND_TEXT, "lineEnding", "StringStream.lineEnding", line_ending),
+    WAIT_METHOD(STREAM_KIND_TEXT, "writeLine", "StringStream.writeLine", write_line),
 };
 #undef METHOD
 #undef WAIT_METHOD
