@@ -201,7 +201,14 @@ prototypes. For example, `ByteStream.instanceOf(Stream)` and
 | `Closeable` | `Object` | `closed`, `close()` |
 | `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
 | `ByteStream` | `Stream` | `encodedAs(encoding)`, `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
-| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readAll()`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+
+`read(count)` returns a string of up to `count` Unicode code points. The count must be
+a nonnegative integer. On a readable open stream, `read(0)` returns `""` without
+consuming input. CR and LF count separately. `readAll()` reads from the current
+position until EOF and can wait indefinitely for it. Both methods return `""` at EOF
+and leave the stream open. A later call can read newly appended text. Invalid encoding
+within the requested text raises an exception without returning a partial string.
 
 Call `encodedAs(encoding)` to create a `StringStream` at the current byte position.
 For example, `open("input.txt").encodedAs("utf-8").readChar()` reads the first character.

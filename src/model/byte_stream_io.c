@@ -5,6 +5,7 @@
 #include "byte_array.h"
 #include "byte_array_stream.h"
 #include "encoded_stream.h"
+#include "lib/memory/allocate.h"
 #include "module_files.h"
 #include "stream.h"
 #include "vm/gc_protocol.h"
@@ -77,14 +78,66 @@ static bool write_bytes(const byte_stream_backend_t *backend,
     return true;
 }
 
-/* One lease covers the complete character, including short transfers. A concurrent
- * direct byte operation or close cannot split a scalar in two. */
+typedef struct {
+    stream_decoder_t decoder;
+    uint64_t remaining;
+    bool single, invalid;
+    gchar_t scalar;
+    string_builder_t text;
+} text_read_t;
+
+/* Each byte completes at most one scalar, even when a chunk starts in the
+ * middle of a sequence. This bound leaves the next call's bytes in the source. */
+static bool read_text(text_read_t *request, stream_read_bytes_t read, void *payload, int *status) {
+    uint8_t chunk[chunk_size];
+    while (request->remaining) {
+        size_t capacity = request->remaining < chunk_size ? (size_t)request->remaining : chunk_size;
+        size_t got = 0;
+        *status = read(payload, chunk, capacity, &got);
+        if (*status || got > capacity)
+            return false;
+        size_t offset = 0;
+        do {
+            size_t used;
+            stream_decode_result_t decoded = decode_stream_scalar(&request->decoder,
+                                                                  chunk + offset,
+                                                                  got - offset,
+                                                                  got == 0,
+                                                                  &used,
+                                                                  &request->scalar);
+            offset += used;
+            if (decoded == STREAM_DECODE_INVALID) {
+                request->invalid = true;
+                return false;
+            }
+            if (decoded == STREAM_DECODE_END)
+                return true;
+            if (decoded == STREAM_DECODE_SCALAR) {
+                --request->remaining;
+                if (!request->single)
+                    append_char(&request->text, request->scalar);
+            }
+        } while (offset < got);
+    }
+    return true;
+}
+
+static operation_result_t text_result(process_t *p, text_read_t *request) {
+    if (request->single)
+        return operation_success(request->remaining ? get_null_object()
+                                                    : create_character_object(p, request->scalar));
+    return operation_success(create_string_object(
+        p,
+        (string_value_t){request->text.data, request->text.length, request->text.data != NULL}));
+}
+
+/* Hold the view gate and one source lease for the complete public operation. */
 static operation_result_t native_transfer(stream_object_t *stream,
                                           stream_operation_t op,
                                           bool writing,
                                           byte_buffer_t *buffer,
                                           uint64_t size,
-                                          stream_encoding_t encoding,
+                                          text_read_t *text,
                                           thread_t *thread) {
     const byte_stream_backend_t *backend = stream->bytes;
     resource_control_t *control = stream->control;
@@ -93,8 +146,6 @@ static operation_result_t native_transfer(stream_object_t *stream,
     module_initializer_pause_t pause = {0};
     bool ok = false;
     int status = 0;
-    stream_decode_result_t decoded = STREAM_DECODE_MORE;
-    gchar_t scalar = 0;
     if (!os_mutex_depth(p->initialization_mutex) || pause_module_initializer(p, &pause)) {
         gc_participant_t *wait = gc_call_wait_begin(thread);
         size_t depth = process_execution_suspend(p);
@@ -105,17 +156,8 @@ static operation_result_t native_transfer(stream_object_t *stream,
             if (op == STREAM_FLUSH) {
                 status = backend->flush(lease.payload);
                 ok = !status;
-            } else if (op == STREAM_READ_CHAR) {
-                stream_decoder_t decoder = {.encoding = encoding};
-                do {
-                    uint8_t byte;
-                    size_t got = 0, used;
-                    status = backend->read(lease.payload, &byte, 1, &got);
-                    if (status || got > 1)
-                        break;
-                    decoded = decode_stream_scalar(&decoder, &byte, got, !got, &used, &scalar);
-                } while (decoded == STREAM_DECODE_MORE);
-                ok = decoded == STREAM_DECODE_SCALAR || decoded == STREAM_DECODE_END;
+            } else if (text) {
+                ok = read_text(text, backend->read, lease.payload, &status);
             } else
                 ok = writing ? write_bytes(backend, lease.payload, buffer, &status)
                              : read_bytes(backend,
@@ -133,17 +175,19 @@ static operation_result_t native_transfer(stream_object_t *stream,
         gc_call_wait_end(wait);
     }
     operation_result_t result;
-    if (decoded == STREAM_DECODE_INVALID)
-        return operation_exception(get_exception_invalid_argument());
+    if (!ok && text) {
+        FREE(text->text.data);
+        if (text->invalid)
+            return operation_exception(get_exception_invalid_argument());
+    }
     if (!ok)
         result = operation_exception(status && backend->error ? backend->error(p, status)
                                                               : get_exception_invalid_operation());
     else if (writing) {
         INCREF(&stream->base);
         result = operation_success(&stream->base);
-    } else if (op == STREAM_READ_CHAR) {
-        result = operation_success(
-            decoded == STREAM_DECODE_END ? get_null_object() : create_character_object(p, scalar));
+    } else if (text) {
+        result = text_result(p, text);
     } else if (op == STREAM_READ_BYTE) {
         result = operation_success(buffer->length ? create_integer_object(p, buffer->data[0])
                                                   : get_null_object());
@@ -152,29 +196,39 @@ static operation_result_t native_transfer(stream_object_t *stream,
     return result;
 }
 
-operation_result_t transfer_stream_character(stream_object_t *source,
-                                             stream_encoding_t encoding,
-                                             stream_operation_t op,
-                                             object_t **args,
-                                             thread_t *thread) {
+operation_result_t transfer_encoded_stream(stream_object_t *source,
+                                           stream_encoding_t encoding,
+                                           stream_operation_t op,
+                                           object_t **args,
+                                           thread_t *thread) {
     bool memory = is_byte_array_stream(source);
-    if (op == STREAM_READ_CHAR && memory)
-        return read_byte_array_character(source, encoding);
     byte_buffer_t buffer = {0};
     bool writing = op == STREAM_WRITE_CHAR;
     if (!memory && (!source->bytes || (writing ? !source->bytes->write : !source->bytes->read)))
         return operation_exception(get_exception_invalid_operation());
-    if (writing) {
-        gchar_t scalar = (gchar_t)get_object_integer_value(args[0]).value;
-        buffer.data =
-            (uint8_t *)encode_stream_text(encoding, (string_view_t){&scalar, 1}, &buffer.length);
-        if (!buffer.data)
+    if (!writing) {
+        text_read_t request = {.decoder.encoding = encoding, .single = op == STREAM_READ_CHAR};
+        request.remaining = request.single ? 1 : UINT64_MAX;
+        if (op == STREAM_READ)
+            request.remaining = (uint64_t)get_object_integer_value(args[0]).value;
+        if (!memory)
+            return native_transfer(source, op, false, &buffer, 0, &request, thread);
+        int status;
+        if (!read_text(&request, read_byte_array_chunk, source, &status)) {
+            FREE(request.text.data);
             return operation_exception(get_exception_invalid_argument());
-        buffer.capacity = buffer.length;
+        }
+        return text_result(thread->process, &request);
     }
+    gchar_t scalar = (gchar_t)get_object_integer_value(args[0]).value;
+    buffer.data =
+        (uint8_t *)encode_stream_text(encoding, (string_view_t){&scalar, 1}, &buffer.length);
+    if (!buffer.data)
+        return operation_exception(get_exception_invalid_argument());
+    buffer.capacity = buffer.length;
     operation_result_t result =
         memory ? transfer_byte_array_stream(source, STREAM_WRITE, &buffer, 0, thread)
-               : native_transfer(source, op, writing, &buffer, 0, encoding, thread);
+               : native_transfer(source, op, true, &buffer, 0, NULL, thread);
     byte_buffer_destroy(&buffer);
     return result;
 }
@@ -226,8 +280,7 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
         byte_buffer_destroy(&buffer);
         return result;
     }
-    operation_result_t result =
-        native_transfer(stream, op, writing, &buffer, size, STREAM_UTF8, thread);
+    operation_result_t result = native_transfer(stream, op, writing, &buffer, size, NULL, thread);
     byte_buffer_destroy(&buffer);
     return result;
 invalid:

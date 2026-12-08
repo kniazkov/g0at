@@ -201,7 +201,15 @@ true
 | `Closeable` | `Object` | `closed`, `close()` |
 | `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
 | `ByteStream` | `Stream` | `encodedAs(encoding)`, `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
-| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readAll()`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+
+`read(count)` возвращает строку длиной до `count` кодовых точек Unicode. Аргумент
+должен быть неотрицательным целым числом. На открытом потоке с доступом для чтения
+`read(0)` возвращает `""` и сохраняет позицию. CR и LF считаются отдельно.
+`readAll()` читает с текущей позиции до EOF и может ждать его без ограничения
+по времени. В конце потока оба метода возвращают `""` и оставляют поток открытым.
+Следующий вызов может прочитать дописанный текст. Ошибка кодировки внутри запрошенного
+текста вызывает исключение без возврата частичной строки.
 
 Метод `encodedAs(encoding)` создаёт `StringStream` с текущей позиции байтового потока.
 Например, `open("input.txt").encodedAs("utf-8").readChar()` читает первый символ.
