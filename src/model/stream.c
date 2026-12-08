@@ -8,6 +8,7 @@
 #include "builtin_function.h"
 #include "byte_array_stream.h"
 #include "common_methods.h"
+#include "encoded_stream.h"
 #include "file_stream.h"
 #include "lib/memory/allocate.h"
 #include "module_files.h"
@@ -30,12 +31,14 @@ static operation_result_t self(object_t *receiver) {
 }
 
 static bool concrete(const stream_object_t *stream) {
-    return stream->control || is_byte_array_stream(stream);
+    return stream->control || is_byte_array_stream(stream) || is_encoded_stream(stream);
 }
 
-static bool open_stream(const stream_object_t *stream) {
+bool stream_is_open(const stream_object_t *stream) {
     if (stream->control)
         return resource_control_state(stream->control) == RESOURCE_OPEN;
+    if (is_encoded_stream(stream))
+        return encoded_memory_stream_open(stream);
     return is_byte_array_stream(stream) && byte_array_stream_open(stream);
 }
 
@@ -48,6 +51,10 @@ close_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thre
     stream_object_t *stream = (stream_object_t *)receiver;
     if (is_byte_array_stream(stream)) {
         close_byte_array_stream(stream);
+        return operation_success(get_null_object());
+    }
+    if (!stream->control && is_encoded_stream(stream)) {
+        close_encoded_memory_stream(stream);
         return operation_success(get_null_object());
     }
     resource_control_t *control = stream->control;
@@ -102,7 +109,7 @@ static operation_result_t dispatch(object_t *receiver,
     if (receiver->vtbl->type != TYPE_STREAM)
         return invalid_operation();
     stream_object_t *stream = (stream_object_t *)receiver;
-    if (!open_stream(stream) || stream->kind == STREAM_KIND_CLOSEABLE
+    if (!stream_is_open(stream) || stream->kind == STREAM_KIND_CLOSEABLE
         || (kind != STREAM_KIND_BASE && stream->kind != kind))
         return invalid_operation();
     if (kind == STREAM_KIND_BYTE && op != STREAM_SEEK && op != STREAM_TELL)
@@ -234,6 +241,7 @@ static const member_t members[] = {
     {U"canWrite", STREAM_KIND_BASE, STREAM_WRITABLE, {0}},
     WAIT_METHOD(STREAM_KIND_BASE, "flush", "Stream.flush", flush),
     {U"canSeek", STREAM_KIND_BYTE, STREAM_SEEKABLE, {0}},
+    METHOD(STREAM_KIND_BYTE, "encodedAs", "ByteStream.encodedAs", open_encoded_stream),
     WAIT_METHOD(STREAM_KIND_BYTE, "read", "ByteStream.read", byte_read),
     WAIT_METHOD(STREAM_KIND_BYTE, "write", "ByteStream.write", byte_write),
     WAIT_METHOD(STREAM_KIND_BYTE, "readByte", "ByteStream.readByte", read_one),
@@ -290,7 +298,7 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
             continue;
         if (methods[i])
             return methods[i];
-        bool open = open_stream(stream);
+        bool open = stream_is_open(stream);
         return get_boolean_object(
             member->capability ? open && (stream->capabilities & member->capability) : !open);
     }
@@ -337,6 +345,7 @@ static object_t *prototype(stream_kind_t kind) {
                     }
                 }
             }
+            initialize_encoded_stream_vtbl(&vtbl);
             initialize_file_stream_vtbl(&vtbl);
             initialize_byte_array_stream_vtbl(&vtbl);
             atomic_store(&ready, 2);

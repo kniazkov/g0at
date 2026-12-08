@@ -37,5 +37,20 @@ resumeClose();
 join(worker);
 check(closes() == 7);
 
-// The last stream remains reachable until the host tears down the process.
-var atShutdown = file();
+const cycleWithWrapper = func(source) {
+    var ring = [source.encodedAs("utf8")];
+    ring.push(ring);
+};
+var liveFile = file();
+var liveMemory = #41.stream();
+cycleWithWrapper(liveFile);
+cycleWithWrapper(liveMemory);
+check(!liveFile.closed && !liveMemory.closed);
+requestCollection();
+check(closes() == 8 && liveFile.closed && liveMemory.closed);
+requestCollection();
+check(closes() == 8);
+
+// An escaped view keeps the file usable after the byte stream loses its last reference.
+var atShutdown = file().encodedAs("ascii");
+check(atShutdown.readChar() == '*');

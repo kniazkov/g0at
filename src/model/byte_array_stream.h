@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "lib/bytes/byte_buffer.h"
+#include "lib/strings/stream_codec.h"
 #include "stream.h"
 
 void initialize_byte_array_stream_vtbl(const object_vtbl_t *prototype);
@@ -17,3 +18,7 @@ operation_result_t transfer_byte_array_stream(stream_object_t *stream,
                                               const byte_buffer_t *input,
                                               uint64_t count,
                                               thread_t *thread);
+
+/** During GC reconciliation, close a surviving source of an unreachable wrapper. */
+void close_marked_byte_array_stream(stream_object_t *source);
+operation_result_t read_byte_array_character(stream_object_t *source, stream_encoding_t encoding);

@@ -200,8 +200,15 @@ prototypes. For example, `ByteStream.instanceOf(Stream)` and
 | --- | --- | --- |
 | `Closeable` | `Object` | `closed`, `close()` |
 | `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
-| `ByteStream` | `Stream` | `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
+| `ByteStream` | `Stream` | `encodedAs(encoding)`, `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
 | `StringStream` | `Stream` | `readChar()`, `read(count)`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+
+Call `encodedAs(encoding)` to create a `StringStream` at the current byte position.
+For example, `open("input.txt").encodedAs("utf-8").readChar()` reads the first character.
+The encoding name is required and accepts `utf8`, `utf-8` or `ascii` in any ASCII letter case.
+Creating the view consumes no bytes. Closing or destroying the view closes its source,
+even if another reference to the source survives. Closing the source also closes the view.
+Direct reads, writes and seeks on the source remain available and affect the view’s next operation.
 
 `readChar()` returns one `Character`, or `null` at end of stream. `writeChar(value)` takes exactly one `Character` and returns the stream. Both methods preserve CR and LF as individual characters.
 

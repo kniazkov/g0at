@@ -191,3 +191,32 @@ operation_result_t transfer_byte_array_stream(stream_object_t *stream,
         memory->position += (int64_t)length;
     return result;
 }
+
+void close_marked_byte_array_stream(stream_object_t *source) {
+    memory_stream_t *memory = (memory_stream_t *)source;
+    if (memory->state == MARKED && memory->array) {
+        drop_swept_reference(source->base.process, memory->array);
+        memory->array = NULL;
+    }
+}
+
+operation_result_t read_byte_array_character(stream_object_t *source, stream_encoding_t encoding) {
+    memory_stream_t *memory = (memory_stream_t *)source;
+    const byte_buffer_t *storage = get_byte_array_storage(memory->array);
+    uint64_t position = (uint64_t)memory->position;
+    if (position >= storage->length)
+        return operation_success(get_null_object());
+    size_t used;
+    gchar_t scalar;
+    stream_decoder_t decoder = {.encoding = encoding};
+    stream_decode_result_t result = decode_stream_scalar(&decoder,
+                                                         storage->data + position,
+                                                         storage->length - position,
+                                                         true,
+                                                         &used,
+                                                         &scalar);
+    memory->position += (int64_t)used;
+    if (result != STREAM_DECODE_SCALAR)
+        return operation_exception(get_exception_invalid_argument());
+    return operation_success(create_character_object(source->base.process, scalar));
+}
