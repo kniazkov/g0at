@@ -94,3 +94,9 @@ var shortText = shortWriter.encodedAs("ascii");
 expect(func() { shortText.writeLine("abc"); }, "backend failure");
 check(!shortText.closed);
 expect(func() { shortText.close(); }, "close failure");
+
+var lineView = lineSource.encodedAs("ascii");
+check(lineView.readLine() == "one");
+lineSource.flush();
+check(lineView.readLine() == "two" && lineView.readLine() == null);
+lineView.close();
