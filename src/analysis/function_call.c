@@ -4,10 +4,12 @@
  */
 #include "function_call.h"
 
+#include "access.h"
 #include "builtins/registry.h"
 #include "function_summary.h"
 #include "graph/declarations.h"
 #include "graph/expression.h"
+#include "graph/member_access.h"
 #include "graph/node.h"
 #include "model/builtin_function.h"
 #include "module_interface.h"
@@ -47,10 +49,12 @@ static bool has_unmodeled_flow(node_t *node) {
     return false;
 }
 
-const lattice_element_t *interpret_function_call(const lattice_element_t *function,
-                                                 const lattice_element_t *const *args,
-                                                 size_t count,
-                                                 abstract_state_t *caller) {
+const lattice_element_t *
+interpret_call_with_arguments(const lattice_element_t *function,
+                              const lattice_element_t *const *args,
+                              size_t count,
+                              abstract_state_t *caller,
+                              const allocation_identity_t *const *identities) {
     if (caller->control_flow != FLOW_NORMAL)
         return make_bottom_element();
     for (size_t i = 0; i < count; i++) {
@@ -130,9 +134,10 @@ const lattice_element_t *interpret_function_call(const lattice_element_t *functi
     state->return_value = &result;
     node_t *parameters = get_node_child(known->node, 0);
     for (size_t i = 0; i < get_node_child_count(parameters); i++) {
-        set_in_abstract_state(state,
-                              (declarator_t *)get_node_child(parameters, i),
-                              i < count ? args[i] : make_null_element());
+        const declarator_t *parameter = (const declarator_t *)get_node_child(parameters, i);
+        set_in_abstract_state(state, parameter, i < count ? args[i] : make_null_element());
+        if (identities && i < count && identities[i])
+            record_binding_identity(state, parameter, identities[i]);
     }
     for (size_t i = 0; i < get_node_child_count(body) && state->control_flow == FLOW_NORMAL; i++)
         state = execute_node(get_node_child(body, i), state, caller->arena);
@@ -144,15 +149,47 @@ const lattice_element_t *interpret_function_call(const lattice_element_t *functi
         /* Keep observations from terminated paths without importing their current facts. */
         state->control_flow = FLOW_UNREACHABLE;
         abstract_state_t *merged = join_abstract_states(state, frame->exits);
-        apply_abstract_call_state(caller, merged, known->node);
+        apply_abstract_call_state(caller, merged, known->node, identities != NULL);
         destroy_abstract_state(merged);
         destroy_abstract_state(frame->exits);
         frame->exits = NULL;
     } else {
         /* No normal exit: retain observed summaries, but stop the caller's path. */
-        apply_abstract_call_state(caller, state, known->node);
+        apply_abstract_call_state(caller, state, known->node, false);
         caller->control_flow = FLOW_UNREACHABLE;
     }
     destroy_abstract_state(state);
     return result;
+}
+
+const lattice_element_t *interpret_function_call(const lattice_element_t *function,
+                                                 const lattice_element_t *const *args,
+                                                 size_t count,
+                                                 abstract_state_t *caller) {
+    return interpret_call_with_arguments(function, args, count, caller, NULL);
+}
+
+const lattice_element_t *apply_setter_writes(const lattice_element_t *callee,
+                                             const allocation_identity_t *const *identities,
+                                             size_t count,
+                                             abstract_state_t *state) {
+    const function_summary_set_t *set =
+        get_function_summaries(((const known_function_element_t *)callee)->node);
+    for (size_t i = 0; i < set->field_write_count; ++i) {
+        const parameter_field_write_t *write = &set->field_writes[i];
+        const allocation_identity_t *id =
+            write->parameter_index < count ? identities[write->parameter_index] : NULL;
+        const node_t *target = (const node_t *)write->member;
+        const declarator_t *field =
+            id ? readable_own_field(id->site, target, write->member->name) : NULL;
+        if (!field || field->base.vtbl->type != NODE_VARIABLE_DECLARATOR) {
+            forget_abstract_values(state);
+            return make_top_element();
+        }
+        set_in_abstract_state_at(state,
+                                 field,
+                                 calculate_node((node_t *)write->literal, state, state->arena),
+                                 target->parent);
+    }
+    return make_null_element();
 }

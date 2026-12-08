@@ -148,7 +148,8 @@ static access_proof_t own_access(const node_t *observer, const declarator_t *dec
 
 const declarator_t *
 readable_own_field(const node_t *site, const node_t *observer, string_view_t name) {
-    if (enclosing_function(site) != enclosing_function(observer))
+    /* Tracked file-scope allocations have a unique activation even in a callee. */
+    if (enclosing_function(site) && enclosing_function(site) != enclosing_function(observer))
         return NULL;
     const declarator_t *decl = own_declaration(site, name);
     return decl && own_access(observer, decl) == ACCESS_PROOF_ALLOWED ? decl : NULL;

@@ -1,0 +1,4 @@
+const put=func(box){box.x=2;};
+var p={var x=0;}; var alias=p;
+put(p,[alias]);
+var result=p.x;

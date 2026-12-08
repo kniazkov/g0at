@@ -1,0 +1,4 @@
+one write 4 4 old top
+one immediate 4 9 member_access top
+one write 4 4 current top
+one immediate 4 30 member_access top

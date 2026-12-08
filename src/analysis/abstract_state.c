@@ -69,6 +69,7 @@ abstract_state_t *create_abstract_state(arena_t *arena) {
     abstract_state_t *state = (abstract_state_t *)ALLOC(sizeof(abstract_state_t));
     state->arena = arena;
     state->collector = NULL;
+    state->borrowed_read = NULL;
     state->values = create_avl_tree(declarator_comparator);
     state->values->copy_value = copy_value;
     state->values->destroy_value = destroy_value;
@@ -95,6 +96,7 @@ abstract_state_t *clone_abstract_state(const abstract_state_t *state) {
     abstract_state_t *copy = (abstract_state_t *)ALLOC(sizeof(abstract_state_t));
     copy->arena = state->arena;
     copy->collector = state->collector;
+    copy->borrowed_read = state->borrowed_read;
     copy->values = clone_avl_tree(state->values);
     copy->control_flow = state->control_flow;
     copy->loop = state->loop;
@@ -421,6 +423,7 @@ void forget_abstract_values(abstract_state_t *state) {
 typedef struct {
     abstract_state_t *caller;
     const node_t *function;
+    bool keep_identities;
 } call_copy_t;
 
 /** @brief Copies effects without exposing callee locals as live caller bindings. */
@@ -430,9 +433,9 @@ static void copy_call_entry(void *context, void *key, value_t value) {
     lattice_pair_t *old = get_from_avl_tree(copy->caller->values, key).ptr;
     lattice_pair_t *pair = ALLOC(sizeof(*pair));
     pair->refs = 0;
-    pair->identity = NULL;
-    pair->current = local_owner(key) == copy->function ? (old ? old->current : make_null_element())
-                                                       : source->current;
+    bool local = local_owner(key) == copy->function;
+    pair->identity = copy->keep_identities && !local ? source->identity : NULL;
+    pair->current = local ? (old ? old->current : make_null_element()) : source->current;
     pair->summary = lattice_join(copy->caller->arena,
                                  old ? old->summary : make_bottom_element(),
                                  source->summary);
@@ -441,10 +444,11 @@ static void copy_call_entry(void *context, void *key, value_t value) {
 
 void apply_abstract_call_state(abstract_state_t *caller,
                                const abstract_state_t *result,
-                               const node_t *function) {
+                               const node_t *function,
+                               bool keep_identities) {
     caller->builtin_bindings_unknown |= result->builtin_bindings_unknown;
     caller->concurrent_bindings |= result->concurrent_bindings;
-    call_copy_t copy = {caller, function};
+    call_copy_t copy = {caller, function, keep_identities};
     avl_tree_for_each(result->values, copy_call_entry, &copy);
 }
 
@@ -459,7 +463,7 @@ static void reset_local(void *context, void *key, value_t value) {
 }
 
 void reset_abstract_call_locals(abstract_state_t *state, const node_t *function) {
-    call_copy_t copy = {state, function};
+    call_copy_t copy = {.caller = state, .function = function};
     avl_tree_for_each(state->values, reset_local, &copy);
 }
 

@@ -61,6 +61,8 @@ struct abstract_state_t {
 
     /** @brief An untracked write may have shadowed root-provided names. */
     bool builtin_bindings_unknown;
+    /** A direct argument read borrowed by a proven non-escaping setter. */
+    const struct node_t *borrowed_read;
     bool concurrent_bindings; /**< Shared mutable facts cannot survive concurrent execution. */
     bool module_constants; /**< Preserve original file-scope constants in module analysis only. */
 
@@ -171,7 +173,8 @@ void forget_abstract_values(abstract_state_t *state);
 /** @brief Imports call effects and summaries, keeping caller-local bindings intact. */
 void apply_abstract_call_state(abstract_state_t *caller,
                                const abstract_state_t *result,
-                               const node_t *function);
+                               const node_t *function,
+                               bool keep_identities);
 
 /** @brief Resets locals from an earlier invocation of the same function. */
 void reset_abstract_call_locals(abstract_state_t *state, const node_t *function);

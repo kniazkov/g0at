@@ -13,5 +13,19 @@ const lattice_element_t *interpret_function_call(const lattice_element_t *functi
                                                  size_t count,
                                                  abstract_state_t *caller);
 
+/** Interpret a proven setter with reference identities retained during argument evaluation. */
+const lattice_element_t *
+interpret_call_with_arguments(const lattice_element_t *function,
+                              const lattice_element_t *const *args,
+                              size_t count,
+                              abstract_state_t *caller,
+                              const allocation_identity_t *const *identities);
+
+/** Transfer the setter summary at an immediate call without visiting deferred code. */
+const lattice_element_t *apply_setter_writes(const lattice_element_t *callee,
+                                             const allocation_identity_t *const *identities,
+                                             size_t count,
+                                             abstract_state_t *state);
+
 /** @brief Saves the state of a normal return before its path terminates. */
 void collect_abstract_return(abstract_state_t *state);

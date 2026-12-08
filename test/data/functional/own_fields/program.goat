@@ -4,3 +4,9 @@ var counter=0; const assigned={var x=(counter=3);}; println(assigned.x); println
 var calls=0; const side={var x=++calls;}; println(side.x); println(calls);
 var child=p -> {}; println(child.x);
 alias.x=11; println(p.x);
+const put=func(box){box.x=2;}; const pair=func(a,b){a.x=4;b.x=5;};
+var callsBefore=calls; put(p,++calls); println(alias.x); println(q.x); println(calls-callsBefore);
+pair(p,alias); println(p.x);
+var current=p; put(current,current=q); println(p.x); println(current.x);
+const maybe=func(box,skip){if(skip)return;box.x=6;};
+maybe(q,true); println(q.x); maybe(q,false); println(q.x);

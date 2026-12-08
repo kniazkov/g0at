@@ -93,6 +93,8 @@ void write_expression_binding(abstract_state_t *state,
 }
 
 void observe_reference_read(abstract_state_t *state, const node_t *read) {
+    if (state->borrowed_read == read)
+        return;
     const variable_t *var = (const variable_t *)read;
     if (!var->declarator || var->dynamic_lookup)
         return;

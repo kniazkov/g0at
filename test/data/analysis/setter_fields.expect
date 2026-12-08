@@ -1,0 +1,13 @@
+one write 5 5 out int=2
+one immediate 5 9 member_access int=2
+one write 5 5 copied int=2
+one immediate 5 25 member_access int=2
+one write 5 5 untouched int=9
+one immediate 5 48 member_access int=9
+one write 5 5 evaluated int=1
+one write 7 7 repeated int=5
+one immediate 7 14 member_access int=5
+one write 9 9 first int=4
+one immediate 9 11 member_access int=4
+one write 9 9 second int=5
+one immediate 9 27 member_access int=5

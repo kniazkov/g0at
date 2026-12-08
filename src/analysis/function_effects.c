@@ -132,16 +132,23 @@ body_stores(const node_t *function, arena_t *arena, size_t *count) {
     return writes;
 }
 
+bool has_parameter_field_writes(function_summary_set_t *set) {
+    if (!set->stores_analyzed) {
+        set->field_writes = body_stores(set->function, set->arena, &set->field_write_count);
+        set->stores_analyzed = true;
+    }
+    return set->field_write_count != 0;
+}
+
 void analyze_function_direct_effects(node_t *root) {
     if (root->vtbl->type == NODE_FUNCTION_OBJECT) {
         function_summary_set_t *set = get_function_summaries(root);
-        size_t count = 0;
-        const parameter_field_write_t *writes =
-            set->head ? body_stores(root, set->arena, &count) : NULL;
+        if (set->head)
+            has_parameter_field_writes(set);
         for (function_summary_t *summary = set->head; summary; summary = summary->next) {
             summary->direct_effects = FUNCTION_EFFECT_NONE;
-            summary->field_write_count = count;
-            summary->field_writes = writes;
+            summary->field_write_count = set->field_write_count;
+            summary->field_writes = set->field_writes;
             summary->has_calls = false;
             summary->effect_calls = NULL;
             summary->effects = FUNCTION_EFFECT_UNKNOWN;
