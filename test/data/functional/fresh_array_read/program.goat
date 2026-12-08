@@ -1,0 +1,18 @@
+var n=41; var first=[10,20][0]; var after=n;
+var i=0;
+var selected=[++i,++i][i=i-2];
+var steps=i;
+var j=0;
+var before=[j,j=9][j++ - 9];
+var end=j;
+println(first); println(after); println(selected); println(steps); println(before); println(end);
+try { [][0]; } catch(e) { println(e); }
+try { [10][-1]; } catch(e) { println(e); }
+try { [10][1]; } catch(e) { println(e); }
+var original=[10]; var alias=original;
+alias[0]=77;
+var result=original[0];
+println(result);
+var calls=0; const obj={}; obj["[]"]=func(){calls=4;return 7;};
+println(obj[0]); println(calls);
+const f=func(){return arguments[0];}; println(f(31));

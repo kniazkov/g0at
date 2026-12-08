@@ -1,0 +1,7 @@
+one write 1 1 first int=10
+one immediate 1 21 index_access int=10
+one write 1 1 after int=41
+one write 3 3 selected int=1
+one write 4 4 steps int=0
+one write 6 6 before int=0
+one write 7 7 end int=10

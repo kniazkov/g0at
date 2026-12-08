@@ -374,3 +374,10 @@ unknown_call_captured_local
 unknown_call_exposed_scope
 unknown_call_flat_scope
 unknown_call_concurrent_local
+fresh_array_read
+array_alias_read
+array_custom_index
+fresh_array_empty
+fresh_array_negative
+fresh_array_past_end
+fresh_array_unknown_position

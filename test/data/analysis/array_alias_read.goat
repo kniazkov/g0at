@@ -1,0 +1,3 @@
+var original=[10]; var alias=original;
+alias[0]=77;
+var result=original[0];
