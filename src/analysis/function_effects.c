@@ -132,6 +132,42 @@ body_stores(const node_t *function, arena_t *arena, size_t *count) {
     return writes;
 }
 
+/** Only lexical reads, simple storage and calls can occur in the initial proof.
+ * Creating a closure or an object, or exposing this, can publish the activation. */
+static bool keeps_scope_private(const node_t *node) {
+    switch (node->vtbl->type) {
+        case NODE_VARIABLE: {
+            const variable_t *var = (const variable_t *)node;
+            return var->declarator && !var->dynamic_lookup
+                   && !(var->name.length == 4 && !MEMCMP(var->name.data, U"this", 4));
+        }
+        case NODE_FUNCTION_BODY:
+        case NODE_STATEMENT_EXPRESSION:
+        case NODE_VARIABLE_DECLARATION:
+        case NODE_VARIABLE_DECLARATOR:
+        case NODE_CONSTANT_DECLARATION:
+        case NODE_CONSTANT_DECLARATOR:
+        case NODE_RETURN:
+        case NODE_EXPRESSION_PARENTHESIZED:
+        case NODE_SIMPLE_ASSIGNMENT:
+        case NODE_FUNCTION_CALL:
+            for (size_t i = 0; i < get_node_child_count(node); ++i)
+                if (!keeps_scope_private(get_node_child(node, i)))
+                    return false;
+            return true;
+        default:
+            return is_scalar_literal(node);
+    }
+}
+
+bool function_keeps_scope_private(function_summary_set_t *set) {
+    if (!set->local_scope_checked) {
+        set->local_scope_private = keeps_scope_private(get_node_child(set->function, 1));
+        set->local_scope_checked = true;
+    }
+    return set->local_scope_private;
+}
+
 bool has_parameter_field_writes(function_summary_set_t *set) {
     if (!set->stores_analyzed) {
         set->field_writes = body_stores(set->function, set->arena, &set->field_write_count);

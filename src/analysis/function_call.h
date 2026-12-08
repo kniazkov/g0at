@@ -13,9 +13,10 @@ const lattice_element_t *interpret_function_call(const lattice_element_t *functi
                                                  size_t count,
                                                  abstract_state_t *caller);
 
-/** Interpret a proven setter with reference identities retained during argument evaluation. */
+/** Interpret an AST call with its lexical site and any retained setter argument identities. */
 const lattice_element_t *
-interpret_call_with_arguments(const lattice_element_t *function,
+interpret_call_with_arguments(const node_t *site,
+                              const lattice_element_t *function,
                               const lattice_element_t *const *args,
                               size_t count,
                               abstract_state_t *caller,

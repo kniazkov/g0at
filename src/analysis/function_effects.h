@@ -12,6 +12,9 @@
 
 #include "function_summary.h"
 
+/** Whether the body has no path for publishing its lexical activation. */
+bool function_keeps_scope_private(function_summary_set_t *set);
+
 /** Whether every statement is a proven literal store through a parameter. */
 bool has_parameter_field_writes(function_summary_set_t *set);
 

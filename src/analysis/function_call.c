@@ -50,7 +50,8 @@ static bool has_unmodeled_flow(node_t *node) {
 }
 
 const lattice_element_t *
-interpret_call_with_arguments(const lattice_element_t *function,
+interpret_call_with_arguments(const node_t *site,
+                              const lattice_element_t *function,
                               const lattice_element_t *const *args,
                               size_t count,
                               abstract_state_t *caller,
@@ -73,12 +74,12 @@ interpret_call_with_arguments(const lattice_element_t *function,
     /* Call dependencies are not solved by the initial return-type pass. */
     if (caller->type_analysis_incomplete) {
         *caller->type_analysis_incomplete = true;
-        forget_abstract_values(caller);
+        forget_unknown_call_values(caller, site);
         return make_top_element();
     }
     if (function->type != LATTICE_KNOWN_FUNCTION) {
         if (lattice_may_dispatch_operator(function) || function->type == LATTICE_FUNCTION)
-            forget_abstract_values(caller);
+            forget_unknown_call_values(caller, site);
         return make_top_element();
     }
     const known_function_element_t *known = (const known_function_element_t *)function;
@@ -166,7 +167,7 @@ const lattice_element_t *interpret_function_call(const lattice_element_t *functi
                                                  const lattice_element_t *const *args,
                                                  size_t count,
                                                  abstract_state_t *caller) {
-    return interpret_call_with_arguments(function, args, count, caller, NULL);
+    return interpret_call_with_arguments(NULL, function, args, count, caller, NULL);
 }
 
 const lattice_element_t *apply_setter_writes(const lattice_element_t *callee,

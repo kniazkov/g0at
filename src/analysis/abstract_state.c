@@ -6,7 +6,9 @@
 
 #include "abstract_state.h"
 
+#include "function_effects.h"
 #include "graph/declarations.h"
+#include "graph/expression.h"
 #include "graph/member_access.h"
 #include "graph/variable.h"
 #include "lattice.h"
@@ -413,6 +415,37 @@ static void forget_entry(void *context, void *key, value_t value) {
         return;
     }
     set_in_abstract_state(context, key, make_top_element());
+}
+
+typedef struct {
+    abstract_state_t *state;
+    const node_t *body;
+} unknown_call_t;
+
+static void forget_reachable_binding(void *context, void *key, value_t value) {
+    const unknown_call_t *call = context;
+    const declarator_t *decl = key;
+    const node_t *parent = decl->base.parent;
+    if (decl->base.vtbl && decl->base.vtbl->type == NODE_VARIABLE_DECLARATOR && parent
+        && parent->parent == call->body) {
+        const lattice_element_t *v = ((const lattice_pair_t *)value.ptr)->current;
+        if (v->type == LATTICE_NULL || is_numeric_lattice_element(v) || is_string_lattice_element(v)
+            || is_character_lattice_element(v) || is_boolean_lattice_element(v))
+            return;
+    }
+    forget_entry(call->state, key, value);
+}
+
+void forget_unknown_call_values(abstract_state_t *state, const node_t *site) {
+    const node_t *function = declaration_owner(site);
+    if (!function || state->concurrent_bindings
+        || !function_keeps_scope_private(get_function_summaries(function))) {
+        forget_abstract_values(state);
+        return;
+    }
+    state->builtin_bindings_unknown = true;
+    unknown_call_t call = {state, get_node_child(function, 1)};
+    avl_tree_for_each(state->values, forget_reachable_binding, &call);
 }
 
 void forget_abstract_values(abstract_state_t *state) {

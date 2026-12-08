@@ -369,3 +369,8 @@ setter_unknown_call
 setter_ambiguous
 setter_published_argument
 setter_constant_field
+unknown_call_private_scalar
+unknown_call_captured_local
+unknown_call_exposed_scope
+unknown_call_flat_scope
+unknown_call_concurrent_local

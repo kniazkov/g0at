@@ -167,8 +167,11 @@ void refine_abstract_binding(abstract_state_t *state,
                              const declarator_t *declarator,
                              const lattice_element_t *value);
 
-/** @brief Invalidates facts after an unknown call. */
+/** @brief Invalidates facts after an operation with unbounded effects. */
 void forget_abstract_values(abstract_state_t *state);
+
+/** Forget caller-visible facts, preserving only proven private scalar cells at this call site. */
+void forget_unknown_call_values(abstract_state_t *state, const struct node_t *site);
 
 /** @brief Imports call effects and summaries, keeping caller-local bindings intact. */
 void apply_abstract_call_state(abstract_state_t *caller,

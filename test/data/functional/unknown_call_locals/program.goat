@@ -1,0 +1,12 @@
+var shared=3;
+const privateLocal=func(callback){var local=41; callback(); return local;};
+println(privateLocal(func(){shared=8;})); println(shared);
+const captured=func(callback){var local=41; const write=func(){local=9;}; callback(write); return local;};
+println(captured(func(write){write();}));
+const exposed=func(callback){var local=41; callback(this); return local;};
+const change=func(scope){scope.local=7;};
+println(exposed(change));
+const flattened=func(callback){var local=41; callback(this.flat()); return local;};
+println(flattened(change));
+const threaded=func(callback){var local=41; const worker=func(){local=13;}; callback(worker); return local;};
+println(threaded(func(worker){join(spawn(worker));}));
