@@ -7,3 +7,4 @@
 
 bool test_function_effect_captures();
 bool test_function_effect_unknown();
+bool test_parameter_field_writes();

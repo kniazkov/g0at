@@ -11,6 +11,7 @@
 #include "goat/unicode.h"
 #include "graph/common_methods.h"
 #include "graph/expression.h"
+#include "graph/member_access.h"
 #include "graph/variable.h"
 #include "lib/memory/allocate.h"
 #include "test_macro.h"
@@ -107,6 +108,56 @@ bool test_function_effect_unknown() {
     analyze_function_direct_effects(root);
     ASSERT(live->direct_effects == FUNCTION_EFFECT_NONE);
     ASSERT(event->function_summary->direct_effects == FUNCTION_EFFECT_NONE);
+    destroy_options(options);
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_parameter_field_writes() {
+    arena_t *arena = create_arena(16);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root =
+        parse_analysis_test_program(&memory,
+                                    STATIC_STRING(U"const set=func(a,b){a.x=2;b.y=true;a.x=3;};"
+                                                  U"var o={var x=0;var y=0;};set(o,o);"));
+    ASSERT(root);
+    options_t *options = create_options();
+    analysis_collector_t *collector = create_analysis_collector(arena);
+    ASSERT(!analyze(root, &memory, options, collector));
+    analysis_event_query_t query = {.kind = ANALYSIS_FUNCTION_SUMMARY, .row = 1};
+    const analysis_event_t *event = find_analysis_event(collector, NULL, &query);
+    ASSERT(event && event->function_summary->field_write_count == 3);
+    const function_summary_t *snapshot = event->function_summary;
+    const parameter_field_write_t *writes = snapshot->field_writes;
+    ASSERT(snapshot->effects != FUNCTION_EFFECT_NONE);
+    ASSERT(writes[0].parameter_index == 0 && writes[1].parameter_index == 1
+           && writes[2].parameter_index == 0);
+    ASSERT(writes[0].member->name.data[0] == U'x' && writes[1].member->name.data[0] == U'y'
+           && writes[2].member->name.data[0] == U'x');
+    ASSERT(integer_literal_value(writes[0].literal) == 2
+           && writes[1].literal->vtbl->type == NODE_TRUE
+           && integer_literal_value(writes[2].literal) == 3);
+    function_summary_t *live = get_function_summaries(event->node)->head;
+    ASSERT(live->field_writes != writes);
+    reset_function_summary(live);
+    ASSERT(!live->field_writes && !live->field_write_count && snapshot->field_write_count == 3);
+    string_value_t unsupported[] = {
+        STATIC_STRING(U"const f=func(p){if(input()){p.x=1;}};f({});"),
+        STATIC_STRING(U"const f=func(p){if(input()){return;}p.x=1;};f({});"),
+        STATIC_STRING(U"const f=func(p){p.x=1;print(0);};f({});"),
+        STATIC_STRING(U"const f=func(p){p.x=1;p={};};f({});"),
+        STATIC_STRING(U"const f=func(p){p[\"x\"]=1;};f({});"),
+        STATIC_STRING(U"const f=func(p){p.x=p.y;};f({});"),
+    };
+    for (size_t i = 0; i < sizeof(unsupported) / sizeof(*unsupported); ++i) {
+        root = parse_analysis_test_program(&memory, unsupported[i]);
+        ASSERT(root);
+        collector = create_analysis_collector(arena);
+        ASSERT(!analyze(root, &memory, options, collector));
+        event = find_analysis_event(collector, NULL, &query);
+        ASSERT(event && !event->function_summary->field_writes
+               && !event->function_summary->field_write_count);
+    }
     destroy_options(options);
     destroy_arena(arena);
     return true;
