@@ -46,6 +46,20 @@ typedef struct {
     assignment_t base;
 } simple_assignment_t;
 
+/** The VM retains the receiver before evaluating the RHS. The cell must still
+ * be proven after RHS effects, including reassignment or escape of the receiver. */
+static void store_property(abstract_state_t *state,
+                           const node_t *assignment,
+                           const declarator_t *retained,
+                           const lattice_element_t *value) {
+    const node_t *target = get_node_child(assignment, 0);
+    if (retained && retained->base.vtbl->type == NODE_VARIABLE_DECLARATOR
+        && tracked_own_field(target, state) == retained)
+        set_in_abstract_state_at(state, retained, value, assignment);
+    else
+        forget_abstract_values(state);
+}
+
 /** @brief Implements @ref node_vtbl_t::calculate. */
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const assignment_t *expr = (const assignment_t *)node;
@@ -57,6 +71,7 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
                 return make_bottom_element();
         }
     }
+    const declarator_t *retained = tracked_own_field(target, state);
     const lattice_element_t *value = calculate_expression(expr->right_operand, state, arena);
     if (state->control_flow == FLOW_NORMAL
         && expr->left_operand->base.base.vtbl->type == NODE_VARIABLE) {
@@ -75,7 +90,7 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     }
     if (state->control_flow == FLOW_NORMAL
         && expr->left_operand->base.base.vtbl->type != NODE_VARIABLE) {
-        forget_abstract_values(state);
+        store_property(state, node, retained, value);
     }
     return value;
 }
@@ -142,6 +157,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     node_t *target = get_node_child(node, 0);
     if (target->vtbl->type != NODE_VARIABLE)
         visit_reachable_children(target, state, collector);
+    const declarator_t *retained = tracked_own_field(target, *state);
     const lattice_element_t *value =
         visit_reachable_node(get_node_child(node, 1), state, collector);
     if ((*state)->control_flow == FLOW_NORMAL) {
@@ -155,7 +171,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
                     ((variable_t *)target)->dynamic_lookup ? NULL : get_node_child(node, 1),
                     &decl->base);
         } else {
-            forget_abstract_values(*state);
+            store_property(*state, node, retained, value);
         }
     }
     return value;

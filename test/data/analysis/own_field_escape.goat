@@ -1,0 +1,2 @@
+var p={var x=1;}; var alias=p; var published=[alias];
+alias.x=9; var unknown=p.x;

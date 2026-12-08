@@ -1,1 +1,7 @@
-one write 2 2 stale top
+one write 3 3 updated int=11
+one write 3 3 untouched int=5
+one write 3 3 sibling int=3
+one write 5 5 joined set=11,17
+one write 5 5 alsoJoined set=11,17
+one immediate 3 25 member_access int=11
+one immediate 5 32 member_access set=11,17
