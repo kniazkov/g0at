@@ -1,0 +1,6 @@
+const s="Goat"; var saved=41;
+var n=s["length"]; var missing=s[0];
+var after=saved; var code=ord(s.charAt(0));
+var ownMethod=s["charAt"]; var rootMethod=s["flat"]; var absent=s["absent"];
+var i=0; var side=s[i++]; var count=i;
+var variableKey=input(); var unknown=s[variableKey]; var intact=saved;

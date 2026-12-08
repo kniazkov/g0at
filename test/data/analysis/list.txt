@@ -381,3 +381,7 @@ fresh_array_empty
 fresh_array_negative
 fresh_array_past_end
 fresh_array_unknown_position
+string_index_properties
+string_index_receiver_order
+string_index_dynamic
+string_index_unknown_length

@@ -1,0 +1,2 @@
+const read=func(){var s="Goat"; var n=s[s="length"]; return n;};
+var result=read();
