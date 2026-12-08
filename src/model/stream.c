@@ -67,6 +67,9 @@ close_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thre
     if (os_mutex_depth(p->initialization_mutex) && !pause_module_initializer(p, &pause))
         return invalid_operation();
     resource_cleanup_batch_t batch = {0};
+    os_mutex_t *gate = encoded_stream_gate(stream);
+    const byte_stream_backend_t *backend =
+        (stream->capabilities & STREAM_WRITABLE) ? stream->bytes : NULL;
     if (!request_resource_close(control, &batch)) {
         resume_module_initializer(&pause);
         return operation_success(get_null_object());
@@ -74,14 +77,24 @@ close_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thre
     retain_resource_control(control);
     gc_participant_t *wait = gc_call_wait_begin(thread);
     size_t depth = process_execution_suspend(p);
+    if (gate && lock_os_mutex(gate) != OS_THREAD_OK)
+        abort();
+    int flush_status = gate && backend && backend->flush
+                           ? flush_before_resource_close(control, backend->flush)
+                           : 0;
     drain_resource_cleanup_batch(&batch);
     int status;
     if (!wait_resource_closed(control, &status))
+        abort();
+    if (gate && unlock_os_mutex(gate) != OS_THREAD_OK)
         abort();
     release_resource_control(control, NULL);
     process_execution_resume(p, depth);
     resume_module_initializer(&pause);
     gc_call_wait_end(wait);
+    if (flush_status)
+        return backend->error ? operation_exception(backend->error(p, flush_status))
+                              : invalid_operation();
     if (status)
         return stream->close_error ? operation_exception(stream->close_error(p, status))
                                    : invalid_operation();

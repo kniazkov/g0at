@@ -234,6 +234,8 @@ both `seek` and `tell` with `INVALID_OPERATION`. Byte writes require a `ByteArra
 Calling `flush()` on an open read-only stream returns the receiver without invoking
 the backend. Read, write and flush failures leave the stream open.
 
+A writable encoding view passes encoded bytes to its source during each write. Calling `flush()` also flushes the source and returns the view. Closing the view flushes the source and then closes it even if flushing fails. If both operations fail, the caller receives the original flush error. A second close on either object returns `null`.
+
 The first `close()` claims the resource and returns `null` on success. Its caller
 receives any close error. As soon as closing starts, `closed` becomes true and
 all capability flags become false. Later close calls return `null`. Reading,

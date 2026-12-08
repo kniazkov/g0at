@@ -125,6 +125,13 @@ bool request_resource_close(resource_control_t *control, resource_cleanup_batch_
     return true;
 }
 
+int flush_before_resource_close(resource_control_t *control, resource_cleanup_close_t flush) {
+    checked(lock_os_mutex(control->mutex));
+    int status = flush(control->payload);
+    checked(unlock_os_mutex(control->mutex));
+    return status;
+}
+
 void release_resource_control(resource_control_t *control, resource_cleanup_batch_t *batch) {
     size_t count = atomic_fetch_sub_explicit(&control->references, 1, memory_order_acq_rel);
     if (!count)

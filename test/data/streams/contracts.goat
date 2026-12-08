@@ -100,3 +100,26 @@ check(lineView.readLine() == "one");
 lineSource.flush();
 check(lineView.readLine() == "two" && lineView.readLine() == null);
 lineView.close();
+
+var bothFail = flushAndCloseFail.encodedAs("ascii");
+expect(func() { bothFail.flush(); }, "backend failure");
+check(bothFail.canWrite && flushAndCloseFail.canWrite);
+expect(func() { bothFail.close(); }, "backend failure");
+check(bothFail.closed && flushAndCloseFail.closed && !bothFail.canWrite);
+check(bothFail.close() == null && flushAndCloseFail.close() == null);
+expect(func() { bothFail.flush(); }, "INVALID_OPERATION");
+var closeFails = onlyCloseFails.encodedAs("ascii");
+check(closeFails.flush() == closeFails && onlyCloseFails.canWrite);
+expect(func() { closeFails.close(); }, "close failure");
+check(closeFails.closed && onlyCloseFails.closed && closeFails.close() == null);
+
+var busyView = busySource.encodedAs("ascii");
+var writing = spawn(func() { busyView.write("abcd"); });
+while (busySource.tell() == 0) {}
+var closing = spawn(func() { busyView.close(); });
+while (!busySource.closed) {}
+check(busyView.close() == null && busySource.close() == null);
+writeSignal.flush();
+join(writing);
+join(closing);
+writeSignal.close();

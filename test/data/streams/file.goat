@@ -264,3 +264,15 @@ var brokenLine = #410aff.stream().encodedAs("ascii");
 check(brokenLine.readLine() == "A");
 rejected(func() { brokenLine.readLine(); });
 brokenLine.close();
+
+const closeSource = func(raw) {
+    var view = raw.encodedAs("ascii");
+    check(view.readLine() == "A");
+    raw.close();
+    check(view.closed && !view.canRead && !view.canWrite);
+    rejected(func() { view.readLine(); });
+    rejected(func() { view.flush(); });
+    check(view.close() == null);
+};
+closeSource(#410d0a42.stream());
+closeSource(open("close-source.bin", "rwct").write(#410d0a42).seek(0));
