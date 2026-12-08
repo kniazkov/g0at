@@ -12,7 +12,7 @@
 #include <assert.h>
 
 /** @brief Scalar literals have no observable evaluation. */
-static bool is_literal(const node_t *node) {
+bool is_scalar_literal(const node_t *node) {
     switch (node->vtbl->type) {
         case NODE_NULL:
         case NODE_TRUE:
@@ -43,7 +43,7 @@ static bool has_only_scalar_operations(const node_t *node) {
 
 bool can_discard_expression(const node_t *node) {
     node = replacement_result(node);
-    if (is_literal(node))
+    if (is_scalar_literal(node))
         return true;
     if (!has_only_scalar_operations(node))
         return false;
@@ -100,7 +100,7 @@ node_t *simplify_constant_expression(node_t *node, arena_t *arena) {
         if (!count)
             return node;
         for (size_t i = 0; i < count; i++) {
-            if (!is_literal(replacement_result(get_node_child(node, i))))
+            if (!is_scalar_literal(replacement_result(get_node_child(node, i))))
                 return node;
         }
         abstract_state_t *state = create_abstract_state(arena);

@@ -138,6 +138,7 @@ static test_description_t test_list[] = {
     {"C contract types", test_c_contract_types},
     {"C contract checks", test_c_contract_checks},
     {"function purity limits", test_function_purity_limits},
+    {"parameter field writes", test_parameter_field_writes},
     {"function capture effects", test_function_effect_captures},
     {"function unknown effects", test_function_effect_unknown},
     {"mutual recursion limits", test_mutual_recursion_limits},

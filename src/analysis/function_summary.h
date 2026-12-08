@@ -63,6 +63,14 @@ typedef struct c_call_t {
     const struct function_summary_t *target;
 } c_call_t;
 
+/** One store on normal completion of a straight-line setter. The member access
+ * retains the field name and the lexical site needed to check access at a call. */
+typedef struct {
+    size_t parameter_index;
+    const struct member_access_t *member;
+    const node_t *literal;
+} parameter_field_write_t;
+
 /**
  * @brief Arena-owned record; function and immutable lattice elements are borrowed.
  * Parameter storage belongs to the record's arena. Borrowed data must outlive the record.
@@ -78,7 +86,9 @@ typedef struct function_summary_t {
     const lattice_element_t **parameter_types; /**< Treat as immutable after registration. */
     const lattice_element_t *return_type;
     uint32_t effects; /**< Transitive may-effects; zero proves purity, UNKNOWN blocks the proof. */
-    uint32_t direct_effects; /**< Syntactic body effects, excluding called and nested bodies. */
+    uint32_t direct_effects;  /**< Syntactic body effects, excluding called and nested bodies. */
+    size_t field_write_count; /**< Zero when no unconditional sequence is proven. */
+    const parameter_field_write_t *field_writes; /**< Source order, including repeated targets. */
     bool has_calls;
     c_call_t *effect_targets; /**< Call targets from complete generic operator proofs. */
     function_effect_call_t *effect_calls; /**< Arena-owned call sites, excluding nested bodies. */

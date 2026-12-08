@@ -32,6 +32,8 @@ void reset_function_summary(function_summary_t *summary) {
     summary->return_type = make_top_element();
     summary->effects = FUNCTION_EFFECT_UNKNOWN;
     summary->direct_effects = FUNCTION_EFFECT_UNKNOWN;
+    summary->field_writes = NULL;
+    summary->field_write_count = 0;
     summary->has_calls = false;
     summary->effect_calls = NULL;
     summary->effect_targets = NULL;
@@ -57,6 +59,12 @@ const function_summary_t *snapshot_function_summary(arena_t *arena,
         memcpy(parameters,
                summary->parameter_types,
                summary->parameter_count * sizeof(*parameters));
+    if (summary->field_write_count) {
+        size_t bytes = summary->field_write_count * sizeof(*summary->field_writes);
+        parameter_field_write_t *writes = alloc_from_arena(arena, bytes);
+        memcpy(writes, summary->field_writes, bytes);
+        copy->field_writes = writes;
+    }
     function_capture_t **tail = &copy->captures;
     for (const function_capture_t *capture = summary->captures; capture; capture = capture->next) {
         *tail = alloc_from_arena(arena, sizeof(**tail));

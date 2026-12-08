@@ -11,6 +11,9 @@
 #pragma once
 #include "graph/node.h"
 
+/** Whether evaluation produces an immutable scalar literal without side effects. */
+bool is_scalar_literal(const node_t *node);
+
 /** @brief Replaces proven expressions and branches after analysis has finished. */
 void simplify_graph(node_t *root, arena_t *arena);
 /** @brief Restores archived originals before binding and analyzing the graph again. */

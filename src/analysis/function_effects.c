@@ -9,8 +9,10 @@
 #include "goat/unicode.h"
 #include "graph/common_methods.h"
 #include "graph/expression.h"
+#include "graph/member_access.h"
 #include "graph/variable.h"
 #include "operator.h"
+#include "simplification.h"
 
 const function_capture_t *find_function_capture(const function_summary_t *summary,
                                                 const declarator_t *declarator,
@@ -82,11 +84,64 @@ void collect_node_direct_effects(const node_t *node, function_summary_t *summary
         unknown_direct_effects(node, summary, arena);
 }
 
+/** Match only a direct lexical parameter and an immutable scalar RHS. */
+static bool
+parameter_store(const node_t *statement, const node_t *parameters, parameter_field_write_t *write) {
+    if (statement->vtbl->type != NODE_STATEMENT_EXPRESSION)
+        return false;
+    const node_t *assignment = get_node_child(statement, 0);
+    if (!assignment || assignment->vtbl->type != NODE_SIMPLE_ASSIGNMENT)
+        return false;
+    const node_t *target = get_node_child(assignment, 0);
+    const node_t *literal = get_node_child(assignment, 1);
+    if (target->vtbl->type != NODE_MEMBER_ACCESS || !is_scalar_literal(literal))
+        return false;
+    const node_t *receiver = get_node_child(target, 0);
+    if (receiver->vtbl->type != NODE_VARIABLE)
+        return false;
+    const variable_t *var = (const variable_t *)receiver;
+    if (var->dynamic_lookup || !var->declarator || is_arguments_name(var->name)
+        || is_launch_constant_name(var->name)
+        || (var->name.length == 4 && !MEMCMP(var->name.data, U"this", 4)))
+        return false;
+    for (size_t i = 0; i < get_node_child_count(parameters); ++i) {
+        if (get_node_child(parameters, i) == &var->declarator->base) {
+            *write = (parameter_field_write_t){i, (const member_access_t *)target, literal};
+            return true;
+        }
+    }
+    return false;
+}
+
+/** The entire body must match. A recognized prefix gives no postcondition in isolation. */
+static const parameter_field_write_t *
+body_stores(const node_t *function, arena_t *arena, size_t *count) {
+    const node_t *parameters = get_node_child(function, 0);
+    const node_t *body = get_node_child(function, 1);
+    size_t length = get_node_child_count(body);
+    parameter_field_write_t *writes = NULL;
+    for (size_t i = 0; i < length; ++i) {
+        parameter_field_write_t write;
+        if (!parameter_store(get_node_child(body, i), parameters, &write))
+            return NULL;
+        if (!writes)
+            writes = alloc_from_arena(arena, length * sizeof(*writes));
+        writes[i] = write;
+    }
+    *count = length;
+    return writes;
+}
+
 void analyze_function_direct_effects(node_t *root) {
     if (root->vtbl->type == NODE_FUNCTION_OBJECT) {
         function_summary_set_t *set = get_function_summaries(root);
+        size_t count = 0;
+        const parameter_field_write_t *writes =
+            set->head ? body_stores(root, set->arena, &count) : NULL;
         for (function_summary_t *summary = set->head; summary; summary = summary->next) {
             summary->direct_effects = FUNCTION_EFFECT_NONE;
+            summary->field_write_count = count;
+            summary->field_writes = writes;
             summary->has_calls = false;
             summary->effect_calls = NULL;
             summary->effects = FUNCTION_EFFECT_UNKNOWN;
