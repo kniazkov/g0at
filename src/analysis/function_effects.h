@@ -12,6 +12,9 @@
 
 #include "function_summary.h"
 
+/** Whether every statement is a proven literal store through a parameter. */
+bool has_parameter_field_writes(function_summary_set_t *set);
+
 /** @brief Scans all branches of registered bodies; nested bodies are analyzed separately. */
 void analyze_function_direct_effects(node_t *root);
 

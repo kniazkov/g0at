@@ -125,6 +125,9 @@ typedef struct function_summary_set_t {
     size_t parameter_count;
     function_summary_t *head;
     function_summary_t *tail;
+    bool stores_analyzed;
+    size_t field_write_count;
+    const parameter_field_write_t *field_writes;
 } function_summary_set_t;
 
 /** @brief Starts an empty set; no signature is inferred for an uncalled function. */

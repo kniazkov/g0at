@@ -361,3 +361,11 @@ own_field_receiver
 own_field_unknown_write
 own_field_dynamic_write
 own_field_escape
+setter_fields
+setter_rebound_argument
+setter_conditional
+setter_early
+setter_unknown_call
+setter_ambiguous
+setter_published_argument
+setter_constant_field

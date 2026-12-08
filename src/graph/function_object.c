@@ -5,6 +5,7 @@
  */
 
 #include "analysis/c_body.h"
+#include "analysis/function_effects.h"
 #include "analysis/function_summary.h"
 #include "analysis/lattice.h"
 #include "analysis/reachability.h"
@@ -61,6 +62,8 @@ arg_generate_bytecode(node_t *node, code_builder_t *code, data_builder_t *data) 
 /** @brief Implements node_vtbl_t::analyze_reachability. */
 static const lattice_element_t *
 fobj_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
+    if (has_parameter_field_writes(get_function_summaries(node)))
+        return make_known_function_element((*state)->arena, node, (*state)->call_frame);
     return make_function_element();
 }
 

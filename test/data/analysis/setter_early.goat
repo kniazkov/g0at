@@ -1,0 +1,4 @@
+var f=func(p){if(input())return;p.x=2;};
+var p={var x=0;};
+f(p);
+var result=p.x;

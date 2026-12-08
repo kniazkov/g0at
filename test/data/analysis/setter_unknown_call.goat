@@ -1,0 +1,4 @@
+var f=func(p,callback){p.x=2;callback();};
+var p={var x=0;};
+f(p,input());
+var result=p.x;

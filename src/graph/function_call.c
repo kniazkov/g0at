@@ -28,6 +28,7 @@
 #include "lib/strings/string_ext.h"
 #include "member_access.h"
 #include "model/builtin_function.h"
+#include "variable.h"
 
 #include <assert.h>
 
@@ -77,6 +78,49 @@ static const gchar_t *get_child_tag(const node_t *node, size_t index) {
     return NULL;
 }
 
+/** The callee is already evaluated. Only a closed setter can borrow direct reference arguments. */
+static const allocation_identity_t **
+setter_arguments(const lattice_element_t *callee, size_t count, abstract_state_t *state) {
+    if (!count || callee->type != LATTICE_KNOWN_FUNCTION || state->concurrent_bindings
+        || state->c_expressions || state->recursive_group || state->type_analysis_incomplete)
+        return NULL;
+    node_t *function = ((const known_function_element_t *)callee)->node;
+    if (!function || !has_parameter_field_writes(get_function_summaries(function)))
+        return NULL;
+    return alloc_zeroed_from_arena(state->arena, count * sizeof(allocation_identity_t *));
+}
+
+static const variable_t *direct_argument(const node_t *arg) {
+    while (arg->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        arg = get_node_child(arg, 0);
+    return arg->vtbl->type == NODE_VARIABLE ? (const variable_t *)arg : NULL;
+}
+
+/** Retain the evaluated identity before later arguments can rebind or publish it. */
+static void
+borrow_argument(const node_t *arg, abstract_state_t *state, const allocation_identity_t **slot) {
+    const variable_t *var = direct_argument(arg);
+    if (var && !var->dynamic_lookup && var->declarator) {
+        *slot = get_binding_identity(state, var->declarator);
+        if (*slot)
+            state->borrowed_read = (const node_t *)var;
+    }
+}
+
+static void check_arguments(const node_t *call,
+                            const lattice_element_t *const *values,
+                            abstract_state_t *state,
+                            const allocation_identity_t **identities) {
+    for (size_t i = 0; i + 1 < get_node_child_count(call); ++i) {
+        if (identities[i]) {
+            const variable_t *var = direct_argument(get_node_child(call, i + 1));
+            if (values[i]->type != LATTICE_USER_DEFINED_OBJECT
+                || get_binding_identity(state, var->declarator) != identities[i])
+                identities[i] = NULL;
+        }
+    }
+}
+
 /** @brief Implements @ref node_vtbl_t::calculate. */
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const function_call_t *expr = (const function_call_t *)node;
@@ -97,8 +141,13 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     }
     if (state->control_flow != FLOW_NORMAL)
         return make_bottom_element();
-    for (size_t i = 0; i < expr->args_count && state->control_flow == FLOW_NORMAL; i++)
+    const allocation_identity_t **identities = setter_arguments(function, expr->args_count, state);
+    for (size_t i = 0; i < expr->args_count && state->control_flow == FLOW_NORMAL; i++) {
+        if (identities)
+            borrow_argument(&expr->args[i]->base, state, &identities[i]);
         args[i] = calculate_expression(expr->args[i], state, arena);
+        state->borrowed_read = NULL;
+    }
     if (state->control_flow != FLOW_NORMAL)
         return make_bottom_element();
     /* String values have immutable builtin methods. Unlike mutable user-object
@@ -141,7 +190,9 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     if (state->recursive_group)
         return interpret_recursive_call(node, function, args, expr->args_count, state);
     observe_function_call(state->call_graph_node, node, function, args, expr->args_count);
-    return interpret_function_call(function, args, expr->args_count, state);
+    if (identities)
+        check_arguments(node, args, state, identities);
+    return interpret_call_with_arguments(function, args, expr->args_count, state, identities);
 }
 
 /** @brief Implements @ref node_vtbl_t::generate_goat_code. */
@@ -224,8 +275,14 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     const lattice_element_t **args = alloc_from_arena((*state)->arena, (count + 1) * sizeof(*args));
     const lattice_element_t *callee =
         visit_reachable_node(get_node_child(node, 0), state, collector);
-    for (size_t i = 0; i < count; i++)
-        args[i] = visit_reachable_node(get_node_child(node, i + 1), state, collector);
+    const allocation_identity_t **identities = setter_arguments(callee, count, *state);
+    for (size_t i = 0; i < count; i++) {
+        node_t *arg = get_node_child(node, i + 1);
+        if (identities)
+            borrow_argument(arg, *state, &identities[i]);
+        args[i] = visit_reachable_node(arg, state, collector);
+        (*state)->borrowed_read = NULL;
+    }
     if ((*state)->control_flow != FLOW_NORMAL)
         return make_bottom_element();
     if (callee->type == LATTICE_KNOWN_FUNCTION
@@ -242,6 +299,10 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
                                        count,
                                        *state,
                                        NULL);
+    if (identities) {
+        check_arguments(node, args, *state, identities);
+        return apply_setter_writes(callee, identities, count, *state);
+    }
     forget_abstract_values(*state);
     return make_top_element();
 }

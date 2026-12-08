@@ -1,0 +1,9 @@
+const put=func(box){box.x=2;};
+const pair=func(a,b){a.x=4;b.x=5;};
+var p={var x=0;}; var alias=p; var q={var x=9;}; var calls=0;
+put((p),++calls);
+var out=p.x; var copied=alias.x; var untouched=q.x; var evaluated=calls;
+pair(p,alias);
+var repeated=p.x;
+pair(alias,q);
+var first=p.x; var second=q.x;

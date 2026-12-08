@@ -1,0 +1,4 @@
+const put=func(p){p.x=2;};
+var a={var x=0;}; var alias=a; var b={var x=7;};
+put(a,a=b);
+var old=alias.x; var current=a.x;
