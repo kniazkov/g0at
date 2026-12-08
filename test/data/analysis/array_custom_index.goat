@@ -1,0 +1,4 @@
+var calls=0; const obj={};
+obj["[]"]=func(){calls=4;return 7;};
+var result=obj[0];
+var effects=calls;

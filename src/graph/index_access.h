@@ -23,3 +23,6 @@ generate_index_read(node_t *node, code_builder_t *code, data_builder_t *data, bo
 
 /** @brief Literal slot in the current call snapshot, or SIZE_MAX for other indexing. */
 size_t arguments_literal_index(const node_t *node);
+
+/** A single index on a directly constructed Array uses its immutable built-in getter. */
+bool indexes_fresh_array(const node_t *node);

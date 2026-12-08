@@ -7,6 +7,7 @@
 #include "analysis/abstract_state.h"
 #include "analysis/function_effects.h"
 #include "analysis/reachability.h"
+#include "array.h"
 #include "codegen/c_lowering.h"
 #include "codegen/code_builder.h"
 #include "codegen/source_builder.h"
@@ -171,28 +172,69 @@ collect_direct_effects(const node_t *node, function_summary_t *summary, arena_t 
         unknown_direct_effects(node, summary, arena);
 }
 
-/** @brief Indexing can invoke arbitrary type behavior, so invalidate mutable facts. */
+bool indexes_fresh_array(const node_t *node) {
+    const index_access_t *index = (const index_access_t *)node;
+    return node->vtbl->type == NODE_INDEX_ACCESS && index->count == 1
+           && index->object->base.vtbl->type == NODE_ARRAY;
+}
+
+/** The receiver is newly allocated and still on the operand stack during index evaluation. */
+static const lattice_element_t *array_read(const array_literal_t *array,
+                                           const lattice_element_t *position,
+                                           const lattice_element_t *const *items,
+                                           abstract_state_t *state) {
+    if (state->control_flow != FLOW_NORMAL)
+        return make_bottom_element();
+    if (array->count && position->type != LATTICE_INTEGER_CONSTANT)
+        return make_top_element();
+    int64_t slot = array->count ? ((const integer_constant_element_t *)position)->value : -1;
+    if (slot < 0 || (uint64_t)slot >= array->count) {
+        state->control_flow = FLOW_UNREACHABLE;
+        return make_bottom_element();
+    }
+    const expression_t *item = array->elements[slot];
+    const lattice_element_t *value =
+        items ? items[slot] : propagated_expression_value(&item->base, item->immediate_value);
+    /* Later operands may mutate a referenced array. Indexed calls also supply a receiver. */
+    if (value->type == LATTICE_TYPED_ARRAY || value->type == LATTICE_NULLABLE
+        || value->type == LATTICE_KNOWN_FUNCTION)
+        return function_summary_type(value);
+    return value;
+}
+
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const index_access_t *index = (const index_access_t *)node;
     size_t slot = arguments_literal_index(node);
     if (can_generate_c_code(node, NULL, state->c_expressions))
         return state->c_expressions->summary->parameter_types[slot];
+    if (indexes_fresh_array(node)) {
+        const array_literal_t *array = (const array_literal_t *)index->object;
+        const lattice_element_t **items =
+            array->count ? ALLOC(allocation_size_multiply(array->count, sizeof(*items))) : NULL;
+        const lattice_element_t *receiver =
+            calculate_array_literal(&index->object->base, state, arena, items);
+        record_c_expression(state->c_expressions, &index->object->base, receiver);
+        const lattice_element_t *position = calculate_expression(index->indices[0], state, arena);
+        const lattice_element_t *result = array_read(array, position, items, state);
+        FREE(items);
+        return result;
+    }
     calculate_expression(index->object, state, arena);
     for (size_t i = 0; i < index->count; i++)
         calculate_expression(index->indices[i], state, arena);
-    /* Module/file scopes are user objects too: even constant-key indexing can
-     * call a handler, mutate captured values and return an unrelated value. */
     forget_abstract_values(state);
     return make_top_element();
 }
 
-/** @brief Visits receiver/indices in evaluation order and invalidates mutable facts. */
 static const lattice_element_t *
 analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
     const index_access_t *index = (const index_access_t *)node;
     visit_reachable_node((node_t *)index->object, state, collector);
+    const lattice_element_t *position = NULL;
     for (size_t i = 0; i < index->count; i++)
-        visit_reachable_node((node_t *)index->indices[i], state, collector);
+        position = visit_reachable_node((node_t *)index->indices[i], state, collector);
+    if (indexes_fresh_array(node))
+        return array_read((const array_literal_t *)index->object, position, NULL, *state);
     forget_abstract_values(*state);
     return make_top_element();
 }

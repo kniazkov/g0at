@@ -668,3 +668,4 @@ object_identity
 own_fields
 alias_field_write
 unknown_call_locals
+fresh_array_read

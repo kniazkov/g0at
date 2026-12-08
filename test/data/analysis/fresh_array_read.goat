@@ -1,0 +1,7 @@
+var n=41; var first=[10,20][0]; var after=n;
+var i=0;
+var selected=[++i,++i][i=i-2];
+var steps=i;
+var j=0;
+var before=[j,j=9][j++ - 9];
+var end=j;

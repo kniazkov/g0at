@@ -9,6 +9,7 @@
 #include "function_effects.h"
 #include "graph/declarations.h"
 #include "graph/expression.h"
+#include "graph/index_access.h"
 #include "graph/member_access.h"
 #include "graph/variable.h"
 #include "lattice.h"
@@ -143,7 +144,8 @@ static bool concurrent_mutable(const abstract_state_t *state, const declarator_t
 
 bool requires_concurrency_safe_optimization(const node_t *node) {
     node_type_t type = node->vtbl->type;
-    if (type == NODE_MODULE_IMPORT || type == NODE_MODULE_INCLUDE || type == NODE_INDEX_ACCESS)
+    if (type == NODE_MODULE_IMPORT || type == NODE_MODULE_INCLUDE
+        || (type == NODE_INDEX_ACCESS && !indexes_fresh_array(node)))
         return true;
     string_view_t name = {0};
     if (type == NODE_VARIABLE)
