@@ -3,6 +3,7 @@
  * @brief Character view of a byte stream, starting at its current cursor.
  */
 #pragma once
+#include "lib/bytes/byte_buffer.h"
 #include "lib/strings/stream_codec.h"
 #include "lib/threads/os_thread.h"
 #include "stream.h"
@@ -15,8 +16,13 @@ bool encoded_memory_stream_open(const stream_object_t *stream);
 void close_encoded_memory_stream(stream_object_t *stream);
 operation_result_t
 open_encoded_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thread);
-operation_result_t transfer_encoded_stream(stream_object_t *source,
+/** Called under the view gate. Store a validated ending or append the current one. */
+void set_encoded_ending(stream_object_t *view, const byte_buffer_t *ending);
+bool append_encoded_ending(stream_object_t *view, byte_buffer_t *bytes);
+operation_result_t transfer_encoded_stream(stream_object_t *view,
+                                           stream_object_t *source,
                                            stream_encoding_t encoding,
                                            stream_operation_t op,
                                            object_t **args,
+                                           uint16_t count,
                                            thread_t *thread);

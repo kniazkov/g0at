@@ -153,7 +153,13 @@ static operation_result_t native_transfer(stream_object_t *stream,
             abort();
         resource_operation_t lease = {0};
         if (begin_resource_operation(control, &lease)) {
-            if (op == STREAM_FLUSH) {
+            if (op == STREAM_LINE_ENDING) {
+                set_encoded_ending(stream, buffer);
+                ok = true;
+            } else if (op == STREAM_WRITE_LINE) {
+                ok = append_encoded_ending(stream, buffer)
+                     && write_bytes(backend, lease.payload, buffer, &status);
+            } else if (op == STREAM_FLUSH) {
                 status = backend->flush(lease.payload);
                 ok = !status;
             } else if (text) {
@@ -196,15 +202,43 @@ static operation_result_t native_transfer(stream_object_t *stream,
     return result;
 }
 
-operation_result_t transfer_encoded_stream(stream_object_t *source,
+static bool encode_output(stream_encoding_t encoding,
+                          stream_operation_t op,
+                          object_t **args,
+                          uint16_t count,
+                          byte_buffer_t *buffer) {
+    gchar_t scalar;
+    string_value_t value = EMPTY_STRING_VALUE;
+    if (op == STREAM_WRITE_CHAR) {
+        scalar = (gchar_t)get_object_integer_value(args[0]).value;
+        value = (string_value_t){&scalar, 1, false};
+    } else if (count) {
+        value = convert_object_to_string(args[0]);
+    }
+    string_view_t input = VALUE_TO_VIEW(value);
+    bool valid = op != STREAM_LINE_ENDING
+                 || string_view_equals(input, VALUE_TO_VIEW(STATIC_STRING(U"\n")))
+                 || string_view_equals(input, VALUE_TO_VIEW(STATIC_STRING(U"\r")))
+                 || string_view_equals(input, VALUE_TO_VIEW(STATIC_STRING(U"\r\n")));
+    if (valid)
+        buffer->data = (uint8_t *)encode_stream_text(encoding, input, &buffer->length);
+    FREE_STRING(value);
+    buffer->capacity = buffer->length;
+    return buffer->data != NULL;
+}
+
+operation_result_t transfer_encoded_stream(stream_object_t *view,
+                                           stream_object_t *source,
                                            stream_encoding_t encoding,
                                            stream_operation_t op,
                                            object_t **args,
+                                           uint16_t count,
                                            thread_t *thread) {
     bool memory = is_byte_array_stream(source);
     byte_buffer_t buffer = {0};
-    bool writing = op == STREAM_WRITE_CHAR;
-    if (!memory && (!source->bytes || (writing ? !source->bytes->write : !source->bytes->read)))
+    bool writing = op != STREAM_READ && op != STREAM_READ_ALL && op != STREAM_READ_CHAR;
+    if (!memory && op != STREAM_LINE_ENDING
+        && (!source->bytes || (writing ? !source->bytes->write : !source->bytes->read)))
         return operation_exception(get_exception_invalid_operation());
     if (!writing) {
         text_read_t request = {.decoder.encoding = encoding, .single = op == STREAM_READ_CHAR};
@@ -220,15 +254,18 @@ operation_result_t transfer_encoded_stream(stream_object_t *source,
         }
         return text_result(thread->process, &request);
     }
-    gchar_t scalar = (gchar_t)get_object_integer_value(args[0]).value;
-    buffer.data =
-        (uint8_t *)encode_stream_text(encoding, (string_view_t){&scalar, 1}, &buffer.length);
-    if (!buffer.data)
+    if (!encode_output(encoding, op, args, count, &buffer))
         return operation_exception(get_exception_invalid_argument());
-    buffer.capacity = buffer.length;
-    operation_result_t result =
-        memory ? transfer_byte_array_stream(source, STREAM_WRITE, &buffer, 0, thread)
-               : native_transfer(source, op, true, &buffer, 0, NULL, thread);
+    operation_result_t result;
+    if (!memory)
+        result = native_transfer(source, op, true, &buffer, 0, NULL, thread);
+    else if (op == STREAM_LINE_ENDING) {
+        set_encoded_ending(view, &buffer);
+        result = operation_success(get_null_object());
+    } else if (op == STREAM_WRITE_LINE && !append_encoded_ending(view, &buffer))
+        result = operation_exception(get_exception_invalid_argument());
+    else
+        result = transfer_byte_array_stream(source, STREAM_WRITE, &buffer, 0, thread);
     byte_buffer_destroy(&buffer);
     return result;
 }

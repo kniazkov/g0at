@@ -16,6 +16,7 @@ typedef struct {
     stream_object_t stream;
     stream_encoding_t encoding;
     os_mutex_t *gate;
+    char line_ending[3];
     stream_object_t *memory; /* Managed source. Files share their native control instead. */
     object_t *gc_next;
     gc_refcount_t refs;
@@ -143,6 +144,22 @@ void initialize_encoded_stream_vtbl(const object_vtbl_t *prototype) {
     vtbl.gc_owned_payload = owned_bytes;
 }
 
+void set_encoded_ending(stream_object_t *view, const byte_buffer_t *ending) {
+    encoded_stream_t *text = (encoded_stream_t *)view;
+    memcpy(text->line_ending, ending->data, ending->length);
+    text->line_ending[ending->length] = 0;
+}
+
+bool append_encoded_ending(stream_object_t *view, byte_buffer_t *bytes) {
+    const char *ending = ((encoded_stream_t *)view)->line_ending;
+    size_t length = strlen(ending);
+    size_t offset = bytes->length;
+    if (offset > byte_buffer_limit() - length || !byte_buffer_resize(bytes, offset + length, 0))
+        return false;
+    memcpy(bytes->data + offset, ending, length);
+    return true;
+}
+
 static bool matches(string_view_t name, const char *ascii) {
     if (name.length != strlen(ascii))
         return false;
@@ -159,18 +176,41 @@ static bool matches(string_view_t name, const char *ascii) {
 static operation_result_t
 perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, thread_t *thread) {
     encoded_stream_t *text = (encoded_stream_t *)obj;
-    if (op == STREAM_FLUSH && text->memory)
-        return operation_success(get_null_object());
-    if (op != STREAM_READ_CHAR && op != STREAM_WRITE_CHAR && op != STREAM_READ
-        && op != STREAM_READ_ALL)
-        return operation_exception(get_exception_invalid_operation());
+    switch (op) {
+        case STREAM_READ:
+        case STREAM_READ_ALL:
+        case STREAM_READ_CHAR:
+        case STREAM_WRITE:
+        case STREAM_WRITE_CHAR:
+        case STREAM_WRITE_LINE:
+        case STREAM_LINE_ENDING:
+            break;
+        case STREAM_FLUSH:
+            if (text->memory)
+                return operation_success(get_null_object());
+            /* Native flush is dispatched directly when the backend provides it. */
+            return operation_exception(get_exception_invalid_operation());
+        default:
+            return operation_exception(get_exception_invalid_operation());
+    }
     if (!text->memory)
-        return transfer_encoded_stream(&text->stream, text->encoding, op, args, thread);
+        return transfer_encoded_stream(&text->stream,
+                                       &text->stream,
+                                       text->encoding,
+                                       op,
+                                       args,
+                                       count,
+                                       thread);
     /* Managed transfers never suspend the model lock. */
     if (lock_os_mutex(text->gate) != OS_THREAD_OK)
         abort();
-    operation_result_t result =
-        transfer_encoded_stream(text->memory, text->encoding, op, args, thread);
+    operation_result_t result = transfer_encoded_stream(&text->stream,
+                                                        text->memory,
+                                                        text->encoding,
+                                                        op,
+                                                        args,
+                                                        count,
+                                                        thread);
     if (unlock_os_mutex(text->gate) != OS_THREAD_OK)
         abort();
     return result;
@@ -201,6 +241,11 @@ open_encoded_stream(object_t *receiver, object_t **args, uint16_t count, thread_
         return operation_exception(get_exception_invalid_operation());
     }
     text->encoding = ascii ? STREAM_ASCII : STREAM_UTF8;
+#ifdef _WIN32
+    strcpy(text->line_ending, "\r\n");
+#else
+    strcpy(text->line_ending, "\n");
+#endif
     text->refs = 1;
     text->stream.base = (object_t){.process = p, .vtbl = &vtbl};
     text->stream.kind = STREAM_KIND_TEXT;

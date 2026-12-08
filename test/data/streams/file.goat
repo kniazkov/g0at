@@ -176,3 +176,62 @@ var block = boundaryView.read(4096);
 check(block.length == 4096 && block.charAt(4095) == '😀');
 check(boundaryView.readAll() == "B");
 boundaryView.close();
+
+const writeText = func(raw) {
+    var text = raw.encodedAs("utf-8");
+    check(text.write("") == text && raw.tell() == 0);
+    check(text.write("é\0\n").lineEnding("\r\n").writeLine("x\n") == text);
+    text.lineEnding("\r").writeLine().writeLine("");
+    text.lineEnding("\n");
+    rejected(func() { text.lineEnding(); });
+    rejected(func() { text.lineEnding("\r", "\n"); });
+    rejected(func() { text.lineEnding(null); });
+    rejected(func() { text.lineEnding('\n'); });
+    rejected(func() { text.lineEnding("LF"); });
+    rejected(func() { text.lineEnding("\n\0"); });
+    rejected(func() { text.writeLine(null); });
+    rejected(func() { text.write(65); });
+    text.writeLine("😀");
+    check(raw.seek(0).readAll() == #c3a9000a780a0d0a0d0df09f98800a);
+    text.close();
+    rejected(func() { text.lineEnding("\n"); });
+};
+writeText(#00.stream());
+writeText(open("text-output.bin", "rwct"));
+var asciiRaw = open("ascii-output.bin", "rwct");
+var asciiOut = asciiRaw.encodedAs("ascii");
+asciiOut.write("ok");
+rejected(func() { asciiOut.write("prefixé"); });
+rejected(func() { asciiOut.writeLine("prefix😀"); });
+check(asciiRaw.tell() == 2 && asciiRaw.seek(0).readAll() == #6f6b);
+asciiOut.close();
+var defaultOut = open("default-ending.bin", "wct").encodedAs("ascii");
+defaultOut.writeLine("A").close();
+var input = open("default-ending.bin").encodedAs("ascii");
+check(input.lineEnding("\r") == input);
+rejected(func() { input.writeLine(); });
+input.close();
+var lines = open("shared-lines.bin", "wct").encodedAs("ascii").lineEnding("\r");
+const emitLines = func() {
+    var i = 0;
+    while (i < 40) { lines.writeLine("xx"); i += 1; }
+};
+var producer = spawn(emitLines);
+var k = 0;
+while (k < 20) {
+    lines.lineEnding("\r\n").writeLine("xx");
+    lines.lineEnding("\r").writeLine("xx");
+    k += 1;
+}
+join(producer);
+lines.close();
+var records = open("shared-lines.bin").readAll();
+var pos = 0;
+var total = 0;
+while (pos < records.length) {
+    check(records[pos] == 120 && records[pos + 1] == 120 && records[pos + 2] == 13);
+    pos += 3;
+    if (pos < records.length && records[pos] == 10) pos += 1;
+    total += 1;
+}
+check(total == 80);

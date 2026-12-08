@@ -10,6 +10,7 @@
 #include "lib/memory/allocate.h"
 #include "model/byte_array.h"
 #include "model/context.h"
+#include "model/resource_release.h"
 #include "model/stream.h"
 #include "model/thread.h"
 #include "unit/analysis_test_support.h"
@@ -186,6 +187,9 @@ int main(int argc, char **argv) {
          .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_READABLE}},
         {.name = U"textOutput",
          .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_WRITABLE}},
+        {.name = U"shortWriter",
+         .native.status = -17,
+         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE}},
         {.name = U"badText",
          .native.status = -17,
          .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_READABLE | STREAM_WRITABLE}}};
@@ -227,6 +231,7 @@ int main(int argc, char **argv) {
     bytecode_t *code = link_code_and_data(builder, data);
     process_execution_enter(p);
     assert(configure_gc_boundaries(p, true, true));
+    assert(configure_resource_cleanup(p, true, true));
     process_execution_leave(p);
     assert(run(p, code) == 0);
     free_bytecode(code);
@@ -241,6 +246,7 @@ int main(int argc, char **argv) {
     assert(fixtures[1].flushes == 1 && fixtures[3].native.written == 2);
     assert(fixtures[2].writes == 3 && fixtures[2].flushes == 1);
     assert(paused->written == 4 && !memcmp(paused->output, (uint8_t[]){1, 2, 3, 4}, 4));
+    assert(fixtures[8].native.written == 2 && !memcmp(fixtures[8].native.output, "ab", 2));
     destroy_process(p);
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
         assert(fixtures[i].native.closes == 1);

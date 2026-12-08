@@ -31,7 +31,8 @@ typedef enum {
     STREAM_READ_ALL,
     STREAM_WRITE_BYTE,
     STREAM_READ_CHAR,
-    STREAM_WRITE_CHAR
+    STREAM_WRITE_CHAR,
+    STREAM_LINE_ENDING
 } stream_operation_t;
 
 typedef int (*stream_read_bytes_t)(void *payload,
