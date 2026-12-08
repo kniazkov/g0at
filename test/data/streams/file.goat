@@ -235,3 +235,32 @@ while (pos < records.length) {
     total += 1;
 }
 check(total == 80);
+
+const readLines = func(raw) {
+    var view = raw.encodedAs("utf8");
+    rejected(func() { view.readLine(1); });
+    check(view.readLine() == "");
+    check(view.readLine() == "😀");
+    check(view.readLine() == "");
+    check(view.readLine() == "A");
+    check(view.readLine() == "B");
+    check(view.readLine() == null && view.readLine() == null);
+    raw.seek(0);
+    check(view.readLine() == "" && view.readLine() == "😀");
+    check(view.readChar() == '\n');
+    raw.seek(1);
+    check(view.readLine() == "😀" && view.read(1) == "\n");
+    raw.seek(1);
+    check(view.readLine() == "😀" && view.read(0) == "");
+    check(view.readLine() == "" && view.readLine() == "");
+    raw.seek(1);
+    check(view.readLine() == "😀" && view.readAll() == "\n\rA\rB");
+    view.close();
+};
+var lineBytes = #0af09f98800d0a0d410d42;
+readLines(lineBytes.stream());
+readLines(open("read-lines.bin", "rwct").write(lineBytes).seek(0));
+var brokenLine = #410aff.stream().encodedAs("ascii");
+check(brokenLine.readLine() == "A");
+rejected(func() { brokenLine.readLine(); });
+brokenLine.close();

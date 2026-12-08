@@ -81,7 +81,9 @@ static bool write_bytes(const byte_stream_backend_t *backend,
 typedef struct {
     stream_decoder_t decoder;
     uint64_t remaining;
-    bool single, invalid;
+    stream_operation_t op;
+    bool *pending_lf;
+    bool terminated, invalid;
     gchar_t scalar;
     string_builder_t text;
 } text_read_t;
@@ -90,8 +92,14 @@ typedef struct {
  * middle of a sequence. This bound leaves the next call's bytes in the source. */
 static bool read_text(text_read_t *request, stream_read_bytes_t read, void *payload, int *status) {
     uint8_t chunk[chunk_size];
+    bool line = request->op == STREAM_READ_LINE;
+    bool skip_lf = line && *request->pending_lf;
+    *request->pending_lf = false;
     while (request->remaining) {
         size_t capacity = request->remaining < chunk_size ? (size_t)request->remaining : chunk_size;
+        /* Leave everything after a line terminator available to the next reader. */
+        if (line)
+            capacity = 1;
         size_t got = 0;
         *status = read(payload, chunk, capacity, &got);
         if (*status || got > capacity)
@@ -113,8 +121,18 @@ static bool read_text(text_read_t *request, stream_read_bytes_t read, void *payl
             if (decoded == STREAM_DECODE_END)
                 return true;
             if (decoded == STREAM_DECODE_SCALAR) {
+                if (skip_lf) {
+                    skip_lf = false;
+                    if (request->scalar == '\n')
+                        continue;
+                }
+                if (line && (request->scalar == '\r' || request->scalar == '\n')) {
+                    *request->pending_lf = request->scalar == '\r';
+                    request->terminated = true;
+                    return true;
+                }
                 --request->remaining;
-                if (!request->single)
+                if (request->op != STREAM_READ_CHAR)
                     append_char(&request->text, request->scalar);
             }
         } while (offset < got);
@@ -123,7 +141,9 @@ static bool read_text(text_read_t *request, stream_read_bytes_t read, void *payl
 }
 
 static operation_result_t text_result(process_t *p, text_read_t *request) {
-    if (request->single)
+    if (request->op == STREAM_READ_LINE && !request->terminated && !request->text.length)
+        return operation_success(get_null_object());
+    if (request->op == STREAM_READ_CHAR)
         return operation_success(request->remaining ? get_null_object()
                                                     : create_character_object(p, request->scalar));
     return operation_success(create_string_object(
@@ -230,19 +250,21 @@ static bool encode_output(stream_encoding_t encoding,
 operation_result_t transfer_encoded_stream(stream_object_t *view,
                                            stream_object_t *source,
                                            stream_encoding_t encoding,
+                                           bool *pending_lf,
                                            stream_operation_t op,
                                            object_t **args,
                                            uint16_t count,
                                            thread_t *thread) {
     bool memory = is_byte_array_stream(source);
     byte_buffer_t buffer = {0};
-    bool writing = op != STREAM_READ && op != STREAM_READ_ALL && op != STREAM_READ_CHAR;
+    bool writing = op != STREAM_READ && op != STREAM_READ_ALL && op != STREAM_READ_CHAR
+                   && op != STREAM_READ_LINE;
     if (!memory && op != STREAM_LINE_ENDING
         && (!source->bytes || (writing ? !source->bytes->write : !source->bytes->read)))
         return operation_exception(get_exception_invalid_operation());
     if (!writing) {
-        text_read_t request = {.decoder.encoding = encoding, .single = op == STREAM_READ_CHAR};
-        request.remaining = request.single ? 1 : UINT64_MAX;
+        text_read_t request = {.decoder.encoding = encoding, .op = op, .pending_lf = pending_lf};
+        request.remaining = op == STREAM_READ_CHAR ? 1 : UINT64_MAX;
         if (op == STREAM_READ)
             request.remaining = (uint64_t)get_object_integer_value(args[0]).value;
         if (!memory)

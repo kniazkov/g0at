@@ -265,7 +265,7 @@ static const member_t members[] = {
     WAIT_METHOD(STREAM_KIND_TEXT, "readAll", "StringStream.readAll", text_read_all),
     WAIT_METHOD(STREAM_KIND_TEXT, "read", "StringStream.read", text_read),
     WAIT_METHOD(STREAM_KIND_TEXT, "write", "StringStream.write", text_write),
-    METHOD(STREAM_KIND_TEXT, "readLine", "StringStream.readLine", read_line),
+    WAIT_METHOD(STREAM_KIND_TEXT, "readLine", "StringStream.readLine", read_line),
     WAIT_METHOD(STREAM_KIND_TEXT, "lineEnding", "StringStream.lineEnding", line_ending),
     WAIT_METHOD(STREAM_KIND_TEXT, "writeLine", "StringStream.writeLine", write_line),
 };

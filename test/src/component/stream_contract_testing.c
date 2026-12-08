@@ -101,6 +101,29 @@ static object_t *io_error(process_t *process, int status) {
 
 static const byte_stream_backend_t bytes = {read_chunk, write_chunk, io_error};
 
+/* The producer makes the second chunk available only after Goat sees the first line. */
+static int read_line_chunk(void *payload, uint8_t *out, size_t capacity, size_t *used) {
+    native_t *native = payload;
+    static const char input[] = "one\r\ntwo";
+    assert(capacity && !os_mutex_depth(native->model_lock));
+    size_t end = native->released ? sizeof(input) - 1 : 4;
+    assert(native->released || native->read_offset < end);
+    size_t remaining = end - native->read_offset;
+    *used = remaining < capacity ? remaining : capacity;
+    memcpy(out, input + native->read_offset, *used);
+    native->read_offset += *used;
+    return 0;
+}
+
+static int release_line_chunk(void *payload) {
+    ((native_t *)payload)->released = true;
+    return 0;
+}
+
+static const byte_stream_backend_t line_bytes = {.read = read_line_chunk,
+                                                 .write = write_chunk,
+                                                 .flush = release_line_chunk};
+
 static void dispose(void *payload) {
     ++((native_t *)payload)->disposals;
 }
@@ -192,7 +215,11 @@ int main(int argc, char **argv) {
          .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE}},
         {.name = U"badText",
          .native.status = -17,
-         .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_READABLE | STREAM_WRITABLE}}};
+         .stream = {.kind = STREAM_KIND_TEXT, .capabilities = STREAM_READABLE | STREAM_WRITABLE}},
+        {.name = U"lineSource",
+         .stream = {.kind = STREAM_KIND_BYTE,
+                    .capabilities = STREAM_READABLE | STREAM_WRITABLE,
+                    .bytes = &line_bytes}}};
     native_t *waiting = &fixtures[4].native;
     native_t *paused = &fixtures[5].native;
     fixtures[5].unblocks = paused;
@@ -205,7 +232,8 @@ int main(int argc, char **argv) {
         fixture_t *fixture = &fixtures[i];
         fixture->stream.base = (object_t){.vtbl = get_byte_stream_proto()->vtbl, .process = p};
         fixture->stream.perform = perform;
-        fixture->stream.bytes = fixture->stream.kind == STREAM_KIND_BYTE ? &bytes : NULL;
+        if (fixture->stream.kind == STREAM_KIND_BYTE && !fixture->stream.bytes)
+            fixture->stream.bytes = &bytes;
         fixture->stream.close_error = close_error;
         fixture->native.model_lock = p->execution_mutex;
         fixture->stream.control = create_resource_control(&fixture->native, native_close, dispose);

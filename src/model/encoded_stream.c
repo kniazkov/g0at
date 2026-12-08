@@ -16,6 +16,7 @@ typedef struct {
     stream_object_t stream;
     stream_encoding_t encoding;
     os_mutex_t *gate;
+    bool pending_lf;
     char line_ending[3];
     stream_object_t *memory; /* Managed source. Files share their native control instead. */
     object_t *gc_next;
@@ -179,6 +180,7 @@ perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, t
     switch (op) {
         case STREAM_READ:
         case STREAM_READ_ALL:
+        case STREAM_READ_LINE:
         case STREAM_READ_CHAR:
         case STREAM_WRITE:
         case STREAM_WRITE_CHAR:
@@ -197,6 +199,7 @@ perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, t
         return transfer_encoded_stream(&text->stream,
                                        &text->stream,
                                        text->encoding,
+                                       &text->pending_lf,
                                        op,
                                        args,
                                        count,
@@ -207,6 +210,7 @@ perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, t
     operation_result_t result = transfer_encoded_stream(&text->stream,
                                                         text->memory,
                                                         text->encoding,
+                                                        &text->pending_lf,
                                                         op,
                                                         args,
                                                         count,

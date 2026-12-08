@@ -22,6 +22,7 @@ bool append_encoded_ending(stream_object_t *view, byte_buffer_t *bytes);
 operation_result_t transfer_encoded_stream(stream_object_t *view,
                                            stream_object_t *source,
                                            stream_encoding_t encoding,
+                                           bool *pending_lf,
                                            stream_operation_t op,
                                            object_t **args,
                                            uint16_t count,

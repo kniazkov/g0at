@@ -227,6 +227,8 @@ Direct reads, writes and seeks on the source remain available and affect the vie
 
 `readChar()` returns one `Character`, or `null` at end of stream. `writeChar(value)` takes exactly one `Character` and returns the stream. Both methods preserve CR and LF as individual characters.
 
+`readLine()` returns the text before LF, CR or CRLF. An empty line yields `""`. At EOF it returns any unterminated line, then `null` when no text remains. CR ends a line immediately. The next `readLine()` skips one leading LF if present. An intervening `readChar()`, `read(count)` (including `read(0)`) or `readAll()` cancels this skip and preserves the input as written. A decoding error after the terminator is reported when that input is read.
+
 On a concrete stream each flag is a snapshot. A non-seekable byte stream rejects
 both `seek` and `tell` with `INVALID_OPERATION`. Byte writes require a `ByteArray`.
 Calling `flush()` on an open read-only stream returns the receiver without invoking
