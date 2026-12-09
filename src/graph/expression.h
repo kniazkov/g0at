@@ -237,3 +237,6 @@ instr_index_t get_function_bytecode_instruction(const node_t *node);
 
 /** @brief Copy raw bytes into an arena-owned literal expression. */
 node_t *create_byte_array_node(arena_t *arena, const uint8_t *bytes, size_t length);
+
+/** Number of payload bytes in a NODE_BYTE_ARRAY literal. */
+size_t byte_array_literal_length(const node_t *node);

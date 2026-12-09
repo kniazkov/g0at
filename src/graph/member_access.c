@@ -124,20 +124,28 @@ static c_generated_expression_t generate_c_code(const node_t *node,
                                       .value = STATIC_STRING(U"((int64_t)g_argument_count)")};
 }
 
-const declarator_t *tracked_own_field(const node_t *access, const abstract_state_t *state) {
-    if (access->vtbl->type != NODE_MEMBER_ACCESS)
-        return NULL;
-    const member_access_t *member = (const member_access_t *)access;
+/** Allocation site of a direct byte literal or a receiver with a live identity. */
+static const node_t *receiver_site(const member_access_t *member, const abstract_state_t *state) {
     const node_t *object = &member->object->base;
     while (object->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
         object = get_node_child(object, 0);
+    if (object->vtbl->type == NODE_BYTE_ARRAY)
+        return object;
     if (object->vtbl->type != NODE_VARIABLE)
         return NULL;
     const variable_t *var = (const variable_t *)object;
     if (!var->declarator || var->dynamic_lookup)
         return NULL;
     const allocation_identity_t *id = get_binding_identity(state, var->declarator);
-    return id ? readable_own_field(id->site, access, member->name) : NULL;
+    return id ? id->site : NULL;
+}
+
+const declarator_t *tracked_own_field(const node_t *access, const abstract_state_t *state) {
+    if (access->vtbl->type != NODE_MEMBER_ACCESS)
+        return NULL;
+    const member_access_t *member = (const member_access_t *)access;
+    const node_t *site = receiver_site(member, state);
+    return site ? readable_own_field(site, access, member->name) : NULL;
 }
 
 static const lattice_element_t *member_value(const member_access_t *member,
@@ -145,6 +153,13 @@ static const lattice_element_t *member_value(const member_access_t *member,
                                              abstract_state_t *state,
                                              const node_t *read,
                                              arena_t *arena) {
+    if (receiver->type == LATTICE_BYTE_ARRAY
+        && string_view_equals(member->name, VALUE_TO_VIEW(STATIC_STRING(U"length")))
+        && !has_private_slot(read, member->name)) {
+        const node_t *site = receiver_site(member, state);
+        if (site && site->vtbl->type == NODE_BYTE_ARRAY)
+            return make_integer_constant_element(arena, (int64_t)byte_array_literal_length(site));
+    }
     if (receiver->type == LATTICE_USER_DEFINED_OBJECT) {
         const declarator_t *field = tracked_own_field(read, state);
         const lattice_element_t *value = field ? get_from_abstract_state(state, field) : NULL;

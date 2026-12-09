@@ -1,0 +1,5 @@
+var b=#aabbcc; var shortBuffer=#ff;
+var alias=b; var size=b.length; var copied=(alias).length; var other=shortBuffer.length;
+var direct=(#).length;
+b=#0102;
+var rebound=b.length; var original=alias.length;

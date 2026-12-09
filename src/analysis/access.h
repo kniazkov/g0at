@@ -10,6 +10,9 @@
 /** Whether a single index has a lexically proven immutable string receiver. */
 bool indexes_static_string(const node_t *node);
 
+/** Whether lexical private lookup can select a different cell with this name. */
+bool has_private_slot(const node_t *observer, string_view_t name);
+
 /** Returns the unambiguous own field when its cell is accessible at the read. */
 const declarator_t *
 readable_own_field(const node_t *site, const node_t *observer, string_view_t name);

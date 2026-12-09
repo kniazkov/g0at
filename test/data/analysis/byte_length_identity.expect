@@ -1,0 +1,12 @@
+one write 2 2 size int=3
+one immediate 2 23 member_access int=3
+one write 2 2 copied int=3
+one immediate 2 44 member_access int=3
+one write 2 2 other int=1
+one immediate 2 70 member_access int=1
+one write 3 3 direct int=0
+one immediate 3 12 member_access int=0
+one write 5 5 rebound int=2
+one immediate 5 13 member_access int=2
+one write 5 5 original int=3
+one immediate 5 36 member_access int=3

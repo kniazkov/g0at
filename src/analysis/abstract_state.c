@@ -192,7 +192,8 @@ void record_binding_identity(abstract_state_t *state,
                              const declarator_t *decl,
                              const allocation_identity_t *identity) {
     lattice_pair_t *pair = get_from_avl_tree(state->values, (void *)decl).ptr;
-    if (pair && pair->current->type == LATTICE_USER_DEFINED_OBJECT && !state->concurrent_bindings)
+    if (pair && is_user_defined_object_lattice_element(pair->current)
+        && !state->concurrent_bindings)
         writable_pair(state, decl, pair)->identity = identity;
 }
 

@@ -84,7 +84,7 @@ static bool within(const scope_t *scope, const scope_t *owner) {
 }
 
 /** @brief A granted private slot wins before ordinary lookup, including lexical prototypes. */
-static bool has_private_slot(const node_t *observer, string_view_t name) {
+bool has_private_slot(const node_t *observer, string_view_t name) {
     for (const scope_t *scope = observer->scope; scope; scope = scope->parent) {
         const declarator_t *decl = find_symbol_in_scope(scope, name.data);
         if (decl && decl != get_builtin_declarator() && decl->modifier == ACCESS_PRIVATE)

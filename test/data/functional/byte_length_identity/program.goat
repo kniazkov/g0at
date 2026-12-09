@@ -1,0 +1,7 @@
+var b=#aabbcc; var shortBuffer=#ff; var alias=b;
+println(b.length); println(alias.length); println(shortBuffer.length); println((#).length);
+b=#0102; println(b.length); println(alias.length);
+alias.clear(); println(alias.length); println(b.length);
+var other=b; other.resize(8); println(b.length);
+var child=b -> {}; println(child.length);
+var worker=spawn(func(){other.resize(4);}); join(worker); println(b.length);

@@ -1,0 +1,3 @@
+var b=#aa;
+var worker=spawn(func(){b.resize(3);}); join(worker);
+var after=b.length;

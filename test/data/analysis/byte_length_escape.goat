@@ -1,0 +1,4 @@
+var cb=func(x){x.clear();}; if(input()) cb=func(x){};
+var b=#aabbcc; var alias=b;
+cb(alias);
+var after=b.length;

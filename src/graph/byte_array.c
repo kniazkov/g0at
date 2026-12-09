@@ -21,6 +21,10 @@ typedef struct {
     uint8_t *bytes;
 } byte_literal_t;
 
+size_t byte_array_literal_length(const node_t *node) {
+    return ((const byte_literal_t *)node)->length;
+}
+
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     return make_byte_array_element();
 }
