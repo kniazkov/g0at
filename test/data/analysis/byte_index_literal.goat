@@ -1,0 +1,5 @@
+var first=#aabbcc[0];
+var last=(#aabbcc)[1+1];
+var pos=0;
+var direct=(#ff)[pos++];
+var steps=pos;

@@ -1,0 +1,6 @@
+one write 1 1 first int=170
+one immediate 1 11 index_access int=170
+one write 2 2 last int=204
+one immediate 2 10 index_access int=204
+one write 4 4 direct int=255
+one write 5 5 steps int=1

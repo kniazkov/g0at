@@ -240,3 +240,6 @@ node_t *create_byte_array_node(arena_t *arena, const uint8_t *bytes, size_t leng
 
 /** Number of payload bytes in a NODE_BYTE_ARRAY literal. */
 size_t byte_array_literal_length(const node_t *node);
+
+/** Payload byte at a proven in-range index in a NODE_BYTE_ARRAY literal. */
+uint8_t byte_array_literal_at(const node_t *node, size_t index);

@@ -225,14 +225,33 @@ string_read(const lattice_element_t *string, const lattice_element_t *key, arena
                : make_top_element();
 }
 
+const node_t *indexed_byte_literal(const node_t *node) {
+    if (node->vtbl->type != NODE_INDEX_ACCESS || get_node_child_count(node) != 2)
+        return NULL;
+    const node_t *object = get_node_child(node, 0);
+    while (object->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        object = get_node_child(object, 0);
+    return object->vtbl->type == NODE_BYTE_ARRAY ? object : NULL;
+}
+
 static const lattice_element_t *index_result(const lattice_element_t *receiver,
                                              const lattice_element_t *key,
-                                             size_t count,
+                                             const index_access_t *index,
                                              abstract_state_t *state) {
     if (state->control_flow != FLOW_NORMAL)
         return make_bottom_element();
-    if (count == 1 && is_string_lattice_element(receiver))
+    if (index->count == 1 && is_string_lattice_element(receiver))
         return string_read(receiver, key, state->arena);
+    const node_t *site = indexed_byte_literal(&index->base.base.base);
+    if (site && key->type == LATTICE_INTEGER_CONSTANT) {
+        int64_t slot = ((const integer_constant_element_t *)key)->value;
+        if (slot < 0 || (uint64_t)slot >= byte_array_literal_length(site)) {
+            state->control_flow = FLOW_UNREACHABLE;
+            return make_bottom_element();
+        }
+        return make_integer_constant_element(state->arena,
+                                             byte_array_literal_at(site, (size_t)slot));
+    }
     forget_abstract_values(state);
     return make_top_element();
 }
@@ -258,7 +277,7 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     const lattice_element_t *key = NULL;
     for (size_t i = 0; i < index->count; i++)
         key = calculate_expression(index->indices[i], state, arena);
-    return index_result(receiver, key, index->count, state);
+    return index_result(receiver, key, index, state);
 }
 
 static const lattice_element_t *
@@ -271,7 +290,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
         position = visit_reachable_node((node_t *)index->indices[i], state, collector);
     if (indexes_fresh_array(node))
         return array_read((const array_literal_t *)index->object, position, NULL, *state);
-    return index_result(receiver, position, index->count, *state);
+    return index_result(receiver, position, index, *state);
 }
 
 /** @brief Virtual table for index expressions. */

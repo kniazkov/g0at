@@ -1,0 +1,5 @@
+var calls=0; var proto={};
+proto["[]"]=func(x){calls=1;return 7;};
+var b=[ByteArray,proto] -> {};
+var result=b[0];
+var effects=calls;

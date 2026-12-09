@@ -26,3 +26,6 @@ size_t arguments_literal_index(const node_t *node);
 
 /** A single index on a directly constructed Array uses its immutable built-in getter. */
 bool indexes_fresh_array(const node_t *node);
+
+/** Direct byte literal receiver of a single index, including parentheses. */
+const node_t *indexed_byte_literal(const node_t *node);
