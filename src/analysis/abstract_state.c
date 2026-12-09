@@ -143,7 +143,7 @@ static bool concurrent_mutable(const abstract_state_t *state, const declarator_t
     return !owner || captures_declaration(owner, decl, owner);
 }
 
-bool requires_concurrency_safe_optimization(const node_t *node) {
+static bool may_start_thread(const node_t *node) {
     node_type_t type = node->vtbl->type;
     if (type == NODE_MODULE_IMPORT || type == NODE_MODULE_INCLUDE
         || (type == NODE_INDEX_ACCESS && !indexes_fresh_array(node) && !indexed_byte_literal(node)
@@ -157,9 +157,80 @@ bool requires_concurrency_safe_optimization(const node_t *node) {
     if (name.length == 5 && !MEMCMP(name.data, U"spawn", 5))
         return true;
     for (size_t i = 0; i < get_node_child_count(node); ++i)
-        if (requires_concurrency_safe_optimization(get_node_child(node, i)))
+        if (may_start_thread(get_node_child(node, i)))
             return true;
     return false;
+}
+
+/* A top-level declaration run can establish that an index never dispatches to Goat
+ * code. Store only the operand kind here. The interpreter proves the actual byte. */
+typedef enum {
+    OPERAND_UNKNOWN,
+    OPERAND_INTEGER,
+    OPERAND_BUFFER
+} index_operand_t;
+
+static index_operand_t index_operand(const node_t *expr, const avl_tree_t *bindings) {
+    if (!expr)
+        return OPERAND_UNKNOWN;
+    switch (expr->vtbl->type) {
+        case NODE_BYTE_ARRAY:
+            return OPERAND_BUFFER;
+        case NODE_INTEGER:
+            return OPERAND_INTEGER;
+        case NODE_EXPRESSION_PARENTHESIZED:
+            return index_operand(get_node_child(expr, 0), bindings);
+        case NODE_VARIABLE: {
+            const variable_t *var = (const variable_t *)expr;
+            if (var->dynamic_lookup || !var->declarator)
+                return OPERAND_UNKNOWN;
+            return (index_operand_t)get_from_avl_tree(bindings, var->declarator).uint32_val;
+        }
+        case NODE_INDEX_ACCESS:
+            if (get_node_child_count(expr) == 2
+                && index_operand(get_node_child(expr, 0), bindings) == OPERAND_BUFFER
+                && index_operand(get_node_child(expr, 1), bindings) == OPERAND_INTEGER)
+                return OPERAND_INTEGER;
+            return OPERAND_UNKNOWN;
+        default:
+            return OPERAND_UNKNOWN;
+    }
+}
+
+static bool record_index_operands(const node_t *statement, avl_tree_t *bindings) {
+    if (statement->vtbl->type != NODE_VARIABLE_DECLARATION
+        && statement->vtbl->type != NODE_CONSTANT_DECLARATION)
+        return false;
+    for (size_t i = 0; i < get_node_child_count(statement); ++i) {
+        node_t *decl = get_node_child(statement, i);
+        index_operand_t kind = index_operand(get_node_child(decl, 0), bindings);
+        if (kind == OPERAND_UNKNOWN)
+            return false;
+        set_in_avl_tree(bindings, decl, (value_t){.uint32_val = kind});
+    }
+    return true;
+}
+
+bool requires_concurrency_safe_optimization(const node_t *node) {
+    if (node->vtbl->type != NODE_ROOT)
+        return may_start_thread(node);
+    avl_tree_t *bindings = create_avl_tree(declarator_comparator);
+    bool dynamic = false;
+    for (size_t i = 0; i < get_node_child_count(node); ++i) {
+        const node_t *statement = get_node_child(node, i);
+        if (record_index_operands(statement, bindings))
+            continue;
+        if (may_start_thread(statement)) {
+            dynamic = true;
+            break;
+        }
+        if (bindings->root) {
+            destroy_avl_tree(bindings);
+            bindings = create_avl_tree(declarator_comparator);
+        }
+    }
+    destroy_avl_tree(bindings);
+    return dynamic;
 }
 
 static lattice_pair_t *

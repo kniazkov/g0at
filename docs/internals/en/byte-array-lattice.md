@@ -40,9 +40,9 @@ Literal nodes now produce ByteArray. A zero-argument toUtf8 call on a proven imm
 | clone | independent bytes, usual prototype/field contract | TOP |
 | fromUtf8 | read bytes, fresh string snapshot | TOP |
 | length | read current byte count | integer constant for a proven fresh literal, otherwise TOP |
-| indexing | observe current mutable state; handlers may run | direct literal: byte or bounds error; otherwise TOP |
+| indexing | observe current mutable state; handlers may run | proven fresh literal or alias: byte or bounds error; otherwise TOP |
 
-A single known integer index on a direct byte literal yields its unsigned byte. An out-of-range index raises INVALID_ARGUMENT. Analysis reads the existing AST payload in constant time and uses O(1) additional memory per read, even for large literals.
+A single known integer index on a direct byte literal yields its unsigned byte. An out-of-range index raises INVALID_ARGUMENT. Analysis reads the existing AST payload in constant time and uses O(1) additional memory per read, even for large literals. A sequence of top-level declarations may copy the fresh buffer and index it through any of those lexical bindings. The concurrency precheck recognizes integer literals, earlier integer bindings and builtin byte reads as indices. Other statements end the sequence, and dynamic indexing or thread creation keeps the analysis conservative.
 
 The flow analysis tracks a fresh literal through simple lexical aliases. Reads of the builtin length use its payload size while the receiver still has that identity. Mutation, escape, conflicting identities at a join, and sharing with a thread discard the proof. Descendants have their own payload.
 

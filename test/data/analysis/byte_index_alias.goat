@@ -1,0 +1,6 @@
+var b=#aabbcc; var alias=b;
+var first=b[0];
+var last=(alias)[2];
+var shorter=#01;
+var other=shorter[0];
+var offset=1; var mid=alias[offset];

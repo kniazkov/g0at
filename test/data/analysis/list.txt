@@ -396,3 +396,9 @@ byte_index_bounds
 byte_index_override
 byte_index_empty
 byte_index_negative
+byte_index_alias
+byte_index_alias_store
+byte_index_alias_escape
+byte_index_alias_thread
+byte_index_alias_key
+byte_index_alias_join

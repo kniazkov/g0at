@@ -1,0 +1,3 @@
+var b=#aa; var alias=b;
+if(input()) alias=#bb;
+var after=alias[0];

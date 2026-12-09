@@ -1,0 +1,3 @@
+var cb=func(x){x[0]=12;}; if(input()) cb=func(x){};
+var b=#ab; cb(b);
+var after=b[0];

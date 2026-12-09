@@ -1,0 +1,6 @@
+one write 2 2 first int=170
+one immediate 2 11 index_access int=170
+one write 3 3 last int=204
+one immediate 3 10 index_access int=204
+one write 5 5 other int=1
+one write 6 6 mid int=187

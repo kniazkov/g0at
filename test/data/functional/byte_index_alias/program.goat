@@ -1,0 +1,11 @@
+var b=#aabbcc; var alias=b;
+var first=b[0]; var last=alias[2];
+println(first); println(last);
+alias[0]=42; println(b[0]);
+println(b[alias[0]=0]);
+const rebind=func(){b=#11; return 2;};
+println(b[rebind()]); println(b[0]);
+const change=func(x){x[0]=12;};
+change(alias); println(alias[0]);
+var worker=spawn(func(){alias[0]=13;}); join(worker);
+println(alias[0]);
