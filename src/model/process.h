@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "lib/files/file_backend.h"
 #include "lib/resources/resource_cleanup.h"
 #include "lib/threads/os_thread.h"
 #include "object_list.h"
@@ -123,6 +124,9 @@ struct process_t {
     void *gc_session;   /**< Active scoped collection protocol; protected by execution_mutex. */
     bool gc_collecting; /**< Protects the current tracing/sweep pass from reentry. */
     bool destroying;    /**< Teardown allows unregister but forbids registration and GC. */
+
+    object_t builtins;                              /**< Process-bound root property lookup. */
+    object_t *standard_streams[STANDARD_ERROR + 1]; /**< Owned lazy GC roots. */
 };
 
 /** @brief Creates a new process. */

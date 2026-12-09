@@ -75,7 +75,7 @@ static module_files_t *create_files(process_t *process, const yyjson_doc *doc, b
     }
     set->files = CALLOC(code->file_count * sizeof(*set->files));
     yyjson_val *records = yyjson_obj_get(root, "files");
-    object_t *builtins = get_root_context()->data;
+    object_t *builtins = &process->builtins;
     for (size_t i = 0; i < code->file_count; ++i) {
         module_file_t *file = set->files + i;
         file->owner = set;
@@ -261,7 +261,7 @@ context_t *create_module_file_context(module_file_t *file, context_t *caller) {
     if (!file || !caller
         || (caller != get_root_context() && caller->data->process != file->owner->process))
         return NULL;
-    object_t *builtins = get_root_context()->data;
+    object_t *builtins = &file->owner->process->builtins;
     context_t *context = create_context_with_protos_in_module(file->owner->process,
                                                               caller,
                                                               (object_array_t){&builtins, 1},

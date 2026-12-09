@@ -43,8 +43,7 @@
 /** @brief Adds built-ins to the root scope using a shared synthetic declarator. */
 static scope_t *create_scope_from_root_context(arena_t *arena) {
     scope_t *scope = create_scope(arena, NULL);
-    context_t *context = get_root_context();
-    object_array_t keys = get_object_keys(context->data);
+    object_array_t keys = get_root_binding_keys();
     const declarator_t *declarator = get_builtin_declarator();
     for (size_t index = 0; index < keys.size; index++) {
         const object_t *key = keys.items[index];
