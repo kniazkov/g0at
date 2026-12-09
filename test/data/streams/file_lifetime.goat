@@ -51,6 +51,36 @@ check(closes() == 8 && liveFile.closed && liveMemory.closed);
 requestCollection();
 check(closes() == 8);
 
+const appendText = func(raw, fail) {
+    var view = raw.seek(0, "end").encodedAs("utf8");
+    view.write("é");
+    if (fail) throw "original";
+};
+var returnedRaw = file();
+appendText(returnedRaw, false);
+check(returnedRaw.closed && closes() == 9);
+var unwoundRaw = file();
+failNextClose();
+caught = false;
+try { appendText(unwoundRaw, true); } catch(e) { caught = e == "original"; }
+check(caught && unwoundRaw.closed && closes() == 10);
+var verify = file();
+check(verify.seek(-4, "end").readAll() == #c3a9c3a9);
+verify.close();
+
+const unreachable = func(viewFirst) {
+    var raw = file();
+    var view = raw.encodedAs("ascii");
+    var ring = [];
+    if (viewFirst) { ring.push(view); ring.push(raw); }
+    else { ring.push(raw); ring.push(view); }
+    ring.push(ring);
+};
+unreachable(true);
+unreachable(false);
+requestCollection();
+check(closes() == 13);
+
 // An escaped view keeps the file usable after the byte stream loses its last reference.
 var atShutdown = file().encodedAs("ascii");
 check(atShutdown.readChar() == '*');

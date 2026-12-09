@@ -49,6 +49,13 @@ void close_encoded_memory_stream(stream_object_t *stream) {
     }
 }
 
+bool request_encoded_stream_close(stream_object_t *view, resource_cleanup_batch_t *batch) {
+    resource_cleanup_close_t flush = NULL;
+    if ((view->capabilities & STREAM_WRITABLE) && view->bytes)
+        flush = view->bytes->flush;
+    return request_resource_close_with_flush(view->control, batch, flush);
+}
+
 static void release(object_t *obj) {
     stream_object_t *stream = (stream_object_t *)obj;
     if (stream->control) {
@@ -56,7 +63,7 @@ static void release(object_t *obj) {
         resource_cleanup_batch_t *batch = p->destruction_batch;
         if (!batch)
             batch = model_resource_cleanup_batch(p);
-        request_resource_close(stream->control, batch);
+        request_encoded_stream_close(stream, batch);
         release_model_resource(p, &stream->control);
     }
     if (destroy_os_mutex(((encoded_stream_t *)obj)->gate) != OS_THREAD_OK)

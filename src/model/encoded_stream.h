@@ -12,6 +12,8 @@ void initialize_encoded_stream_vtbl(const object_vtbl_t *prototype);
 bool is_encoded_stream(const stream_object_t *stream);
 /** Private gate of a text view; NULL for other streams. Native callers wait outside the VM. */
 os_mutex_t *encoded_stream_gate(const stream_object_t *stream);
+/** Request the shared source's close, flushing a writable native view first. */
+bool request_encoded_stream_close(stream_object_t *view, resource_cleanup_batch_t *batch);
 bool encoded_memory_stream_open(const stream_object_t *stream);
 void close_encoded_memory_stream(stream_object_t *stream);
 operation_result_t

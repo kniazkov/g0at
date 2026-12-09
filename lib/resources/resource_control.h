@@ -55,9 +55,13 @@ void release_resource_control(resource_control_t *control, resource_cleanup_batc
  * Other requests never enqueue another task or wait. The task pins the control record.
  */
 bool request_resource_close(resource_control_t *control, resource_cleanup_batch_t *batch);
-/** Called only by the winning close claimant before draining its private batch.
- * Wait for any active operation, then flush the still-live payload outside VM locks. */
-int flush_before_resource_close(resource_control_t *control, resource_cleanup_close_t flush);
+/** As request_resource_close, with an optional native flush before closing. The task
+ * runs both callbacks under the resource mutex even if the flush fails. */
+bool request_resource_close_with_flush(resource_control_t *control,
+                                       resource_cleanup_batch_t *batch,
+                                       resource_cleanup_close_t flush);
+/** Requires a retained control and a completed wait_resource_closed call. */
+int resource_close_flush_status(const resource_control_t *control);
 /** @brief Consistent state snapshot; requires an owned reference. */
 resource_state_t resource_control_state(const resource_control_t *control);
 /** @brief Wait for scheduled close; false if still open, without changing status.
