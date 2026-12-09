@@ -179,3 +179,7 @@ example references passed; the Doxygen stage could not run because Doxygen is no
 installed. Windows and full documentation validation remain CI checks. The five
 cases are included in existing Linux/Windows Debug/Release and sanitizer jobs;
 no additional CI jobs are introduced.
+
+## Standard channel backends
+
+The binary backend owns a non-inheritable duplicate of each selected host descriptor. Closing it releases the duplicate once and leaves the host’s standard stream available. Duplicates share the OS file position. Redirected streams transfer bytes directly, including CR, LF and Ctrl-Z on Windows. The standard input backend retains unread bytes from a short request. Its reported position and relative seeks account for those bytes, and a successful seek to another position discards them. An input read from a pipe can return as soon as data is available. The caller serializes access to each backend.

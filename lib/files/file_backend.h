@@ -12,6 +12,15 @@ typedef struct file_backend_t file_backend_t;
 file_backend_t *open_file_backend(const char *path, unsigned flags, fs_error_t *error);
 
 typedef enum {
+    STANDARD_INPUT,
+    STANDARD_OUTPUT,
+    STANDARD_ERROR
+} standard_channel_t;
+
+/** Own a non-inheritable duplicate of the host descriptor, sharing its OS position. */
+file_backend_t *duplicate_standard_file(standard_channel_t channel, fs_error_t *error);
+
+typedef enum {
     FILE_FROM_BEGIN,
     FILE_FROM_CURRENT,
     FILE_FROM_END

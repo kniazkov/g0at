@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <string.h>
 #ifdef _WIN32
+#    include <io.h>
 #    include <windows.h>
 typedef HANDLE native_file_t;
 #    define BAD_FILE INVALID_HANDLE_VALUE
@@ -79,6 +80,13 @@ struct file_backend_t {
     char path[];
 };
 
+static file_backend_t *own_handle(native_file_t handle, const char *path) {
+    file_backend_t *file = ALLOC(sizeof(*file) + strlen(path) + 1);
+    file->handle = handle;
+    strcpy(file->path, path);
+    return file;
+}
+
 file_backend_t *open_file_backend(const char *path, unsigned flags, fs_error_t *error) {
     if (!fs_valid(path, error))
         return NULL;
@@ -87,10 +95,44 @@ file_backend_t *open_file_backend(const char *path, unsigned flags, fs_error_t *
         fs_native_error(error, "open", path);
         return NULL;
     }
-    file_backend_t *file = ALLOC(sizeof(*file) + strlen(path) + 1);
-    file->handle = handle;
-    strcpy(file->path, path);
-    return file;
+    return own_handle(handle, path);
+}
+
+file_backend_t *duplicate_standard_file(standard_channel_t channel, fs_error_t *error) {
+    static const char *const names[] = {"stdin", "stdout", "stderr"};
+    if ((unsigned)channel >= sizeof(names) / sizeof(*names)) {
+        fs_fail(error, FS_INVALID, EINVAL, "duplicate", "");
+        return NULL;
+    }
+    const char *name = names[channel];
+#ifdef _WIN32
+    FILE *stream = channel == STANDARD_INPUT ? stdin : channel == STANDARD_OUTPUT ? stdout : stderr;
+    int fd = _fileno(stream);
+    intptr_t original = fd >= 0 ? _get_osfhandle(fd) : -1;
+    HANDLE handle;
+    if (original == -1 || original == -2) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        fs_native_error(error, "duplicate", name);
+        return NULL;
+    }
+    if (!DuplicateHandle(GetCurrentProcess(),
+                         (HANDLE)original,
+                         GetCurrentProcess(),
+                         &handle,
+                         0,
+                         FALSE,
+                         DUPLICATE_SAME_ACCESS)) {
+#else
+    int handle;
+    do {
+        handle = fcntl((int)channel, F_DUPFD_CLOEXEC, 3);
+    } while (handle < 0 && errno == EINTR);
+    if (handle < 0) {
+#endif
+        fs_native_error(error, "duplicate", name);
+        return NULL;
+    }
+    return own_handle(handle, name);
 }
 
 bool file_backend_can_seek(file_backend_t *file) {
@@ -157,8 +199,11 @@ bool read_file_backend(file_backend_t *file,
     *used = 0;
 #ifdef _WIN32
     DWORD n;
-    if (!ReadFile(file->handle, data, size > MAXDWORD ? MAXDWORD : (DWORD)size, &n, NULL))
+    if (!ReadFile(file->handle, data, size > MAXDWORD ? MAXDWORD : (DWORD)size, &n, NULL)) {
+        if (GetLastError() == ERROR_BROKEN_PIPE)
+            return true;
         return fs_native_error(error, "read", file->path);
+    }
 #else
     ssize_t n;
     do {
