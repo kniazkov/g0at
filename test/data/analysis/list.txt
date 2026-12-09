@@ -385,3 +385,9 @@ string_index_properties
 string_index_receiver_order
 string_index_dynamic
 string_index_unknown_length
+byte_length_identity
+byte_length_mutation
+byte_length_join
+byte_length_escape
+byte_length_thread
+byte_length_descendant

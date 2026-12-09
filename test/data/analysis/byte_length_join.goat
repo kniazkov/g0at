@@ -1,0 +1,3 @@
+var flag=input(); var b=#01; var alias=b;
+if(flag) alias.resize(4);
+var after=b.length;

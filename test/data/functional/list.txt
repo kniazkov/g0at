@@ -670,3 +670,4 @@ alias_field_write
 unknown_call_locals
 fresh_array_read
 string_index_properties
+byte_length_identity

@@ -1,0 +1,6 @@
+var b=#aabbcc; var alias=b;
+alias.clear();
+var afterClear=b.length;
+var fresh=#aa; var second=fresh;
+second.resize(8);
+var afterResize=fresh.length;

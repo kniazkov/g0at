@@ -55,7 +55,8 @@ static const allocation_identity_t *expression_identity(abstract_state_t *state,
                    ? get_binding_identity(state, var->declarator)
                    : NULL;
     }
-    if (expr->vtbl->type != NODE_STATEMENT_LIST || !closed_initializer(expr))
+    if (expr->vtbl->type != NODE_BYTE_ARRAY
+        && (expr->vtbl->type != NODE_STATEMENT_LIST || !closed_initializer(expr)))
         return NULL;
     for (const node_t *parent = expr->parent; parent; parent = parent->parent)
         if (is_loop_node(parent) || parent->vtbl->type == NODE_FUNCTION_OBJECT)
@@ -84,7 +85,7 @@ void write_expression_binding(abstract_state_t *state,
     const node_t *parent = expression ? expression->parent : NULL;
     bool stored_only =
         parent && (parent->vtbl->type != NODE_SIMPLE_ASSIGNMENT || discarded_assignment(parent));
-    if (stored_only && value->type == LATTICE_USER_DEFINED_OBJECT && !state->concurrent_bindings
+    if (stored_only && is_user_defined_object_lattice_element(value) && !state->concurrent_bindings
         && tracked_cell(decl))
         id = expression_identity(state, expression);
     set_in_abstract_state_at(state, decl, value, write);
