@@ -391,3 +391,8 @@ byte_length_join
 byte_length_escape
 byte_length_thread
 byte_length_descendant
+byte_index_literal
+byte_index_bounds
+byte_index_override
+byte_index_empty
+byte_index_negative

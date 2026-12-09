@@ -40,10 +40,12 @@ Literal nodes now produce ByteArray. A zero-argument toUtf8 call on a proven imm
 | clone | independent bytes, usual prototype/field contract | TOP |
 | fromUtf8 | read bytes, fresh string snapshot | TOP |
 | length | read current byte count | integer constant for a proven fresh literal, otherwise TOP |
-| indexing | observe current mutable state; handlers may run | TOP |
+| indexing | observe current mutable state; handlers may run | direct literal: byte or bounds error; otherwise TOP |
+
+A single known integer index on a direct byte literal yields its unsigned byte. An out-of-range index raises INVALID_ARGUMENT. Analysis reads the existing AST payload in constant time and uses O(1) additional memory per read, even for large literals.
 
 The flow analysis tracks a fresh literal through simple lexical aliases. Reads of the builtin length use its payload size while the receiver still has that identity. Mutation, escape, conflicting identities at a join, and sharing with a thread discard the proof. Descendants have their own payload.
 
-The lattice tracks no per-object identity or byte facts. Freshness and return identity are runtime contracts tested across source/GBIN/native modes, not asserted as unsupported abstract facts. Unknown calls and index access invalidate bindings. For inherited/overridden methods and dynamic receivers, neither a return type nor absence of exceptions is inferred. Builtin argument/range failures remain runtime checks; no new unreachable path is inferred from them. Conservative exported object/TOP summaries remain unchanged until BA-11; precise alias regions, read-only effects, proven method targets and specializations are future precision work.
+The lattice tracks no per-object identity or byte facts. Freshness and return identity are runtime contracts tested across source/GBIN/native modes, not asserted as unsupported abstract facts. Unknown calls and dynamic index access invalidate bindings. For inherited/overridden methods and dynamic receivers, neither a return type nor absence of exceptions is inferred. The VM checks arguments and bounds at runtime. Conservative exported object/TOP summaries remain unchanged until BA-11; precise alias regions, read-only effects, proven method targets and specializations are future precision work.
 
 [Module metadata and compatibility](byte-array-modules.md).

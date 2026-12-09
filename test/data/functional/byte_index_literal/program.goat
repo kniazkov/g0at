@@ -1,0 +1,10 @@
+var pos=0;
+println((#aabbcc)[pos++]); println(pos); println(#aabbcc[2]);
+try { (#ff)[-1]; } catch(e) { println(e); }
+try { (#ff)[1]; } catch(e) { println(e); }
+try { (#)[0]; } catch(e) { println(e); }
+var proto={};
+proto["[]"]=func(x){println("handler"); if(x) throw "custom"; return 7;};
+var child=[ByteArray,proto] -> {};
+println(child[0]);
+try { child[1]; } catch(e) { println(e); }
