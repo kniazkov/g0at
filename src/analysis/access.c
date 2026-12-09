@@ -69,6 +69,13 @@ static const node_t *resolve(const node_t *node, const node_t *observer) {
     return NULL;
 }
 
+bool indexes_static_string(const node_t *node) {
+    if (node->vtbl->type != NODE_INDEX_ACCESS || get_node_child_count(node) != 2)
+        return false;
+    const node_t *receiver = resolve(get_node_child(node, 0), node);
+    return receiver && receiver->vtbl->type == NODE_STATIC_STRING;
+}
+
 static bool within(const scope_t *scope, const scope_t *owner) {
     for (; scope; scope = scope->parent)
         if (scope == owner)

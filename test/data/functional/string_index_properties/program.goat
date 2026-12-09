@@ -1,0 +1,6 @@
+const s="Goat"; var saved=41; var i=0;
+println(s["length"]); println(s[i++]); println(i); println(saved); println(s.charAt(0));
+println(s["absent"]); println(s["charAt"](1)); println(s["clone"]());
+var receiver="Goat"; println(receiver[receiver="length"]); println(receiver);
+var effects=0; const obj={}; obj["[]"]=func(k){effects++;return 13;};
+println(obj["length"]); println(effects);

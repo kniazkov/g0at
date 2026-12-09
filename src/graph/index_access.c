@@ -15,6 +15,7 @@
 #include "lib/memory/allocate.h"
 #include "lib/memory/arena.h"
 #include "lib/strings/string_ext.h"
+#include "model/object.h"
 #include "replacement.h"
 #include "variable.h"
 
@@ -202,6 +203,40 @@ static const lattice_element_t *array_read(const array_literal_t *array,
     return value;
 }
 
+/** Strings only expose named properties; bracket lookup never selects a code point. */
+static const lattice_element_t *
+string_read(const lattice_element_t *string, const lattice_element_t *key, arena_t *arena) {
+    if (key->type == LATTICE_STRING_CONSTANT) {
+        string_view_t name = ((const string_constant_element_t *)key)->value;
+        if (string_view_equals(name, VALUE_TO_VIEW(STATIC_STRING(U"length")))) {
+            if (string->type == LATTICE_STRING_CONSTANT)
+                return make_integer_constant_element(
+                    arena,
+                    ((const string_constant_element_t *)string)->value.length);
+            return make_integer_element();
+        }
+        object_t *member = find_string_prototype_property(name);
+        if (!member)
+            return make_null_element();
+        return is_function_object(member) ? make_function_element() : make_top_element();
+    }
+    return lattice_meet(arena, key, make_string_element())->type == LATTICE_BOTTOM
+               ? make_null_element()
+               : make_top_element();
+}
+
+static const lattice_element_t *index_result(const lattice_element_t *receiver,
+                                             const lattice_element_t *key,
+                                             size_t count,
+                                             abstract_state_t *state) {
+    if (state->control_flow != FLOW_NORMAL)
+        return make_bottom_element();
+    if (count == 1 && is_string_lattice_element(receiver))
+        return string_read(receiver, key, state->arena);
+    forget_abstract_values(state);
+    return make_top_element();
+}
+
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const index_access_t *index = (const index_access_t *)node;
     size_t slot = arguments_literal_index(node);
@@ -219,24 +254,24 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
         FREE(items);
         return result;
     }
-    calculate_expression(index->object, state, arena);
+    const lattice_element_t *receiver = calculate_expression(index->object, state, arena);
+    const lattice_element_t *key = NULL;
     for (size_t i = 0; i < index->count; i++)
-        calculate_expression(index->indices[i], state, arena);
-    forget_abstract_values(state);
-    return make_top_element();
+        key = calculate_expression(index->indices[i], state, arena);
+    return index_result(receiver, key, index->count, state);
 }
 
 static const lattice_element_t *
 analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
     const index_access_t *index = (const index_access_t *)node;
-    visit_reachable_node((node_t *)index->object, state, collector);
+    const lattice_element_t *receiver =
+        visit_reachable_node((node_t *)index->object, state, collector);
     const lattice_element_t *position = NULL;
     for (size_t i = 0; i < index->count; i++)
         position = visit_reachable_node((node_t *)index->indices[i], state, collector);
     if (indexes_fresh_array(node))
         return array_read((const array_literal_t *)index->object, position, NULL, *state);
-    forget_abstract_values(*state);
-    return make_top_element();
+    return index_result(receiver, position, index->count, *state);
 }
 
 /** @brief Virtual table for index expressions. */

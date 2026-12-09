@@ -1,0 +1,2 @@
+var receiver="Goat"; if(input())receiver={};
+var n=receiver["length"];

@@ -7,6 +7,9 @@
 #include "graph/declarations.h"
 #include "graph/node.h"
 
+/** Whether a single index has a lexically proven immutable string receiver. */
+bool indexes_static_string(const node_t *node);
+
 /** Returns the unambiguous own field when its cell is accessible at the read. */
 const declarator_t *
 readable_own_field(const node_t *site, const node_t *observer, string_view_t name);

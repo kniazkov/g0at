@@ -262,6 +262,17 @@ static object_vtbl_t static_string_vtbl = {.type = TYPE_STRING,
                                            .get_real_value = stub_get_real_value,
                                            .call = stub_call};
 
+object_t *find_string_prototype_property(string_view_t name) {
+    object_static_string_t key = {.base = {.vtbl = &static_string_vtbl}, .string = name};
+    object_array_t topology = get_topology(&key.base);
+    for (size_t i = 0; i < topology.size; ++i) {
+        object_t *property = get_object_property(topology.items[i], &key.base);
+        if (property)
+            return property;
+    }
+    return NULL;
+}
+
 object_t *get_static_string_object(object_static_string_t *storage, const gchar_t *text) {
     if (!storage->base.vtbl) {
         storage->base.vtbl = &static_string_vtbl;

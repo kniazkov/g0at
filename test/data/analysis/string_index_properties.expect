@@ -1,0 +1,13 @@
+one write 2 2 n int=4
+one immediate 2 7 index_access int=4
+one write 2 2 missing null
+one immediate 2 32 index_access null
+one write 3 3 after int=41
+one write 3 3 code int=71
+one write 4 4 ownMethod function
+one write 4 4 rootMethod function
+one write 4 4 absent null
+one write 5 5 side null
+one write 5 5 count int=1
+one write 6 6 unknown top
+one write 6 6 intact int=41
