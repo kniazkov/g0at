@@ -30,7 +30,7 @@ typedef struct {
     int status;
     unsigned closes, disposals, flushes;
     int flush_status;
-    size_t read_offset, written;
+    size_t read_offset, written, flushed;
     uint8_t output[32];
 } native_t;
 
@@ -108,6 +108,8 @@ static int flush_chunk(void *payload) {
     if (native->gate)
         assert(native->written == 4);
     ++native->flushes;
+    if (!native->flush_status)
+        native->flushed = native->written;
     return native->flush_status;
 }
 
@@ -249,7 +251,16 @@ int main(int argc, char **argv) {
                     .capabilities = STREAM_WRITABLE | STREAM_SEEKABLE,
                     .bytes = &buffered_bytes}},
         {.name = U"writeSignal",
-         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE}}};
+         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE}},
+        {.name = U"onReturn",
+         .stream = {.kind = STREAM_KIND_BYTE,
+                    .capabilities = STREAM_WRITABLE,
+                    .bytes = &buffered_bytes}},
+        {.name = U"onUnwind",
+         .native = {.status = -17, .flush_status = -1},
+         .stream = {.kind = STREAM_KIND_BYTE,
+                    .capabilities = STREAM_WRITABLE,
+                    .bytes = &buffered_bytes}}};
     native_t *busy = &fixtures[13].native;
     fixtures[14].unblocks = busy;
     assert(create_os_mutex(&busy->gate) == OS_THREAD_OK);
@@ -312,6 +323,12 @@ int main(int argc, char **argv) {
     assert(fixtures[11].native.flushes == 2 && fixtures[11].native.closes == 1);
     assert(fixtures[12].native.flushes == 2 && fixtures[12].native.closes == 1);
     assert(busy->flushes == 1 && busy->closes == 1);
+    native_t *returned = &fixtures[15].native;
+    assert(returned->flushes == 1 && returned->closes == 1 && returned->flushed == 2);
+    assert(!memcmp(returned->output, "\xc3\xa9", 2));
+    native_t *unwound = &fixtures[16].native;
+    assert(unwound->flushes == 1 && unwound->closes == 1 && unwound->written == 2);
+    assert(!unwound->flushed);
     destroy_process(p);
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
         assert(fixtures[i].native.closes == 1);

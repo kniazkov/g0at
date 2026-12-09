@@ -304,6 +304,8 @@ If an unreachable cycle holds the file, garbage collection triggers its close.
 Automatic close errors are silent and preserve any exception already in flight.
 Call `close()` explicitly when you need to handle a close error.
 
+When the last reference to a writable encoding view disappears, the runtime flushes and closes its source even if the byte stream is still reachable. This also applies during exception unwinding and when the collector reclaims a cycle containing the view. A failed flush still leads to a close attempt. Both errors are silent during automatic cleanup.
+
 The internal stream decoder accepts UTF-8 and ASCII. Each request consumes at most
 one Unicode scalar. A UTF-8 sequence can span input chunks. Reaching EOF mid-sequence
 or encountering malformed bytes reports an encoding error. A valid scalar is returned

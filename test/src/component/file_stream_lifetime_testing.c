@@ -130,9 +130,9 @@ int main(int argc, char **argv) {
     generate_functions(node, builder, data);
     bytecode_t *code = link_code_and_data(builder, data);
     assert(run(p, code) == 0);
-    assert(atomic_load(&closes) == 8);
+    assert(atomic_load(&closes) == 13);
     destroy_process(p);
-    assert(atomic_load(&closes) == 9);
+    assert(atomic_load(&closes) == 14);
     free_bytecode(code);
     destroy_code_builder(builder);
     destroy_data_builder(data);

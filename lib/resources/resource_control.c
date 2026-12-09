@@ -21,7 +21,9 @@ struct resource_control_t {
     resource_cleanup_close_t close; /**< One attempt; no model callbacks. */
     resource_cleanup_dispose_t dispose; /**< Nonblocking native memory disposal. */
     resource_cleanup_task_t *task;      /**< Reserved until the first close request. */
-    int result;                         /**< Written under mutex before publishing CLOSED. */
+    resource_cleanup_close_t flush;     /**< Native callback supplied by the winning claim. */
+    int flush_status;
+    int result; /**< Written under mutex before publishing CLOSED. */
 };
 
 static void checked(os_thread_status_t status) {
@@ -48,6 +50,8 @@ void retain_resource_control(resource_control_t *control) {
 static int perform_close(void *data) {
     resource_control_t *control = data;
     checked(lock_os_mutex(control->mutex));
+    if (control->flush)
+        control->flush_status = control->flush(control->payload);
     control->result = control->close(control->payload);
     if (control->lower) {
         resource_cleanup_batch_t cascade = {0};
@@ -109,6 +113,12 @@ resource_control_t *create_layered_resource_control(void *payload,
 }
 
 bool request_resource_close(resource_control_t *control, resource_cleanup_batch_t *batch) {
+    return request_resource_close_with_flush(control, batch, NULL);
+}
+
+bool request_resource_close_with_flush(resource_control_t *control,
+                                       resource_cleanup_batch_t *batch,
+                                       resource_cleanup_close_t flush) {
     if (!batch)
         return false;
     int expected = RESOURCE_OPEN;
@@ -118,6 +128,7 @@ bool request_resource_close(resource_control_t *control, resource_cleanup_batch_
                                                  memory_order_acq_rel,
                                                  memory_order_acquire))
         return false;
+    control->flush = flush;
     /* Caller still owns a reference; the winning task now needs its own. */
     retain_resource_control(control);
     if (!enqueue_resource_cleanup(batch, &control->task))
@@ -125,11 +136,8 @@ bool request_resource_close(resource_control_t *control, resource_cleanup_batch_
     return true;
 }
 
-int flush_before_resource_close(resource_control_t *control, resource_cleanup_close_t flush) {
-    checked(lock_os_mutex(control->mutex));
-    int status = flush(control->payload);
-    checked(unlock_os_mutex(control->mutex));
-    return status;
+int resource_close_flush_status(const resource_control_t *control) {
+    return control->flush_status;
 }
 
 void release_resource_control(resource_control_t *control, resource_cleanup_batch_t *batch) {

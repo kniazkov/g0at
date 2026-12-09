@@ -123,3 +123,14 @@ writeSignal.flush();
 join(writing);
 join(closing);
 writeSignal.close();
+
+const localView = func(raw, fail) {
+    var view = raw.encodedAs("utf8");
+    view.write("é");
+    if (fail) throw "original";
+};
+const nestedView = func() { localView(onUnwind, true); };
+localView(onReturn, false);
+check(onReturn.closed && onReturn.close() == null);
+expect(nestedView, "original");
+check(onUnwind.closed && onUnwind.close() == null);

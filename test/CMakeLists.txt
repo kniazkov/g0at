@@ -1131,7 +1131,10 @@ endforeach()
 add_executable(stream_contract_testing src/component/stream_contract_testing.c src/unit/analysis_test_support.c)
 target_link_libraries(stream_contract_testing PRIVATE goat_validation m)
 add_dependencies(unit_testing stream_contract_testing)
-add_test(NAME core.stream_contract COMMAND stream_contract_testing "${CMAKE_CURRENT_SOURCE_DIR}/data/streams/contracts.goat")
+add_test(NAME core.stream_contract COMMAND "${CMAKE_COMMAND}"
+  -DPROGRAM=$<TARGET_FILE:stream_contract_testing>
+  -DMODE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/contracts.goat
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
 set_tests_properties(core.stream_contract PROPERTIES LABELS "core;resource-control" TIMEOUT 30)
 
 add_executable(file_open_arguments_testing src/component/file_open_arguments_testing.c)
