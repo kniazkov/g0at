@@ -28,7 +28,8 @@ typedef struct {
     bool released;
     atomic_bool write_started;
     int status;
-    unsigned closes, disposals;
+    unsigned closes, disposals, flushes;
+    int flush_status;
     size_t read_offset, written;
     uint8_t output[32];
 } native_t;
@@ -100,6 +101,19 @@ static object_t *io_error(process_t *process, int status) {
 }
 
 static const byte_stream_backend_t bytes = {read_chunk, write_chunk, io_error};
+
+static int flush_chunk(void *payload) {
+    native_t *native = payload;
+    assert(!os_mutex_depth(native->model_lock) && !native->closes);
+    if (native->gate)
+        assert(native->written == 4);
+    ++native->flushes;
+    return native->flush_status;
+}
+
+static const byte_stream_backend_t buffered_bytes = {.write = write_chunk,
+                                                     .error = io_error,
+                                                     .flush = flush_chunk};
 
 /* The producer makes the second chunk available only after Goat sees the first line. */
 static int read_line_chunk(void *payload, uint8_t *out, size_t capacity, size_t *used) {
@@ -219,7 +233,27 @@ int main(int argc, char **argv) {
         {.name = U"lineSource",
          .stream = {.kind = STREAM_KIND_BYTE,
                     .capabilities = STREAM_READABLE | STREAM_WRITABLE,
-                    .bytes = &line_bytes}}};
+                    .bytes = &line_bytes}},
+        {.name = U"flushAndCloseFail",
+         .native = {.status = -17, .flush_status = -1},
+         .stream = {.kind = STREAM_KIND_BYTE,
+                    .capabilities = STREAM_WRITABLE,
+                    .bytes = &buffered_bytes}},
+        {.name = U"onlyCloseFails",
+         .native.status = -17,
+         .stream = {.kind = STREAM_KIND_BYTE,
+                    .capabilities = STREAM_WRITABLE,
+                    .bytes = &buffered_bytes}},
+        {.name = U"busySource",
+         .stream = {.kind = STREAM_KIND_BYTE,
+                    .capabilities = STREAM_WRITABLE | STREAM_SEEKABLE,
+                    .bytes = &buffered_bytes}},
+        {.name = U"writeSignal",
+         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_WRITABLE}}};
+    native_t *busy = &fixtures[13].native;
+    fixtures[14].unblocks = busy;
+    assert(create_os_mutex(&busy->gate) == OS_THREAD_OK);
+    assert(create_os_condition(&busy->changed) == OS_THREAD_OK);
     native_t *waiting = &fixtures[4].native;
     native_t *paused = &fixtures[5].native;
     fixtures[5].unblocks = paused;
@@ -275,12 +309,17 @@ int main(int argc, char **argv) {
     assert(fixtures[2].writes == 3 && fixtures[2].flushes == 1);
     assert(paused->written == 4 && !memcmp(paused->output, (uint8_t[]){1, 2, 3, 4}, 4));
     assert(fixtures[8].native.written == 2 && !memcmp(fixtures[8].native.output, "ab", 2));
+    assert(fixtures[11].native.flushes == 2 && fixtures[11].native.closes == 1);
+    assert(fixtures[12].native.flushes == 2 && fixtures[12].native.closes == 1);
+    assert(busy->flushes == 1 && busy->closes == 1);
     destroy_process(p);
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
         assert(fixtures[i].native.closes == 1);
         release_resource_control(fixtures[i].stream.control, NULL);
         assert(fixtures[i].native.disposals == 1);
     }
+    assert(destroy_os_condition(busy->changed) == OS_THREAD_OK);
+    assert(destroy_os_mutex(busy->gate) == OS_THREAD_OK);
     assert(destroy_os_condition(paused->changed) == OS_THREAD_OK);
     assert(destroy_os_mutex(paused->gate) == OS_THREAD_OK);
     assert(destroy_os_condition(waiting->changed) == OS_THREAD_OK);
