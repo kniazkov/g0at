@@ -24,5 +24,11 @@ bool write_standard_stream(standard_stream_backend_t *stream,
                            size_t size,
                            size_t *used,
                            fs_error_t *error);
+/** Write a complete UTF-8 span to a console, or make a binary transfer on redirection. */
+bool write_standard_text(standard_stream_backend_t *stream,
+                         const uint8_t *data,
+                         size_t size,
+                         size_t *used,
+                         fs_error_t *error);
 bool flush_standard_stream(standard_stream_backend_t *stream, fs_error_t *error);
 bool close_standard_stream(standard_stream_backend_t **owner, fs_error_t *error);

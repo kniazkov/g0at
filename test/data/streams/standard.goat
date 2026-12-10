@@ -14,7 +14,7 @@ check(stdout.write(#000d0a1aff).flush() == stdout);
 stderr.writeByte(66);
 var child = spawn(func() { stdout.write(#4344); });
 join(child);
-check(stdout.encodedAs("ascii").close() == null && stdout.closed);
+check(stdout.encodedAs("utf8").write("Ж😀\0").close() == null && stdout.closed);
 rejected(func() { stdout.writeByte(0); });
 check(channels.output().closed);
 check(stdout.close() == null && !stdout.canWrite && !stdout.canSeek);

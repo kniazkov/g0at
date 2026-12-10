@@ -27,6 +27,13 @@ static int write_channel(void *data, const uint8_t *bytes, size_t size, size_t *
         &error);
 }
 
+static int write_text(void *data, const uint8_t *bytes, size_t size, size_t *used) {
+    fs_error_t error = {0};
+    return file_stream_status(
+        write_standard_text(((channel_payload_t *)data)->backend, bytes, size, used, &error),
+        &error);
+}
+
 static int flush_channel(void *data) {
     fs_error_t error = {0};
     return file_stream_status(flush_standard_stream(((channel_payload_t *)data)->backend, &error),
@@ -57,6 +64,7 @@ static bool position_channel(void *data,
 
 static const byte_stream_backend_t bytes = {.read = read_channel,
                                             .write = write_channel,
+                                            .write_text = write_text,
                                             .flush = flush_channel,
                                             .error = file_stream_error};
 

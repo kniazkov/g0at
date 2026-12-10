@@ -8,6 +8,7 @@
 #endif
 #include "file_backend.h"
 
+#include "console_io.h"
 #include "file_system_internal.h"
 #include "lib/memory/allocate.h"
 
@@ -79,6 +80,48 @@ struct file_backend_t {
     native_file_t handle;
     char path[];
 };
+
+#ifdef _WIN32
+static bool read_console(file_backend_t *file,
+                         uint16_t *units,
+                         size_t capacity,
+                         size_t *used,
+                         fs_error_t *error) {
+    DWORD count;
+    if (!ReadConsoleW(file->handle, units, (DWORD)capacity, &count, NULL))
+        return fs_native_error(error, "ReadConsoleW", file->path);
+    *used = count;
+    return true;
+}
+
+static bool flush_console(standard_channel_t channel, fs_error_t *error) {
+    if (fflush(channel == STANDARD_OUTPUT ? stdout : stderr) == 0)
+        return true;
+    return fs_fail(error, FS_IO, errno, "fflush", channel == STANDARD_OUTPUT ? "stdout" : "stderr");
+}
+
+static bool write_console(file_backend_t *file,
+                          const uint16_t *units,
+                          size_t length,
+                          size_t *used,
+                          fs_error_t *error) {
+    DWORD count;
+    if (!WriteConsoleW(file->handle, units, (DWORD)length, &count, NULL))
+        return fs_native_error(error, "WriteConsoleW", file->path);
+    *used = count;
+    return true;
+}
+#endif
+
+const console_io_t *get_console_io(file_backend_t *file) {
+#ifdef _WIN32
+    static const console_io_t console = {read_console, flush_console, write_console};
+    DWORD mode;
+    if (GetConsoleMode(file->handle, &mode))
+        return &console;
+#endif
+    return NULL;
+}
 
 static file_backend_t *own_handle(native_file_t handle, const char *path) {
     file_backend_t *file = ALLOC(sizeof(*file) + strlen(path) + 1);

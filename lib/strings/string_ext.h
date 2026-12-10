@@ -152,5 +152,12 @@ string_value_t format_string_view_vargs(string_view_t format, va_list args);
 string_value_t format_string_view(string_view_t format, ...);
 /** @brief Strict UTF-16 boundary decoding; preserves zeros; rejects unpaired surrogates. */
 string_value_t decode_utf16(const uint16_t *input, size_t length);
+/** Convert complete scalars without a terminator. On invalid input or insufficient
+ * space, return false and report the size of the valid prefix already written. */
+bool utf16_to_utf8_buffer(const uint16_t *input,
+                          size_t length,
+                          uint8_t *output,
+                          size_t capacity,
+                          size_t *written);
 /** @brief Strict UTF-16 boundary encoding; FREE() result; length excludes the terminator. */
 uint16_t *encode_utf16(string_view_t input, size_t *length);

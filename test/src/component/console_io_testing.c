@@ -1,0 +1,112 @@
+/** @file console_io_testing.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Drive the standard stream buffer through scripted UTF-16 system transfers.
+ */
+#ifdef NDEBUG
+#    undef NDEBUG
+#endif
+#include "lib/files/console_io.h"
+#include "lib/files/standard_stream_backend.h"
+#include "lib/memory/allocate.h"
+
+#include <assert.h>
+#include <string.h>
+
+static const uint16_t input[] = {0x416, 13, 0xd83d, 0xde00, 0, 10, 0xdc00, 0xd800};
+static const uint8_t expected[] = {0xd0, 0x96, 13, 0xf0, 0x9f, 0x98, 0x80, 0, 10};
+static size_t consumed, reads, flushes, writes, produced;
+static uint16_t output[4100];
+static bool fail_flush, stalled;
+
+static bool
+read_units(file_backend_t *file, uint16_t *data, size_t capacity, size_t *used, fs_error_t *error) {
+    static const size_t chunks[] = {3, 4, 1, 0};
+    assert(reads < sizeof(chunks) / sizeof(*chunks));
+    *used = chunks[reads++];
+    assert(*used <= capacity);
+    memcpy(data, input + consumed, *used * sizeof(*data));
+    consumed += *used;
+    return true;
+}
+
+static bool flush_output(standard_channel_t channel, fs_error_t *error) {
+    assert(channel == STANDARD_OUTPUT);
+    ++flushes;
+    return !fail_flush;
+}
+
+static bool write_units(file_backend_t *file,
+                        const uint16_t *data,
+                        size_t length,
+                        size_t *used,
+                        fs_error_t *error) {
+    assert(flushes && !fail_flush && length && length <= 4096);
+    assert(data[length - 1] < 0xd800 || data[length - 1] > 0xdbff);
+    ++writes;
+    *used = stalled ? 0 : length;
+    if (*used == 6)
+        *used = 2;
+    assert(produced + *used <= sizeof(output) / sizeof(*output));
+    memcpy(output + produced, data, *used * sizeof(*data));
+    produced += *used;
+    return true;
+}
+
+const console_io_t *simulated_console(file_backend_t *file) {
+    static const console_io_t io = {read_units, flush_output, write_units};
+    return &io;
+}
+
+static void check_input(void) {
+    standard_stream_backend_t *stream = open_standard_stream_backend(STANDARD_INPUT, NULL);
+    assert(stream && !standard_stream_can_seek(stream));
+    uint8_t bytes[8192];
+    size_t used;
+    assert(read_standard_stream(stream, bytes, 0, &used, NULL) && !reads);
+    assert(read_standard_stream(stream, bytes, 1, &used, NULL) && used == 1);
+    assert(read_standard_stream(stream, bytes + 1, 2, &used, NULL) && used == 2 && reads == 1);
+    assert(read_standard_stream(stream, bytes + 3, 2, &used, NULL) && used == 2);
+    assert(read_standard_stream(stream, bytes + 5, sizeof(bytes) - 5, &used, NULL) && used == 4);
+    assert(!memcmp(bytes, expected, sizeof(expected)) && reads == 2);
+    fs_error_t error = {0};
+    assert(!read_standard_stream(stream, bytes, sizeof(bytes), &used, &error));
+    assert(error.status == FS_INVALID && !used && reads == 2);
+    clear_fs_error(&error);
+    assert(!read_standard_stream(stream, bytes, sizeof(bytes), &used, &error));
+    assert(error.status == FS_INVALID && !used && reads == 4);
+    clear_fs_error(&error);
+    assert(close_standard_stream(&stream, NULL));
+}
+
+static void check_output(void) {
+    standard_stream_backend_t *stream = open_standard_stream_backend(STANDARD_OUTPUT, NULL);
+    assert(stream && !standard_stream_can_seek(stream));
+    size_t used;
+    fail_flush = true;
+    assert(!write_standard_text(stream, expected, sizeof(expected), &used, NULL));
+    assert(flushes == 1 && !writes && !used);
+    fail_flush = false;
+    assert(write_standard_text(stream, expected, sizeof(expected), &used, NULL));
+    assert(flushes == 2 && writes == 2 && used == sizeof(expected));
+    assert(produced == 6 && !memcmp(input, output, produced * sizeof(*input)));
+    produced = 0;
+    uint8_t large[4095 + 4];
+    memset(large, 'a', 4095);
+    memcpy(large + 4095, expected + 3, 4);
+    assert(write_standard_text(stream, large, sizeof(large), &used, NULL));
+    assert(used == sizeof(large) && produced == 4097 && output[4095] == 0xd83d
+           && output[4096] == 0xde00);
+    stalled = true;
+    assert(!write_standard_text(stream, expected, sizeof(expected), &used, NULL) && !used);
+    assert(close_standard_stream(&stream, NULL));
+}
+
+int main(void) {
+    size_t baseline = get_allocated_memory_size();
+    assert(freopen("console-input.bin", "w+b", stdin));
+    check_input();
+    check_output();
+    assert(!fclose(stdin) && !remove("console-input.bin"));
+    assert(get_allocated_memory_size() == baseline);
+    return 0;
+}

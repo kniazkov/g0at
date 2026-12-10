@@ -5,8 +5,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "standard_stream_backend.h"
 
+#include "console_io.h"
 #include "file_system_internal.h"
 #include "lib/memory/allocate.h"
+#include "lib/strings/string_ext.h"
 
 #include <errno.h>
 #include <string.h>
@@ -23,6 +25,9 @@ enum {
 struct standard_stream_backend_t {
     file_backend_t *file;
     standard_channel_t channel;
+    const console_io_t *console;
+    uint16_t high_surrogate;
+    bool invalid_input;
     size_t cursor, end;
     unsigned char input[];
 };
@@ -35,12 +40,13 @@ standard_stream_backend_t *open_standard_stream_backend(standard_channel_t chann
     standard_stream_backend_t *stream =
         CALLOC(sizeof(*stream) + (channel == STANDARD_INPUT ? input_capacity : 0));
     stream->file = file;
+    stream->console = get_console_io(file);
     stream->channel = channel;
     return stream;
 }
 
 bool standard_stream_can_seek(standard_stream_backend_t *stream) {
-    return file_backend_can_seek(stream->file);
+    return !stream->console && file_backend_can_seek(stream->file);
 }
 
 bool position_standard_stream(standard_stream_backend_t *stream,
@@ -66,6 +72,41 @@ bool position_standard_stream(standard_stream_backend_t *stream,
     return true;
 }
 
+/* A leading saved surrogate and each new UTF-16 unit need at most three
+ * UTF-8 bytes per unit. Return any complete prefix before asking for more. */
+static bool fill_console_input(standard_stream_backend_t *stream, fs_error_t *error) {
+    if (stream->invalid_input) {
+        stream->invalid_input = false;
+        return fs_fail(error, FS_INVALID, EILSEQ, "UTF-16", "stdin");
+    }
+    uint16_t units[input_capacity / 3];
+    for (;;) {
+        size_t prefix = stream->high_surrogate ? 1 : 0;
+        units[0] = stream->high_surrogate;
+        size_t count = 0;
+        size_t capacity = sizeof(units) / sizeof(*units) - prefix;
+        if (!stream->console->read(stream->file, units + prefix, capacity, &count, error))
+            return false;
+        if (count > capacity)
+            return fs_fail(error, FS_IO, EIO, "ReadConsoleW", "stdin");
+        stream->high_surrogate = 0;
+        if (!count && !prefix)
+            return true;
+        size_t length = prefix + count;
+        if (count && units[length - 1] >= 0xd800 && units[length - 1] <= 0xdbff)
+            stream->high_surrogate = units[--length];
+        if (!length)
+            continue;
+        if (!utf16_to_utf8_buffer(units, length, stream->input, input_capacity, &stream->end)) {
+            if (!stream->end)
+                return fs_fail(error, FS_INVALID, EILSEQ, "UTF-16", "stdin");
+            /* A malformed unit beyond a completed line belongs to the next read. */
+            stream->invalid_input = true;
+        }
+        return true;
+    }
+}
+
 bool read_standard_stream(standard_stream_backend_t *stream,
                           void *data,
                           size_t size,
@@ -81,10 +122,16 @@ bool read_standard_stream(standard_stream_backend_t *stream,
     if (!size)
         return true;
     if (stream->cursor == stream->end) {
-        if (size >= input_capacity)
+        if (!stream->console && size >= input_capacity)
             return read_file_backend(stream->file, data, size, used, error);
-        stream->cursor = 0;
-        if (!read_file_backend(stream->file, stream->input, input_capacity, &stream->end, error))
+        stream->cursor = stream->end = 0;
+        bool ok = stream->console ? fill_console_input(stream, error)
+                                  : read_file_backend(stream->file,
+                                                      stream->input,
+                                                      input_capacity,
+                                                      &stream->end,
+                                                      error);
+        if (!ok)
             return false;
     }
     size_t available = stream->end - stream->cursor;
@@ -131,7 +178,46 @@ bool write_standard_stream(standard_stream_backend_t *stream,
 #endif
 }
 
+bool write_standard_text(standard_stream_backend_t *stream,
+                         const uint8_t *data,
+                         size_t size,
+                         size_t *used,
+                         fs_error_t *error) {
+    if (!stream->console || stream->channel == STANDARD_INPUT)
+        return write_standard_stream(stream, data, size, used, error);
+    *used = 0;
+    if (!size)
+        return true;
+    string_value_t text = decode_utf8_n((const char *)data, size);
+    if (!text.data)
+        return fs_fail(error, FS_INVALID, EILSEQ, "UTF-8", "console");
+    size_t length;
+    uint16_t *units = encode_utf16(VALUE_TO_VIEW(text), &length);
+    FREE_STRING(text);
+    bool ok = flush_standard_stream(stream, error);
+    size_t offset = 0;
+    while (ok && offset < length) {
+        size_t chunk = length - offset;
+        if (chunk > 4096) {
+            chunk = 4096;
+            if (units[offset + chunk - 1] >= 0xd800 && units[offset + chunk - 1] <= 0xdbff)
+                --chunk;
+        }
+        size_t written = 0;
+        ok = stream->console->write(stream->file, units + offset, chunk, &written, error);
+        if (ok && (!written || written > chunk))
+            ok = fs_fail(error, FS_IO, EIO, "WriteConsoleW", "console");
+        offset += written;
+    }
+    FREE(units);
+    if (ok)
+        *used = size;
+    return ok;
+}
+
 bool flush_standard_stream(standard_stream_backend_t *stream, fs_error_t *error) {
+    if (stream->console && stream->channel != STANDARD_INPUT)
+        return stream->console->flush(stream->channel, error);
     return flush_file_backend(stream->file, error);
 }
 
