@@ -86,6 +86,7 @@ addition_error_order
 addition_error_short_circuit
 exceptions
 try_normal
+try_state
 try_throw_string
 try_single_statement
 try_rethrow

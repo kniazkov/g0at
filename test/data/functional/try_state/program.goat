@@ -1,0 +1,17 @@
+var x=0;
+try {
+    x=1;
+    throw 7;
+    x=99;
+} catch(e) { x=x+e; }
+var r=x;
+println(r);
+var e=42;
+try { throw null; } catch(e) { x=e; }
+var caught=x;
+var outer=e;
+try { x=9; } catch(e) { x=99; }
+var normal=x;
+println(caught);
+println(outer);
+println(normal);

@@ -1,0 +1,6 @@
+var flag=input();
+var x=0;
+try { if(flag) throw 7; x=2; } catch(e) { x=e; }
+var result=x;
+try { if(flag) throw 1; throw 9; } catch(e) { x=e; }
+var multiple=x;

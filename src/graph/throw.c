@@ -55,9 +55,8 @@ static const gchar_t *get_child_tag(const node_t *node, size_t index) {
 /** @brief Implements @ref node_vtbl_t::execute. */
 static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
     const throw_t *stmt = (const throw_t *)node;
-    calculate_expression(stmt->value, state, arena);
-    if (state->control_flow == FLOW_NORMAL)
-        state->control_flow = FLOW_UNREACHABLE;
+    const lattice_element_t *value = calculate_expression(stmt->value, state, arena);
+    collect_abstract_throw(state, value);
     return state;
 }
 
@@ -90,8 +89,8 @@ static instr_index_t generate_bytecode(node_t *node, code_builder_t *code, data_
 /** @brief Implements node_vtbl_t::analyze_reachability. */
 static const lattice_element_t *
 analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
-    visit_reachable_children(node, state, collector);
-    (*state)->control_flow = FLOW_UNREACHABLE;
+    const lattice_element_t *value = visit_reachable_child(node, state, collector);
+    collect_abstract_throw(*state, value);
     return make_bottom_element();
 }
 

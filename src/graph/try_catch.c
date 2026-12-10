@@ -3,6 +3,8 @@
  * @brief A try statement and its named catch block.
  */
 #include "analysis/abstract_state.h"
+#include "analysis/reachability.h"
+#include "analysis/simplification.h"
 #include "codegen/code_builder.h"
 #include "codegen/data_builder.h"
 #include "codegen/source_builder.h"
@@ -13,6 +15,7 @@
 #include "lib/strings/string_ext.h"
 #include "statement.h"
 #include "statement_list.h"
+#include "variable.h"
 
 #include <assert.h>
 
@@ -68,13 +71,113 @@ static void collect_loop_transfers(const node_t *node, abstract_state_t *state) 
         collect_loop_transfers(get_node_child(node, i), state);
 }
 
-/** @brief Conservative placeholder until exceptional abstract states are implemented. */
-static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
-    if (state->control_flow == FLOW_NORMAL) {
-        forget_abstract_values(state);
-        collect_loop_transfers(node, state);
+/* Only explicit throws can leave these protected statements exceptionally.
+ * Calls and potentially overloaded operators still require an opaque exit. */
+static bool explicit_throws_only(const node_t *node) {
+    switch (node->vtbl->type) {
+        case NODE_VARIABLE: {
+            const variable_t *var = (const variable_t *)node;
+            return var->declarator && var->declarator != get_builtin_declarator()
+                   && !var->dynamic_lookup;
+        }
+        case NODE_SIMPLE_ASSIGNMENT: {
+            const node_t *target = get_node_child(node, 0);
+            if (target->vtbl->type != NODE_VARIABLE || !explicit_throws_only(target))
+                return false;
+            const declarator_t *decl = ((const variable_t *)target)->declarator;
+            return decl->base.vtbl->type != NODE_CONSTANT_DECLARATOR
+                   && explicit_throws_only(get_node_child(node, 1));
+        }
+        case NODE_STATEMENT_EXPRESSION:
+        case NODE_STATEMENT_LIST:
+        case NODE_EXPRESSION_PARENTHESIZED:
+        case NODE_IF_ELSE:
+        case NODE_THROW:
+        case NODE_VARIABLE_DECLARATION:
+        case NODE_CONSTANT_DECLARATION:
+        case NODE_VARIABLE_DECLARATOR:
+        case NODE_CONSTANT_DECLARATOR:
+            for (size_t i = 0; i < get_node_child_count(node); ++i)
+                if (!explicit_throws_only(get_node_child(node, i)))
+                    return false;
+            return true;
+        default:
+            return is_scalar_literal(node);
     }
+}
+
+static bool has_transfer(const node_t *node) {
+    node_type_t type = node->vtbl->type;
+    if (type == NODE_FUNCTION_OBJECT)
+        return false;
+    if (type == NODE_BREAK || type == NODE_CONTINUE || type == NODE_RETURN)
+        return true;
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        if (has_transfer(get_node_child(node, i)))
+            return true;
+    return false;
+}
+
+static void analyze_try(node_t *node,
+                        abstract_state_t **state,
+                        bool reachability,
+                        analysis_collector_t *collector) {
+    if ((*state)->control_flow != FLOW_NORMAL)
+        return;
+    if (node->vtbl->type == NODE_TRY_FINALLY || has_transfer(node)) {
+        forget_abstract_values(*state);
+        collect_loop_transfers(node, *state);
+        return;
+    }
+    try_catch_t *stmt = (try_catch_t *)node;
+    node_t *body = &stmt->body->base;
+    node_t *handler = &stmt->handler->base.base;
+    abstract_handler_t caught = {0};
+    abstract_handler_t *outer = (*state)->handler;
+    if (explicit_throws_only(body)) {
+        (*state)->handler = &caught;
+        if (reachability)
+            visit_reachable_node(body, state, collector);
+        else
+            *state = execute_statement(stmt->body, *state, (*state)->arena);
+        (*state)->handler = outer;
+    } else {
+        /* Either completion is possible, including a throw after arbitrary writes. */
+        forget_abstract_values(*state);
+        caught.state = clone_abstract_state(*state);
+        caught.value = make_top_element();
+    }
+    if (!caught.state) {
+        if (reachability)
+            mark_unreachable_subtree(handler, collector);
+        return;
+    }
+    caught.state->handler = outer;
+    set_in_abstract_state(caught.state, stmt->exception_declarator, caught.value);
+    if (reachability)
+        visit_reachable_node(handler, &caught.state, collector);
+    else
+        calculate_expression(&stmt->handler->base, caught.state, caught.state->arena);
+    abstract_state_t *merged = join_abstract_states(*state, caught.state);
+    destroy_abstract_state(caught.state);
+    /* The enclosing block can retain the address of its current state. */
+    abstract_state_t previous = **state;
+    **state = *merged;
+    *merged = previous;
+    destroy_abstract_state(merged);
+    if ((*state)->control_flow == FLOW_NORMAL)
+        collect_joined_abstract_state(*state, node);
+}
+
+static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
+    analyze_try(node, &state, false, NULL);
     return state;
+}
+
+static const lattice_element_t *
+analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
+    analyze_try(node, state, true, collector);
+    return make_top_element();
 }
 
 /** @brief Implements @ref node_vtbl_t::generate_goat_code. */
@@ -139,7 +242,7 @@ static bool replace_child(node_t *node, node_t *old_child, node_t *new_child) {
 
 static node_vtbl_t vtbl = {
     .type = NODE_TRY_CATCH,
-    .analyze_reachability = reachability_unknown,
+    .analyze_reachability = analyze_reachability,
     .is_pure = not_pure,
     .simplify = no_simplification,
     .collect_direct_effects = collect_child_effects,
