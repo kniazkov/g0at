@@ -7,6 +7,7 @@
 #include "abstract_state.h"
 
 #include "access.h"
+#include "function_call.h"
 #include "function_effects.h"
 #include "graph/declarations.h"
 #include "graph/expression.h"
@@ -347,6 +348,9 @@ static const lattice_element_t *forget_array_elements(const lattice_element_t *v
 
 const lattice_element_t *get_from_abstract_state(const abstract_state_t *state,
                                                  const declarator_t *declarator) {
+    const lattice_element_t *captured = captured_scalar(state, declarator);
+    if (captured)
+        return captured;
     lattice_pair_t *pair =
         (lattice_pair_t *)get_from_avl_tree(state->values, (void *)declarator).ptr;
     if (concurrent_mutable(state, declarator))

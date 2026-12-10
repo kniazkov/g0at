@@ -1,0 +1,3 @@
+const make=func(x){const copy=this.flat();return func(){return x;};};
+const read=make(5);
+var result=read();

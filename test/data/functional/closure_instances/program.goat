@@ -1,0 +1,14 @@
+const make = func(x) { return func() { return x; }; };
+const a = make(5);
+const b = make(8);
+println(a());
+println(b());
+println(a());
+const add = func(x) { const n=x+1; var d=2; return func(y) { return n+d+y; }; };
+println(add(7)(3));
+var write = null;
+const pair = func(x) { write=func() { x=9; }; return func() { return x; }; };
+const read = pair(5);
+println(read());
+write();
+println(read());

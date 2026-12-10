@@ -7,6 +7,9 @@
 #include "abstract_state.h"
 #include "lattice.h"
 
+/** Scalar read from the current closure's own activation, if proven. */
+const lattice_element_t *captured_scalar(const abstract_state_t *state, const declarator_t *decl);
+
 /** @brief Evaluates a known callable; unknown calls invalidate captured facts. */
 const lattice_element_t *interpret_function_call(const lattice_element_t *function,
                                                  const lattice_element_t *const *args,

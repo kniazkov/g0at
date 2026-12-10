@@ -30,6 +30,18 @@ the next statement is unreachable. If a target exhausts the budget, its unknown
 result and effects participate in the join. Reachability uses the same transfer
 with specialization registration frozen.
 
+## Immutable captures after return
+
+For a directly returned closure, the interpreter checks the factory and its
+nested functions for writes and ways to expose the scope. Each factory call
+retains its own snapshot of the exact scalar values read by the closure.
+Reading a snapshot uses declaration identity, so two calls to the same factory
+can retain different values. The generic signature still describes all calls.
+
+The proof examines at most 256 syntax nodes and stores at most eight distinct
+bindings. Writes, dynamic access, calls such as `flat()`, loops, concurrent
+execution and exhausted limits leave the escaped call result unknown.
+
 ## Calls and recursion
 
 build_function_call_graph() builds a bounded may-call graph of observed type

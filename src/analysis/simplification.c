@@ -53,11 +53,7 @@ bool can_discard_expression(const node_t *node) {
     }
     const lattice_element_t *value = ((const expression_t *)node)->immediate_value;
     /* A normal abstract result need not prove that every path avoids an exception. */
-    return value
-           && (value->type == LATTICE_NULL || value->type == LATTICE_TRUE
-               || value->type == LATTICE_FALSE || value->type == LATTICE_INTEGER_CONSTANT
-               || value->type == LATTICE_REAL_CONSTANT || value->type == LATTICE_CHAR_CONSTANT
-               || value->type == LATTICE_STRING_CONSTANT);
+    return is_scalar_constant(value);
 }
 
 /** @brief Builds scalar literals without formatting and reparsing their values. */

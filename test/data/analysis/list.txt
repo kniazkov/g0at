@@ -410,3 +410,12 @@ call_targets_throw
 call_targets_stop
 call_targets_native
 call_targets_signature
+closure_instances
+closure_locals
+closure_sibling_before
+closure_sibling
+closure_flat
+closure_dynamic
+closure_limit_exact
+closure_limit
+closure_write
