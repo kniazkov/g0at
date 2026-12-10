@@ -1,0 +1,7 @@
+const make=func(x){return func(){return x;};};
+const a=make(5); const b=make(8);
+var first=a();
+var second=b();
+var again=a();
+const pick=input()?a:b;
+var selected=pick();

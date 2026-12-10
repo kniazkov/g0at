@@ -1,0 +1,3 @@
+const eight=func(a,b,c,d,e,f,g,h){return func(){return a+b+c+d+e+f+g+h+a;};};
+const readEight=eight(1,2,3,4,5,6,7,8);
+var exact=readEight();

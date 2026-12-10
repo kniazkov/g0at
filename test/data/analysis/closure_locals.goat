@@ -1,0 +1,3 @@
+const make=func(x){const n=x+1; var d=2; return func(y){return n+d+y;};};
+const f=make(7);
+var result=f(3);

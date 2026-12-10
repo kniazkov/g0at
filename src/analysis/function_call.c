@@ -6,6 +6,7 @@
 
 #include "access.h"
 #include "builtins/registry.h"
+#include "closure.h"
 #include "function_summary.h"
 #include "function_targets.h"
 #include "graph/declarations.h"
@@ -20,7 +21,14 @@ typedef struct abstract_call_frame_t {
     struct abstract_call_frame_t *parent;
     node_t *function;
     abstract_state_t *exits;
+    const closure_environment_t *captures;
+    const node_t *returned_body;
+    const closure_environment_t *returned_environment;
 } abstract_call_frame_t;
+
+const lattice_element_t *captured_scalar(const abstract_state_t *state, const declarator_t *decl) {
+    return state->call_frame ? find_capture(state->call_frame->captures, decl) : NULL;
+}
 
 /** Consume both owned states, starting a new accumulator on the first path. */
 static abstract_state_t *merge_exits(abstract_state_t *exits, abstract_state_t *branch) {
@@ -155,7 +163,10 @@ interpret_call_with_arguments(const node_t *site,
         depth++;
     }
     node_t *body = get_node_child(known->node, 1);
-    if (!owner_active || recursive || depth >= 32 || !*caller->call_budget
+    const closure_environment_t *captures = NULL;
+    if (!owner_active && !caller->concurrent_bindings && known->owner->returned_body == known->node)
+        captures = known->owner->returned_environment;
+    if ((!owner_active && !captures) || recursive || depth >= 32 || !*caller->call_budget
         || has_unmodeled_flow(body)) {
         forget_abstract_values(caller);
         return make_top_element();
@@ -164,6 +175,7 @@ interpret_call_with_arguments(const node_t *site,
     abstract_call_frame_t *frame = alloc_zeroed_from_arena(caller->arena, sizeof(*frame));
     frame->parent = caller->call_frame;
     frame->function = known->node;
+    frame->captures = captures;
     abstract_state_t *state = clone_abstract_state(caller);
     reset_abstract_call_locals(state, known->node);
     state->call_frame = frame;
@@ -183,6 +195,14 @@ interpret_call_with_arguments(const node_t *site,
         collect_abstract_return(state);
     }
     if (frame->exits) {
+        if (result->type == LATTICE_KNOWN_FUNCTION) {
+            const known_function_element_t *returned = (const known_function_element_t *)result;
+            if (returned->owner == frame) {
+                frame->returned_body = returned->node;
+                frame->returned_environment =
+                    capture_environment(known->node, returned->node, frame->exits);
+            }
+        }
         /* Keep observations from terminated paths without importing their current facts. */
         state->control_flow = FLOW_UNREACHABLE;
         abstract_state_t *merged = join_abstract_states(state, frame->exits);

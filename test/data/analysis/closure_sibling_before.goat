@@ -1,0 +1,4 @@
+var write=null;
+const make=func(x){write=func(){x=9;};return func(){return x;};};
+const read=make(5);
+var before=read();

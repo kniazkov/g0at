@@ -167,6 +167,15 @@ typedef struct {
     lattice_type_t element_type;
 } typed_array_element_t;
 
+/** Exact immutable scalar suitable for a literal or a closure snapshot. */
+static inline bool is_scalar_constant(const lattice_element_t *value) {
+    return value
+           && (value->type == LATTICE_NULL || value->type == LATTICE_TRUE
+               || value->type == LATTICE_FALSE || value->type == LATTICE_INTEGER_CONSTANT
+               || value->type == LATTICE_REAL_CONSTANT || value->type == LATTICE_CHAR_CONSTANT
+               || value->type == LATTICE_STRING_CONSTANT);
+}
+
 /**
  * @brief Checks whether a lattice type represents an integer-like value.
  * @return true if the type belongs to the integer domain.

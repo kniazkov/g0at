@@ -1,0 +1,3 @@
+const make=func(x){return func(){return this.y+x;};};
+const read=make(5);
+var result=read();

@@ -1,0 +1,3 @@
+const make=func(x){return func(){return ++x;};};
+const inc=make(5);
+var result=inc();
