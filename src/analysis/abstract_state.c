@@ -81,6 +81,7 @@ abstract_state_t *create_abstract_state(arena_t *arena) {
     state->loop = NULL;
     state->return_value = NULL;
     state->call_frame = NULL;
+    state->signatures_frozen = false;
     state->builtin_bindings_unknown = false;
     state->module_constants = false;
     state->concurrent_bindings = false;
@@ -110,6 +111,7 @@ abstract_state_t *clone_abstract_state(const abstract_state_t *state) {
     copy->module_constants = state->module_constants;
     copy->concurrent_bindings = state->concurrent_bindings;
     copy->call_budget = state->call_budget;
+    copy->signatures_frozen = state->signatures_frozen;
     copy->type_analysis_incomplete = state->type_analysis_incomplete;
     copy->call_graph_node = state->call_graph_node;
     copy->recursive_group = state->recursive_group;
@@ -416,6 +418,7 @@ abstract_state_t *join_abstract_states(const abstract_state_t *left,
     result->builtin_bindings_unknown =
         left->builtin_bindings_unknown || right->builtin_bindings_unknown;
     result->call_budget = left->call_budget;
+    result->signatures_frozen = left->signatures_frozen || right->signatures_frozen;
     result->type_analysis_incomplete = left->type_analysis_incomplete;
     result->call_graph_node = left->call_graph_node;
     result->recursive_group = left->recursive_group;

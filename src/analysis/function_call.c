@@ -7,6 +7,7 @@
 #include "access.h"
 #include "builtins/registry.h"
 #include "function_summary.h"
+#include "function_targets.h"
 #include "graph/declarations.h"
 #include "graph/expression.h"
 #include "graph/member_access.h"
@@ -21,19 +22,23 @@ typedef struct abstract_call_frame_t {
     abstract_state_t *exits;
 } abstract_call_frame_t;
 
+/** Consume both owned states, starting a new accumulator on the first path. */
+static abstract_state_t *merge_exits(abstract_state_t *exits, abstract_state_t *branch) {
+    if (!exits)
+        return branch;
+    abstract_state_t *merged = join_abstract_states(exits, branch);
+    destroy_abstract_state(exits);
+    destroy_abstract_state(branch);
+    return merged;
+}
+
 void collect_abstract_return(abstract_state_t *state) {
     abstract_call_frame_t *frame = state->call_frame;
     if (!frame)
         return;
     abstract_state_t *exit = clone_abstract_state(state);
     exit->control_flow = FLOW_NORMAL;
-    if (frame->exits) {
-        abstract_state_t *merged = join_abstract_states(frame->exits, exit);
-        destroy_abstract_state(frame->exits);
-        destroy_abstract_state(exit);
-        exit = merged;
-    }
-    frame->exits = exit;
+    frame->exits = merge_exits(frame->exits, exit);
 }
 
 /** @brief Exception handlers need exceptional return-state modelling before precise calls. */
@@ -47,6 +52,29 @@ static bool has_unmodeled_flow(node_t *node) {
             return true;
     }
     return false;
+}
+
+/** Arguments have already run. Branches share the call budget, but each starts with
+ * the same bindings. Terminated paths contribute only declaration history. */
+static const lattice_element_t *interpret_targets(const function_targets_t *targets,
+                                                  const lattice_element_t *const *args,
+                                                  size_t count,
+                                                  abstract_state_t *caller) {
+    const lattice_element_t *result = make_bottom_element();
+    abstract_state_t *joined = NULL;
+    for (size_t i = 0; i < targets->count; ++i) {
+        abstract_state_t *branch = clone_abstract_state(caller);
+        const lattice_element_t *value =
+            interpret_function_call(&targets->items[i]->base, args, count, branch);
+        if (branch->control_flow == FLOW_NORMAL)
+            result = lattice_join(caller->arena, result, value);
+        joined = merge_exits(joined, branch);
+    }
+    abstract_state_t previous = *caller;
+    *caller = *joined;
+    *joined = previous;
+    destroy_abstract_state(joined);
+    return result;
 }
 
 const lattice_element_t *
@@ -77,9 +105,15 @@ interpret_call_with_arguments(const node_t *site,
         forget_unknown_call_values(caller, site);
         return make_top_element();
     }
+    if (function->type == LATTICE_FUNCTION_SET) {
+        const lattice_element_t *result =
+            interpret_targets((const function_targets_t *)function, args, count, caller);
+        if (site && caller->control_flow == FLOW_NORMAL)
+            collect_joined_abstract_state(caller, site);
+        return result;
+    }
     if (function->type != LATTICE_KNOWN_FUNCTION) {
-        if (lattice_may_dispatch_operator(function) || function->type == LATTICE_FUNCTION
-            || function->type == LATTICE_FUNCTION_SET)
+        if (lattice_may_dispatch_operator(function) || function->type == LATTICE_FUNCTION)
             forget_unknown_call_values(caller, site);
         return make_top_element();
     }
@@ -94,7 +128,7 @@ interpret_call_with_arguments(const node_t *site,
             /* A callback starts later, not as an inline call in the creator's state.
                Register its type signature, but never import synchronous effects. */
             caller->concurrent_bindings = true;
-            if (count && args[0]->type == LATTICE_KNOWN_FUNCTION) {
+            if (!caller->signatures_frozen && count && args[0]->type == LATTICE_KNOWN_FUNCTION) {
                 const known_function_element_t *callback =
                     (const known_function_element_t *)args[0];
                 if (callback->node)
@@ -110,7 +144,8 @@ interpret_call_with_arguments(const node_t *site,
             caller->control_flow = FLOW_UNREACHABLE;
         return value;
     }
-    register_function_specialization(get_function_summaries(known->node), args, count);
+    if (!caller->signatures_frozen)
+        register_function_specialization(get_function_summaries(known->node), args, count);
     bool owner_active = known->owner == NULL;
     bool recursive = false;
     size_t depth = 0;

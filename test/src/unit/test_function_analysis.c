@@ -66,7 +66,9 @@ bool test_function_lattice() {
 bool test_function_call_budget() {
     arena_t *arena = create_arena(8);
     parser_memory_t memory = {arena, arena, arena, arena};
-    node_t *root = parse_analysis_test_program(&memory, STATIC_STRING(U"var f=func(){return 7;};"));
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"var f=func(){return 7;}; var g=func(){return 9;};"));
     ASSERT(root);
     options_t *options = create_options();
     options->optimization_level = OPTIMIZATION_NONE;
@@ -84,6 +86,20 @@ bool test_function_call_budget() {
     result = interpret_function_call(value, NULL, 0, state);
     ASSERT(result->type == LATTICE_TOP);
     ASSERT(state->control_flow == FLOW_NORMAL && !state->call_frame && !state->return_value);
+    node_t *other = get_node_child(get_node_child(get_node_child(root, 1), 0), 0);
+    const lattice_element_t *targets =
+        lattice_join(arena, value, calculate_node(other, state, arena));
+    *state->call_budget = 1;
+    result = interpret_function_call(targets, NULL, 0, state);
+    ASSERT(result->type == LATTICE_TOP && *state->call_budget == 0);
+    ASSERT(state->control_flow == FLOW_NORMAL && !state->call_frame && !state->return_value);
+    *state->call_budget = 2;
+    result = interpret_function_call(targets, NULL, 0, state);
+    ASSERT(lattice_equal(result,
+                         lattice_join(arena,
+                                      make_integer_constant_element(arena, 7),
+                                      make_integer_constant_element(arena, 9))));
+    ASSERT(*state->call_budget == 0);
     destroy_abstract_state(clone);
     destroy_abstract_state(state);
     destroy_options(options);

@@ -1,0 +1,4 @@
+var x=1;
+const pick=input()?func(){x=9;throw "bad";}:func(){return x;};
+var r=pick();
+var after=x;

@@ -1,5 +1,5 @@
 var start=spawn;
 var cb=func(){};
-if(input()) cb=func(){};
+if(input()) cb=println;
 const f=func(callback){var local=41; callback(); return local;};
 var result=f(cb);

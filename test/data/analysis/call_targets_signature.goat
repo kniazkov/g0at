@@ -1,0 +1,3 @@
+const arg=func(){return 5;};
+const pick=input()?func(x){return x;}:func(x){return x+1;};
+var r=pick(arg());

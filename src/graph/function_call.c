@@ -285,6 +285,8 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     }
     if ((*state)->control_flow != FLOW_NORMAL)
         return make_bottom_element();
+    if (callee->type == LATTICE_FUNCTION_SET)
+        return interpret_function_call(callee, args, count, *state);
     if (callee->type == LATTICE_KNOWN_FUNCTION
         && ((const known_function_element_t *)callee)->builtin) {
         const builtin_function_t *builtin = ((const known_function_element_t *)callee)->builtin;

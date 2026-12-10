@@ -58,6 +58,8 @@ struct abstract_state_t {
     /** @brief Borrowed activation and shared evaluation budget. */
     struct abstract_call_frame_t *call_frame;
     size_t *call_budget;
+    /** Reachability runs after specialization analysis and can only consume its results. */
+    bool signatures_frozen;
 
     /** @brief An untracked write may have shadowed root-provided names. */
     bool builtin_bindings_unknown;

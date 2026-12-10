@@ -404,3 +404,9 @@ byte_index_alias_key
 byte_index_alias_join
 function_targets
 function_target_owners
+call_targets
+call_targets_effects
+call_targets_throw
+call_targets_stop
+call_targets_native
+call_targets_signature
