@@ -1,0 +1,7 @@
+const make=func(x){return func(){x=x+1;return x;};};
+const f=make(5);
+const g=make(10);
+const pick=input()?f:g;
+var selected=pick();
+var first=f();
+var second=g();

@@ -676,3 +676,4 @@ byte_index_alias
 function_targets
 call_targets
 closure_instances
+closure_counter

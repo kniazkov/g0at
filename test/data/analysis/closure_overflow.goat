@@ -1,0 +1,11 @@
+const make=func(x){return func(){x=x+1;return x;};};
+const f0=make(0);
+const f1=make(1);
+const f2=make(2);
+const f3=make(3);
+const f4=make(4);
+const f5=make(5);
+const f6=make(6);
+const f7=make(7);
+const f8=make(8);
+var result=f8();

@@ -419,3 +419,10 @@ closure_dynamic
 closure_limit_exact
 closure_limit
 closure_write
+closure_counter
+closure_branch
+closure_escape
+closure_targets
+closure_loop
+closure_overflow
+closure_two_writes

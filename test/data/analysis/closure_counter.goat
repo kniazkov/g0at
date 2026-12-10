@@ -1,0 +1,9 @@
+const make=func(x){return func(){x=x+1;return x;};};
+const f=make(5);
+const alias=f;
+const g=make(10);
+var a=f();
+var b=f();
+var c=alias();
+var d=g();
+var e=f();

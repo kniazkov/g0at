@@ -1,0 +1,5 @@
+const make=func(x){return func(){x=x+1;return x;};};
+const f=make(5);
+const consume=input()?println:func(cb){cb();};
+consume(f);
+var result=f();

@@ -30,7 +30,7 @@ the next statement is unreachable. If a target exhausts the budget, its unknown
 result and effects participate in the join. Reachability uses the same transfer
 with specialization registration frozen.
 
-## Immutable captures after return
+## Captures after return
 
 For a directly returned closure, the interpreter checks the factory and its
 nested functions for writes and ways to expose the scope. Each factory call
@@ -39,8 +39,18 @@ Reading a snapshot uses declaration identity, so two calls to the same factory
 can retain different values. The generic signature still describes all calls.
 
 The proof examines at most 256 syntax nodes and stores at most eight distinct
-bindings. Writes, dynamic access, calls such as `flat()`, loops, concurrent
-execution and exhausted limits leave the escaped call result unknown.
+bindings. Dynamic access, calls such as `flat()`, loops in the factory,
+concurrent execution and exhausted limits prevent an exact prediction.
+
+A closure that captures a single scalar and updates it by assignment, increment
+or decrement gets a separate cell for each factory invocation. Copies of a
+function reference share that cell. For a counter starting at 5, calling `f()`
+then `alias()` with `const alias=f` yields 6 then 7.
+
+Each analysis state tracks up to eight such cells. A branch join combines
+values only for cells known on all continuing paths. Unknown calls and loop
+back-edge widening discard cell facts. A sibling closure that writes to the
+binding prevents precise tracking.
 
 ## Calls and recursion
 

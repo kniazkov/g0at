@@ -7,6 +7,7 @@
 #include "abstract_state.h"
 
 #include "access.h"
+#include "closure.h"
 #include "function_call.h"
 #include "function_effects.h"
 #include "graph/declarations.h"
@@ -72,6 +73,7 @@ static void destroy_value(value_t value) {
 
 abstract_state_t *create_abstract_state(arena_t *arena) {
     abstract_state_t *state = (abstract_state_t *)ALLOC(sizeof(abstract_state_t));
+    state->cells = (closure_cells_t){0};
     state->arena = arena;
     state->collector = NULL;
     state->borrowed_read = NULL;
@@ -100,6 +102,7 @@ abstract_state_t *clone_abstract_state(const abstract_state_t *state) {
         return NULL;
     }
     abstract_state_t *copy = (abstract_state_t *)ALLOC(sizeof(abstract_state_t));
+    copy->cells = state->cells;
     copy->arena = state->arena;
     copy->collector = state->collector;
     copy->borrowed_read = state->borrowed_read;
@@ -427,6 +430,7 @@ abstract_state_t *join_abstract_states(const abstract_state_t *left,
     result->call_graph_node = left->call_graph_node;
     result->recursive_group = left->recursive_group;
     result->c_expressions = left->c_expressions;
+    join_closure_cells(result, left, right);
     join_context_t context = {left, right, result};
     avl_tree_for_each(left->values, join_abstract_state_entry, &context);
     avl_tree_for_each(right->values, join_abstract_state_entry, &context);
@@ -526,12 +530,14 @@ void forget_unknown_call_values(abstract_state_t *state, const node_t *site) {
         forget_abstract_values(state);
         return;
     }
+    state->cells.count = 0;
     state->builtin_bindings_unknown = true;
     unknown_call_t call = {state, get_node_child(function, 1)};
     avl_tree_for_each(state->values, forget_reachable_binding, &call);
 }
 
 void forget_abstract_values(abstract_state_t *state) {
+    state->cells.count = 0;
     state->builtin_bindings_unknown = true;
     avl_tree_for_each(state->values, forget_entry, state);
 }
@@ -562,6 +568,7 @@ void apply_abstract_call_state(abstract_state_t *caller,
                                const abstract_state_t *result,
                                const node_t *function,
                                bool keep_identities) {
+    caller->cells = result->cells;
     caller->builtin_bindings_unknown |= result->builtin_bindings_unknown;
     caller->concurrent_bindings |= result->concurrent_bindings;
     call_copy_t copy = {caller, function, keep_identities};
@@ -591,6 +598,7 @@ static void forget_capture(void *context, void *key, value_t ignored) {
 }
 
 void forget_captured_abstract_values(abstract_state_t *state, const node_t *function) {
+    state->cells.count = 0;
     state->builtin_bindings_unknown = true;
     call_copy_t context = {.caller = state, .function = function};
     avl_tree_for_each(state->values, forget_capture, &context);
@@ -657,6 +665,8 @@ abstract_state_t *widen_loop_state(const abstract_state_t *head,
                                head->builtin_bindings_unknown == joined->builtin_bindings_unknown,
                                counter};
     avl_tree_for_each(joined->values, widen_loop_entry, &context);
-    *stable = context.stable;
+    /* Re-evaluate the loop without assuming a single activation across iterations. */
+    joined->cells.count = 0;
+    *stable = context.stable && !head->cells.count;
     return joined;
 }
