@@ -4,10 +4,19 @@
  */
 #pragma once
 #include "lib/files/file_backend.h"
-#include "object.h"
+#include "stream.h"
 
 /** Borrow the process's unique stream for this channel under the model lock. */
 object_t *get_standard_stream(process_t *process, standard_channel_t channel);
 
 /** Write an already converted value and flush under one stdout lease. */
 operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline);
+
+/** Read one UTF-8 line from the shared channel, or null at EOF. */
+operation_result_t read_standard_input(thread_t *thread);
+
+/** Flush an open stdout outside the model lock. Release it before waiting on stdin. */
+int flush_before_input(resource_control_t *output);
+
+/** Only access this state under the source lease. Other streams return NULL. */
+bool *standard_input_pending_lf(const byte_stream_backend_t *backend, void *payload);

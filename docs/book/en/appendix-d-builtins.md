@@ -20,7 +20,7 @@ The shared wrapper checks minimum arity: too few arguments produce the string ex
 | --- | --- | --- |
 | `print(x)` | 1 | Prints x without a newline, flushes `stdout` and returns `null`. |
 | `println()`, `println(x)` | 0 | Prints x if supplied, adds the system line ending, flushes `stdout` and returns `null`. |
-| `input()` | 0 | Reads a line without its ending newline; EOF before data gives an empty string. Read failure is INVALID_OPERATION. |
+| `input()` | 0 | Reads a line from `stdin` without its terminator. An empty line gives `""`, EOF without data gives `null`. |
 | `int(x, fallback)` | 1 | Converts to integer; on failure returns the second argument unchanged, or 0. |
 | `abs(x)` | 1 | Absolute value; preserves integer or real type. |
 | `sign(x)` | 1 | Integer −1, 0, or 1; NaN gives 0. |
@@ -74,7 +74,7 @@ A nonnumeric operand produces `INVALID_ARGUMENT`. Domain errors and overflow ins
 
 ## D.4. Abstract results and effects
 
-Analysis handlers perform no input or output. `print`/`println` produce the `null` domain and `output` effect; `input` produces `string` and `input`. The numeric functions below have `effects=none`, which does not rule out argument errors. `instanceOf` produces the boolean domain when arguments are present and `BOTTOM` when none are.
+Analysis handlers perform no input or output. `print`/`println` produce the `null` domain and `output` effect; `input` produces a nullable string and the `input` effect. The numeric functions below have `effects=none`, which does not rule out argument errors. `instanceOf` produces the boolean domain when arguments are present and `BOTTOM` when none are.
 
 Common math handlers compute a constant for known numbers; otherwise they produce `real` for numeric or still-unknown types. A definitely unsuitable type produces `BOTTOM`. `abs` preserves a known numeric category but does not calculate the exact image of an arbitrary integer range. `sign` can compute a constant or a range within [-1..1]. `int` preserves integer information, gives [0..1] for a general boolean, and joins `integer` with the fallback when conversion success is unknown.
 

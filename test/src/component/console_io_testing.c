@@ -138,12 +138,37 @@ static void check_print(void) {
     destroy_process(p);
 }
 
+static void check_input_builtin(void) {
+    process_t *p = create_process();
+    process_execution_enter(p);
+    consumed = reads = flushes = 0;
+    fail_at = 1;
+    operation_result_t result = builtin_input.execute(NULL, 0, p->main_thread);
+    assert(result.is_exception && flushes == 1 && !reads);
+    DECREF(result.value);
+    result = builtin_input.execute(NULL, 0, p->main_thread);
+    assert(!result.is_exception && flushes == 2 && reads == 1);
+    string_value_t line = convert_object_to_string(result.value);
+    assert(line.length == 1 && line.data[0] == 0x416);
+    FREE_STRING(line);
+    DECREF(result.value);
+    result = builtin_input.execute(NULL, 0, p->main_thread);
+    assert(!result.is_exception && flushes == 3 && reads == 2);
+    line = convert_object_to_string(result.value);
+    assert(line.length == 2 && line.data[0] == 0x1f600 && !line.data[1]);
+    FREE_STRING(line);
+    DECREF(result.value);
+    process_execution_leave(p);
+    destroy_process(p);
+}
+
 int main(void) {
     size_t baseline = get_allocated_memory_size();
     assert(freopen("console-input.bin", "w+b", stdin));
     check_input();
     check_output();
     check_print();
+    check_input_builtin();
     assert(!fclose(stdin) && !remove("console-input.bin"));
     assert(get_allocated_memory_size() == baseline);
     return 0;

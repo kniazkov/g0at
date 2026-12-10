@@ -87,9 +87,11 @@ On failure, the second argument is returned without conversion, or integer `0` i
 
 Direct writes to `stdout` and other print calls cannot interrupt this operation. Threads may alternate between separate calls. Linux and redirected output use UTF-8. On a Windows console, the runtime flushes earlier output before calling `WriteConsoleW`. A closed `stdout`, a write failure or a flush failure raises an exception. Any output already written remains visible.
 
-[input.c](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/src/builtins/input.c) flushes `stdout` before reading a line from `stdin`. The line ending is excluded. An empty string is also returned at end-of-input when no characters were read. A read or decoding error produces `INVALID_OPERATION`.
+`input()` reads one line from the shared `stdin` buffer. It strips LF, CRLF or CR and returns `""` for an empty line. At EOF it returns any remaining unterminated text, then `null` once no text remains.
 
-[io.c](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/src/lib/io.c) uses `ReadConsoleW` for a Windows console and UTF-8 for ordinary byte streams, including redirected input. How Cyrillic appears in a terminal and the encoding of bytes sent to it are separate questions; inside the program, the result is a string object.
+CR ends the line immediately. The next `input()` skips one leading LF, even if it arrives later. Reading directly from `stdin` cancels this skip and exposes every remaining byte. For example, given `one\ntwo\n`, after `input()` returns `"one"`, `stdin.readAll()` returns `#74776f0a`.
+
+Linux and redirected input require strict UTF-8. On a Windows console, the shared buffer receives UTF-16 through `ReadConsoleW` and converts it to UTF-8. A closed `stdin`, a read failure or invalid encoding raises an exception.
 
 File [13-input.goat](../examples/13-input.goat):
 
@@ -108,8 +110,7 @@ printf '41\n' | ./target/goat docs/book/examples/13-input.goat
 '41' | .\target\goat.exe .\docs\book\examples\13-input.goat
 ```
 
-> [!CAUTION]
-> `input` blocks execution until a line arrives or reading ends. Its return value has no separate EOF indicator: an empty input line and end-of-input without characters both produce the same empty string.
+Before reading, `input()` flushes an open `stdout`. A flush failure raises an exception without consuming input. A closed `stdout` is skipped. The output lock is released before waiting for input. The `stdin` lock covers the entire line, so another thread can print while waiting but cannot take part of the line.
 
 <a id="section-13-7"></a>
 

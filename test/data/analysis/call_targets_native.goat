@@ -1,2 +1,2 @@
 const select=func(flag){const f=flag?func(){return 5;}:func(){return 6;};return f();};
-var r=select(input());
+var r=select(str(input()));

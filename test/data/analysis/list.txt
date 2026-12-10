@@ -224,6 +224,7 @@ properties_conditions
 math_library
 int_constants
 input_domains
+input_nullable
 
 # Return types of observed signatures
 function_return_types

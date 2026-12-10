@@ -11,6 +11,7 @@
 
 typedef struct {
     standard_stream_backend_t *backend;
+    bool pending_lf;
 } channel_payload_t;
 
 static int read_channel(void *data, uint8_t *out, size_t size, size_t *used) {
@@ -55,11 +56,12 @@ static bool position_channel(void *data,
                              int64_t offset,
                              int64_t *position,
                              fs_error_t *error) {
-    return position_standard_stream(((channel_payload_t *)data)->backend,
-                                    origin,
-                                    offset,
-                                    position,
-                                    error);
+    channel_payload_t *channel = data;
+    if (!position_standard_stream(channel->backend, origin, offset, position, error))
+        return false;
+    if (origin != FILE_FROM_CURRENT || offset)
+        channel->pending_lf = false;
+    return true;
 }
 
 static const byte_stream_backend_t bytes = {.read = read_channel,
@@ -67,6 +69,19 @@ static const byte_stream_backend_t bytes = {.read = read_channel,
                                             .write_text = write_text,
                                             .flush = flush_channel,
                                             .error = file_stream_error};
+
+int flush_before_input(resource_control_t *output) {
+    resource_operation_t lease = {0};
+    if (!begin_resource_operation(output, &lease))
+        return 0; /* Closed stdout does not prevent reading. */
+    int status = flush_channel(lease.payload);
+    end_resource_operation(&lease, NULL);
+    return status;
+}
+
+bool *standard_input_pending_lf(const byte_stream_backend_t *backend, void *payload) {
+    return backend == &bytes ? &((channel_payload_t *)payload)->pending_lf : NULL;
+}
 
 object_t *get_standard_stream(process_t *p, standard_channel_t channel) {
     object_t **slot = &p->standard_streams[channel];

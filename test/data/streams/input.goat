@@ -1,0 +1,25 @@
+const check = func(ok) { if (!ok) throw "shared input assertion"; };
+check(input() == "x".repeat(4095) && stdin.tell() == 4096);
+check(input() == "one" && stdin.tell() == 4101);
+check(stdin.read(2) == #7477 && stdin.read(2) == #6f0a);
+check(input() == "A" && input() == "B" && input() == "C");
+check(stdin.readByte() == 10 && input() == "");
+check(input() == "D");
+stdin.read(0);
+check(input() == "" && input() == "E");
+
+const child = spawn(input);
+const first = input();
+const second = join(child);
+check((first == "left" && second == "right") || (first == "right" && second == "left"));
+stdout.close();
+check(input() == "tail" && input() == null && input() == null);
+stdin.seek(4097);
+const reader = spawn(func() { return stdin.readByte(); });
+const line = input();
+const byte = join(reader);
+check((line == "one" && byte == 116) || (line == "ne" && byte == 111));
+stdin.close();
+var caught = false;
+try { input(); } catch (e) { caught = true; }
+check(caught);
