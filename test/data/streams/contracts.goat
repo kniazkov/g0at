@@ -95,10 +95,14 @@ expect(func() { shortText.writeLine("abc"); }, "backend failure");
 check(!shortText.closed);
 expect(func() { shortText.close(); }, "close failure");
 
-var lineView = lineSource.encodedAs("ascii");
+check(!lineSource.canSeek);
+expect(func() { lineSource.seek(0); }, "INVALID_OPERATION");
+expect(func() { lineSource.tell(); }, "INVALID_OPERATION");
+var lineView = lineSource.encodedAs("utf-8");
 check(lineView.readLine() == "one");
 lineSource.flush();
-check(lineView.readLine() == "two" && lineView.readLine() == null);
+check(lineView.readLine() == "😀é" && lineView.readLine() == null);
+check(lineView.lineEnding("\r\n").writeLine("😀é") == lineView);
 lineView.close();
 
 var bothFail = flushAndCloseFail.encodedAs("ascii");
