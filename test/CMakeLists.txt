@@ -1148,19 +1148,19 @@ add_executable(console_io_testing src/component/console_io_testing.c $<TARGET_OB
 target_link_libraries(console_io_testing PRIVATE goat_validation m)
 add_dependencies(unit_testing console_io_testing)
 add_test(NAME core.console_io COMMAND console_io_testing)
-set_tests_properties(core.console_io PROPERTIES LABELS "core;file-system" TIMEOUT 30)
+set_tests_properties(core.console_io PROPERTIES LABELS "core;integration;file-system" TIMEOUT 30)
 
 add_executable(standard_stream_backend_testing src/component/standard_stream_backend_testing.c)
 target_link_libraries(standard_stream_backend_testing PRIVATE goat_common)
 add_dependencies(unit_testing standard_stream_backend_testing)
 add_test(NAME core.standard_stream_backend COMMAND standard_stream_backend_testing)
-set_tests_properties(core.standard_stream_backend PROPERTIES LABELS "core;file-system" TIMEOUT 30)
+set_tests_properties(core.standard_stream_backend PROPERTIES LABELS "core;integration;file-system" TIMEOUT 30)
 
 add_executable(file_open_arguments_testing src/component/file_open_arguments_testing.c)
 target_link_libraries(file_open_arguments_testing PRIVATE core)
 add_dependencies(unit_testing file_open_arguments_testing)
 add_test(NAME core.file_open_arguments COMMAND file_open_arguments_testing)
-set_tests_properties(core.file_open_arguments PROPERTIES LABELS "core;file-system" TIMEOUT 30)
+set_tests_properties(core.file_open_arguments PROPERTIES LABELS "core;integration;file-system" TIMEOUT 30)
 
 add_test(NAME integration.standard_stream COMMAND "${CMAKE_COMMAND}"
   -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/standard.goat
@@ -1170,6 +1170,7 @@ set_tests_properties(integration.standard_stream PROPERTIES LABELS "integration;
 
 add_test(NAME integration.file_stream COMMAND "${CMAKE_COMMAND}"
   -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/file.goat
+  -DEXAMPLE=${PROJECT_SOURCE_DIR}/docs/book/examples/13-streams.goat
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/file-stream -P "${CMAKE_CURRENT_SOURCE_DIR}/file_stream.cmake")
 set_tests_properties(integration.file_stream PROPERTIES LABELS "integration;file-system" TIMEOUT 30)
 

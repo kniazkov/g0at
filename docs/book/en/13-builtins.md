@@ -204,7 +204,61 @@ prototypes. For example, `ByteStream.instanceOf(Stream)` and
 | `Closeable` | `Object` | `closed`, `close()` |
 | `Stream` | `Closeable` | `canRead`, `canWrite`, `flush()` |
 | `ByteStream` | `Stream` | `encodedAs(encoding)`, `canSeek`, `seek(offset[, origin])`, `tell()`, `read(count)`, `readByte()`, `readAll()`, `writeByte(value)`, `write(bytes[, offset[, length]])` |
-| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readAll()`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])` |
+| `StringStream` | `Stream` | `readChar()`, `read(count)`, `readAll()`, `readLine()`, `writeChar(value)`, `write(text)`, `writeLine([text])`, `lineEnding(value)` |
+
+### From a file to an in-memory stream
+
+[Run this example](../examples/13-streams.goat) in a scratch directory.
+It creates or **truncates** `greeting.txt` in the current working directory.
+The directory must already exist. The explicit LF gives the same bytes on both platforms.
+
+```goat
+const path = "greeting.txt";
+const out = open(path, "wct").encodedAs("utf-8");
+out.lineEnding("\n").writeLine("Привет 😀").close();
+
+const bytes = open(path);
+const data = bytes.readAll();
+bytes.close();
+
+const cursor = data.stream();
+const text = cursor.encodedAs("utf-8");
+println(text.readLine());
+println(text.readLine() == null);
+text.close();
+println(cursor.closed);
+```
+
+The output is `Привет 😀`, `true`, then `true`, each on its own line.
+The first Boolean marks EOF. The second shows that the text view closed its
+byte source. The array `data` remains usable. Call `data.stream()` again to
+start at byte zero. Keep a named reference to a view while you need its source.
+Even a temporary view can close the underlying stream when destroyed.
+
+### Choosing the scope of an operation
+
+A capability flag describes the instant you read it. Another thread can close
+the stream before your next call. A file stream serializes individual operations.
+A text view protects its own settings and holds the source for a full transfer.
+A single `writeLine` includes its ending. A separate `seek` followed by `write`
+allows an intervening operation. Coordinate such sequences yourself, including
+access through other views. Separate opens have independent locks and cursors.
+A write snapshots the chosen ByteArray range before transfer. Later mutations
+cannot change the bytes in flight.
+
+Use `try` and `finally` for explicit cleanup. If both the body and cleanup can
+fail, decide which exception to preserve. Invalid arguments, unsupported operations
+and I/O failures raise string exceptions. A failed write may already have delivered
+a prefix, so retrying the whole value can duplicate data. A successful flush
+does not guarantee survival of a power loss.
+
+I/O is synchronous. Closing `stdin` waits for an active read, which can block
+indefinitely. `stderr` uses a separate lock, so there is no ordering guarantee
+relative to `stdout`. Redirection can supply a pipe. This release has no public
+pipe or socket creation API, asynchronous operations, cancellation or timeouts.
+See the [contract and test matrix](../../stream-contracts.md).
+
+### Reading and writing text
 
 On an encoded view, `write(text)` writes the string verbatim. `writeLine(text)`
 also appends the current line ending, even when the string already ends in a newline.

@@ -31,3 +31,12 @@ endif()
 if(NOT ending STREQUAL expected)
   message(FATAL_ERROR "Default line ending: expected ${expected}, got ${ending}")
 endif()
+
+# Run the book example in the test directory, including its destructive open.
+execute_process(COMMAND "${GOAT}" "${EXAMPLE}" WORKING_DIRECTORY "${WORK}"
+  OUTPUT_VARIABLE printed ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${WORK}/greeting.txt" greeting HEX)
+if(NOT greeting STREQUAL "d09fd180d0b8d0b2d0b5d18220f09f98800a"
+   OR NOT printed STREQUAL "Привет 😀\ntrue\ntrue\n")
+  message(FATAL_ERROR "Stream example produced '${printed}' and bytes ${greeting}")
+endif()

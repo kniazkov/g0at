@@ -122,12 +122,13 @@ static const byte_stream_backend_t buffered_bytes = {.write = write_chunk,
 /* The producer makes the second chunk available only after Goat sees the first line. */
 static int read_line_chunk(void *payload, uint8_t *out, size_t capacity, size_t *used) {
     native_t *native = payload;
-    static const char input[] = "one\r\ntwo";
+    static const char first[] = "one\r";
+    static const char input[] = "one\r\n\xf0\x9f\x98\x80\xc3\xa9";
     assert(capacity && !os_mutex_depth(native->model_lock));
-    size_t end = native->released ? sizeof(input) - 1 : 4;
+    size_t end = native->released ? sizeof(input) - 1 : sizeof(first) - 1;
     assert(native->released || native->read_offset < end);
     size_t remaining = end - native->read_offset;
-    *used = remaining < capacity ? remaining : capacity;
+    *used = remaining ? 1 : 0;
     memcpy(out, input + native->read_offset, *used);
     native->read_offset += *used;
     return 0;
@@ -363,6 +364,9 @@ int main(int argc, char **argv) {
     assert(fixtures[2].writes == 3 && fixtures[2].flushes == 1);
     assert(paused->written == 4 && !memcmp(paused->output, (uint8_t[]){1, 2, 3, 4}, 4));
     assert(fixtures[8].native.written == 2 && !memcmp(fixtures[8].native.output, "ab", 2));
+    static const char encoded[] = "\xf0\x9f\x98\x80\xc3\xa9\r\n";
+    const native_t *line = &fixtures[10].native;
+    assert(line->written == sizeof(encoded) - 1 && !memcmp(line->output, encoded, line->written));
     assert(fixtures[11].native.flushes == 2 && fixtures[11].native.closes == 1);
     assert(fixtures[12].native.flushes == 2 && fixtures[12].native.closes == 1);
     assert(busy->flushes == 1 && busy->closes == 1);

@@ -1,0 +1,14 @@
+const path = "greeting.txt";
+const out = open(path, "wct").encodedAs("utf-8");
+out.lineEnding("\n").writeLine("Привет 😀").close();
+
+const bytes = open(path);
+const data = bytes.readAll();
+bytes.close();
+
+const cursor = data.stream();
+const text = cursor.encodedAs("utf-8");
+println(text.readLine());
+println(text.readLine() == null);
+text.close();
+println(cursor.closed);
