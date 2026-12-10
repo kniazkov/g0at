@@ -83,7 +83,9 @@ On failure, the second argument is returned without conversion, or integer `0` i
 
 ## 13.6. Input and output
 
-[print.c](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/src/builtins/print.c) converts its first argument to a string and prints it. [println.c](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/src/builtins/println.c) invokes that same executor and appends `\n` after a successful result. Both return `null`; use `println("")` for an empty line. `println()` lacks an argument.
+`print(x)` and `println(x)` convert the first argument to a string before locking `stdout`. Each call holds the lock while writing the text and flushing the stream. Before flushing, `println` adds the system line ending (LF on Linux, CRLF on Windows). Calling `println()` writes just the line ending. Both functions return `null`.
+
+Direct writes to `stdout` and other print calls cannot interrupt this operation. Threads may alternate between separate calls. Linux and redirected output use UTF-8. On a Windows console, the runtime flushes earlier output before calling `WriteConsoleW`. A closed `stdout`, a write failure or a flush failure raises an exception. Any output already written remains visible.
 
 [input.c](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/src/builtins/input.c) flushes `stdout` before reading a line from `stdin`. The line ending is excluded. An empty string is also returned at end-of-input when no characters were read. A read or decoding error produces `INVALID_OPERATION`.
 
@@ -132,8 +134,8 @@ const output = println;
     const println = func(x) { return x + 1; };
     output(println(4));
 }
-println("");
-try { println(); } catch (error) { output(error); }
+println();
+try { print(); } catch (error) { output(error); }
 ```
 
 The output includes one empty line before the error:

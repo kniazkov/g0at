@@ -10,5 +10,5 @@ const output = println;
     const println = func(x) { return x + 1; };
     output(println(4));
 }
-println("");
-try { println(); } catch (error) { output(error); }
+println();
+try { print(); } catch (error) { output(error); }
