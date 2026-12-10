@@ -333,7 +333,7 @@ static test_description_t test_list[] = {
     ,
     {"try catch structure", test_try_catch_structure},
     {"try catch bytecode", test_try_catch_bytecode},
-    {"try catch analysis placeholder", test_try_catch_analysis_placeholder},
+    {"try catch returns", test_try_catch_returns},
     {"data builder", test_data_builder},
     {"linker", test_linker},
     {"node codegen stubs", test_node_codegen_stubs},

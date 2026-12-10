@@ -1,0 +1,3 @@
+var x=0;
+try { return (x=3); } catch(e) { var error=e; var before=x; x=4; }
+var after=x;

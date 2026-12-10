@@ -58,6 +58,12 @@ try_explicit
 try_binding
 try_branch
 try_opaque
+try_break
+try_continue
+try_rethrow
+try_returns
+try_top_return
+try_opaque_jump
 subtraction_constants
 subtraction_ranges
 subtraction_overflow_range

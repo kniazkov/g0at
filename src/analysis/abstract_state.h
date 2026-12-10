@@ -21,17 +21,21 @@ typedef struct abstract_state_t abstract_state_t;
 typedef struct declarator_t declarator_t;
 typedef struct lattice_element_t lattice_element_t;
 
-/** @brief Borrowed accumulators for the current loop; shared by branch clones. */
-typedef struct {
-    abstract_state_t *breaks;
-    abstract_state_t *continues;
-} abstract_loop_t;
-
 /** Shared by branches of a protected body. NULL state means no throw reached it. */
 typedef struct {
     abstract_state_t *state;
     const lattice_element_t *value;
 } abstract_handler_t;
+
+/** @brief Borrowed accumulators for the current loop; shared by branch clones. */
+typedef struct {
+    abstract_handler_t *handler; /**< Handler in scope at the loop destination. */
+    abstract_state_t *breaks;
+    abstract_state_t *continues;
+} abstract_loop_t;
+
+/** Save a continuing path at the nearest loop, unwinding inner handlers. */
+void collect_abstract_loop_jump(const abstract_state_t *state, bool next);
 
 void collect_abstract_throw(abstract_state_t *state, const lattice_element_t *value);
 

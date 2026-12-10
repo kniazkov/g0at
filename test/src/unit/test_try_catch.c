@@ -173,25 +173,27 @@ bool test_try_catch_bytecode(void) {
     return true;
 }
 
-bool test_try_catch_analysis_placeholder(void) {
+bool test_try_catch_returns(void) {
     arena_t *arena = create_arena(8);
-    variable_declaration_pair_t decl =
-        create_synthetic_variable_declaration_node(arena, (string_view_t){U"x", 1});
-    abstract_state_t *state = create_abstract_state(arena);
-    set_in_abstract_state(state, decl.declarator, make_integer_constant_element(arena, 1));
-    node_t *node = create_try_catch_node(arena,
-                                         (statement_t *)create_return_node(arena, NULL),
-                                         (string_view_t){U"e", 1},
-                                         block(arena, NULL));
-    ASSERT(execute_node(node, state, arena) == state);
-    ASSERT(state->control_flow == FLOW_NORMAL);
-    ASSERT(get_from_abstract_state(state, decl.declarator)->type == LATTICE_TOP);
-    state->control_flow = FLOW_RETURN;
-    set_in_abstract_state(state, decl.declarator, make_integer_constant_element(arena, 2));
-    execute_node(node, state, arena);
-    ASSERT(state->control_flow == FLOW_RETURN);
-    ASSERT(get_from_abstract_state(state, decl.declarator)->type == LATTICE_INTEGER_CONSTANT);
-    destroy_abstract_state(state);
+    for (int throws = 0; throws < 2; ++throws) {
+        expression_t *value = (expression_t *)create_integer_node(arena, 7);
+        node_t *body = throws ? create_throw_node(arena, value) : create_return_node(arena, value);
+        node_t *ret = create_return_node(arena, (expression_t *)create_integer_node(arena, 8));
+        node_t *node = create_try_catch_node(arena,
+                                             (statement_t *)body,
+                                             (string_view_t){U"e", 1},
+                                             block(arena, ret));
+        abstract_state_t *state = create_abstract_state(arena);
+        const lattice_element_t *returned = NULL;
+        state->return_value = &returned;
+        ASSERT(execute_node(node, state, arena) == state);
+        ASSERT(state->control_flow == FLOW_RETURN && !state->handler);
+        ASSERT(returned && returned->type == LATTICE_INTEGER_CONSTANT);
+        ASSERT(((const integer_constant_element_t *)returned)->value == (throws ? 8 : 7));
+        execute_node(node, state, arena);
+        ASSERT(state->control_flow == FLOW_RETURN);
+        destroy_abstract_state(state);
+    }
     destroy_arena(arena);
     return true;
 }

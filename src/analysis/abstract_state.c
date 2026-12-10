@@ -406,6 +406,16 @@ static void join_abstract_state_entry(void *user_data, void *key, value_t ignore
     set_in_avl_tree(context->result->values, key, (value_t){.ptr = pair});
 }
 
+void collect_abstract_loop_jump(const abstract_state_t *state, bool next) {
+    abstract_loop_t *loop = state->loop;
+    assert(loop);
+    abstract_state_t **target = next ? &loop->continues : &loop->breaks;
+    abstract_state_t *old = *target;
+    *target = old ? join_abstract_states(old, state) : clone_abstract_state(state);
+    (*target)->handler = loop->handler;
+    destroy_abstract_state(old);
+}
+
 void collect_abstract_throw(abstract_state_t *state, const lattice_element_t *value) {
     if (state->control_flow != FLOW_NORMAL)
         return;

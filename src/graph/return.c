@@ -67,25 +67,32 @@ static const gchar_t *get_child_tag(const node_t *node, size_t index) {
     return NULL;
 }
 
+/** RET evaluates its operand first. Without a function target the VM raises
+ * the string exception RETURN_OUTSIDE_FUNCTION in the current context. */
+static void finish_return(abstract_state_t *state, const lattice_element_t *value) {
+    if (state->control_flow != FLOW_NORMAL)
+        return;
+    if (value->type == LATTICE_BOTTOM) {
+        state->control_flow = FLOW_UNREACHABLE;
+        return;
+    }
+    if (!state->return_value) {
+        collect_abstract_throw(state, make_string_element());
+        return;
+    }
+    const lattice_element_t *previous = *state->return_value;
+    *state->return_value =
+        lattice_join(state->arena, previous ? previous : make_bottom_element(), value);
+    collect_abstract_return(state);
+    state->control_flow = FLOW_RETURN;
+}
+
 /** @brief Implements @ref node_vtbl_t::execute. */
 static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
     const return_t *stmt = (const return_t *)node;
     const lattice_element_t *value =
         stmt->value ? calculate_expression(stmt->value, state, arena) : make_null_element();
-    if (state->control_flow != FLOW_NORMAL)
-        return state;
-    if (value->type == LATTICE_BOTTOM) {
-        state->control_flow = FLOW_UNREACHABLE;
-        return state;
-    }
-    if (state->return_value) {
-        *state->return_value =
-            lattice_join(arena,
-                         *state->return_value ? *state->return_value : make_bottom_element(),
-                         value);
-    }
-    collect_abstract_return(state);
-    state->control_flow = FLOW_RETURN;
+    finish_return(state, value);
     return state;
 }
 
@@ -134,8 +141,9 @@ static instr_index_t generate_bytecode(node_t *node, code_builder_t *code, data_
 /** @brief Implements node_vtbl_t::analyze_reachability. */
 static const lattice_element_t *
 analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
-    visit_reachable_children(node, state, collector);
-    (*state)->control_flow = FLOW_RETURN;
+    const lattice_element_t *value =
+        get_child_count(node) ? visit_reachable_child(node, state, collector) : make_null_element();
+    finish_return(*state, value);
     return make_bottom_element();
 }
 

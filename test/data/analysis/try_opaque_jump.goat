@@ -1,0 +1,3 @@
+var x=1;
+for (;;) { try { unknown(); break; } catch(e) { x=7; break; } }
+var after=x;

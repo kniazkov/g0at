@@ -70,10 +70,22 @@ In a protected block with simple assignments and branches, each reachable
 The handler receives the joined states and thrown values. Even `throw null`
 enters the handler. The catch name has a separate declaration.
 
-Normal completion skips the handler. Only paths that continue contribute
-to the state after `try`. A call or potentially overloaded operator in the
-protected block invalidates binding facts and allows both outcomes. Analysis
-remains conservative for `finally`, `return`, `break` and `continue`.
+Normal completion and `return` inside a function skip the handler.
+Outside a function, `return` evaluates its operand and then raises
+`RETURN_OUTSIDE_FUNCTION`. The analysis passes a string to the handler
+and preserves the effects of the operand. Only reachable returns
+contribute to the inferred function result type. Only paths that continue
+contribute to the state after `try`. A rethrow from `catch` carries the state
+to the enclosing handler.
+
+Both `break` and `continue` preserve binding values and restore the handler
+in scope on entry to the nearest loop. For example, after
+`for (;;) { try { x=3; break; } catch(e) { x=7; } }` the value of `x` is 3.
+
+A call or potentially overloaded operator in the protected block allows both
+normal and exceptional completion. The analysis invalidates binding facts,
+accounts for possible loop transfers and leaves the function result type
+unknown. Analysis of `finally` remains conservative.
 
 ## Examples checked by the analysis suite
 

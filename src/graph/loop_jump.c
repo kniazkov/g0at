@@ -9,8 +9,6 @@
 #include "lib/memory/arena.h"
 #include "loop.h"
 
-#include <assert.h>
-
 static size_t get_child_count(const node_t *node) {
     return 0;
 }
@@ -22,13 +20,7 @@ static node_t *get_child(const node_t *node, size_t index) {
 static abstract_state_t *execute(node_t *node, abstract_state_t *state, arena_t *arena) {
     if (state->control_flow != FLOW_NORMAL)
         return state;
-    assert(state->loop);
-    abstract_state_t **target =
-        node->vtbl->type == NODE_BREAK ? &state->loop->breaks : &state->loop->continues;
-    abstract_state_t *joined =
-        *target ? join_abstract_states(*target, state) : clone_abstract_state(state);
-    destroy_abstract_state(*target);
-    *target = joined;
+    collect_abstract_loop_jump(state, node->vtbl->type == NODE_CONTINUE);
     state->control_flow = FLOW_UNREACHABLE;
     return state;
 }

@@ -3,6 +3,7 @@
  * @brief A try statement and its named catch block.
  */
 #include "analysis/abstract_state.h"
+#include "analysis/function_call_graph.h"
 #include "analysis/reachability.h"
 #include "analysis/simplification.h"
 #include "codegen/code_builder.h"
@@ -56,12 +57,7 @@ static void collect_loop_transfers(const node_t *node, abstract_state_t *state) 
         return;
     node_type_t type = node->vtbl->type;
     if (type == NODE_BREAK || type == NODE_CONTINUE) {
-        abstract_state_t **target =
-            type == NODE_BREAK ? &state->loop->breaks : &state->loop->continues;
-        abstract_state_t *joined =
-            *target ? join_abstract_states(*target, state) : clone_abstract_state(state);
-        destroy_abstract_state(*target);
-        *target = joined;
+        collect_abstract_loop_jump(state, type == NODE_CONTINUE);
         return;
     }
     size_t count = get_node_child_count(node);
@@ -92,6 +88,10 @@ static bool explicit_throws_only(const node_t *node) {
         case NODE_STATEMENT_LIST:
         case NODE_EXPRESSION_PARENTHESIZED:
         case NODE_IF_ELSE:
+        case NODE_TRY_CATCH:
+        case NODE_BREAK:
+        case NODE_CONTINUE:
+        case NODE_RETURN:
         case NODE_THROW:
         case NODE_VARIABLE_DECLARATION:
         case NODE_CONSTANT_DECLARATION:
@@ -106,16 +106,17 @@ static bool explicit_throws_only(const node_t *node) {
     }
 }
 
-static bool has_transfer(const node_t *node) {
-    node_type_t type = node->vtbl->type;
-    if (type == NODE_FUNCTION_OBJECT)
-        return false;
-    if (type == NODE_BREAK || type == NODE_CONTINUE || type == NODE_RETURN)
-        return true;
-    for (size_t i = 0; i < get_node_child_count(node); ++i)
-        if (has_transfer(get_node_child(node, i)))
-            return true;
-    return false;
+/* A skipped protected body may return an arbitrary value or jump to the
+ * enclosing loop. Keep the ordinary continuation possible as well. */
+static void opaque_body(const node_t *body, abstract_state_t *state) {
+    forget_abstract_values(state);
+    collect_loop_transfers(body, state);
+    if (state->return_value)
+        *state->return_value = make_top_element();
+    if (state->type_analysis_incomplete)
+        *state->type_analysis_incomplete = true;
+    if (state->call_graph_node)
+        state->call_graph_node->complete = false;
 }
 
 static void analyze_try(node_t *node,
@@ -124,9 +125,8 @@ static void analyze_try(node_t *node,
                         analysis_collector_t *collector) {
     if ((*state)->control_flow != FLOW_NORMAL)
         return;
-    if (node->vtbl->type == NODE_TRY_FINALLY || has_transfer(node)) {
-        forget_abstract_values(*state);
-        collect_loop_transfers(node, *state);
+    if (node->vtbl->type == NODE_TRY_FINALLY) {
+        opaque_body(node, *state);
         return;
     }
     try_catch_t *stmt = (try_catch_t *)node;
@@ -143,7 +143,7 @@ static void analyze_try(node_t *node,
         (*state)->handler = outer;
     } else {
         /* Either completion is possible, including a throw after arbitrary writes. */
-        forget_abstract_values(*state);
+        opaque_body(body, *state);
         caught.state = clone_abstract_state(*state);
         caught.value = make_top_element();
     }
