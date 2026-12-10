@@ -12,7 +12,8 @@ null
 0
 2
 alias
-INVALID_ARGUMENT
+
+null
 DIVISION_BY_ZERO
 7
 condition

@@ -32,7 +32,8 @@ typedef enum {
     STREAM_WRITE_BYTE,
     STREAM_READ_CHAR,
     STREAM_WRITE_CHAR,
-    STREAM_LINE_ENDING
+    STREAM_LINE_ENDING,
+    STREAM_PRINT /**< Internal UTF-8 write with mandatory flush. */
 } stream_operation_t;
 
 typedef int (*stream_read_bytes_t)(void *payload,

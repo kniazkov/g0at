@@ -13,7 +13,7 @@ println(x++, x++);
 println(x);
 const output = println;
 output("alias");
-try { println(); } catch (error) { println(error); }
+println(println());
 try { println(1 / 0); } catch (error) { println(error); }
 const local = func() {
     const println = func(x) { return x + 1; };

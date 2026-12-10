@@ -5,9 +5,11 @@
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif
+#include "builtins/registry.h"
 #include "lib/files/console_io.h"
 #include "lib/files/standard_stream_backend.h"
 #include "lib/memory/allocate.h"
+#include "model/process.h"
 
 #include <assert.h>
 #include <string.h>
@@ -17,6 +19,7 @@ static const uint8_t expected[] = {0xd0, 0x96, 13, 0xf0, 0x9f, 0x98, 0x80, 0, 10
 static size_t consumed, reads, flushes, writes, produced;
 static uint16_t output[4100];
 static bool fail_flush, stalled;
+static size_t fail_at;
 
 static bool
 read_units(file_backend_t *file, uint16_t *data, size_t capacity, size_t *used, fs_error_t *error) {
@@ -32,7 +35,7 @@ read_units(file_backend_t *file, uint16_t *data, size_t capacity, size_t *used, 
 static bool flush_output(standard_channel_t channel, fs_error_t *error) {
     assert(channel == STANDARD_OUTPUT);
     ++flushes;
-    return !fail_flush;
+    return !fail_flush && flushes != fail_at;
 }
 
 static bool write_units(file_backend_t *file,
@@ -101,11 +104,46 @@ static void check_output(void) {
     assert(close_standard_stream(&stream, NULL));
 }
 
+static void check_print(void) {
+    process_t *p = create_process();
+    process_execution_enter(p);
+    thread_t *thread = p->main_thread;
+    stalled = false;
+    flushes = writes = produced = 0;
+    object_t *value = create_integer_object(p, 42);
+    operation_result_t result = builtin_print.execute(&value, 1, thread);
+    assert(!result.is_exception && result.value == get_null_object());
+    assert(flushes == 2 && produced == 2 && output[0] == '4' && output[1] == '2');
+
+    /* Fail only the mandatory flush after the empty line has reached the console. */
+    fail_at = flushes + 2;
+    result = builtin_println.execute(NULL, 0, thread);
+    assert(result.is_exception && flushes == fail_at);
+    DECREF(result.value);
+#ifdef _WIN32
+    assert(produced == 4 && output[2] == 13 && output[3] == 10);
+#else
+    assert(produced == 3 && output[2] == 10);
+#endif
+    fail_at = flushes + 1;
+    result = builtin_print.execute(&value, 1, thread);
+    assert(result.is_exception && writes == 2);
+    DECREF(result.value);
+    stalled = true;
+    result = builtin_println.execute(&value, 1, thread);
+    assert(result.is_exception && writes == 3);
+    DECREF(result.value);
+    DECREF(value);
+    process_execution_leave(p);
+    destroy_process(p);
+}
+
 int main(void) {
     size_t baseline = get_allocated_memory_size();
     assert(freopen("console-input.bin", "w+b", stdin));
     check_input();
     check_output();
+    check_print();
     assert(!fclose(stdin) && !remove("console-input.bin"));
     assert(get_allocated_memory_size() == baseline);
     return 0;

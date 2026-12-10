@@ -5,8 +5,10 @@
 #include "byte_array.h"
 #include "byte_array_stream.h"
 #include "encoded_stream.h"
+#include "lib/files/io.h"
 #include "lib/memory/allocate.h"
 #include "module_files.h"
+#include "standard_stream.h"
 #include "stream.h"
 #include "vm/gc_protocol.h"
 
@@ -182,6 +184,13 @@ static operation_result_t native_transfer(stream_object_t *stream,
             } else if (op == STREAM_WRITE_LINE) {
                 ok = append_encoded_ending(stream, buffer)
                      && write_bytes(backend, view_gate != NULL, lease.payload, buffer, &status);
+            } else if (op == STREAM_PRINT) {
+                if (write_bytes(backend, true, lease.payload, buffer, &status)) {
+                    if (buffer->length)
+                        set_stdout_line_start(buffer->data[buffer->length - 1] == '\n');
+                    status = backend->flush(lease.payload);
+                    ok = !status;
+                }
             } else if (op == STREAM_FLUSH) {
                 status = backend->flush(lease.payload);
                 ok = !status;
@@ -213,6 +222,8 @@ static operation_result_t native_transfer(stream_object_t *stream,
     if (!ok)
         result = operation_exception(status && backend->error ? backend->error(p, status)
                                                               : get_exception_invalid_operation());
+    else if (op == STREAM_PRINT)
+        result = operation_success(get_null_object());
     else if (writing) {
         INCREF(&stream->base);
         result = operation_success(&stream->base);
@@ -223,6 +234,37 @@ static operation_result_t native_transfer(stream_object_t *stream,
                                                   : get_null_object());
     } else
         result = create_byte_array_literal(thread, buffer->data, buffer->length);
+    return result;
+}
+
+operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline) {
+    stream_object_t *stream =
+        (stream_object_t *)get_standard_stream(thread->process, STANDARD_OUTPUT);
+    if (!stream)
+        return operation_exception(get_exception_invalid_operation());
+    byte_buffer_t buffer = {0};
+    buffer.data = (uint8_t *)encode_utf8_view(value, &buffer.length);
+    if (!buffer.data)
+        return operation_exception(get_exception_invalid_argument());
+    buffer.capacity = buffer.length;
+    if (newline) {
+#ifdef _WIN32
+        static const char ending[] = "\r\n";
+#else
+        static const char ending[] = "\n";
+#endif
+        size_t size = sizeof(ending) - 1;
+        if (buffer.length > byte_buffer_limit() - size
+            || !byte_buffer_reserve(&buffer, buffer.length + size)) {
+            byte_buffer_destroy(&buffer);
+            return operation_exception(get_exception_invalid_argument());
+        }
+        memcpy(buffer.data + buffer.length, ending, size);
+        buffer.length += size;
+    }
+    operation_result_t result =
+        native_transfer(stream, STREAM_PRINT, true, &buffer, 0, NULL, thread);
+    byte_buffer_destroy(&buffer);
     return result;
 }
 

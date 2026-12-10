@@ -10,7 +10,7 @@ Updated for the implemented module system (#220); source baseline: [5b98271](htt
 
 [registry.c](https://github.com/kniazkov/g0at/blob/5b98271e26cb17bdc5589aaf827316016ba2e00a/src/builtins/registry.c) defines the built-in registry. The tables below summarize its numeric and string families; process/thread operations are listed separately below. `pi` and `Exceptions` are root-environment values, not functions. The names `Object`, `String`, `Number`, `Integer`, `Real`, `Character`, `Boolean`, `Function`, and `Null` are likewise not functions: they are type prototypes exposed by the root context. A name may be shadowed by a user declaration; handling follows the built-in function object, not its spelling alone.
 
-The shared wrapper checks minimum arity: too few arguments produce the string exception `INVALID_ARGUMENT`. For fixed-arity numeric/output functions, extra arguments are evaluated first and then ignored, except for `int`'s second argument, which supplies a fallback value. Variadic functions such as `spawn` and `format` consume their extra arguments. Even `println()` without an argument fails; print an empty line with `println("")`.
+The shared wrapper checks minimum arity: too few arguments produce the string exception `INVALID_ARGUMENT`. For fixed-arity numeric/output functions, extra arguments are evaluated first and then ignored, except for `int`'s second argument, which supplies a fallback value. Variadic functions such as `spawn` and `format` consume their extra arguments.
 
 <a id="section-d-2"></a>
 
@@ -18,8 +18,8 @@ The shared wrapper checks minimum arity: too few arguments produce the string ex
 
 | Function | Minimum | Behavior |
 | --- | --- | --- |
-| `print(x)` | 1 | Prints only x, without a separator or newline; returns null. |
-| `println(x)` | 1 | The same, followed by one newline; returns null. |
+| `print(x)` | 1 | Prints x without a newline, flushes `stdout` and returns `null`. |
+| `println()`, `println(x)` | 0 | Prints x if supplied, adds the system line ending, flushes `stdout` and returns `null`. |
 | `input()` | 0 | Reads a line without its ending newline; EOF before data gives an empty string. Read failure is INVALID_OPERATION. |
 | `int(x, fallback)` | 1 | Converts to integer; on failure returns the second argument unchanged, or 0. |
 | `abs(x)` | 1 | Absolute value; preserves integer or real type. |

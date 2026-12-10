@@ -83,7 +83,12 @@ static operation_result_t transfer(object_t **args, uint16_t count, thread_t *th
                                 : write_fd(peer, "answer\n", 7) == 7);
     } else {
         char buffer[4096];
-        size_t total = payload_size + 1 + (newline ? 1 : 0), offset = 0;
+#ifdef _WIN32
+        const char *ending = "\r\n";
+#else
+        const char *ending = "\n";
+#endif
+        size_t total = payload_size + 1 + (newline ? strlen(ending) : 0), offset = 0;
         while (offset < total) {
             int n = (int)read_fd(peer, buffer, sizeof(buffer));
             assert(n > 0 && (size_t)n <= total - offset);
@@ -91,7 +96,7 @@ static operation_result_t transfer(object_t **args, uint16_t count, thread_t *th
                 assert(buffer[i]
                        == (offset < payload_size    ? 'x'
                            : offset == payload_size ? '!'
-                                                    : '\n'));
+                                                    : ending[offset - payload_size - 1]));
         }
     }
     assert(close_fd(peer) == 0);
