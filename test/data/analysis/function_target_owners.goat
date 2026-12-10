@@ -1,0 +1,3 @@
+const make=func(x){return func(){return x;};};
+const a=make(5); const b=make(6);
+const pick=input()?a:b;

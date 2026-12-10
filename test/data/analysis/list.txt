@@ -402,3 +402,5 @@ byte_index_alias_escape
 byte_index_alias_thread
 byte_index_alias_key
 byte_index_alias_join
+function_targets
+function_target_owners

@@ -6,6 +6,7 @@
 
 #include "abstract_state.h"
 #include "function_return.h"
+#include "function_targets.h"
 #include "graph/expression.h"
 #include "graph/variable.h"
 #include "module_interface.h"
@@ -67,6 +68,12 @@ void observe_function_call(function_call_graph_node_t *caller,
             return;
     }
     callee = lattice_widen_nullable(callee);
+    if (callee->type == LATTICE_FUNCTION_SET) {
+        const function_targets_t *targets = (const function_targets_t *)callee;
+        for (size_t i = 0; i < targets->count; ++i)
+            observe_function_call(caller, site, &targets->items[i]->base, args, count);
+        return;
+    }
     node_t *function = NULL;
     if (callee->type == LATTICE_KNOWN_FUNCTION) {
         const known_function_element_t *known = (const known_function_element_t *)callee;

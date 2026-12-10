@@ -361,6 +361,7 @@ static void write_value_facts(yyjson_mut_doc *doc,
             type = "string";
             break;
         case LATTICE_FUNCTION:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
             type = "function";
             break;

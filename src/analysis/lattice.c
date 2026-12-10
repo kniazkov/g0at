@@ -6,6 +6,7 @@
 
 #include "lattice.h"
 
+#include "function_targets.h"
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 
@@ -189,14 +190,6 @@ const lattice_element_t *make_builtin_function_element(arena_t *arena,
     return &value->base;
 }
 
-/** @brief Whether two known values identify the same body and lexical activation. */
-static bool same_function(const lattice_element_t *left, const lattice_element_t *right) {
-    const known_function_element_t *a = (const known_function_element_t *)left;
-    const known_function_element_t *b = (const known_function_element_t *)right;
-    return a->node == b->node && a->owner == b->owner && a->builtin == b->builtin
-           && a->imported == b->imported;
-}
-
 const lattice_element_t *make_array_element() {
     return &array_element;
 }
@@ -310,6 +303,7 @@ static const lattice_element_t *lattice_join_numeric(const lattice_element_t *ri
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -348,6 +342,7 @@ static const lattice_element_t *lattice_join_integer(const lattice_element_t *ri
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -443,6 +438,7 @@ static const lattice_element_t *join_bounded_integer(arena_t *arena,
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -481,6 +477,7 @@ static const lattice_element_t *lattice_join_real(const lattice_element_t *right
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -535,8 +532,9 @@ bool lattice_equal(const lattice_element_t *left, const lattice_element_t *right
         case LATTICE_STRING_CONSTANT:
             return same_string_constant(((const string_constant_element_t *)left)->value,
                                         ((const string_constant_element_t *)right)->value);
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
-            return same_function(left, right);
+            return same_function_targets(left, right);
         case LATTICE_TYPED_ARRAY:
             return ((const typed_array_element_t *)left)->element_type
                    == ((const typed_array_element_t *)right)->element_type;
@@ -589,6 +587,7 @@ static const lattice_element_t *lattice_join_real_constant(const lattice_element
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -625,6 +624,7 @@ static const lattice_element_t *lattice_join_string(const lattice_element_t *rig
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -676,6 +676,7 @@ static const lattice_element_t *lattice_join_string_constant(const lattice_eleme
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -712,6 +713,7 @@ static const lattice_element_t *lattice_join_char(const lattice_element_t *right
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -762,6 +764,7 @@ static const lattice_element_t *lattice_join_char_constant(const lattice_element
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -798,6 +801,7 @@ static const lattice_element_t *lattice_join_boolean(const lattice_element_t *ri
         case LATTICE_STRING_CONSTANT:
         case LATTICE_CHAR:
         case LATTICE_CHAR_CONSTANT:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -836,6 +840,7 @@ static const lattice_element_t *lattice_join_true(const lattice_element_t *right
         case LATTICE_STRING_CONSTANT:
         case LATTICE_CHAR:
         case LATTICE_CHAR_CONSTANT:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -874,6 +879,7 @@ static const lattice_element_t *lattice_join_false(const lattice_element_t *righ
         case LATTICE_STRING_CONSTANT:
         case LATTICE_CHAR:
         case LATTICE_CHAR_CONSTANT:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -890,6 +896,7 @@ static const lattice_element_t *lattice_join_false(const lattice_element_t *righ
 static const lattice_element_t *lattice_join_function(const lattice_element_t *right) {
     switch (right->type) {
         case LATTICE_BOTTOM:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return make_function_element();
@@ -948,6 +955,7 @@ static const lattice_element_t *lattice_join_array(const lattice_element_t *righ
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_BYTE_ARRAY:
@@ -1002,6 +1010,7 @@ static const lattice_element_t *lattice_join_typed_array(arena_t *arena,
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_BYTE_ARRAY:
@@ -1038,6 +1047,7 @@ static const lattice_element_t *lattice_join_user_defined_object(const lattice_e
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1077,9 +1087,8 @@ lattice_join_coarse(arena_t *arena, const lattice_element_t *left, const lattice
     }
     if (left == right || right->type == LATTICE_BOTTOM)
         return left;
-    if (left->type == LATTICE_KNOWN_FUNCTION && right->type == LATTICE_KNOWN_FUNCTION
-        && same_function(left, right))
-        return left;
+    if (has_function_targets(left) && has_function_targets(right))
+        return join_function_targets(arena, left, right);
 
     switch (left->type) {
         case LATTICE_TOP:
@@ -1128,6 +1137,7 @@ lattice_join_coarse(arena_t *arena, const lattice_element_t *left, const lattice
         case LATTICE_FALSE:
             return lattice_join_false(right);
 
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return lattice_join_function(right);
@@ -1191,6 +1201,7 @@ static const lattice_element_t *lattice_meet_numeric(const lattice_element_t *ri
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1227,6 +1238,7 @@ static const lattice_element_t *lattice_meet_integer(const lattice_element_t *ri
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1284,6 +1296,7 @@ static const lattice_element_t *lattice_meet_integer_range(arena_t *arena,
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1340,6 +1353,7 @@ static const lattice_element_t *lattice_meet_integer_constant(const lattice_elem
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1376,6 +1390,7 @@ static const lattice_element_t *lattice_meet_real(const lattice_element_t *right
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1422,6 +1437,7 @@ static const lattice_element_t *lattice_meet_real_constant(const lattice_element
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1458,6 +1474,7 @@ static const lattice_element_t *lattice_meet_string(const lattice_element_t *rig
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1505,6 +1522,7 @@ static const lattice_element_t *lattice_meet_string_constant(const lattice_eleme
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1541,6 +1559,7 @@ static const lattice_element_t *lattice_meet_char(const lattice_element_t *right
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1587,6 +1606,7 @@ static const lattice_element_t *lattice_meet_char_constant(const lattice_element
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1623,6 +1643,7 @@ static const lattice_element_t *lattice_meet_boolean(const lattice_element_t *ri
         case LATTICE_STRING_CONSTANT:
         case LATTICE_CHAR:
         case LATTICE_CHAR_CONSTANT:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1657,6 +1678,7 @@ static const lattice_element_t *lattice_meet_true(const lattice_element_t *right
         case LATTICE_STRING_CONSTANT:
         case LATTICE_CHAR:
         case LATTICE_CHAR_CONSTANT:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1691,6 +1713,7 @@ static const lattice_element_t *lattice_meet_false(const lattice_element_t *righ
         case LATTICE_STRING_CONSTANT:
         case LATTICE_CHAR:
         case LATTICE_CHAR_CONSTANT:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1709,6 +1732,7 @@ static const lattice_element_t *lattice_meet_function(const lattice_element_t *r
     switch (right->type) {
         case LATTICE_TOP:
         case LATTICE_NOT_NULL:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return make_function_element();
@@ -1763,6 +1787,7 @@ static const lattice_element_t *lattice_meet_array(const lattice_element_t *righ
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_BYTE_ARRAY:
@@ -1813,6 +1838,7 @@ static const lattice_element_t *lattice_meet_typed_array(arena_t *arena,
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_BYTE_ARRAY:
@@ -1847,6 +1873,7 @@ static const lattice_element_t *lattice_meet_user_defined_object(const lattice_e
         case LATTICE_BOOLEAN:
         case LATTICE_TRUE:
         case LATTICE_FALSE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
         case LATTICE_ARRAY:
@@ -1878,14 +1905,14 @@ lattice_meet(arena_t *arena, const lattice_element_t *left, const lattice_elemen
                    ? make_byte_array_element()
                    : make_bottom_element();
     }
-    if (left->type == LATTICE_KNOWN_FUNCTION) {
+    if (has_function_targets(left)) {
         if (right->type == LATTICE_TOP || right->type == LATTICE_NOT_NULL
             || right->type == LATTICE_FUNCTION)
             return left;
-        if (right->type == LATTICE_KNOWN_FUNCTION)
-            return same_function(left, right) ? left : make_bottom_element();
+        if (has_function_targets(right))
+            return meet_function_targets(arena, left, right);
     }
-    if (right->type == LATTICE_KNOWN_FUNCTION
+    if (has_function_targets(right)
         && (left->type == LATTICE_TOP || left->type == LATTICE_NOT_NULL
             || left->type == LATTICE_FUNCTION))
         return right;
@@ -1939,6 +1966,7 @@ lattice_meet(arena_t *arena, const lattice_element_t *left, const lattice_elemen
         case LATTICE_FALSE:
             return lattice_meet_false(right);
 
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return lattice_meet_function(right);
@@ -2016,6 +2044,7 @@ static const gchar_t *lattice_type_to_string(lattice_type_t type) {
         case LATTICE_FALSE:
             return U"false";
 
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return U"function";
@@ -2119,6 +2148,8 @@ string_value_t lattice_to_string(const lattice_element_t *element) {
         case LATTICE_FALSE:
             return STATIC_STRING(U"false");
 
+        case LATTICE_FUNCTION_SET:
+            return describe_function_targets((const function_targets_t *)element);
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return STATIC_STRING(U"function");
@@ -2150,6 +2181,7 @@ abstract_truth_t lattice_truth(const lattice_element_t *value) {
         case LATTICE_FALSE:
             return ABSTRACT_FALSE;
         case LATTICE_TRUE:
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return ABSTRACT_TRUE;

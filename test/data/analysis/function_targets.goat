@@ -1,0 +1,7 @@
+const a=func(){return 5;};
+const b=func(){return 6;};
+const flag=input();
+const pick=flag?a:b;
+const reversed=flag?b:a;
+const same=flag?a:a;
+var result=same();

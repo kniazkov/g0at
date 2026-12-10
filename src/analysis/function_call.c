@@ -78,7 +78,8 @@ interpret_call_with_arguments(const node_t *site,
         return make_top_element();
     }
     if (function->type != LATTICE_KNOWN_FUNCTION) {
-        if (lattice_may_dispatch_operator(function) || function->type == LATTICE_FUNCTION)
+        if (lattice_may_dispatch_operator(function) || function->type == LATTICE_FUNCTION
+            || function->type == LATTICE_FUNCTION_SET)
             forget_unknown_call_values(caller, site);
         return make_top_element();
     }

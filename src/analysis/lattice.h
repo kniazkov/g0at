@@ -90,6 +90,9 @@ typedef enum {
 
     /** @brief Null or a value from a single proper non-null domain. */
     LATTICE_NULLABLE,
+
+    /** @brief Bounded set of known Goat closures. */
+    LATTICE_FUNCTION_SET,
 } lattice_type_t;
 
 /** @brief Base lattice element. */

@@ -230,6 +230,7 @@ const lattice_element_t *function_summary_type(const lattice_element_t *value) {
         case LATTICE_FALSE:
         case LATTICE_BOOLEAN:
             return make_boolean_element();
+        case LATTICE_FUNCTION_SET:
         case LATTICE_KNOWN_FUNCTION:
         case LATTICE_FUNCTION:
             return make_function_element();
