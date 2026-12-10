@@ -219,6 +219,9 @@ check_metadata(scenario_run_t *r, const char *name, const char *filename, yyjson
             REQUIRE(!yyjson_obj_get(v, "result"));
         }
         REQUIRE(!yyjson_obj_get(export_function(r, doc, "callback"), "analysis"));
+        yyjson_val *direct = summaries(r, export_function(r, doc, "direct"), true);
+        REQUIRE(yyjson_arr_size(direct) == 1);
+        equal(r, yyjson_obj_get(yyjson_arr_get(direct, 0), "result"), "{\"type\":\"integer\"}");
         REQUIRE(!yyjson_obj_get(export_function(r, doc, "uncertain"), "analysis"));
     } else if (!strcmp(name, "mutable-function-contract")) {
         if (!app)

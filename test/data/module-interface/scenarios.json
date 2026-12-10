@@ -179,7 +179,7 @@
       {
         "mode": "compile",
         "name": "proofs",
-        "code": "\n        external factory = func(x) { return func() { return x; }; };\n        const a = factory(1); a(); const b = factory(\"str\"); b();\n        external callback = func(cb) { return cb(); };\n        callback(func() { return 3; });\n        external uncertain = func() { try { return 4; } catch(e) { return 5; } };\n        uncertain();\n        { external nested = 9; }\n        include \"included.goat\";\n        throw \"stop\";\n        external later = readln();\n    ",
+        "code": "\n        external factory = func(x) { return func() { return x; }; };\n        const a = factory(1); a(); const b = factory(\"str\"); b();\n        external callback = func(cb) { return cb(); };\n        callback(func() { return 3; });\n        external direct = func() { try { return 4; } catch(e) { return \"dead\"; } };\n        direct();\n        external uncertain = func(cb) { try { return cb(); } catch(e) { return 5; } };\n        uncertain(func() { return 4; });\n        { external nested = 9; }\n        include \"included.goat\";\n        throw \"stop\";\n        external later = readln();\n    ",
         "version": "1",
         "files": {
           "included.goat": "external notMain = 8;"
