@@ -1,1 +1,1 @@
-var size=input()["length"];
+var size=str(input())["length"];

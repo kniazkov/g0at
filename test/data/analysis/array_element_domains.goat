@@ -1,6 +1,6 @@
 var empty=[];
 var ints=[1,2];
-var mixed=[1,input()];
+var mixed=[1,str(input())];
 var nested=[[1],[true]];
 var reals=[0,1.5];
 var flags=[true,false];
