@@ -8,7 +8,7 @@ Updated in #220 against the implemented baseline [5b98271](https://github.com/kn
 
 ## 14.1. What can be known without running a program
 
-An interpreter computes a concrete value. A static analyzer tries to establish in advance which values are possible. After input, for example, it does not yet know the string, but knows its type. After choosing between `2` and `5`, it can retain range information. Such descriptions are called abstract values.
+An interpreter computes a concrete value. A static analyzer tries to establish in advance which values are possible. For example, a call to `input()` can return a string or `null` at EOF. After choosing between `2` and `5`, it can retain range information. Such descriptions are called abstract values.
 
 Abstract interpretation performs operations on these descriptions. Adding two known integers produces a known integer; adding two arbitrary integers produces an integer description. The program does not run in the VM, input is not read, and output is not printed. The analyzer executes its model of operations.
 
@@ -91,7 +91,7 @@ if (input()) { value = 2; } else { value = 5; }
 println(value + 1);
 ```
 
-Analysis of `input()` produces an arbitrary string. It may be empty or nonempty, so both branches are considered. The log contains this line:
+The result of `input()` may be `null`, an empty string or a nonempty string, so the analyzer considers both branches. The log contains this line:
 
 ```text
 #4 14-domains.goat, 2.1: join value = [2..5]

@@ -22,6 +22,7 @@
 #include "model/context.h"
 #include "model/object.h"
 #include "model/process.h"
+#include "model/standard_stream.h"
 #include "model/thread.h"
 #include "module_program.h"
 #include "native_execution.h"
@@ -63,6 +64,23 @@ static void print_compilation_errors(compilation_error_t *error, unsigned int li
     }
 }
 
+/* Commands and input() must see each other's unread bytes, including piped scripts. */
+static string_value_t read_command(thread_t *thread) {
+    process_execution_enter(thread->process);
+    operation_result_t result = read_standard_input(thread);
+    string_value_t line = NULL_STRING_VALUE;
+    if (!result.is_exception && result.value != get_null_object()) {
+        string_value_t text = convert_object_to_string(result.value);
+        string_builder_t copy;
+        init_string_builder(&copy, text.length + 1);
+        line = append_string_view(&copy, VALUE_TO_VIEW(text));
+        FREE_STRING(text);
+    }
+    DECREF(result.value);
+    process_execution_leave(thread->process);
+    return line;
+}
+
 /**
  * @brief Executes Goat commands entered interactively from the console, line by line.
  *
@@ -88,7 +106,7 @@ static int run_interactive(options_t *opt) {
         }
         print_utf8(get_messages()->interactive_prompt);
         FFLUSH(stdout);
-        string_value_t line = read_input_line(stdin);
+        string_value_t line = read_command(thread);
         if (line.data == NULL) {
             break; // console read error
         }
@@ -98,9 +116,6 @@ static int run_interactive(options_t *opt) {
         }
         if (line.length == 0) {
             FREE_STRING(line);
-            if (FEOF(stdin)) {
-                break; // end of input
-            }
             line_counter++;
             continue;
         }
@@ -125,7 +140,7 @@ static int run_interactive(options_t *opt) {
             }
             print_utf8(get_messages()->continuation_prompt);
             FFLUSH(stdout);
-            line = read_input_line(stdin);
+            line = read_command(thread);
             if (line.data == NULL) {
                 FREE_STRING(line);
                 input_failed = true;
@@ -149,9 +164,6 @@ static int run_interactive(options_t *opt) {
         line = (string_value_t){builder.data, builder.length, builder.data != NULL};
         if (line.length == 0) {
             FREE_STRING(line);
-            if (FEOF(stdin)) {
-                break; // end of input
-            }
             line_counter++;
             continue;
         }

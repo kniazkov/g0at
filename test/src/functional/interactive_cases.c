@@ -38,6 +38,11 @@ void interactive_cases(scenario_run_t *run, const char *exe) {
         const char *name, *input, *output, *errors[2];
         bool no_optimization;
     } cases[] = {
+        {"commands and input share unread bytes",
+         "println(input());\r\nanswer\r\nprintln(42);\n",
+         "answer\n42",
+         {NULL, NULL},
+         false},
         {"GC preserves closure across allocation pressure and exception recovery",
          "var alive=[42];var read=func(){return alive[0];};\n"
          "{var i=0;while(i<10000){var a=[];a.push(a);i+=1;}}\n"

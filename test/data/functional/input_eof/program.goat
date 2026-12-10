@@ -1,1 +1,1 @@
-print(input() == ""); print(input() == "");
+print(input() == null); print(input() == null);

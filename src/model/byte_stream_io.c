@@ -88,6 +88,7 @@ typedef struct {
     uint64_t remaining;
     stream_operation_t op;
     bool *pending_lf;
+    resource_control_t *flush_before_read; /* Only input() flushes stdout. */
     bool terminated, invalid;
     gchar_t scalar;
     string_builder_t text;
@@ -177,7 +178,16 @@ static operation_result_t native_transfer(stream_object_t *stream,
         if (view_gate && lock_os_mutex(view_gate) != OS_THREAD_OK)
             abort();
         resource_operation_t lease = {0};
-        if (begin_resource_operation(control, &lease)) {
+        if (text && text->flush_before_read)
+            status = flush_before_input(text->flush_before_read);
+        if (!status && begin_resource_operation(control, &lease)) {
+            if (!writing) {
+                bool *pending = standard_input_pending_lf(backend, lease.payload);
+                if (text && text->flush_before_read)
+                    text->pending_lf = pending;
+                else if (pending)
+                    *pending = false;
+            }
             if (op == STREAM_LINE_ENDING) {
                 set_encoded_ending(stream, buffer);
                 ok = true;
@@ -235,6 +245,19 @@ static operation_result_t native_transfer(stream_object_t *stream,
     } else
         result = create_byte_array_literal(thread, buffer->data, buffer->length);
     return result;
+}
+
+operation_result_t read_standard_input(thread_t *thread) {
+    process_t *p = thread->process;
+    stream_object_t *input = (stream_object_t *)get_standard_stream(p, STANDARD_INPUT);
+    stream_object_t *output = (stream_object_t *)get_standard_stream(p, STANDARD_OUTPUT);
+    if (!input || !output)
+        return operation_exception(get_exception_invalid_operation());
+    text_read_t request = {.decoder.encoding = STREAM_UTF8,
+                           .op = STREAM_READ_LINE,
+                           .remaining = UINT64_MAX,
+                           .flush_before_read = output->control};
+    return native_transfer(input, STREAM_READ_LINE, false, NULL, 0, &request, thread);
 }
 
 operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline) {

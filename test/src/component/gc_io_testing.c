@@ -80,7 +80,7 @@ static operation_result_t transfer(object_t **args, uint16_t count, thread_t *th
     if (input_mode) {
         if (!eof_mode)
             assert(invalid_mode ? write_fd(peer, "\xff\n", 2) == 2
-                                : write_fd(peer, "answer\n", 7) == 7);
+                                : write_fd(peer, "answer\r", 7) == 7);
     } else {
         char buffer[4096];
 #ifdef _WIN32
@@ -99,7 +99,9 @@ static operation_result_t transfer(object_t **args, uint16_t count, thread_t *th
                                                     : ending[offset - payload_size - 1]));
         }
     }
-    assert(close_fd(peer) == 0);
+    /* Keep the writer open after CR. A reader waiting for LF would deadlock. */
+    if (!input_mode || eof_mode || invalid_mode)
+        assert(close_fd(peer) == 0);
     process_execution_resume(process, depth);
     transferred = true;
     return operation_success(get_null_object());
@@ -154,19 +156,21 @@ int main(int argc, char **argv) {
                            true);
     DECREF(value);
     const gchar_t *operation = input_mode ? U"input" : newline ? U"println" : U"print";
-    string_value_t source = format_string(
-        U"var t=spawn(func(){awaitIO();var i=0;while(i<100){var a=[];a.push(a);i+=1;}transfer();});"
-        U"var obj={var io=%s;};%s%s%s%s",
-        operation,
-        invalid_mode ? U"var caught=false;try{"
-        : input_mode ? U"var result="
-                     : U"",
-        method ? U"obj.io" : operation,
-        input_mode ? U"([42]);" : U"(payload+\"!\",[42]);",
-        invalid_mode ? U"}catch(e){caught=true;}if(!caught)throw 1;"
-        : eof_mode   ? U"if(result!=\"\")throw 1;"
-        : input_mode ? U"if(result!=\"answer\")throw 1;"
-                     : U"");
+    string_value_t source =
+        format_string(U"var t=spawn(func(){awaitIO();var i=0;while(i<100){var "
+                      U"a=[];a.push(a);i+=1;}%stransfer();});"
+                      U"var obj={var io=%s;};%s%s%s%s",
+                      input_mode ? U"print(\"\");" : U"",
+                      operation,
+                      invalid_mode ? U"var caught=false;try{"
+                      : input_mode ? U"var result="
+                                   : U"",
+                      method ? U"obj.io" : operation,
+                      input_mode ? U"([42]);" : U"(payload+\"!\",[42]);",
+                      invalid_mode ? U"}catch(e){caught=true;}if(!caught)throw 1;"
+                      : eof_mode   ? U"if(result!=null)throw 1;"
+                      : input_mode ? U"if(result!=\"answer\")throw 1;"
+                                   : U"");
     if (startup) {
         FREE_STRING(source);
         source =
@@ -176,7 +180,7 @@ int main(int argc, char **argv) {
                           input_mode ? U"[42]" : U"payload+\"!\",[42]",
                           invalid_mode ? U"var caught=false;try{join(t);}catch(e){caught=true;}"
                                          U"if(!caught)throw 1;"
-                          : eof_mode   ? U"if(join(t)!=\"\")throw 1;"
+                          : eof_mode   ? U"if(join(t)!=null)throw 1;"
                           : input_mode ? U"if(join(t)!=\"answer\")throw 1;"
                                        : U"join(t);");
     }
@@ -250,6 +254,8 @@ int main(int argc, char **argv) {
     assert((initializer ? run_module_file(process, module_files_main(files)) : run(process, code))
                == 0
            && transferred);
+    if (input_mode && !eof_mode && !invalid_mode)
+        assert(close_fd(peer) == 0);
     assert(!process->gc_session && !process->gc_roots_size);
     assert(!process->main_thread->gc_call_participant);
     destroy_process(process);

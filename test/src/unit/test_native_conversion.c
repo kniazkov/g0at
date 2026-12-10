@@ -119,12 +119,13 @@ bool test_native_int_domains() {
     ASSERT(((const integer_range_element_t *)value)->max == 1);
     args[0] = make_function_element();
     ASSERT(interpret_function_call(f, args, 2, state) == args[1]);
-    ASSERT(interpret_function_call(make_builtin_function_element(arena, &builtin_input),
-                                   NULL,
-                                   0,
-                                   state)
-               ->type
-           == LATTICE_STRING);
+    const lattice_element_t *line =
+        interpret_function_call(make_builtin_function_element(arena, &builtin_input),
+                                NULL,
+                                0,
+                                state);
+    ASSERT(line->type == LATTICE_NULLABLE);
+    ASSERT(((const nullable_element_t *)line)->non_null->type == LATTICE_STRING);
     ASSERT(!state->builtin_bindings_unknown && state->control_flow == FLOW_NORMAL);
     args[0] = make_string_element();
     args[1] = make_string_element();
