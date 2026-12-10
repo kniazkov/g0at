@@ -517,26 +517,54 @@ string_value_t format_string_view(string_view_t format, ...) {
     return result;
 }
 
+static bool
+next_utf16_scalar(const uint16_t *input, size_t length, size_t *offset, uint32_t *scalar) {
+    uint32_t value = input[(*offset)++];
+    if (value >= 0xd800 && value <= 0xdbff) {
+        if (*offset == length || input[*offset] < 0xdc00 || input[*offset] > 0xdfff)
+            return false;
+        value = 0x10000 + ((value - 0xd800) << 10) + input[(*offset)++] - 0xdc00;
+    }
+    *scalar = value;
+    return goat_is_scalar(value);
+}
+
 string_value_t decode_utf16(const uint16_t *input, size_t length) {
     if (!input)
         return NULL_STRING_VALUE;
     string_builder_t builder;
     init_string_builder(&builder, length);
-    for (size_t i = 0; i < length; ++i) {
-        uint32_t scalar = input[i];
-        if (scalar >= 0xd800 && scalar <= 0xdbff) {
-            if (++i == length || input[i] < 0xdc00 || input[i] > 0xdfff)
-                goto invalid;
-            scalar = 0x10000 + ((scalar - 0xd800) << 10) + input[i] - 0xdc00;
+    size_t offset = 0;
+    while (offset < length) {
+        uint32_t scalar;
+        if (!next_utf16_scalar(input, length, &offset, &scalar)) {
+            FREE(builder.data);
+            return NULL_STRING_VALUE;
         }
-        if (!goat_is_scalar(scalar))
-            goto invalid;
         append_char(&builder, scalar);
     }
     return builder.data ? (string_value_t){builder.data, builder.length, true} : EMPTY_STRING_VALUE;
-invalid:
-    FREE(builder.data);
-    return NULL_STRING_VALUE;
+}
+
+bool utf16_to_utf8_buffer(const uint16_t *input,
+                          size_t length,
+                          uint8_t *output,
+                          size_t capacity,
+                          size_t *written) {
+    *written = 0;
+    size_t offset = 0;
+    while (offset < length) {
+        uint32_t scalar;
+        if (!next_utf16_scalar(input, length, &offset, &scalar))
+            return false;
+        char bytes[4];
+        size_t count = (size_t)encode_utf8_char(scalar, bytes);
+        if (count > capacity - *written)
+            return false;
+        memcpy(output + *written, bytes, count);
+        *written += count;
+    }
+    return true;
 }
 
 uint16_t *encode_utf16(string_view_t input, size_t *length) {

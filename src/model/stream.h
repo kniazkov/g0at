@@ -40,14 +40,20 @@ typedef int (*stream_read_bytes_t)(void *payload,
                                    size_t capacity,
                                    size_t *transferred);
 
+typedef int (*stream_write_bytes_t)(void *payload,
+                                    const uint8_t *data,
+                                    size_t length,
+                                    size_t *transferred);
+
 /** Native transfers run under one operation lease outside the model lock.
  * Return zero on success and set transferred to the accepted prefix size.
  * A successful empty read means EOF. A nonempty write must make progress. */
 typedef struct {
     stream_read_bytes_t read;
-    int (*write)(void *payload, const uint8_t *data, size_t length, size_t *transferred);
+    stream_write_bytes_t write;
     object_t *(*error)(process_t *process, int status);
     int (*flush)(void *payload);
+    stream_write_bytes_t write_text; /**< Optional UTF-8 output for encoding views. */
 } byte_stream_backend_t;
 
 /** Common header of TYPE_STREAM objects. Native resource owners keep their control

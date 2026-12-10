@@ -1141,6 +1141,15 @@ add_test(NAME core.stream_contract COMMAND "${CMAKE_COMMAND}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
 set_tests_properties(core.stream_contract PROPERTIES LABELS "core;resource-control" TIMEOUT 30)
 
+add_library(console_io_fixture OBJECT ../lib/files/standard_stream_backend.c)
+target_compile_definitions(console_io_fixture PRIVATE get_console_io=simulated_console)
+target_link_libraries(console_io_fixture PRIVATE goat_common)
+add_executable(console_io_testing src/component/console_io_testing.c $<TARGET_OBJECTS:console_io_fixture>)
+target_link_libraries(console_io_testing PRIVATE goat_common)
+add_dependencies(unit_testing console_io_testing)
+add_test(NAME core.console_io COMMAND console_io_testing)
+set_tests_properties(core.console_io PROPERTIES LABELS "core;file-system" TIMEOUT 30)
+
 add_executable(standard_stream_backend_testing src/component/standard_stream_backend_testing.c)
 target_link_libraries(standard_stream_backend_testing PRIVATE goat_common)
 add_dependencies(unit_testing standard_stream_backend_testing)

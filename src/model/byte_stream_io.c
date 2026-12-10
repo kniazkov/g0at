@@ -64,13 +64,16 @@ static bool read_bytes(const byte_stream_backend_t *backend,
 }
 
 static bool write_bytes(const byte_stream_backend_t *backend,
+                        bool encoded,
                         void *payload,
                         const byte_buffer_t *buffer,
                         int *status) {
+    stream_write_bytes_t write =
+        encoded && backend->write_text ? backend->write_text : backend->write;
     size_t offset = 0;
     while (offset < buffer->length) {
         size_t used = 0, remaining = buffer->length - offset;
-        *status = backend->write(payload, buffer->data + offset, remaining, &used);
+        *status = write(payload, buffer->data + offset, remaining, &used);
         if (*status || !used || used > remaining)
             return false;
         offset += used;
@@ -178,20 +181,21 @@ static operation_result_t native_transfer(stream_object_t *stream,
                 ok = true;
             } else if (op == STREAM_WRITE_LINE) {
                 ok = append_encoded_ending(stream, buffer)
-                     && write_bytes(backend, lease.payload, buffer, &status);
+                     && write_bytes(backend, view_gate != NULL, lease.payload, buffer, &status);
             } else if (op == STREAM_FLUSH) {
                 status = backend->flush(lease.payload);
                 ok = !status;
             } else if (text) {
                 ok = read_text(text, backend->read, lease.payload, &status);
             } else
-                ok = writing ? write_bytes(backend, lease.payload, buffer, &status)
-                             : read_bytes(backend,
-                                          lease.payload,
-                                          size < chunk_size ? (size_t)size : chunk_size,
-                                          op == STREAM_READ_ALL,
-                                          buffer,
-                                          &status);
+                ok = writing
+                         ? write_bytes(backend, view_gate != NULL, lease.payload, buffer, &status)
+                         : read_bytes(backend,
+                                      lease.payload,
+                                      size < chunk_size ? (size_t)size : chunk_size,
+                                      op == STREAM_READ_ALL,
+                                      buffer,
+                                      &status);
             end_resource_operation(&lease, NULL);
         }
         if (view_gate && unlock_os_mutex(view_gate) != OS_THREAD_OK)
