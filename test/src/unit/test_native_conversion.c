@@ -1,21 +1,18 @@
 /** @file test_native_conversion.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Integer boundaries, fallback ownership, abstract domains and input lines.
+ * @brief Integer boundaries, fallback ownership and abstract domains.
  */
 #include "test_native_conversion.h"
 
 #include "analysis/function_call.h"
 #include "analysis/lattice.h"
 #include "builtins/registry.h"
-#include "lib/files/file_system.h"
-#include "lib/files/io.h"
 #include "lib/memory/allocate.h"
 #include "model/process.h"
 #include "model/thread.h"
 #include "test_macro.h"
 
 #include <math.h>
-#include <stdio.h>
 
 bool test_native_int() {
     struct {
@@ -158,43 +155,5 @@ bool test_native_int_domains() {
     }
     destroy_abstract_state(state);
     destroy_arena(arena);
-    return true;
-}
-
-bool test_input_lines() {
-    const char *path = "test-native-input.tmp";
-    FILE *file = fopen(path, "w+b");
-    ASSERT(file);
-    const char content[] =
-        "\r\n\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xF0\x9F\x98\x80\n";
-    ASSERT(FWRITE(content, 1, sizeof(content) - 1, file) == sizeof(content) - 1);
-    for (size_t i = 0; i < 10000; i++)
-        FPUTC('x', file);
-    REWIND(file);
-    string_value_t text = read_input_line(file);
-    ASSERT(text.data && text.length == 0);
-    FREE_STRING(text);
-    text = read_input_line(file);
-    ASSERT(text.data && !STRCMP(text.data, U"\u041f\u0440\u0438\u0432\u0435\u0442 \U0001f600"));
-    FREE_STRING(text);
-    text = read_input_line(file);
-    ASSERT(text.data && text.length == 10000 && text.data[9999] == U'x');
-    FREE_STRING(text);
-    text = read_input_line(file);
-    ASSERT(text.data && text.length == 0);
-    FREE_STRING(text);
-    ASSERT(!FCLOSE(file));
-    file = fopen(path, "w+b");
-    ASSERT(file);
-    FPUTC(0xff, file);
-    FPUTC('\n', file);
-    FPUTC(0, file);
-    REWIND(file);
-    text = read_input_line(file);
-    ASSERT(!text.data);
-    text = read_input_line(file);
-    ASSERT(text.data && text.length == 1 && text.data[0] == 0);
-    FREE_STRING(text);
-    ASSERT(!FCLOSE(file) && !remove(path));
     return true;
 }

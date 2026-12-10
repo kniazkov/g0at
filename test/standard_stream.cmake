@@ -38,7 +38,10 @@ endif()
 # Write exact bytes on both platforms, with CR at the end of a 4096-byte buffer.
 file(WRITE "${WORK}/lines.goat" [=[
 print("x".repeat(4095));
-print("\r\none\ntwo\nA\r\nB\rC\r\n\nD\r\nE\nleft\nright\ntail");
+print("\r\none\ntwo\nA\r\nB\rC\r\n\nD\r\nE\nleft\nright\n");
+print("\r\nПривет 😀\n");
+stdout.write(#ff0a000a);
+print("x".repeat(10000));
 ]=])
 execute_process(COMMAND "${GOAT}" lines.goat WORKING_DIRECTORY "${WORK}"
   OUTPUT_FILE "${WORK}/lines" COMMAND_ERROR_IS_FATAL ANY)

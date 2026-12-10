@@ -13,7 +13,12 @@ const first = input();
 const second = join(child);
 check((first == "left" && second == "right") || (first == "right" && second == "left"));
 stdout.close();
-check(input() == "tail" && input() == null && input() == null);
+check(input() == "" && input() == "Привет 😀");
+var invalid = false;
+try { input(); } catch (e) { invalid = true; }
+check(invalid && stdin.readByte() == 10);
+check(input() == "\0");
+check(input() == "x".repeat(10000) && input() == null && input() == null);
 stdin.seek(4097);
 const reader = spawn(func() { return stdin.readByte(); });
 const line = input();

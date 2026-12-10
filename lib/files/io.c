@@ -16,7 +16,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #ifdef _WIN32
 #    include <io.h>
@@ -149,74 +148,6 @@ bool read_digital_input(int index) {
 
 void write_digital_output(int index, bool value) {
     return;
-}
-
-string_value_t read_input_line(FILE *file) {
-#ifdef _WIN32
-    HANDLE handle = (HANDLE)_get_osfhandle(_fileno(file));
-    DWORD mode;
-    if (handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode)) {
-        string_builder_t builder;
-        init_string_builder(&builder, 0);
-        string_value_t result = EMPTY_STRING_VALUE;
-        for (;;) {
-            wchar_t ch;
-            DWORD read;
-            if (!ReadConsoleW(handle, &ch, 1, &read, NULL)) {
-                FREE_STRING(result);
-                return NULL_STRING_VALUE;
-            }
-            if (!read || ch == U'\n')
-                break;
-            uint32_t scalar = ch;
-            if (ch >= 0xd800 && ch <= 0xdbff) {
-                wchar_t low;
-                if (!ReadConsoleW(handle, &low, 1, &read, NULL) || !read || low < 0xdc00
-                    || low > 0xdfff) {
-                    FREE_STRING(result);
-                    return NULL_STRING_VALUE;
-                }
-                scalar = 0x10000 + ((ch - 0xd800) << 10) + low - 0xdc00;
-            }
-            if (!goat_is_scalar(scalar)) {
-                FREE_STRING(result);
-                return NULL_STRING_VALUE;
-            }
-            result = append_char(&builder, scalar);
-        }
-        if (result.length && result.data[result.length - 1] == U'\r') {
-            builder.data[--builder.length] = 0;
-            result.length--;
-        }
-        return result;
-    }
-#endif
-    size_t capacity = 128, length = 0;
-    char *buffer = ALLOC(capacity);
-    bool valid = true;
-    int ch;
-    while ((ch = FGETC(file)) != EOF && ch != '\n') {
-        if (length == capacity - 1) {
-            if (capacity > SIZE_MAX / 2) {
-                FREE(buffer);
-                return NULL_STRING_VALUE;
-            }
-            capacity *= 2;
-            char *larger = ALLOC(capacity);
-            memcpy(larger, buffer, length);
-            FREE(buffer);
-            buffer = larger;
-        }
-        buffer[length++] = (char)ch;
-    }
-    if (ch == '\n' && length && buffer[length - 1] == '\r')
-        length--;
-    buffer[length] = 0;
-    string_value_t result = !valid || FERROR(file) ? NULL_STRING_VALUE
-                            : length               ? decode_utf8_n(buffer, length)
-                                                   : EMPTY_STRING_VALUE;
-    FREE(buffer);
-    return result;
 }
 
 string_value_t read_utf8_file_view(string_view_t filename) {
