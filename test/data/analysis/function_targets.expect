@@ -1,0 +1,5 @@
+one write 4 4 pick function{1.9,2.9}
+one write 5 5 reversed function{1.9,2.9}
+one write 6 6 same function
+one write 7 7 result int=5
+one immediate 4 12 conditional_expression function{1.9,2.9}

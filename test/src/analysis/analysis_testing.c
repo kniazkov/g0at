@@ -27,6 +27,16 @@
 #include <string.h>
 
 static bool value_matches(const lattice_element_t *value, const char *text) {
+    if (!strncmp(text, "function{", 9)) {
+        if (value->type != LATTICE_FUNCTION_SET)
+            return false;
+        string_value_t expected = decode_utf8(text);
+        string_value_t actual = lattice_to_string(value);
+        bool matches = string_view_equals(VALUE_TO_VIEW(expected), VALUE_TO_VIEW(actual));
+        FREE_STRING(actual);
+        FREE_STRING(expected);
+        return matches;
+    }
     if (!strncmp(text, "set=", 4)) {
         if (value->type != LATTICE_INTEGER_RANGE)
             return false;

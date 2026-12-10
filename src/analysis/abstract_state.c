@@ -606,7 +606,7 @@ static const lattice_element_t *widen_loop_value(const lattice_element_t *value)
         return make_string_element();
     if (is_boolean_lattice_element(value))
         return make_boolean_element();
-    if (value->type == LATTICE_KNOWN_FUNCTION)
+    if (value->type == LATTICE_KNOWN_FUNCTION || value->type == LATTICE_FUNCTION_SET)
         return make_function_element();
     if (value->type == LATTICE_TYPED_ARRAY)
         return make_array_element();

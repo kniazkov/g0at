@@ -1,0 +1,10 @@
+const make = func(x) { return func() { return x; }; };
+const a = make(5);
+const b = make(6);
+const choose = func(flag) {
+    const pick = flag ? a : b;
+    return pick();
+};
+println(choose(true));
+println(choose(false));
+println(a == b);

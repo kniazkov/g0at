@@ -10,6 +10,7 @@
 #include "analysis/c_contract.h"
 #include "analysis/comparison.h"
 #include "analysis/division.h"
+#include "analysis/function_targets.h"
 #include "analysis/integer_set.h"
 #include "analysis/lattice.h"
 #include "analysis/modulo.h"
@@ -68,6 +69,16 @@ static bool equal(const lattice_element_t *a, const lattice_element_t *b) {
             string_view_t x = ((const string_constant_element_t *)a)->value;
             string_view_t y = ((const string_constant_element_t *)b)->value;
             return x.length == y.length && (!x.length || !MEMCMP(x.data, y.data, x.length));
+        }
+        case LATTICE_FUNCTION_SET: {
+            const function_targets_t *x = (const function_targets_t *)a;
+            const function_targets_t *y = (const function_targets_t *)b;
+            if (x->count != y->count)
+                return false;
+            for (size_t i = 0; i < x->count; ++i)
+                if (!equal(&x->items[i]->base, &y->items[i]->base))
+                    return false;
+            return true;
         }
         case LATTICE_KNOWN_FUNCTION: {
             const known_function_element_t *x = (const known_function_element_t *)a;
@@ -319,6 +330,8 @@ bool test_lattice_laws() {
     samples[count++] = make_known_function_element(values, &function_a, NULL);
     samples[count++] = make_known_function_element(values, &function_a, NULL);
     samples[count++] = make_known_function_element(values, &function_b, NULL);
+    samples[count] = lattice_join(values, samples[count - 1], samples[count - 2]);
+    ++count;
     for (size_t i = 0; i < builtin_count; i++)
         samples[count++] = make_builtin_function_element(values, builtins[i]);
     int64_t integers[] = {INT64_MIN, -1, 0, 1, INT64_MAX};

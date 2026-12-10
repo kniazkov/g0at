@@ -8,6 +8,7 @@
 #include "analysis/analysis.h"
 #include "analysis/comparison.h"
 #include "analysis/function_call.h"
+#include "analysis/function_targets.h"
 #include "analysis/lattice.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
@@ -27,7 +28,26 @@ bool test_function_lattice() {
     ASSERT(lattice_join(arena, first, same) == first);
     ASSERT(lattice_join(arena, first, make_bottom_element()) == first);
     ASSERT(lattice_join(arena, make_bottom_element(), first) == first);
-    ASSERT(lattice_join(arena, first, other)->type == LATTICE_FUNCTION);
+    const lattice_element_t *pair = lattice_join(arena, first, other);
+    ASSERT(pair->type == LATTICE_FUNCTION_SET);
+    ASSERT(lattice_equal(pair, lattice_join(arena, other, same)));
+    ASSERT(lattice_equal(pair, lattice_join(arena, pair, same)));
+    ASSERT(lattice_truth(pair) == ABSTRACT_TRUE);
+    ASSERT(lattice_meet(arena, pair, first) == first);
+    ASSERT(lattice_join(arena, pair, make_function_element())->type == LATTICE_FUNCTION);
+    ASSERT(lattice_meet(arena, pair, make_function_element()) == pair);
+    node_t extra[FUNCTION_TARGET_LIMIT] = {0};
+    const lattice_element_t *full = pair;
+    for (size_t i = 0; i < FUNCTION_TARGET_LIMIT - 2; ++i)
+        full = lattice_join(arena, full, make_known_function_element(arena, &extra[i], NULL));
+    ASSERT(full->type == LATTICE_FUNCTION_SET);
+    ASSERT(((const function_targets_t *)full)->count == FUNCTION_TARGET_LIMIT);
+    ASSERT(lattice_equal(lattice_meet(arena, full, pair), pair));
+    ASSERT(lattice_equal(lattice_join(arena, full, pair), full));
+    const lattice_element_t *next =
+        make_known_function_element(arena, &extra[FUNCTION_TARGET_LIMIT - 2], NULL);
+    ASSERT(lattice_join(arena, full, next)->type == LATTICE_FUNCTION);
+    ASSERT(lattice_meet(arena, full, next)->type == LATTICE_BOTTOM);
     ASSERT(lattice_join(arena, first, make_function_element())->type == LATTICE_FUNCTION);
     ASSERT(lattice_join(arena, make_function_element(), first)->type == LATTICE_FUNCTION);
     ASSERT(lattice_meet(arena, first, same) == first);

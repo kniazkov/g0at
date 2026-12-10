@@ -135,7 +135,9 @@ bool test_call_graph_bindings() {
                       U"const dead=func(n){return n;target(n);}; dead(1);\n"
                       U"const native=func(){print(1);}; native();\n"
                       U"const guarded=func(n){if(later)return 0;return target(n);}; guarded(1);\n"
-                      U"const later=func(){return 1;};"));
+                      U"const later=func(){return 1;};\n"
+                      U"const choose=func(flag){var f=flag?func(){return 5;}:func(){return 6;};\n"
+                      U"return f();}; choose(true);"));
     ASSERT(root);
     options_t *options = create_options();
     analysis_collector_t *collector = create_analysis_collector(arena);
@@ -158,6 +160,13 @@ bool test_call_graph_bindings() {
     ASSERT(!at(collector, ANALYSIS_CALL_GROUP, 9)->complete);
     /* A constant function identity is not proof that its declaration has already run. */
     ASSERT(at(collector, ANALYSIS_CALL_EDGE, 10)->callee_summary->function == target->node);
+    analysis_event_query_t query = {.kind = ANALYSIS_CALL_EDGE, .row = 13};
+    const analysis_event_t *first = at(collector, ANALYSIS_CALL_EDGE, 13);
+    ASSERT(first && first->callee_summary);
+    const analysis_event_t *second = find_analysis_event(collector, first, &query);
+    ASSERT(second && second->callee_summary);
+    ASSERT(first->callee_summary->function != second->callee_summary->function);
+    ASSERT(!find_analysis_event(collector, second, &query));
     string_value_t text = analysis_collector_to_text(collector);
     ASSERT(STRSTR(text.data, U"-> unknown") && STRSTR(text.data, U"partial"));
     FREE_STRING(text);

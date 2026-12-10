@@ -12,6 +12,16 @@ summary must never be reused as a cached result for a particular closure.
 Missing arguments use the null domain; extra arguments are not parameter slots,
 but their evaluation and effects cannot be discarded.
 
+## Known call targets
+
+A join retains up to four distinct Goat targets. Each target pairs a function
+body with its lexical activation. Repeated references to the same pair collapse
+to one entry. The diagnostic `function{1.9,2.9}` lists source rows and columns
+in source order. Repeated coordinates can denote distinct environments.
+A fifth target, an unknown function or a mix with a builtin or imported function
+widens the result to `function`. The call graph records each possible body.
+A set alone cannot prove a unique native call target.
+
 ## Calls and recursion
 
 build_function_call_graph() builds a bounded may-call graph of observed type
