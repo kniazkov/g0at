@@ -1,0 +1,7 @@
+var x=0;
+try {
+    x=1;
+    throw 7;
+    x=99;
+} catch(e) { x=x+e; }
+var r=x;

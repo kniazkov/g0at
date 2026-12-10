@@ -27,6 +27,14 @@ typedef struct {
     abstract_state_t *continues;
 } abstract_loop_t;
 
+/** Shared by branches of a protected body. NULL state means no throw reached it. */
+typedef struct {
+    abstract_state_t *state;
+    const lattice_element_t *value;
+} abstract_handler_t;
+
+void collect_abstract_throw(abstract_state_t *state, const lattice_element_t *value);
+
 enum {
     CLOSURE_CELL_LIMIT = 8
 };
@@ -50,6 +58,7 @@ typedef struct {
  */
 struct abstract_state_t {
     closure_cells_t cells;
+    abstract_handler_t *handler; /**< Borrowed nearest local handler. */
 
     /**
      * @brief Arena used for allocating derived lattice elements.

@@ -54,6 +54,10 @@ addition_unknown_right
 addition_wrapped_condition
 throw_stops_analysis
 try_conservative_analysis
+try_explicit
+try_binding
+try_branch
+try_opaque
 subtraction_constants
 subtraction_ranges
 subtraction_overflow_range

@@ -1,0 +1,3 @@
+one write 4 4 caught null
+one write 5 5 outer int=42
+one write 7 7 normal int=9

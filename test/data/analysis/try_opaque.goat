@@ -1,0 +1,3 @@
+var x=1;
+try { unknown(); } catch(e) { x=4; }
+var result=x;

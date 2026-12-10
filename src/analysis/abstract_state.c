@@ -74,6 +74,7 @@ static void destroy_value(value_t value) {
 abstract_state_t *create_abstract_state(arena_t *arena) {
     abstract_state_t *state = (abstract_state_t *)ALLOC(sizeof(abstract_state_t));
     state->cells = (closure_cells_t){0};
+    state->handler = NULL;
     state->arena = arena;
     state->collector = NULL;
     state->borrowed_read = NULL;
@@ -103,6 +104,7 @@ abstract_state_t *clone_abstract_state(const abstract_state_t *state) {
     }
     abstract_state_t *copy = (abstract_state_t *)ALLOC(sizeof(abstract_state_t));
     copy->cells = state->cells;
+    copy->handler = state->handler;
     copy->arena = state->arena;
     copy->collector = state->collector;
     copy->borrowed_read = state->borrowed_read;
@@ -404,6 +406,19 @@ static void join_abstract_state_entry(void *user_data, void *key, value_t ignore
     set_in_avl_tree(context->result->values, key, (value_t){.ptr = pair});
 }
 
+void collect_abstract_throw(abstract_state_t *state, const lattice_element_t *value) {
+    if (state->control_flow != FLOW_NORMAL)
+        return;
+    abstract_handler_t *handler = state->handler;
+    if (handler) {
+        abstract_state_t *old = handler->state;
+        handler->state = old ? join_abstract_states(old, state) : clone_abstract_state(state);
+        handler->value = old ? lattice_join(state->arena, handler->value, value) : value;
+        destroy_abstract_state(old);
+    }
+    state->control_flow = FLOW_UNREACHABLE;
+}
+
 abstract_state_t *join_abstract_states(const abstract_state_t *left,
                                        const abstract_state_t *right) {
     if (!left || !right)
@@ -412,6 +427,7 @@ abstract_state_t *join_abstract_states(const abstract_state_t *left,
     assert(left->collector == right->collector);
     abstract_state_t *result = create_abstract_state(left->arena);
     result->collector = left->collector;
+    result->handler = left->handler;
     result->loop = left->loop;
     result->control_flow = left->control_flow == FLOW_NORMAL || right->control_flow == FLOW_NORMAL
                                ? FLOW_NORMAL

@@ -1,0 +1,7 @@
+var e=42;
+var x=0;
+try { throw null; } catch(e) { x=e; }
+var caught=x;
+var outer=e;
+try { x=9; } catch(e) { x=99; }
+var normal=x;

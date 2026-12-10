@@ -63,6 +63,18 @@ that continue normally contribute current variable values to the continuation;
 returning paths must not constrain later statements. The join creates a new
 state and replaces the caller's pointer slot, destroying the old state and clones.
 
+## Explicit throw inside try
+
+In a protected block with simple assignments and branches, each reachable
+`throw` saves the state after evaluating its operand and ends the current path.
+The handler receives the joined states and thrown values. Even `throw null`
+enters the handler. The catch name has a separate declaration.
+
+Normal completion skips the handler. Only paths that continue contribute
+to the state after `try`. A call or potentially overloaded operator in the
+protected block invalidates binding facts and allows both outcomes. Analysis
+remains conservative for `finally`, `return`, `break` and `continue`.
+
 ## Examples checked by the analysis suite
 
 Each source below has a hand-written `.expect` companion. Doxygen embeds the
