@@ -28,12 +28,14 @@
 #    define DUP2_FD _dup2
 #    define CLOSE_FD _close
 #    define FILENO_FD _fileno
+#    define PRINTLN_EOL U"\r\n"
 #else
 #    include <unistd.h>
 #    define DUP_FD dup
 #    define DUP2_FD dup2
 #    define CLOSE_FD close
 #    define FILENO_FD fileno
+#    define PRINTLN_EOL U"\n"
 #endif
 #include "goat/unicode.h"
 
@@ -344,57 +346,57 @@ bool test_printed_source_recompiles() {
          NULL,
          U"for (var a = println(1), b = println(2); false; ) { }",
          U"for (var a = println(1), b = println(2); false; ) { }\n",
-         U"1\n2\n"},
+         U"1" PRINTLN_EOL U"2" PRINTLN_EOL},
         {U"for (const a=println(1), b=println(2); false;) {}",
          NULL,
          U"for (const a = println(1), b = println(2); false; ) { }",
          U"for (const a = println(1), b = println(2); false; ) { }\n",
-         U"1\n2\n"},
+         U"1" PRINTLN_EOL U"2" PRINTLN_EOL},
         {U"if (input()) var a=println(1), b=println(2);\nprintln(\"after\");",
          U"",
          U"if (input()) { println(1); println(2); } println(\"after\");",
          U"if (input()) {\n    println(1);\n    println(2);\n}\nprintln(\"after\");\n",
-         U"after\n"},
+         U"after" PRINTLN_EOL},
         {U"if (input()) const a=println(1), b=println(2);\nprintln(\"after\");",
          U"",
          U"if (input()) { println(1); println(2); } println(\"after\");",
          U"if (input()) {\n    println(1);\n    println(2);\n}\nprintln(\"after\");\n",
-         U"after\n"},
+         U"after" PRINTLN_EOL},
         {U"if (input()) var a=println(1), b=println(2);\nprintln(\"after\");",
          U"x",
          U"if (input()) { println(1); println(2); } println(\"after\");",
          U"if (input()) {\n    println(1);\n    println(2);\n}\nprintln(\"after\");\n",
-         U"1\n2\nafter\n"},
+         U"1" PRINTLN_EOL U"2" PRINTLN_EOL U"after" PRINTLN_EOL},
         {U"if (input()) var x=1;\nprintln(\"after\");",
          U"",
          U"if (input()) { } println(\"after\");",
          U"if (input()) { }\nprintln(\"after\");\n",
-         U"after\n"},
+         U"after" PRINTLN_EOL},
         {U"if (input()) const x=1;\nprintln(\"after\");",
          U"",
          U"if (input()) { } println(\"after\");",
          U"if (input()) { }\nprintln(\"after\");\n",
-         U"after\n"},
+         U"after" PRINTLN_EOL},
         {U"if (input()) var a=println(1), b=input();\nprintln(b);",
          U"",
          U"if (input()) var a = println(1), b = input(); println(b);",
          U"if (input()) \n    var a = println(1), b = input();\nprintln(b);\n",
-         U"null\n"},
+         U"null" PRINTLN_EOL},
         {U"if (input()) const a=println(1), b=input();\nprintln(b);",
          U"",
          U"if (input()) const a = println(1), b = input(); println(b);",
          U"if (input()) \n    const a = println(1), b = input();\nprintln(b);\n",
-         U"null\n"},
+         U"null" PRINTLN_EOL},
         {U"if (input()) var a=println(1), b=input();\nprintln(b);",
          U"x\nhello\n",
          U"if (input()) var a = println(1), b = input(); println(b);",
          U"if (input()) \n    var a = println(1), b = input();\nprintln(b);\n",
-         U"1\nhello\n"},
+         U"1" PRINTLN_EOL U"hello" PRINTLN_EOL},
         {U"if (input()) const a=println(1), b=input();\nprintln(b);",
          U"x\nhello\n",
          U"if (input()) const a = println(1), b = input(); println(b);",
          U"if (input()) \n    const a = println(1), b = input();\nprintln(b);\n",
-         U"1\nhello\n"},
+         U"1" PRINTLN_EOL U"hello" PRINTLN_EOL},
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
