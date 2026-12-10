@@ -1,0 +1,19 @@
+const run = func(flag) {
+    var x = 1;
+    var n = 0;
+    const pick = flag ? func(a) { x = 8; return a; } : func(a) { return x + a; };
+    const result = pick(++n);
+    println(result);
+    println(x);
+    println(n);
+};
+run(true);
+run(false);
+const attempt = func(flag) {
+    var x = 1;
+    const pick = flag ? func() { x = 9; throw "bad"; } : func() { return x; };
+    try { println(pick()); } catch(e) { println(e); }
+    println(x);
+};
+attempt(true);
+attempt(false);

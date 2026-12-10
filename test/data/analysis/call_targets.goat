@@ -1,0 +1,2 @@
+const pick=input()?func(){return 5;}:func(){return 6;};
+var r=pick();

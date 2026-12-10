@@ -1,0 +1,4 @@
+one write 3 3 r int=1
+one write 4 4 after int=1
+one summary 1 1 x set=1,9
+one immediate 3 7 function_call int=1

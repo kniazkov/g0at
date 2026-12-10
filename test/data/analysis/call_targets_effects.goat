@@ -1,0 +1,5 @@
+var x=1; var n=0;
+const pick=input()?func(a){x=8;return a;}:func(a){return x+a;};
+var r=pick(++n);
+var after=x;
+var steps=n;

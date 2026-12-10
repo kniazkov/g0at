@@ -674,3 +674,4 @@ byte_length_identity
 byte_index_literal
 byte_index_alias
 function_targets
+call_targets

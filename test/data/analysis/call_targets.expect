@@ -1,0 +1,2 @@
+one write 2 2 r range=5,6
+one immediate 2 7 function_call range=5,6

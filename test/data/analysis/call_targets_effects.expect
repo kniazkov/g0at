@@ -1,0 +1,5 @@
+one write 3 3 r range=1,2
+one write 4 4 after set=1,8
+one write 5 5 steps int=1
+one immediate 3 7 function_call range=1,2
+one join 3 1 x set=1,8
