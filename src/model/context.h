@@ -101,6 +101,8 @@ object_t *get_this_key();
 
 /** @brief Retrieves the singleton instance of the root context. */
 context_t *get_root_context();
+/** All builtin names visible to the compiler, including process-local streams. */
+object_array_t get_root_binding_keys(void);
 
 /** @brief Creates a context linked to caller; NULL proto uses the caller data as prototype. */
 context_t *create_context(process_t *process, context_t *caller, object_t *proto);

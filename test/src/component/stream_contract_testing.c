@@ -7,10 +7,12 @@
 #endif
 #include "codegen/linker.h"
 #include "lib/files/io.h"
+#include "lib/files/standard_stream_backend.h"
 #include "lib/memory/allocate.h"
 #include "model/byte_array.h"
 #include "model/context.h"
 #include "model/resource_release.h"
+#include "model/standard_stream.h"
 #include "model/stream.h"
 #include "model/thread.h"
 #include "unit/analysis_test_support.h"
@@ -26,7 +28,7 @@ typedef struct {
     os_mutex_t *gate;
     os_condition_t *changed;
     bool released;
-    atomic_bool write_started;
+    atomic_bool transfer_started;
     int status;
     unsigned closes, disposals, flushes;
     int flush_status;
@@ -81,7 +83,7 @@ static int write_chunk(void *payload, const uint8_t *data, size_t length, size_t
     assert(length && !os_mutex_depth(native->model_lock));
     if (native->gate && !native->written) {
         assert(lock_os_mutex(native->gate) == OS_THREAD_OK);
-        atomic_store(&native->write_started, true);
+        atomic_store(&native->transfer_started, true);
         while (!native->released)
             assert(wait_os_condition(native->changed, native->gate) == OS_THREAD_OK);
         assert(unlock_os_mutex(native->gate) == OS_THREAD_OK);
@@ -178,7 +180,7 @@ static operation_result_t perform(object_t *receiver,
             if (fixture->native.gate)
                 return operation_success(
                     create_integer_object(thread->process,
-                                          atomic_load(&fixture->native.write_started)));
+                                          atomic_load(&fixture->native.transfer_started)));
             return operation_success(create_integer_object(thread->process, fixture->position));
         case STREAM_WRITE:
         case STREAM_WRITE_LINE:
@@ -205,9 +207,44 @@ static void generate_functions(node_t *node, code_builder_t *builder, data_build
         generate_functions(get_node_child(node, i), builder, data);
 }
 
+static native_t *input_gate;
+
+/* Hold a real standard input read inside its resource lease until Goat releases it. */
+bool paused_standard_read(standard_stream_backend_t *stream,
+                          void *data,
+                          size_t size,
+                          size_t *used,
+                          fs_error_t *error) {
+    assert(!os_mutex_depth(input_gate->model_lock));
+    assert(lock_os_mutex(input_gate->gate) == OS_THREAD_OK);
+    atomic_store(&input_gate->transfer_started, true);
+    while (!input_gate->released)
+        assert(wait_os_condition(input_gate->changed, input_gate->gate) == OS_THREAD_OK);
+    assert(unlock_os_mutex(input_gate->gate) == OS_THREAD_OK);
+    return read_standard_stream(stream, data, size, used, error);
+}
+
+static void check_process_channels(void) {
+    process_t *first = create_process();
+    process_t *second = create_process();
+    stream_object_t *a = (stream_object_t *)get_standard_stream(first, STANDARD_OUTPUT);
+    stream_object_t *b = (stream_object_t *)get_standard_stream(second, STANDARD_OUTPUT);
+    assert(a != b && a->control != b->control);
+    assert(get_standard_stream(first, STANDARD_OUTPUT) == &a->base);
+    resource_cleanup_batch_t batch = {0};
+    assert(request_resource_close(a->control, &batch));
+    drain_resource_cleanup_batch(&batch);
+    assert(!stream_is_open(a) && stream_is_open(b));
+    destroy_process(first);
+    assert(stream_is_open(b));
+    destroy_process(second);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     size_t before = get_allocated_memory_size();
+    assert(freopen(argv[1], "rb", stdin) && !fseek(stdin, 0, SEEK_END));
+    check_process_channels();
     process_t *p = create_process();
     fixture_t fixtures[] = {
         {.name = U"reader", .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_READABLE}},
@@ -260,7 +297,13 @@ int main(int argc, char **argv) {
          .native = {.status = -17, .flush_status = -1},
          .stream = {.kind = STREAM_KIND_BYTE,
                     .capabilities = STREAM_WRITABLE,
-                    .bytes = &buffered_bytes}}};
+                    .bytes = &buffered_bytes}},
+        {.name = U"readSignal",
+         .stream = {.kind = STREAM_KIND_BYTE, .capabilities = STREAM_SEEKABLE | STREAM_WRITABLE}}};
+    input_gate = &fixtures[17].native;
+    fixtures[17].unblocks = input_gate;
+    assert(create_os_mutex(&input_gate->gate) == OS_THREAD_OK);
+    assert(create_os_condition(&input_gate->changed) == OS_THREAD_OK);
     native_t *busy = &fixtures[13].native;
     fixtures[14].unblocks = busy;
     assert(create_os_mutex(&busy->gate) == OS_THREAD_OK);
@@ -335,6 +378,8 @@ int main(int argc, char **argv) {
         release_resource_control(fixtures[i].stream.control, NULL);
         assert(fixtures[i].native.disposals == 1);
     }
+    assert(destroy_os_condition(input_gate->changed) == OS_THREAD_OK);
+    assert(destroy_os_mutex(input_gate->gate) == OS_THREAD_OK);
     assert(destroy_os_condition(busy->changed) == OS_THREAD_OK);
     assert(destroy_os_mutex(busy->gate) == OS_THREAD_OK);
     assert(destroy_os_condition(paused->changed) == OS_THREAD_OK);

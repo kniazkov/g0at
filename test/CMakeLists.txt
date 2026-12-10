@@ -1128,7 +1128,11 @@ foreach(policy forced manual)
   set_tests_properties(core.resource_lifecycle.worker.${policy} PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
 endforeach()
 
-add_executable(stream_contract_testing src/component/stream_contract_testing.c src/unit/analysis_test_support.c)
+add_library(standard_input_fixture OBJECT ../src/model/standard_stream.c)
+target_compile_definitions(standard_input_fixture PRIVATE read_standard_stream=paused_standard_read)
+target_link_libraries(standard_input_fixture PRIVATE core)
+add_executable(stream_contract_testing src/component/stream_contract_testing.c src/unit/analysis_test_support.c
+  $<TARGET_OBJECTS:standard_input_fixture>)
 target_link_libraries(stream_contract_testing PRIVATE goat_validation m)
 add_dependencies(unit_testing stream_contract_testing)
 add_test(NAME core.stream_contract COMMAND "${CMAKE_COMMAND}"
@@ -1148,6 +1152,12 @@ target_link_libraries(file_open_arguments_testing PRIVATE core)
 add_dependencies(unit_testing file_open_arguments_testing)
 add_test(NAME core.file_open_arguments COMMAND file_open_arguments_testing)
 set_tests_properties(core.file_open_arguments PROPERTIES LABELS "core;file-system" TIMEOUT 30)
+
+add_test(NAME integration.standard_stream COMMAND "${CMAKE_COMMAND}"
+  -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/standard.goat
+  -DCHANNELS=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/standard_channels.goat
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/standard-stream -P "${CMAKE_CURRENT_SOURCE_DIR}/standard_stream.cmake")
+set_tests_properties(integration.standard_stream PROPERTIES LABELS "integration;file-system" TIMEOUT 30)
 
 add_test(NAME integration.file_stream COMMAND "${CMAKE_COMMAND}"
   -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/streams/file.goat

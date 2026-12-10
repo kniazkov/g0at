@@ -15,6 +15,7 @@
 
 typedef struct {
     stream_object_t stream;
+    native_stream_position_t position;
     gc_refcount_t refs;
     bool marked;
 } file_stream_t;
@@ -25,7 +26,7 @@ typedef struct {
 
 static object_vtbl_t vtbl;
 
-static int finish_io(bool ok, fs_error_t *error) {
+int file_stream_status(bool ok, fs_error_t *error) {
     int status = ok ? 0 : (int)error->native_code;
     clear_fs_error(error);
     return !ok && !status ? -1 : status;
@@ -33,25 +34,27 @@ static int finish_io(bool ok, fs_error_t *error) {
 
 static int read_bytes(void *data, uint8_t *out, size_t size, size_t *used) {
     fs_error_t error = {0};
-    return finish_io(read_file_backend(((payload_t *)data)->file, out, size, used, &error), &error);
+    return file_stream_status(read_file_backend(((payload_t *)data)->file, out, size, used, &error),
+                              &error);
 }
 
 static int write_bytes(void *data, const uint8_t *bytes, size_t size, size_t *used) {
     fs_error_t error = {0};
-    return finish_io(write_file_backend(((payload_t *)data)->file, bytes, size, used, &error),
-                     &error);
+    return file_stream_status(
+        write_file_backend(((payload_t *)data)->file, bytes, size, used, &error),
+        &error);
 }
 
 static int flush_file(void *data) {
     fs_error_t error = {0};
-    return finish_io(flush_file_backend(((payload_t *)data)->file, &error), &error);
+    return file_stream_status(flush_file_backend(((payload_t *)data)->file, &error), &error);
 }
 
 static int close_file(void *data) {
     payload_t *payload = data;
     int status = payload->file ? flush_file(data) : 0;
     fs_error_t error = {0};
-    int closed = finish_io(close_file_backend(&payload->file, &error), &error);
+    int closed = file_stream_status(close_file_backend(&payload->file, &error), &error);
     return status ? status : closed;
 }
 
@@ -59,8 +62,16 @@ static void dispose(void *data) {
     FREE(data);
 }
 
-static object_t *io_error(process_t *p, int status) {
+object_t *file_stream_error(process_t *p, int status) {
     return create_string_object(p, format_string(U"File I/O error (%d)", status));
+}
+
+static bool position_file(void *data,
+                          file_origin_t origin,
+                          int64_t offset,
+                          int64_t *position,
+                          fs_error_t *error) {
+    return position_file_backend(((payload_t *)data)->file, origin, offset, position, error);
 }
 
 /* Dispatch has validated the argument types and origin spelling under the model lock. */
@@ -91,8 +102,8 @@ static operation_result_t position_stream(object_t *receiver,
     fs_error_t error = {0};
     bool ok = begin_resource_operation(control, &lease);
     if (ok) {
-        payload_t *payload = lease.payload;
-        ok = position_file_backend(payload->file, origin, offset, &position, &error);
+        ok =
+            ((file_stream_t *)receiver)->position(lease.payload, origin, offset, &position, &error);
         end_resource_operation(&lease, NULL);
     }
     process_execution_resume(p, depth);
@@ -100,8 +111,8 @@ static operation_result_t position_stream(object_t *receiver,
     gc_call_wait_end(wait);
     if (!ok) {
         object_t *failure = error.status == FS_INVALID ? get_exception_invalid_argument()
-                            : error.native_code        ? io_error(p, (int)error.native_code)
-                                                       : get_exception_invalid_operation();
+                            : error.native_code ? file_stream_error(p, (int)error.native_code)
+                                                : get_exception_invalid_operation();
         clear_fs_error(&error);
         return operation_exception(failure);
     }
@@ -111,7 +122,7 @@ static operation_result_t position_stream(object_t *receiver,
 
 static const byte_stream_backend_t bytes = {.read = read_bytes,
                                             .write = write_bytes,
-                                            .error = io_error,
+                                            .error = file_stream_error,
                                             .flush = flush_file};
 
 static void release(object_t *obj) {
@@ -212,21 +223,30 @@ operation_result_t open_file_stream(object_t **args, uint16_t count, thread_t *t
         clear_fs_error(&error);
         return operation_exception(failure);
     }
+    unsigned caps = seekable ? STREAM_SEEKABLE : 0;
+    if (options.flags & FILE_OPEN_READ)
+        caps |= STREAM_READABLE;
+    if (options.flags & FILE_OPEN_WRITE)
+        caps |= STREAM_WRITABLE;
+    return operation_success(create_native_byte_stream(p, control, &bytes, caps, position_file));
+}
+
+object_t *create_native_byte_stream(process_t *p,
+                                    resource_control_t *control,
+                                    const byte_stream_backend_t *backend,
+                                    unsigned caps,
+                                    native_stream_position_t position) {
     get_byte_stream_proto();
     file_stream_t *stream = CALLOC(sizeof(*stream));
     stream->stream.base = (object_t){.process = p, .vtbl = &vtbl};
     stream->stream.kind = STREAM_KIND_BYTE;
     stream->stream.control = control;
-    stream->stream.bytes = &bytes;
-    stream->stream.close_error = io_error;
+    stream->stream.bytes = backend;
+    stream->stream.close_error = file_stream_error;
     stream->stream.perform = position_stream;
-    if (seekable)
-        stream->stream.capabilities |= STREAM_SEEKABLE;
-    if (options.flags & FILE_OPEN_READ)
-        stream->stream.capabilities |= STREAM_READABLE;
-    if (options.flags & FILE_OPEN_WRITE)
-        stream->stream.capabilities |= STREAM_WRITABLE;
+    stream->position = position;
+    stream->stream.capabilities = caps;
     stream->refs = 1;
     add_object_to_list(&p->objects, &stream->stream.base);
-    return operation_success(&stream->stream.base);
+    return &stream->stream.base;
 }

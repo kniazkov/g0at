@@ -86,6 +86,8 @@ context_t *create_context_with_protos_in_file(process_t *process,
 }
 
 context_t *create_context(process_t *process, context_t *caller, object_t *proto) {
+    if (!proto && caller == get_root_context())
+        proto = &process->builtins;
     return create_context_with_protos(process,
                                       caller,
                                       (object_array_t){proto ? &proto : &caller->data, 1});

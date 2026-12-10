@@ -78,6 +78,8 @@ static void mark_reachable_objects(process_t *proc, gc_pass_sample_t *sample) {
     mark_worklist_t work = {.process = proc, .sample = sample};
     gc_edge_visitor_t visit = sample ? enqueue_observed_edge : enqueue_mark;
     visit_module_file_gc_roots(proc, enqueue_mark, &work);
+    for (size_t i = 0; i <= STANDARD_ERROR; ++i)
+        enqueue_mark(proc->standard_streams[i], true, &work);
     if (proc->launch_directory)
         enqueue_mark(proc->launch_directory, true, &work);
     for (size_t index = 0; index < proc->string_cache_size; index++) {

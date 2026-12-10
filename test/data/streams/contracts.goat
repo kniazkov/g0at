@@ -134,3 +134,13 @@ localView(onReturn, false);
 check(onReturn.closed && onReturn.close() == null);
 expect(nestedView, "original");
 check(onUnwind.closed && onUnwind.close() == null);
+
+var reading = spawn(func() { return stdin.readByte(); });
+while (readSignal.tell() == 0) {}
+var closingInput = spawn(func() { return stdin.close(); });
+while (!stdin.closed) {}
+check(stdin.close() == null);
+stderr.flush();
+readSignal.flush();
+check(join(reading) == null && join(closingInput) == null);
+readSignal.close();

@@ -218,6 +218,8 @@ position until EOF and can wait indefinitely for it. Both methods return `""` at
 and leave the stream open. A later call can read newly appended text. Invalid encoding
 within the requested text raises an exception without returning a partial string.
 
+Each Goat process provides three `ByteStream` objects. `stdin` is readable, and `stdout` and `stderr` are writable. All files and threads in that process share the same object for each channel. Each channel serializes its own operations. Closing a stream or its encoding view waits for an active transfer and closes the channel throughout the process. Repeated close returns `null`. Redirected regular files support positioning, while pipes do not. For example, `stdout.write(#410d0a).flush()` writes three bytes.
+
 Call `encodedAs(encoding)` to create a `StringStream` at the current byte position.
 For example, `open("input.txt").encodedAs("utf-8").readChar()` reads the first character.
 The encoding name is required and accepts `utf8`, `utf-8` or `ascii` in any ASCII letter case.

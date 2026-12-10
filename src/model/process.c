@@ -45,6 +45,8 @@ process_t *create_process() {
     init_object_list(&process->dynamic_strings);
     init_object_list(&process->user_defined_objects);
     init_object_list(&process->characters);
+    process->builtins = *get_root_context()->data;
+    process->builtins.process = process;
     create_thread(process, create_context(process, get_root_context(), NULL));
     return process;
 }
@@ -119,12 +121,13 @@ void destroy_process(process_t *process) {
     assert(!process->destroying && !process->draining_releases && !process->pending_releases
            && !process->gc_collecting);
     resource_cleanup_batch_t cleanup = {0};
-    if (process->resource_cleanup_enabled)
-        process->destruction_batch = &cleanup;
+    process->destruction_batch = &cleanup;
     process->destroying = true;
     while (process->main_thread) {
         destroy_thread(process->main_thread);
     }
+    for (size_t i = 0; i <= STANDARD_ERROR; ++i)
+        DECREFIF(process->standard_streams[i]);
     DECREFIF(process->launch_directory);
     release_module_identity(process->launch_module);
     clear_gc_roots(process);
