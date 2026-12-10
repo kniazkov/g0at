@@ -27,6 +27,21 @@ typedef struct {
     abstract_state_t *continues;
 } abstract_loop_t;
 
+enum {
+    CLOSURE_CELL_LIMIT = 8
+};
+
+/** Each factory invocation owns a distinct cell. Branches copy its current value. */
+typedef struct {
+    const struct closure_environment_t *environment;
+    const lattice_element_t *value;
+} closure_cell_t;
+
+typedef struct {
+    size_t count;
+    closure_cell_t items[CLOSURE_CELL_LIMIT];
+} closure_cells_t;
+
 /**
  * @brief Mutable abstract state used during abstract interpretation.
  *
@@ -34,6 +49,8 @@ typedef struct {
  * elements.
  */
 struct abstract_state_t {
+    closure_cells_t cells;
+
     /**
      * @brief Arena used for allocating derived lattice elements.
      *

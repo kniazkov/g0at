@@ -177,6 +177,11 @@ interpret_call_with_arguments(const node_t *site,
     frame->function = known->node;
     frame->captures = captures;
     abstract_state_t *state = clone_abstract_state(caller);
+    if (!enter_closure(captures, state)) {
+        destroy_abstract_state(state);
+        forget_abstract_values(caller);
+        return make_top_element();
+    }
     reset_abstract_call_locals(state, known->node);
     state->call_frame = frame;
     const lattice_element_t *result = make_bottom_element();
@@ -206,6 +211,7 @@ interpret_call_with_arguments(const node_t *site,
         /* Keep observations from terminated paths without importing their current facts. */
         state->control_flow = FLOW_UNREACHABLE;
         abstract_state_t *merged = join_abstract_states(state, frame->exits);
+        leave_closure(captures, merged, caller);
         apply_abstract_call_state(caller, merged, known->node, identities != NULL);
         destroy_abstract_state(merged);
         destroy_abstract_state(frame->exits);

@@ -1,6 +1,6 @@
 /** @file closure.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Bounded proof of immutable lexical captures for returned functions.
+ * @brief Bounded proof of private lexical captures for returned functions.
  */
 #include "closure.h"
 
@@ -22,6 +22,7 @@ typedef struct {
 } capture_t;
 
 struct closure_environment_t {
+    const declarator_t *mutable_decl;
     size_t count;
     capture_t items[];
 };
@@ -30,6 +31,7 @@ typedef struct {
     const node_t *factory;
     const node_t *closure;
     const abstract_state_t *exits;
+    const declarator_t *mutable_decl;
     size_t remaining;
     size_t count;
     capture_t items[CAPTURE_LIMIT];
@@ -59,7 +61,7 @@ static bool record_read(capture_scan_t *scan, const variable_t *var, const node_
     return true;
 }
 
-/* Check the whole factory, including sibling closures. A write, scope exposure,
+/* Check the whole factory, including sibling closures. An external write, scope exposure,
  * dynamic call or repeated block activation invalidates the proof. */
 static bool scan_body(capture_scan_t *scan, const node_t *node, const node_t *scope) {
     if (!scan->remaining)
@@ -80,11 +82,27 @@ static bool scan_body(capture_scan_t *scan, const node_t *node, const node_t *sc
         case NODE_CONDITIONAL:
         case NODE_BOOLEAN_CONVERSION:
             break;
-        case NODE_SWITCH:
+        case NODE_STATEMENT_EXPRESSION:
+            if (scope != scan->closure)
+                return false;
+            break;
+        case NODE_SIMPLE_ASSIGNMENT:
         case NODE_PREFIX_INCREMENT:
         case NODE_PREFIX_DECREMENT:
         case NODE_POSTFIX_INCREMENT:
-        case NODE_POSTFIX_DECREMENT:
+        case NODE_POSTFIX_DECREMENT: {
+            const node_t *target = get_node_child(node, 0);
+            if (scope != scan->closure || target->vtbl->type != NODE_VARIABLE)
+                return false;
+            const declarator_t *decl = ((const variable_t *)target)->declarator;
+            if (!decl || (scan->mutable_decl && scan->mutable_decl != decl)
+                || (decl->base.vtbl->type != NODE_ARGUMENT
+                    && decl->base.vtbl->type != NODE_VARIABLE_DECLARATOR))
+                return false;
+            scan->mutable_decl = decl;
+            break;
+        }
+        case NODE_SWITCH:
             return false;
         default:
             if (!node_has_operator_receiver(node))
@@ -97,7 +115,7 @@ static bool scan_body(capture_scan_t *scan, const node_t *node, const node_t *sc
 }
 
 const closure_environment_t *
-capture_environment(const node_t *factory, const node_t *closure, const abstract_state_t *exits) {
+capture_environment(const node_t *factory, const node_t *closure, abstract_state_t *exits) {
     if (exits->concurrent_bindings)
         return NULL;
     capture_scan_t scan = {.factory = factory,
@@ -106,8 +124,15 @@ capture_environment(const node_t *factory, const node_t *closure, const abstract
                            .remaining = CAPTURE_SCAN_LIMIT};
     if (!scan_body(&scan, get_node_child(factory, 1), factory) || !scan.count)
         return NULL;
+    if (scan.mutable_decl
+        && (scan.count != 1 || scan.items[0].decl != scan.mutable_decl
+            || exits->cells.count == CLOSURE_CELL_LIMIT))
+        return NULL;
     size_t bytes = scan.count * sizeof(capture_t);
     closure_environment_t *env = alloc_from_arena(exits->arena, sizeof(*env) + bytes);
+    env->mutable_decl = scan.mutable_decl;
+    if (scan.mutable_decl)
+        exits->cells.items[exits->cells.count++] = (closure_cell_t){env, scan.items[0].value};
     env->count = scan.count;
     memcpy(env->items, scan.items, bytes);
     return env;
@@ -115,9 +140,66 @@ capture_environment(const node_t *factory, const node_t *closure, const abstract
 
 const lattice_element_t *find_capture(const closure_environment_t *environment,
                                       const declarator_t *decl) {
-    if (environment)
+    if (environment && !environment->mutable_decl)
         for (size_t i = 0; i < environment->count; ++i)
             if (environment->items[i].decl == decl)
                 return environment->items[i].value;
     return NULL;
+}
+
+static size_t cell_index(const closure_cells_t *cells, const closure_environment_t *env) {
+    for (size_t i = 0; i < cells->count; ++i)
+        if (cells->items[i].environment == env)
+            return i;
+    return cells->count;
+}
+
+bool enter_closure(const closure_environment_t *env, abstract_state_t *state) {
+    if (!env || !env->mutable_decl)
+        return true;
+    size_t i = cell_index(&state->cells, env);
+    if (i == state->cells.count || !abstract_state_contains(state, env->mutable_decl))
+        return false;
+    refine_abstract_binding(state, env->mutable_decl, state->cells.items[i].value);
+    return true;
+}
+
+void leave_closure(const closure_environment_t *env,
+                   abstract_state_t *state,
+                   const abstract_state_t *caller) {
+    if (!env || !env->mutable_decl)
+        return;
+    size_t i = cell_index(&state->cells, env);
+    if (i != state->cells.count) {
+        const lattice_element_t *value = get_from_abstract_state(state, env->mutable_decl);
+        if (value->type == LATTICE_NULL || is_numeric_lattice_type(value->type)
+            || is_boolean_lattice_type(value->type) || is_string_lattice_type(value->type)
+            || is_character_lattice_type(value->type))
+            state->cells.items[i].value = value;
+        else
+            state->cells.items[i] = state->cells.items[--state->cells.count];
+    }
+    refine_abstract_binding(state,
+                            env->mutable_decl,
+                            get_from_abstract_state(caller, env->mutable_decl));
+}
+
+void join_closure_cells(abstract_state_t *result,
+                        const abstract_state_t *left,
+                        const abstract_state_t *right) {
+    if (result->concurrent_bindings || result->control_flow != FLOW_NORMAL)
+        return;
+    if (left->control_flow != FLOW_NORMAL || right->control_flow != FLOW_NORMAL) {
+        result->cells = left->control_flow == FLOW_NORMAL ? left->cells : right->cells;
+        return;
+    }
+    /* Absence on either path may mean an unknown call invalidated the cell. */
+    for (size_t i = 0; i < left->cells.count; ++i) {
+        closure_cell_t cell = left->cells.items[i];
+        size_t j = cell_index(&right->cells, cell.environment);
+        if (j != right->cells.count) {
+            cell.value = lattice_join(result->arena, cell.value, right->cells.items[j].value);
+            result->cells.items[result->cells.count++] = cell;
+        }
+    }
 }
