@@ -8,6 +8,7 @@
 
 #include "analysis/abstract_state.h"
 #include "analysis/access.h"
+#include "analysis/binding_identity.h"
 #include "analysis/module_interface.h"
 #include "analysis/reachability.h"
 #include "codegen/c_string_methods.h"
@@ -124,27 +125,11 @@ static c_generated_expression_t generate_c_code(const node_t *node,
                                       .value = STATIC_STRING(U"((int64_t)g_argument_count)")};
 }
 
-/** Allocation site of a direct byte literal or a receiver with a live identity. */
-static const node_t *receiver_site(const member_access_t *member, const abstract_state_t *state) {
-    const node_t *object = &member->object->base;
-    while (object->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
-        object = get_node_child(object, 0);
-    if (object->vtbl->type == NODE_BYTE_ARRAY)
-        return object;
-    if (object->vtbl->type != NODE_VARIABLE)
-        return NULL;
-    const variable_t *var = (const variable_t *)object;
-    if (!var->declarator || var->dynamic_lookup)
-        return NULL;
-    const allocation_identity_t *id = get_binding_identity(state, var->declarator);
-    return id ? id->site : NULL;
-}
-
 const declarator_t *tracked_own_field(const node_t *access, const abstract_state_t *state) {
     if (access->vtbl->type != NODE_MEMBER_ACCESS)
         return NULL;
     const member_access_t *member = (const member_access_t *)access;
-    const node_t *site = receiver_site(member, state);
+    const node_t *site = receiver_allocation_site(&member->object->base, state);
     return site ? readable_own_field(site, access, member->name) : NULL;
 }
 
@@ -156,7 +141,7 @@ static const lattice_element_t *member_value(const member_access_t *member,
     if (receiver->type == LATTICE_BYTE_ARRAY
         && string_view_equals(member->name, VALUE_TO_VIEW(STATIC_STRING(U"length")))
         && !has_private_slot(read, member->name)) {
-        const node_t *site = receiver_site(member, state);
+        const node_t *site = receiver_allocation_site(&member->object->base, state);
         if (site && site->vtbl->type == NODE_BYTE_ARRAY)
             return make_integer_constant_element(arena, (int64_t)byte_array_literal_length(site));
     }

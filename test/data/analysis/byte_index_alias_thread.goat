@@ -1,0 +1,3 @@
+var b=#aa; var alias=b;
+var thread=spawn(func(){alias[0]=13;}); join(thread);
+var after=b[0];

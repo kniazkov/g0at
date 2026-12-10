@@ -1,0 +1,3 @@
+var b=#aabb; var alias=b;
+alias[0]=42;
+var after=b[0];

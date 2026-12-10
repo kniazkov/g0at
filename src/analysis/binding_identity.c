@@ -43,6 +43,21 @@ static bool closed_initializer(const node_t *node) {
     }
 }
 
+/** Allocation site of a direct byte literal or a receiver with a live identity. */
+const node_t *receiver_allocation_site(const node_t *object, const abstract_state_t *state) {
+    while (object->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        object = get_node_child(object, 0);
+    if (object->vtbl->type == NODE_BYTE_ARRAY)
+        return object;
+    if (object->vtbl->type != NODE_VARIABLE)
+        return NULL;
+    const variable_t *var = (const variable_t *)object;
+    if (!var->declarator || var->dynamic_lookup)
+        return NULL;
+    const allocation_identity_t *id = get_binding_identity(state, var->declarator);
+    return id ? id->site : NULL;
+}
+
 static const allocation_identity_t *expression_identity(abstract_state_t *state,
                                                         const node_t *expr) {
     while (expr && expr->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
@@ -107,7 +122,9 @@ void observe_reference_read(abstract_state_t *state, const node_t *read) {
     const node_t *parent = read->parent;
     if (parent) {
         node_type_t type = parent->vtbl->type;
-        if (type == NODE_MEMBER_ACCESS && get_node_child(parent, 0) == read)
+        if ((type == NODE_MEMBER_ACCESS
+             || (type == NODE_INDEX_ACCESS && id->site->vtbl->type == NODE_BYTE_ARRAY))
+            && get_node_child(parent, 0) == read)
             return;
         if ((type == NODE_VARIABLE_DECLARATOR || type == NODE_CONSTANT_DECLARATOR)
             && tracked_cell((const declarator_t *)parent))
