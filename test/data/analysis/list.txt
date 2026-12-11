@@ -285,6 +285,8 @@ purity_alias
 purity_unknown_argument
 purity_shadow_print
 purity_native_bindings
+purity_output_chain
+purity_output_rebound
 purity_dead_call
 purity_recursive_write
 purity_recursive_unknown

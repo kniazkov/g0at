@@ -1,0 +1,3 @@
+const log = func(n) { println(n); return n; };
+println = func(n) { return n; };
+log(3);

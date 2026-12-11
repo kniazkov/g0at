@@ -2,6 +2,7 @@
  * @copyright 2026 Ivan Kniazkov
  * @brief Monotone effect propagation over known call dependencies.
  */
+#include "codegen/c_native.h"
 #include "codegen/c_string_methods.h"
 #include "function_call_graph.h"
 #include "function_effects.h"
@@ -16,7 +17,9 @@ static uint32_t own_effects(const function_summary_t *summary) {
         if (!(capture->access & FUNCTION_CAPTURE_READ))
             continue;
         read = true;
-        if (capture_native_builtin(summary, capture) != NULL)
+        const builtin_function_t *builtin = capture_stable_builtin(summary, capture);
+        if (builtin
+            && (builtin->effects == BUILTIN_EFFECT_OUTPUT || c_native_builtin_supported(builtin)))
             continue;
         mutable_read |= !capture->declarator || capture->declarator == get_builtin_declarator()
                         || capture->declarator->base.vtbl->type != NODE_CONSTANT_DECLARATOR;
@@ -34,7 +37,12 @@ static uint32_t called_effects(const function_call_graph_node_t *node) {
         effects |= FUNCTION_EFFECT_UNKNOWN;
     for (const function_effect_call_t *call = summary->effect_calls; call; call = call->next) {
         c_expression_context_t proof = {.head = summary->c_expressions};
-        if (resolve_native_builtin(get_node_child(call->site, 0)) != NULL
+        const builtin_function_t *builtin = resolve_stable_builtin(get_node_child(call->site, 0));
+        if (builtin && builtin->effects == BUILTIN_EFFECT_OUTPUT) {
+            effects |= FUNCTION_EFFECT_OUTPUT;
+            continue;
+        }
+        if (c_native_builtin_supported(builtin)
             || resolve_native_string_method(call->site, &proof) != NULL)
             continue;
         bool precise = false, discovered = false;
