@@ -1321,6 +1321,14 @@ foreach(native_runner_index RANGE 0 ${native_runner_last})
     "$<TARGET_FILE:goat>" "$<TARGET_FILE:native_runner_policy_testing>"
     "${PROJECT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 endforeach()
+# These tests compile the full saturation driver under a wall-clock deadline.
+# Reserve both slots on two-way CI runs so competing tests cannot starve GCC.
+set_tests_properties(
+  integration.native_saturation.helpers-builtin
+  integration.native_saturation.helpers-portable
+  integration.native_functional.saturation
+  PROPERTIES PROCESSORS 2
+)
 foreach(native_runner_policy_case IN ITEMS
   output-good
   output-missing-nul
