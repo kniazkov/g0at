@@ -38,12 +38,8 @@ static const char *kinds[] = {"bounds",
                               "all"};
 static const char *keys[] = {"mode", "preparation", "bound", "attempts", "succeeded", "retries"};
 static const char *bounds[] = {"required", "ready", "3", "10", "4", "6"};
-/* Continuation drivers also enter invalid or missing string method calls. Their
- * original exceptions still propagate, so only the valid call succeeds. */
-static const char *types[] = {"required", "ready", "3", "3", "1", "0"};
-/* The shadowed trim function and its plain caller now have native continuations,
- * alongside the existing typed string method. All three complete successfully. */
-static const char *identity[] = {"required", "ready", "3", "3", "3", "0"};
+/* Only the typed string method has a complete native body in these fixtures. */
+static const char *typed_method[] = {"required", "ready", "1", "1", "1", "0"};
 
 typedef struct {
     const char *goat, *self, *repo, *build, *data, *kind;
@@ -439,9 +435,7 @@ static void body(scenario_run_t *r, void *user) {
     language_directory(r, work);
     const char *program = source(r, c, work);
     const char *gbin = language_join(r, work, "program.gbin");
-    const char *const *wanted = !strcmp(c->kind, "bounds")  ? bounds
-                                : !strcmp(c->kind, "types") ? types
-                                                            : identity;
+    const char *const *wanted = !strcmp(c->kind, "bounds") ? bounds : typed_method;
     scenario_command_result_t reference =
         execute(r,
                 c,

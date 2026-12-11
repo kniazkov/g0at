@@ -123,6 +123,18 @@ static void body(scenario_run_t *run, void *opaque) {
     language_write(run, source, code, code_size);
     environment = NULL;
     for (size_t mode = 0; mode < 2; mode++) {
+        if (mode && !state->bound) {
+            const char *error =
+                "native required needs an own specialization, including own include files\n";
+            language_check(run,
+                           COMMAND("--lang", "en", "--native", "required", source),
+                           1,
+                           "",
+                           0,
+                           error,
+                           strlen(error));
+            continue;
+        }
         CHECK(COMMAND("--lang",
                       "en",
                       "--native",
@@ -133,7 +145,12 @@ static void body(scenario_run_t *run, void *opaque) {
         native_report(run, report, state);
     }
     language_check(run,
-                   COMMAND("--lang", "en", "--compile", "--native", "required", source),
+                   COMMAND("--lang",
+                           "en",
+                           "--compile",
+                           "--native",
+                           state->bound ? "required" : "auto",
+                           source),
                    0,
                    "",
                    0,
@@ -146,6 +163,17 @@ static void body(scenario_run_t *run, void *opaque) {
     environment = language_environment_override(run, "PATH", empty);
     CHECK(COMMAND("--lang", "en", "--run", "--native", "off", binary));
     for (size_t mode = 0; mode < 2; mode++) {
+        if (mode && !state->bound) {
+            const char *error = "main module has no own compatible native specialization\n";
+            language_check(run,
+                           COMMAND("--lang", "en", "--run", "--native", "required", binary),
+                           1,
+                           "",
+                           0,
+                           error,
+                           strlen(error));
+            continue;
+        }
         CHECK(COMMAND("--lang",
                       "en",
                       "--run",
@@ -203,23 +231,15 @@ int main(int argc, char **argv) {
             char ids[10][80];
             for (size_t i = 0; i < count; i++) {
                 snprintf(ids[i], sizeof(ids[i]), "native.operators.%s", names[i]);
-                static const unsigned long long counts[10][3] = {{3, 15, 15},
-                                                                 {2, 4, 4},
-                                                                 {6, 5, 5},
-                                                                 {7, 16, 16},
-                                                                 {6, 7, 7},
-                                                                 {4, 12, 11},
-                                                                 {6, 8, 8},
-                                                                 {4, 49, 33},
-                                                                 {2, 2, 2},
-                                                                 {1, 1, 0}};
+                /* Only the call fixture has a complete scalar specialization. */
+                bool scalar_call = !strcmp(names[i], "call");
                 states[i] =
                     (state_t){exe,
                               i == 6 ? "program" : names[i],
                               i == 6 ? "../../docs/book/examples/31-operators" : "native-operators",
-                              counts[i][0],
-                              counts[i][1],
-                              counts[i][2]};
+                              scalar_call ? 1 : 0,
+                              scalar_call ? 2 : 0,
+                              scalar_call ? 2 : 0};
                 definitions[i] = (scenario_definition_t){ids[i], 180000, body, &states[i], NULL};
             }
             scenario_options_t options = {.build_directory = argv[3], .data_directory = argv[4]};
