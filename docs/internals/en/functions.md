@@ -25,7 +25,9 @@ A set alone cannot prove a unique native call target.
 For a bounded target set, the interpreter evaluates the callee and arguments
 once. Each target starts from a copy of the resulting bindings and spends the
 same shared call budget. Normal exits supply the result and current bindings.
-A throwing path contributes only to declaration history. If all targets throw,
+A throwing path passes the thrown value and preceding writes to the nearest
+handler. Without a handler it contributes only to declaration history.
+If all targets throw,
 the next statement is unreachable. If a target exhausts the budget, its unknown
 result and effects participate in the join. Reachability uses the same transfer
 with specialization registration frozen.

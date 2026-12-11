@@ -1,0 +1,4 @@
+var x=0;
+const cb=input()?println:func(){throw 7;};
+try {cb(); x=1;} catch(e) {x=2;}
+var result=x;

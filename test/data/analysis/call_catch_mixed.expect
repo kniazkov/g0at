@@ -1,0 +1,5 @@
+one write 5 5 e int=7
+one write 7 7 normal int=2
+one write 9 9 exceptional int=9
+one write 12 12 result set=4,7
+one write 13 13 after set=2,9

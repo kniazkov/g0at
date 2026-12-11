@@ -146,6 +146,9 @@ node_t *create_try_catch_node(arena_t *arena,
 /** @brief Creates a throw with a required expression. */
 node_t *create_throw_node(arena_t *arena, expression_t *value);
 
+/** Whether every exceptional edge is explicit or handled by call interpretation. */
+bool supports_exception_flow(const node_t *node, bool allow_calls);
+
 /** @brief Gets the catch-local declaration used by name binding. */
 declarator_t *get_catch_declarator(node_t *node);
 

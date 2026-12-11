@@ -1,0 +1,6 @@
+var x=0;
+const fail=func(n){x=n;throw 7;};
+const relay=func(n){try {fail(n);} catch(e) {throw e;}};
+const recover=func(n){try {relay(n);} catch(e) {return e;} return 99;};
+var result=recover(3);
+var after=x;

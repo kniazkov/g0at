@@ -81,8 +81,9 @@ static const gchar_t *get_child_tag(const node_t *node, size_t index) {
 /** The callee is already evaluated. Only a closed setter can borrow direct reference arguments. */
 static const allocation_identity_t **
 setter_arguments(const lattice_element_t *callee, size_t count, abstract_state_t *state) {
-    if (!count || callee->type != LATTICE_KNOWN_FUNCTION || state->concurrent_bindings
-        || state->c_expressions || state->recursive_group || state->type_analysis_incomplete)
+    if (!count || state->handler || callee->type != LATTICE_KNOWN_FUNCTION
+        || state->concurrent_bindings || state->c_expressions || state->recursive_group
+        || state->type_analysis_incomplete)
         return NULL;
     node_t *function = ((const known_function_element_t *)callee)->node;
     if (!function || !has_parameter_field_writes(get_function_summaries(function)))
@@ -177,6 +178,8 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
             ((function_call_t *)node)->module_unknown |= !scalar;
         }
     }
+    if (state->handler)
+        return interpret_call_with_arguments(node, function, args, expr->args_count, state, NULL);
     if (state->c_expressions && state->c_expressions->graph)
         return interpret_c_call(node, args, expr->args_count, state);
     const builtin_function_t *builtin = resolve_native_builtin(get_node_child(node, 0));
@@ -285,6 +288,8 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     }
     if ((*state)->control_flow != FLOW_NORMAL)
         return make_bottom_element();
+    if ((*state)->handler)
+        return interpret_call_with_arguments(node, callee, args, count, *state, NULL);
     if (callee->type == LATTICE_FUNCTION_SET)
         return interpret_function_call(callee, args, count, *state);
     if (callee->type == LATTICE_KNOWN_FUNCTION
