@@ -1,0 +1,10 @@
+const direct=func(){try {return 7;} catch(e) {return "dead";}};
+direct();
+const handled=func(){try {throw "caught";} catch(e) {return e;} return 9;};
+handled();
+const mixed=func(flag){try {if(flag) throw 1.5; return 7;} catch(e) {return e;}};
+mixed(true);
+const resume=func(flag){try {if(flag) throw 1; return 2;} catch(e) {} return "resumed";};
+resume(false);
+const opaque=func(cb){try {return cb();} catch(e) {return 3;}};
+opaque(1);

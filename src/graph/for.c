@@ -116,7 +116,7 @@ iterate(node_t *node, abstract_state_t *state, arena_t *arena, const lattice_ele
     bool stable = false;
     for (size_t pass = 0; pass < 16 && *state->call_budget; pass++) {
         --*state->call_budget;
-        abstract_loop_t transfers = {0};
+        abstract_loop_t transfers = {.handler = state->handler};
         abstract_state_t *back = clone_abstract_state(head);
         back->loop = &transfers;
         if (item) {

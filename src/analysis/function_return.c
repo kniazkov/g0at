@@ -18,11 +18,9 @@ typedef struct recursive_type_group_t {
 } recursive_type_group_t;
 
 /** @brief Seeds external bindings with TOP; nested closure bodies are deferred. */
-static bool prepare_body(node_t *node, const node_t *function, abstract_state_t *state) {
+static void prepare_body(node_t *node, const node_t *function, abstract_state_t *state) {
     if (node->vtbl->type == NODE_FUNCTION_OBJECT)
-        return true;
-    if (node->vtbl->type == NODE_TRY_CATCH)
-        return false;
+        return;
     if (node->vtbl->type == NODE_VARIABLE) {
         declarator_t *decl = ((variable_t *)node)->declarator;
         if (decl && decl != get_builtin_declarator()) {
@@ -33,11 +31,8 @@ static bool prepare_body(node_t *node, const node_t *function, abstract_state_t 
                 set_in_abstract_state(state, decl, make_top_element());
         }
     }
-    for (size_t i = 0; i < get_node_child_count(node); i++) {
-        if (!prepare_body(get_node_child(node, i), function, state))
-            return false;
-    }
-    return true;
+    for (size_t i = 0; i < get_node_child_count(node); i++)
+        prepare_body(get_node_child(node, i), function, state);
 }
 
 /** @brief Joins normal returns; fallthrough contributes NULL, throwing paths contribute nothing. */
@@ -67,22 +62,16 @@ static const lattice_element_t *evaluate_signature(function_summary_set_t *set,
     const lattice_element_t *result = make_bottom_element();
     state->return_value = &result;
     node_t *body = get_node_child(set->function, 1);
-    if (!prepare_body(body, set->function, state)) {
-        *incomplete = true;
-        if (graph_node)
-            graph_node->complete = false;
-    } else {
-        node_t *parameters = get_node_child(set->function, 0);
-        for (size_t i = 0; i < summary->parameter_count; i++)
-            set_in_abstract_state(state,
-                                  (declarator_t *)get_node_child(parameters, i),
-                                  summary->parameter_types[i]);
-        for (size_t i = 0; i < get_node_child_count(body) && state->control_flow == FLOW_NORMAL;
-             i++)
-            state = execute_node(get_node_child(body, i), state, set->arena);
-        if (state->control_flow == FLOW_NORMAL)
-            result = lattice_join_coarse(set->arena, result, make_null_element());
-    }
+    prepare_body(body, set->function, state);
+    node_t *parameters = get_node_child(set->function, 0);
+    for (size_t i = 0; i < summary->parameter_count; i++)
+        set_in_abstract_state(state,
+                              (declarator_t *)get_node_child(parameters, i),
+                              summary->parameter_types[i]);
+    for (size_t i = 0; i < get_node_child_count(body) && state->control_flow == FLOW_NORMAL; i++)
+        state = execute_node(get_node_child(body, i), state, set->arena);
+    if (state->control_flow == FLOW_NORMAL)
+        result = lattice_join_coarse(set->arena, result, make_null_element());
     destroy_abstract_state(state);
     return function_summary_type(result);
 }

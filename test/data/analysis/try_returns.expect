@@ -1,0 +1,5 @@
+one function 1 0 - analyzed:integer
+one function 3 0 - analyzed:string
+one function 5 0 boolean analyzed:numeric
+one function 7 0 boolean analyzed:not_null
+one function 9 0 integer inconclusive:top

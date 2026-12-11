@@ -16,7 +16,7 @@ Each original `Project` maps to one independently selectable CTest scenario:
 | `function-identities` | Stable function IDs, file IDs, parameters, aliases and mutable function boundary |
 | `metadata-consumer` | Exported summaries and metadata-only imported scalar/function inference |
 | `reexports` | Original-owner function references and immediate dependency metadata |
-| `proof-boundaries` | No nested/non-main exports or unsupported function summaries |
+| `proof-boundaries` | No nested or non-main exports. A direct return in `try` proves the result type. An unresolved callback in `try` prevents a summary. |
 | `mutable-function-contract` | Mutable imported functions never provide stale compile-time results |
 | `constant-function-effects` | External read/write effects and no stale mutable-state return value |
 | `callback-contract` | Unknown callback effects, VM execution and throwing callback stdout |

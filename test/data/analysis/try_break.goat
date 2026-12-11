@@ -1,0 +1,5 @@
+var x=0;
+for (;;) { try { x=3; break; } catch(e) { x=7; } }
+var r=x;
+for (;;) { try { throw 5; } catch(e) { x=e; break; } x=99; }
+var caught=x;
