@@ -1,0 +1,4 @@
+const out = println;
+const log = func(x) { out(x); return x; };
+const run = func(x) { return log(x); };
+run(1);

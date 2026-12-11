@@ -40,7 +40,7 @@ static bool stable(const node_t *node, const builtin_function_t *builtin) {
     return !writes_builtin(node, builtin);
 }
 
-const builtin_function_t *resolve_native_builtin(const node_t *expression) {
+const builtin_function_t *resolve_stable_builtin(const node_t *expression) {
     const node_t *origin = expression;
     for (size_t depth = 0; expression && depth < 64; depth++) {
         expression = replacement_original(expression);
@@ -48,12 +48,12 @@ const builtin_function_t *resolve_native_builtin(const node_t *expression) {
             expression = get_node_child(expression, 0);
         } else if (expression->vtbl->type == NODE_VARIABLE) {
             const variable_t *variable = (const variable_t *)expression;
+            if (variable->dynamic_lookup)
+                return NULL;
             const declarator_t *binding = variable->declarator;
             if (binding == get_builtin_declarator()) {
                 const builtin_function_t *builtin = find_builtin_function(variable->name);
-                return builtin && c_native_builtin_supported(builtin) && stable(origin, builtin)
-                           ? builtin
-                           : NULL;
+                return builtin && stable(origin, builtin) ? builtin : NULL;
             }
             if (!binding || binding->base.vtbl->type != NODE_CONSTANT_DECLARATOR)
                 return NULL;
@@ -65,17 +65,26 @@ const builtin_function_t *resolve_native_builtin(const node_t *expression) {
     return NULL;
 }
 
-const builtin_function_t *capture_native_builtin(const function_summary_t *summary,
+const builtin_function_t *capture_stable_builtin(const function_summary_t *summary,
                                                  const function_capture_t *capture) {
     if (capture->access != FUNCTION_CAPTURE_READ || !capture->declarator)
         return NULL;
     if (capture->declarator == get_builtin_declarator()) {
         const builtin_function_t *builtin = find_builtin_function(capture->name);
-        return builtin && c_native_builtin_supported(builtin) && stable(summary->function, builtin)
-                   ? builtin
-                   : NULL;
+        return builtin && stable(summary->function, builtin) ? builtin : NULL;
     }
     if (capture->declarator->base.vtbl->type != NODE_CONSTANT_DECLARATOR)
         return NULL;
-    return resolve_native_builtin(get_node_child(&capture->declarator->base, 0));
+    return resolve_stable_builtin(get_node_child(&capture->declarator->base, 0));
+}
+
+const builtin_function_t *resolve_native_builtin(const node_t *expression) {
+    const builtin_function_t *builtin = resolve_stable_builtin(expression);
+    return c_native_builtin_supported(builtin) ? builtin : NULL;
+}
+
+const builtin_function_t *capture_native_builtin(const function_summary_t *summary,
+                                                 const function_capture_t *capture) {
+    const builtin_function_t *builtin = capture_stable_builtin(summary, capture);
+    return c_native_builtin_supported(builtin) ? builtin : NULL;
 }
