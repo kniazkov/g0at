@@ -88,6 +88,7 @@ exceptions
 try_normal
 try_state
 try_transfers
+try_calls
 try_throw_string
 try_single_statement
 try_rethrow

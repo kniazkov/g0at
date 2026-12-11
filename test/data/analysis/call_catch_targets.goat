@@ -1,0 +1,5 @@
+var x=0;
+const pick=input()?func(){x=3;throw 7;}:func(){x=2;return 4;};
+var answer=0;
+try {answer=pick();} catch(e) {answer=x+e;}
+var result=answer;

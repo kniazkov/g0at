@@ -67,9 +67,9 @@ static void collect_loop_transfers(const node_t *node, abstract_state_t *state) 
         collect_loop_transfers(get_node_child(node, i), state);
 }
 
-/* Only explicit throws can leave these protected statements exceptionally.
- * Calls and potentially overloaded operators still require an opaque exit. */
-static bool explicit_throws_only(const node_t *node) {
+/* The isolated type pass does not interpret exceptional call exits. In the
+ * ordinary pass a direct call checks its actual target after evaluating arguments. */
+bool supports_exception_flow(const node_t *node, bool allow_calls) {
     switch (node->vtbl->type) {
         case NODE_VARIABLE: {
             const variable_t *var = (const variable_t *)node;
@@ -78,12 +78,18 @@ static bool explicit_throws_only(const node_t *node) {
         }
         case NODE_SIMPLE_ASSIGNMENT: {
             const node_t *target = get_node_child(node, 0);
-            if (target->vtbl->type != NODE_VARIABLE || !explicit_throws_only(target))
+            if (target->vtbl->type != NODE_VARIABLE
+                || !supports_exception_flow(target, allow_calls))
                 return false;
             const declarator_t *decl = ((const variable_t *)target)->declarator;
             return decl->base.vtbl->type != NODE_CONSTANT_DECLARATOR
-                   && explicit_throws_only(get_node_child(node, 1));
+                   && supports_exception_flow(get_node_child(node, 1), allow_calls);
         }
+        case NODE_FUNCTION_CALL:
+            if (!allow_calls || get_node_child(node, 0)->vtbl->type != NODE_VARIABLE)
+                return false;
+            break;
+        case NODE_FUNCTION_BODY:
         case NODE_STATEMENT_EXPRESSION:
         case NODE_STATEMENT_LIST:
         case NODE_EXPRESSION_PARENTHESIZED:
@@ -97,13 +103,14 @@ static bool explicit_throws_only(const node_t *node) {
         case NODE_CONSTANT_DECLARATION:
         case NODE_VARIABLE_DECLARATOR:
         case NODE_CONSTANT_DECLARATOR:
-            for (size_t i = 0; i < get_node_child_count(node); ++i)
-                if (!explicit_throws_only(get_node_child(node, i)))
-                    return false;
-            return true;
+            break;
         default:
             return is_scalar_literal(node);
     }
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        if (!supports_exception_flow(get_node_child(node, i), allow_calls))
+            return false;
+    return true;
 }
 
 /* A skipped protected body may return an arbitrary value or jump to the
@@ -134,7 +141,7 @@ static void analyze_try(node_t *node,
     node_t *handler = &stmt->handler->base.base;
     abstract_handler_t caught = {0};
     abstract_handler_t *outer = (*state)->handler;
-    if (explicit_throws_only(body)) {
+    if (supports_exception_flow(body, !(*state)->type_analysis_incomplete)) {
         (*state)->handler = &caught;
         if (reachability)
             visit_reachable_node(body, state, collector);

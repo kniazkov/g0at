@@ -83,9 +83,16 @@ bool test_function_call_budget() {
     ASSERT(result->type == LATTICE_INTEGER_CONSTANT);
     ASSERT(((const integer_constant_element_t *)result)->value == 7);
     ASSERT(*state->call_budget == 0);
+    /* Exhaustion leaves both a normal and an exceptional continuation. */
+    abstract_handler_t caught = {0};
+    state->handler = &caught;
     result = interpret_function_call(value, NULL, 0, state);
     ASSERT(result->type == LATTICE_TOP);
     ASSERT(state->control_flow == FLOW_NORMAL && !state->call_frame && !state->return_value);
+    ASSERT(caught.state && caught.state->control_flow == FLOW_NORMAL);
+    ASSERT(caught.value && caught.value->type == LATTICE_TOP);
+    destroy_abstract_state(caught.state);
+    state->handler = NULL;
     node_t *other = get_node_child(get_node_child(get_node_child(root, 1), 0), 0);
     const lattice_element_t *targets =
         lattice_join(arena, value, calculate_node(other, state, arena));

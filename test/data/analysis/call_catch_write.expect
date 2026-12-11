@@ -1,0 +1,5 @@
+one write 4 4 e int=7
+none write 6 6 x -
+one unreachable 6 0 - -
+one write 8 8 result int=10
+one write 9 9 after int=3

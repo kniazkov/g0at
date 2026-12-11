@@ -82,10 +82,17 @@ Both `break` and `continue` preserve binding values and restore the handler
 in scope on entry to the nearest loop. For example, after
 `for (;;) { try { x=3; break; } catch(e) { x=7; } }` the value of `x` is 3.
 
-A call or potentially overloaded operator in the protected block allows both
-normal and exceptional completion. The analysis invalidates binding facts,
-accounts for possible loop transfers and leaves the function result type
-unknown. Analysis of `finally` remains conservative.
+For a direct call to a known Goat function inside `try`, the interpreter
+collects normal and exceptional exits separately. For example, if a function
+writes `x = 3` to an outer binding and executes `throw 7`, then `x + e` in
+`catch(e)` evaluates to 10. The handler sees writes to outer bindings at
+the throw site. The function's local bindings stay in its frame.
+
+This proof covers simple assignments, branches, nested handlers and calls
+through variable bindings. An unknown target, exhausted budget or unsupported
+operation admits both a return and a throw with unknown effects. Analysis
+remains conservative for `finally` and for isolated return-type inference
+when a protected block contains a call.
 
 ## Examples checked by the analysis suite
 

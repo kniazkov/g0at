@@ -1,0 +1,9 @@
+var x=0;
+const fail=func(){x=3;throw 7;};
+var answer=0;
+try {
+    fail();
+    x=99;
+} catch(e) { answer=x+e; }
+var result=answer;
+var after=x;

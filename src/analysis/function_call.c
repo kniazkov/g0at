@@ -13,6 +13,7 @@
 #include "graph/expression.h"
 #include "graph/member_access.h"
 #include "graph/node.h"
+#include "graph/statement.h"
 #include "model/builtin_function.h"
 #include "module_interface.h"
 
@@ -45,14 +46,20 @@ void collect_abstract_return(abstract_state_t *state) {
     if (!frame)
         return;
     abstract_state_t *exit = clone_abstract_state(state);
+    /* A return can outlive a stack-local handler or loop in the callee. */
+    exit->handler = NULL;
+    exit->loop = NULL;
     exit->control_flow = FLOW_NORMAL;
     frame->exits = merge_exits(frame->exits, exit);
 }
 
-/** @brief Exception handlers need exceptional return-state modelling before precise calls. */
-static bool has_unmodeled_flow(node_t *node) {
-    if (node->vtbl->type == NODE_TRY_CATCH)
+/** A call without an outer handler still needs a proof for each local try. */
+static bool has_unmodeled_flow(const node_t *node) {
+    if (node->vtbl->type == NODE_TRY_FINALLY)
         return true;
+    if (node->vtbl->type == NODE_TRY_CATCH)
+        return !supports_exception_flow(get_node_child(node, 0), true)
+               || has_unmodeled_flow(get_node_child(node, 1));
     if (node->vtbl->type == NODE_FUNCTION_OBJECT)
         return false;
     for (size_t i = 0; i < get_node_child_count(node); i++) {
@@ -60,6 +67,33 @@ static bool has_unmodeled_flow(node_t *node) {
             return true;
     }
     return false;
+}
+
+/** An unproven target may return or throw after arbitrary effects. */
+static const lattice_element_t *opaque_call(abstract_state_t *caller) {
+    forget_abstract_values(caller);
+    if (caller->handler) {
+        abstract_state_t *exception = clone_abstract_state(caller);
+        collect_abstract_throw(exception, make_top_element());
+        destroy_abstract_state(exception);
+    }
+    return make_top_element();
+}
+
+/** Project exceptional writes onto the caller before importing any normal exits.
+ * Never leak the callee's locals, return accumulator or loop into the catch. */
+static void propagate_exception(abstract_state_t *caller,
+                                abstract_handler_t *thrown,
+                                const node_t *function,
+                                const closure_environment_t *captures) {
+    if (!thrown->state)
+        return;
+    abstract_state_t *exception = clone_abstract_state(caller);
+    leave_closure(captures, thrown->state, caller);
+    apply_abstract_call_state(exception, thrown->state, function, false);
+    collect_abstract_throw(exception, thrown->value);
+    destroy_abstract_state(exception);
+    destroy_abstract_state(thrown->state);
 }
 
 /** Arguments have already run. Branches share the call budget, but each starts with
@@ -100,6 +134,10 @@ interpret_call_with_arguments(const node_t *site,
             return make_bottom_element();
         }
     }
+    if (caller->handler && function->type != LATTICE_FUNCTION_SET
+        && (function->type != LATTICE_KNOWN_FUNCTION
+            || !((const known_function_element_t *)function)->node))
+        return opaque_call(caller);
     if (function->type == LATTICE_KNOWN_FUNCTION
         && ((const known_function_element_t *)function)->imported)
         return interpret_imported_call(((const known_function_element_t *)function)->imported,
@@ -167,10 +205,8 @@ interpret_call_with_arguments(const node_t *site,
     if (!owner_active && !caller->concurrent_bindings && known->owner->returned_body == known->node)
         captures = known->owner->returned_environment;
     if ((!owner_active && !captures) || recursive || depth >= 32 || !*caller->call_budget
-        || has_unmodeled_flow(body)) {
-        forget_abstract_values(caller);
-        return make_top_element();
-    }
+        || (caller->handler ? !supports_exception_flow(body, true) : has_unmodeled_flow(body)))
+        return opaque_call(caller);
     --*caller->call_budget;
     abstract_call_frame_t *frame = alloc_zeroed_from_arena(caller->arena, sizeof(*frame));
     frame->parent = caller->call_frame;
@@ -179,9 +215,11 @@ interpret_call_with_arguments(const node_t *site,
     abstract_state_t *state = clone_abstract_state(caller);
     if (!enter_closure(captures, state)) {
         destroy_abstract_state(state);
-        forget_abstract_values(caller);
-        return make_top_element();
+        return opaque_call(caller);
     }
+    abstract_handler_t thrown = {0};
+    state->handler = caller->handler ? &thrown : NULL;
+    state->loop = NULL;
     reset_abstract_call_locals(state, known->node);
     state->call_frame = frame;
     const lattice_element_t *result = make_bottom_element();
@@ -199,6 +237,7 @@ interpret_call_with_arguments(const node_t *site,
         result = lattice_join(caller->arena, result, make_null_element());
         collect_abstract_return(state);
     }
+    propagate_exception(caller, &thrown, known->node, captures);
     if (frame->exits) {
         if (result->type == LATTICE_KNOWN_FUNCTION) {
             const known_function_element_t *returned = (const known_function_element_t *)result;

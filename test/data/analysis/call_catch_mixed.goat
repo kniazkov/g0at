@@ -1,0 +1,13 @@
+var x=0;
+const f=func(flag){if(flag){x=9;throw 7;} x=2;return 4;};
+const flag=input();
+var answer=0;
+try {
+    answer=f(flag);
+    var normal=x;
+} catch(e) {
+    var exceptional=x;
+    answer=e;
+}
+var result=answer;
+var after=x;

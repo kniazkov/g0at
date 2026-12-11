@@ -1,0 +1,21 @@
+const direct = func() { try { return 7; } catch (e) { return 8; } };
+println(direct());
+var x = 0;
+const fail = func(n) { x = n; throw 7; };
+try { fail(3); x = 99; } catch (e) { println(x + e); }
+println(x);
+const relay = func(n) { try { fail(n); } catch (e) { throw e; } };
+const recover = func(n) { try { relay(n); } catch (e) { return e; } return 99; };
+println(recover(5));
+println(x);
+const mixed = func(flag) { if (flag) { x = 9; throw 7; } x = 2; return 4; };
+const run = func(flag) { try { return mixed(flag); } catch (e) { return e; } };
+println(run(true));
+println(x);
+println(run(false));
+println(x);
+const never = func(a, b, c) { x = 99; };
+try { never(x = 3, fail(3), x = 4); } catch (e) { println(x + e); }
+const invalid = func() { return abs(); };
+try { invalid(); x = 1; } catch (e) { x = 2; }
+println(x);

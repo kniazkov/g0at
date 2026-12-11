@@ -179,7 +179,15 @@ call_same_target
 call_always_throw
 call_partial_throw
 call_argument_throw
-call_catch_fallback
+call_catch_return
+call_catch_write
+call_catch_mixed
+call_catch_nested
+call_catch_targets
+call_catch_argument
+call_catch_unknown
+call_catch_builtin
+call_rethrow_uncaught
 call_const_write
 call_closure_argument
 call_local_reset

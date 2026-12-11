@@ -1,0 +1,3 @@
+const fail=func(){try {throw 7;} catch(e) {throw e;}};
+var result=fail();
+var after=99;
