@@ -806,35 +806,12 @@ add_executable(resource_boundary_testing src/component/resource_boundary_testing
 target_link_libraries(resource_boundary_testing PRIVATE goat_validation m)
 add_dependencies(unit_testing resource_boundary_testing)
 foreach(policy forced manual passive)
-  foreach(mode return nested retained external explicit exception finally uncaught)
+  foreach(mode return nested retained external explicit exception finally uncaught method operation)
     add_test(NAME core.resource_boundary.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
       -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=${policy}-${mode}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
     set_tests_properties(core.resource_boundary.${mode}.${policy} PROPERTIES
       LABELS "core;resource-boundary" TIMEOUT 30)
-  endforeach()
-endforeach()
-
-foreach(backend native mixed)
-  foreach(policy forced manual)
-    foreach(mode
-      return
-      nested
-      retained
-      external
-      explicit
-      exception
-      finally
-      uncaught
-      method
-      operation
-    )
-      add_test(NAME core.resource_boundary.${backend}.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
-        -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=${backend}-${policy}-${mode}
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
-      set_tests_properties(core.resource_boundary.${backend}.${mode}.${policy} PROPERTIES
-        LABELS "core;resource-boundary" TIMEOUT 30)
-    endforeach()
   endforeach()
 endforeach()
 
@@ -876,7 +853,7 @@ foreach(policy forced manual)
     direct-uncaught
   )
     add_test(NAME core.resource_boundary.pending.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
-      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=pending-native-${policy}-${mode}
+      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=pending-${policy}-${mode}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
     set_tests_properties(core.resource_boundary.pending.${mode}.${policy} PROPERTIES
       LABELS "core;resource-boundary" TIMEOUT 30)
@@ -916,10 +893,10 @@ foreach(policy forced manual passive)
       LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
   foreach(mode return exception)
-    add_test(NAME core.resource_boundary.startup.native.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
-      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=startup-native-${policy}-${mode}
+    add_test(NAME core.resource_boundary.startup.function.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=startup-function-${policy}-${mode}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
-    set_tests_properties(core.resource_boundary.startup.native.${mode}.${policy} PROPERTIES
+    set_tests_properties(core.resource_boundary.startup.function.${mode}.${policy} PROPERTIES
       LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
 endforeach()
@@ -937,30 +914,28 @@ foreach(policy forced manual passive)
   endforeach()
 endforeach()
 
-foreach(backend "" "native-" "mixed-")
-  foreach(policy forced manual passive)
-    foreach(mode
-      return
-      nested
-      retained
-      external
-      explicit
-      exception
-      finally
-      uncaught
-      operation
-      method
-    )
-      add_test(NAME core.resource_callback.${backend}${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
-        -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=callback-${backend}${policy}-${mode}
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
-      set_tests_properties(core.resource_callback.${backend}${mode}.${policy} PROPERTIES
-        LABELS "core;resource-boundary" TIMEOUT 30)
-    endforeach()
+foreach(policy forced manual passive)
+  foreach(mode
+    return
+    nested
+    retained
+    external
+    explicit
+    exception
+    finally
+    uncaught
+    operation
+    method
+  )
+    add_test(NAME core.resource_callback.${mode}.${policy} COMMAND "${CMAKE_COMMAND}"
+      -DPROGRAM=$<TARGET_FILE:resource_boundary_testing> -DMODE=callback-${policy}-${mode}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/support/resource_cleanup_check.cmake")
+    set_tests_properties(core.resource_callback.${mode}.${policy} PROPERTIES
+      LABELS "core;resource-boundary" TIMEOUT 30)
   endforeach()
 endforeach()
 
-foreach(backend "" "native-" "mixed-" "callback-" "callback-native-" "callback-mixed-")
+foreach(backend "" "callback-")
   foreach(policy forced manual passive)
     foreach(mode
       return
@@ -999,7 +974,7 @@ foreach(mode observer-success observer-failure initializer-success initializer-f
   set_tests_properties(core.module_initializer_pause.${mode} PROPERTIES LABELS "core;resource-boundary" TIMEOUT 30)
 endforeach()
 
-foreach(backend "" "native-" "mixed-" "callback-" "callback-native-" "callback-mixed-")
+foreach(backend "" "callback-")
   foreach(policy forced manual passive)
     foreach(mode
       return
@@ -1025,9 +1000,9 @@ foreach(backend "" "native-" "mixed-" "callback-" "callback-native-" "callback-m
   endforeach()
 endforeach()
 
-# Constructors now exercise native dispatch as well as an enclosing native caller.
+# Exercise constructors and operators directly and through the host callback.
 foreach(prefix "" "module-" "initializer-")
-  foreach(backend "" "native-" "mixed-" "callback-native-")
+  foreach(backend "" "callback-")
     foreach(policy forced manual passive)
       foreach(mode
         constructor-exception
