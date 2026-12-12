@@ -47,8 +47,8 @@ struct context_t {
     bool native_disabled;
     /** @brief Receiver-sensitive lexical scope; disables typed closures, not safe callees. */
     bool native_receiver_scope;
-    /** @brief Stops escaping throws while this function has an active native C driver. */
-    bool native_context_boundary;
+    /** @brief Returns escaping throws to the builtin that invoked this callback. */
+    bool callback_boundary;
 
     /** @brief Stops VM transfers at a synchronously executed file initializer. */
     bool file_initialization_boundary;

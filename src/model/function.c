@@ -643,8 +643,7 @@ static bool dynamic_call_impl(object_t *obj,
             return status == MODULE_NATIVE_COMPLETE;
     }
     /* Scalar specializations do not model receiver-aware lookup. Exclude methods and their
-       captured closures from that fast path. A continuation driver below preserves ordinary
-       VM lookup in its real call frame and is safe for both kinds of function. */
+       captured closures from that fast path. */
     const goat_native_entry_v2_t *entry =
         operator_receiver || module_native || receiver || thread->context->native_disabled
                 || dfobj->native_disabled
@@ -728,15 +727,6 @@ static bool dynamic_call_impl(object_t *obj,
     ctx->unwinding_index = ret_value_index;
     thread->context = ctx;
     thread->instr_id = dfobj->first_instr_id;
-    const goat_native_continuation_entry_t *continuation =
-        get_native_function_continuation(dfobj->native_function);
-    if (continuation && !ctx->native_disabled && native_stack_has_headroom()) {
-        /* Keep the popped callable rooted throughout this native invocation. */
-        gc_root_handle_t handle = register_gc_root(thread->process, obj);
-        bool completed = vm_run_native_continuation(thread, continuation);
-        unregister_gc_root(thread->process, handle);
-        return completed;
-    }
     return true;
 }
 
