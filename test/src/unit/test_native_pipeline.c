@@ -463,26 +463,8 @@ static bool continuation_emission(void) {
     return true;
 }
 
-typedef struct {
-    unsigned calls;
-    uint32_t terminal, next;
-    bool ordered;
-} continuation_probe_t;
-
-static uint32_t GOAT_NATIVE_CALL continuation_probe(void *opaque, uint32_t pc, uint32_t *next) {
-    continuation_probe_t *probe = opaque;
-    probe->ordered &= pc == (probe->calls ? 4u : 2u);
-    ++probe->calls;
-    if (probe->terminal != GOAT_NATIVE_CONTINUE)
-        return probe->terminal;
-    if (pc == 4)
-        return GOAT_NATIVE_COMPLETE;
-    *next = probe->next;
-    return GOAT_NATIVE_CONTINUE;
-}
-
-/** @brief Execute the emitted machine code, including branching and terminal statuses. */
-static bool continuation_protocol(void) {
+/** @brief Reject a legacy library before invoking either query. */
+static bool reject_legacy_library(void) {
     const instruction_t instructions[] = {{.opcode = ARG, .arg1 = 2},
                                           {.opcode = FUNC},
                                           {.opcode = ADD},
@@ -513,26 +495,7 @@ static bool continuation_protocol(void) {
     ASSERT(compiled.status == NATIVE_COMPILE_OK);
     destroy_native_compile_result(&compiled);
     native_library_result_t loaded = load_native_library(workspace->library);
-    ASSERT(loaded.status == NATIVE_LIBRARY_OK);
-    ASSERT(get_native_library_entry_count(loaded.library) == 0
-           && get_native_library_continuation_count(loaded.library) == 1);
-    const goat_native_continuation_entry_t *entry =
-        get_native_library_continuation(loaded.library, 0);
-    continuation_probe_t probe = {.ordered = true, .next = 4};
-    goat_native_continuation_context_t context = {.state = &probe, .step = continuation_probe};
-    ASSERT(entry->invoke(&context, 2) == GOAT_NATIVE_COMPLETE && probe.calls == 2 && probe.ordered);
-    for (uint32_t terminal = GOAT_NATIVE_COMPLETE; terminal <= GOAT_NATIVE_FAILED; ++terminal) {
-        probe = (continuation_probe_t){.ordered = true, .terminal = terminal};
-        ASSERT(entry->invoke(&context, 2) == terminal && probe.calls == 1 && probe.ordered);
-    }
-    probe = (continuation_probe_t){.ordered = true, .next = 99};
-    ASSERT(entry->invoke(&context, 2) == GOAT_NATIVE_FAILED && probe.calls == 1);
-    probe.calls = 0;
-    ASSERT(entry->invoke(&context, 1) == GOAT_NATIVE_FAILED && !probe.calls);
-    ASSERT(entry->invoke(&context, 5) == GOAT_NATIVE_FAILED && !probe.calls);
-    ASSERT(entry->invoke(NULL, 2) == GOAT_NATIVE_FAILED);
-    context.step = NULL;
-    ASSERT(entry->invoke(&context, 2) == GOAT_NATIVE_FAILED && !probe.calls);
+    ASSERT(loaded.status == NATIVE_LIBRARY_ABI_MISMATCH && !loaded.library);
     destroy_native_library_result(&loaded);
     destroy_native_workspace(workspace);
     destroy_native_continuation_output(&output);
@@ -555,8 +518,7 @@ bool test_native_pipeline(const char *command,
         bool (*test)(void);
     } tests[] = {
         {"compiled operator continuation inventory and immutable PCs", continuation_emission},
-        {"generated continuation branching, terminal statuses and invalid PCs",
-         continuation_protocol},
+        {"reject legacy libraries before dispatch", reject_legacy_library},
         {"generated numeric dispatch after graph destruction", dispatch},
         {"VM caller and operator with a native scalar helper", mixed_operator_dispatch},
         {"depth retry preserves arguments and disables descendant native calls", recursion},
