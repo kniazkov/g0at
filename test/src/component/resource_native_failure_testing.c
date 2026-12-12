@@ -1,6 +1,6 @@
 /** @file resource_native_failure_testing.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Terminal continuation cleanup uses native progress, never a stopped Goat worker.
+ * @brief Resource cleanup across terminal VM callback failures and cancellation.
  */
 #ifdef NDEBUG
 #    undef NDEBUG
@@ -24,19 +24,22 @@
 static process_t *process;
 static os_mutex_t *gate;
 static os_condition_t *changed;
-static bool entered, permitted, armed, cancel_mode, backend_mode, exception_mode;
-static bool keep_owner, keep_operation, descriptor_mode;
-static const char *scenario;
+static bool entered, permitted, cancel_mode, backend_mode, exception_mode;
+static bool keep_owner, keep_operation;
 static bool pending_mode;
-static unsigned pending_closes, pending_disposals;
-static resource_cleanup_task_t *pending_task;
+static unsigned pending_closes, pending_disposals, released_arguments;
 static object_vtbl_t argument_vtbl;
-static void (*argument_inc_ref)(object_t *);
+static void (*release_argument)(object_t *);
+
+static void finalize_argument(object_t *argument) {
+    assert(!released_arguments++ && !pending_closes);
+    release_argument(argument);
+}
 
 static int close_pending(void *payload) {
     (void)payload;
     assert(!os_mutex_depth(process->execution_mutex));
-    assert(process->native_failed || process->exit_requested);
+    assert(exception_mode || process->native_failed || process->exit_requested);
     assert(!pending_closes++);
     return -23;
 }
@@ -46,29 +49,7 @@ static void dispose_pending(void *payload) {
     assert(pending_closes == 1 && !pending_disposals++);
 }
 
-static void capture_argument(object_t *argument) {
-    argument_inc_ref(argument);
-    if (pending_task && process->main_thread->gc_call_participant) {
-        resource_cleanup_batch_t *batch = model_resource_cleanup_batch(process);
-        assert(batch && !batch->head);
-        assert(enqueue_resource_cleanup(batch, &pending_task));
-    }
-}
-
-static operation_result_t pending_argument(object_t **args, uint16_t count, thread_t *thread) {
-    (void)args;
-    assert(!count && !thread->program_worker && !pending_task);
-    pending_task = create_resource_cleanup_task(NULL, close_pending, dispose_pending);
-    assert(pending_task);
-    object_t *argument = create_array_object(process, (object_array_t){0});
-    argument_vtbl = *argument->vtbl;
-    argument_inc_ref = argument_vtbl.inc_ref;
-    argument_vtbl.inc_ref = capture_argument;
-    argument->vtbl = &argument_vtbl;
-    return operation_success(argument);
-}
-
-static unsigned entries, effects;
+static unsigned effects;
 static atomic_uint closes, disposals;
 static object_t *owner, *saved;
 static gc_root_handle_t saved_root;
@@ -103,7 +84,7 @@ static void *peer(void *unused) {
     /* No model references belong to this external observer. Obtaining the model
        lock proves native close released it, including process-wide stop paths. */
     process_execution_enter(process);
-    assert(process->native_failed || process->exit_requested);
+    assert(exception_mode || process->native_failed || process->exit_requested);
     if (!keep_owner && !keep_operation) {
         gc_session_t *session = process->gc_session;
         assert(session && session->participants);
@@ -112,7 +93,7 @@ static void *peer(void *unused) {
         assert(gc_session_request(session));
         /* Stop still refuses GC; do not make teardown depend on collecting or
            on running another Goat instruction after a terminal native error. */
-        assert(gc_session_poll(session) == GC_DEFERRED);
+        assert(gc_session_poll(session) == (exception_mode ? GC_COLLECTED : GC_DEFERRED));
     } else {
         assert(!process->gc_session && !process->execution);
     }
@@ -173,48 +154,40 @@ static operation_result_t resource(object_t **args, uint16_t count, thread_t *th
 
 static operation_result_t arm(object_t **args, uint16_t count, thread_t *thread) {
     (void)args;
-    (void)thread;
-    assert(!count && owner);
+    assert(!count && owner && !effects);
     ++effects;
-    armed = true;
     if (cancel_mode) {
         process->exit_requested = true;
         process->exit_code = 7;
-        process->native_failed = backend_mode;
     }
+    if (backend_mode)
+        thread->native_status = GOAT_NATIVE_BAD_REQUEST;
     return operation_success(get_null_object());
 }
 
-static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_continuation_context_t *context,
-                                        uint32_t pc) {
-    ++entries;
-    for (;;) {
-        uint32_t next;
-        uint32_t result = context->step(context->state, pc, &next);
-        if (result != GOAT_NATIVE_CONTINUE) {
-            if (exception_mode) {
-                assert(result == GOAT_NATIVE_EXCEPTION);
-                return GOAT_NATIVE_FAILED;
-            }
-            return result;
-        }
-        if (armed && !exception_mode) {
-            if (!strcmp(scenario, "pc"))
-                return context->step(context->state, UINT32_MAX, &next);
-            if (!strcmp(scenario, "null-next"))
-                return context->step(context->state, next, NULL);
-            if (!strcmp(scenario, "complete"))
-                return GOAT_NATIVE_COMPLETE; /* Frame is still live. */
-            if (!strcmp(scenario, "outcome"))
-                return UINT32_MAX;
-            if (!strcmp(scenario, "bad-request")) {
-                process->main_thread->native_status = GOAT_NATIVE_BAD_REQUEST;
-                return GOAT_NATIVE_FAILED;
-            }
-            return GOAT_NATIVE_FAILED;
-        }
-        pc = next;
+/* Keep a pending cleanup in the outer CALL while the VM unwinds both inner frames. */
+static operation_result_t invoke(object_t **args, uint16_t count, thread_t *thread) {
+    assert(count == (pending_mode ? 2 : 1));
+    if (pending_mode) {
+        argument_vtbl = *args[1]->vtbl;
+        release_argument = argument_vtbl.finalize_last_ref;
+        argument_vtbl.finalize_last_ref = finalize_argument;
+        args[1]->vtbl = &argument_vtbl;
+        resource_cleanup_task_t *task =
+            create_resource_cleanup_task(NULL, close_pending, dispose_pending);
+        assert(enqueue_resource_cleanup(model_resource_cleanup_batch(process), &task));
     }
+    exception_t failure = {0};
+    object_t *result =
+        vm_call_callback(thread, args[0], NULL, args + 1, count - 1, NULL, 0, &failure);
+    assert(!result && failure.value && !pending_closes && !released_arguments);
+    if (exception_mode) {
+        thread->exception = failure;
+        INCREF(failure.value);
+        return (operation_result_t){failure.value, true, failure.trace};
+    }
+    clear_exception(&failure);
+    return operation_success(get_null_object());
 }
 
 static void deferred(node_t *node, code_builder_t *builder, data_builder_t *data) {
@@ -230,15 +203,15 @@ int main(int argc, char **argv) {
     pending_mode = !strncmp(selection, "pending-", 8);
     if (pending_mode)
         selection += 8;
-    scenario = strchr(selection, '-');
+    const char *scenario = strchr(selection, '-');
     assert(scenario);
     ++scenario;
     keep_owner = !strncmp(selection, "owner-", 6);
     keep_operation = !strncmp(selection, "operation-", 10);
-    descriptor_mode = !strcmp(scenario, "descriptor");
     cancel_mode = !strcmp(scenario, "cancel") || !strcmp(scenario, "cancel-backend");
-    backend_mode = !strcmp(scenario, "cancel-backend");
+    backend_mode = !strcmp(scenario, "failed") || !strcmp(scenario, "cancel-backend");
     exception_mode = !strcmp(scenario, "exception");
+    assert(cancel_mode || backend_mode || exception_mode);
     size_t baseline = get_allocated_memory_size();
     process = create_process();
     assert(process);
@@ -251,7 +224,7 @@ int main(int argc, char **argv) {
     static const builtin_function_t functions[] = {
         {.name = U"resource", .execute = resource},
         {.name = U"arm", .execute = arm},
-        {.name = U"pendingArgument", .execute = pending_argument}};
+        {.name = U"invoke", .execute = invoke, .reviewed_callback = true}};
     builtin_function_object_t storage[3] = {0};
     object_static_string_t keys[3] = {0};
     for (size_t i = 0; i < 3; ++i)
@@ -260,19 +233,12 @@ int main(int argc, char **argv) {
                                       get_builtin_function_object(&storage[i], &functions[i]),
                                       true)
                == MSTAT_OK);
-    /* Two suspended native frames make terminal unwinding cross a nested CALL.
-       Descriptor rejection instead destroys a frame owning its actual argument. */
     string_value_t source =
-        pending_mode
-            ? (descriptor_mode
-                   ? STATIC_STRING(
-                         U"var f=func(r,arg){throw 99;};f(resource(),pendingArgument());throw 100;")
-                   : STATIC_STRING(
-                         U"var g=func(){var r=resource();arm();throw [42];};"
-                         U"var f=func(arg){g();throw 99;};f(pendingArgument());throw 100;"))
-            : (descriptor_mode ? STATIC_STRING(U"var f=func(r){throw 99;};f(resource());throw 100;")
-                               : STATIC_STRING(U"var g=func(){var r=resource();arm();throw [42];};"
-                                               U"var f=func(){g();throw 99;};f();throw 100;"));
+        pending_mode ? STATIC_STRING(U"var g=func(){var r=resource();arm();throw [42];};"
+                                     U"var f=func(arg){if(arg[0]!=73)throw 98;g();throw "
+                                     U"99;};invoke(f,[73]);throw 100;")
+                     : STATIC_STRING(U"var g=func(){var r=resource();arm();throw [42];};"
+                                     U"var f=func(){g();throw 99;};invoke(f);throw 100;");
     arena_t *arena = create_arena(16);
     parser_memory_t memory = {arena, arena, arena, arena};
     node_t *node = parse_analysis_test_program(&memory, source);
@@ -285,50 +251,24 @@ int main(int argc, char **argv) {
     destroy_code_builder(builder);
     destroy_data_builder(data);
     destroy_arena(arena);
-    for (size_t i = 0; i < code->function_count; ++i) {
-        const bytecode_function_t *f = &code->functions[i];
-        uint32_t end = (uint32_t)code->instructions_count;
-        for (size_t j = 0; j < code->function_count; ++j)
-            if (code->functions[j].body > f->body && code->functions[j].body < end)
-                end = code->functions[j].body;
-        goat_native_continuation_entry_t entry = {.function_id = f->id,
-                                                  .function_instruction = f->instruction,
-                                                  .first_instruction = f->body,
-                                                  .instruction_count = end - f->body,
-                                                  .invoke = invoke};
-        native_function_descriptor_t *descriptor =
-            create_native_continuation_descriptor(&entry, NULL, NULL);
-        assert(descriptor && bind_bytecode_native_function(code, f->instruction, descriptor));
-        if (descriptor_mode) {
-            /* Fault injection after binding: production validation rejects this.
-               Exercise the defensive VM guard with an argument already captured. */
-            goat_native_continuation_entry_t *owned =
-                (goat_native_continuation_entry_t *)get_native_function_continuation(descriptor);
-            owned->invoke = NULL;
-        }
-        release_native_function_descriptor(descriptor);
-    }
     os_thread_t *observer;
     assert(create_os_thread(&observer, peer, NULL, 0) == OS_THREAD_OK);
     context_t *entry_context = process->main_thread->context;
     assert(run(process, code) == (cancel_mode && !backend_mode ? 7 : 1));
-    assert(entries == (descriptor_mode ? 0u : 2u));
-    assert(effects == (descriptor_mode ? 0u : 1u));
-    if (pending_mode)
-        assert(!pending_task && pending_closes == 1 && pending_disposals == 1);
-    assert(process->main_thread->native_attempts == entries);
-    assert(process->main_thread->native_retries == 0);
+    assert(effects == 1);
+    assert(pending_closes == (unsigned)pending_mode && pending_disposals == pending_closes);
+    assert(!process->main_thread->native_attempts && !process->main_thread->native_successes
+           && !process->main_thread->native_retries);
     assert(!process->gc_session && !process->execution);
-    assert(process->main_thread->context == entry_context);
+    assert(process->main_thread->context == (exception_mode ? get_root_context() : entry_context));
+    assert(released_arguments == (unsigned)pending_mode);
     assert(!process->main_thread->gc_call_participant);
     assert(!process->main_thread->gc_call_extra_lock_depth);
     assert(process->gc_roots_size == (keep_owner ? 1u : 0u));
     assert(!os_mutex_depth(process->execution_mutex));
-    assert(process->native_failed == (!cancel_mode || backend_mode));
-    if (cancel_mode && !backend_mode)
-        assert(process->main_thread->native_status == GOAT_NATIVE_OK);
-    else
-        assert(process->main_thread->native_status == GOAT_NATIVE_BAD_REQUEST);
+    assert(process->native_failed == backend_mode);
+    assert(process->main_thread->native_status
+           == (backend_mode ? GOAT_NATIVE_BAD_REQUEST : GOAT_NATIVE_OK));
     if (exception_mode) {
         object_t *value = process->main_thread->exception.value;
         assert(value);
