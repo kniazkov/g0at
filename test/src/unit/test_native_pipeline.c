@@ -156,8 +156,8 @@ mixed_reset_counters(object_t **arguments, uint16_t count, thread_t *thread) {
     return operation_success(get_null_object());
 }
 
-/** @brief Real emitted caller -> VM-only operator -> emitted scalar helper -> caller. */
-static bool generated_operator_bridge(void) {
+/** @brief Only the scalar helper has a complete native body. */
+static bool mixed_operator_dispatch(void) {
     bytecode_t *code = compile(
         U"const caller=func(a,b){if(arguments.length!=3||arguments[2]!=99)throw 1;return a+b;};"
         U"const helper=func(n){return n+1;};"
@@ -172,15 +172,12 @@ static bool generated_operator_bridge(void) {
     const bytecode_function_t *caller = &code->functions[0];
     const bytecode_function_t *helper = &code->functions[1];
     const bytecode_function_t *handler = &code->functions[2];
-    native_function_descriptor_t *caller_descriptor =
-        get_bytecode_native_function(code, caller->instruction);
+    ASSERT(!get_bytecode_native_function(code, caller->instruction));
+    ASSERT(!get_bytecode_native_function(code, handler->instruction));
     native_function_descriptor_t *helper_descriptor =
         get_bytecode_native_function(code, helper->instruction);
-    ASSERT(caller_descriptor && get_native_function_continuation(caller_descriptor));
     ASSERT(helper_descriptor && get_native_function_entry_count(helper_descriptor) > 0);
-    /* The middle edge must use the VM regardless of optional generator improvements. */
-    ASSERT(bind_bytecode_native_function(code, handler->instruction, NULL));
-    ASSERT(!get_bytecode_native_function(code, handler->instruction));
+    ASSERT(!get_native_function_continuation(helper_descriptor));
     process_t *proc = create_process();
     static builtin_function_object_t reset_storage;
     static const builtin_function_t reset_descriptor = {.name = U"resetNativeCounters",
@@ -195,7 +192,7 @@ static bool generated_operator_bridge(void) {
     mixed_baseline = false;
     ASSERT(!run_immutable(proc, code) && mixed_baseline);
     ASSERT(variable(proc, U"result") && variable(proc, U"result") != variable(proc, U"receiver"));
-    ASSERT(counters(proc, 2, 2, 0));
+    ASSERT(counters(proc, 1, 1, 0));
     destroy_process(proc);
     free_bytecode(code);
     return true;
@@ -561,8 +558,7 @@ bool test_native_pipeline(const char *command,
         {"generated continuation branching, terminal statuses and invalid PCs",
          continuation_protocol},
         {"generated numeric dispatch after graph destruction", dispatch},
-        {"generated caller, VM operator, generated helper and arbitrary result",
-         generated_operator_bridge},
+        {"VM caller and operator with a native scalar helper", mixed_operator_dispatch},
         {"depth retry preserves arguments and disables descendant native calls", recursion},
         {"mutual recursion retries once", mutual},
         {"many shallow calls remain native without retry", shallow_calls},
