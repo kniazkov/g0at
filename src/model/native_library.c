@@ -19,8 +19,6 @@ struct native_library_t {
     void (*cleanup)(void *);
     uint32_t entry_count;
     goat_native_entry_v2_t *entries;
-    uint32_t continuation_count;
-    goat_native_continuation_entry_t *continuations;
 };
 
 struct native_function_descriptor_t {
@@ -187,34 +185,6 @@ static const char *validate_duplicates(native_library_t *library) {
     return error;
 }
 
-/** @brief Snapshot a bounded, sorted optional table before exposing executable pointers. */
-static const char *snapshot_continuations(native_library_t *library) {
-    goat_native_continuation_query_t query;
-    if (!get_native_continuation_query(library->handle, &query))
-        return NULL;
-    const goat_native_continuation_module_t *module = query(GOAT_NATIVE_CONTINUATION_VERSION);
-    if (!module || (uintptr_t)module % _Alignof(goat_native_continuation_module_t)
-        || module->version != GOAT_NATIVE_CONTINUATION_VERSION
-        || module->struct_size != sizeof(*module)
-        || module->entry_size != sizeof(goat_native_continuation_entry_t)
-        || module->entry_count > 65536 || (!module->entry_count) != (!module->entries)
-        || (module->entries
-            && (uintptr_t)module->entries % _Alignof(goat_native_continuation_entry_t)))
-        return "Invalid native continuation table";
-    library->continuation_count = module->entry_count;
-    if (module->entry_count)
-        library->continuations = CALLOC(module->entry_count * sizeof(*library->continuations));
-    for (uint32_t i = 0; i < module->entry_count; i++) {
-        goat_native_continuation_entry_t entry = module->entries[i];
-        if (!entry.function_id || !entry.invoke || !entry.instruction_count
-            || entry.instruction_count > UINT32_MAX - entry.first_instruction
-            || (i && library->continuations[i - 1].function_id >= entry.function_id))
-            return "Invalid native continuation entry";
-        library->continuations[i] = entry;
-    }
-    return NULL;
-}
-
 native_library_result_t load_native_library(const char *path) {
     native_library_result_t result = {.status = NATIVE_LIBRARY_OPEN_FAILED};
 #if !defined(__linux__) && !defined(_WIN32)
@@ -233,6 +203,13 @@ native_library_result_t load_native_library(const char *path) {
     native_library_t *library = CALLOC(sizeof(*library));
     atomic_init(&library->references, 1);
     library->handle = handle;
+    goat_native_continuation_query_t legacy;
+    if (get_native_continuation_query(handle, &legacy)) {
+        result.status = NATIVE_LIBRARY_ABI_MISMATCH;
+        result.diagnostic =
+            copy_native_library_diagnostic("Unsupported native continuation export");
+        goto failed;
+    }
     goat_native_query_v2_t query;
     result.status = NATIVE_LIBRARY_QUERY_MISSING;
     if (!get_native_library_query(handle, &query, &result.diagnostic))
@@ -269,9 +246,6 @@ native_library_result_t load_native_library(const char *path) {
     error = validate_duplicates(library);
     if (error)
         goto invalid;
-    error = snapshot_continuations(library);
-    if (error)
-        goto invalid;
     result.status = NATIVE_LIBRARY_OK;
     result.library = library;
     return result;
@@ -297,7 +271,6 @@ void release_native_library(native_library_t *library) {
         FREE((void *)library->entries[i].binding_name);
     }
     FREE(library->entries);
-    FREE(library->continuations);
     close_native_library_handle(library->handle);
     if (library->cleanup)
         library->cleanup(library->resource);
@@ -327,18 +300,13 @@ native_function_descriptor_t *create_native_function_descriptor(native_library_t
         return NULL;
     for (uint32_t i = 0; i < library->entry_count; i++)
         count += library->entries[i].function_id == function_id;
-    const goat_native_continuation_entry_t *continuation = NULL;
-    for (uint32_t i = 0; i < library->continuation_count; i++)
-        if (library->continuations[i].function_id == function_id)
-            continuation = &library->continuations[i];
-    if (!count && !continuation)
+    if (!count)
         return NULL;
     native_function_descriptor_t *function = CALLOC(sizeof(*function));
     atomic_init(&function->references, 1);
     function->library = retain_native_library(library);
     function->entry_count = count;
-    function->continuation = continuation;
-    function->entries = count ? ALLOC(count * sizeof(*function->entries)) : NULL;
+    function->entries = ALLOC(count * sizeof(*function->entries));
     uint32_t next = 0;
     for (uint32_t i = 0; i < library->entry_count; i++)
         if (library->entries[i].function_id == function_id)
@@ -370,15 +338,6 @@ uint32_t get_native_function_entry_count(const native_function_descriptor_t *fun
 const goat_native_entry_v2_t *
 get_native_function_entry(const native_function_descriptor_t *function, uint32_t index) {
     return function && index < function->entry_count ? function->entries[index] : NULL;
-}
-
-uint32_t get_native_library_continuation_count(const native_library_t *library) {
-    return library ? library->continuation_count : 0;
-}
-
-const goat_native_continuation_entry_t *
-get_native_library_continuation(const native_library_t *library, uint32_t index) {
-    return library && index < library->continuation_count ? &library->continuations[index] : NULL;
 }
 
 const goat_native_continuation_entry_t *

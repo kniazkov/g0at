@@ -50,8 +50,7 @@ static bool validate(const c_module_t *module,
                      const c_module_output_t *output,
                      native_library_t *library,
                      const bytecode_t *code) {
-    if (get_native_library_entry_count(library) != output->generated_count
-        || get_native_library_continuation_count(library) != 0)
+    if (get_native_library_entry_count(library) != output->generated_count)
         return false;
     for (uint32_t i = 0; i < get_native_library_entry_count(library); i++) {
         const goat_native_entry_v2_t *actual = get_native_library_entry(library, i);
