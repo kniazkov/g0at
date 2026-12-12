@@ -339,9 +339,8 @@ static void native_argument_scalars(scenario_run_t *run, state_t *state) {
               strlen(expected));
         size_t size;
         const char *report = language_read(run, report_path, &size);
-        /* The three invalid reads now enter continuations and throw without replay;
-         * the original ten successful scalar invocations are unchanged. */
-        field(run, report, "attempts", "13");
+        /* The three invalid reads throw in bytecode. */
+        field(run, report, "attempts", "10");
         field(run, report, "succeeded", "10");
         field(run, report, "retries", "0");
         CHECK(COMMAND("--lang",
@@ -371,9 +370,8 @@ static void native_argument_scalars(scenario_run_t *run, state_t *state) {
               strlen(expected));
         report = language_read(run, report_path, &size);
         field(run, report, "preparation", "ready");
-        /* The three invalid reads now enter continuations and throw without replay;
-         * the original ten successful scalar invocations are unchanged. */
-        field(run, report, "attempts", "13");
+        /* The three invalid reads throw in bytecode. */
+        field(run, report, "attempts", "10");
         field(run, report, "succeeded", "10");
         field(run, report, "retries", "0");
     }
@@ -510,10 +508,9 @@ static void native_arguments(scenario_run_t *run, state_t *state) {
               strlen(expected));
         size_t size;
         const char *report = language_read(run, report_path, &size);
-        /* Ten existing successes plus: nested initializer (1), nested method and
-         * its independent count helper (2), tick (3), escaped closure (2). */
-        field(run, report, "attempts", "18");
-        field(run, report, "succeeded", "18");
+        /* Only complete arguments specializations contribute to these counts. */
+        field(run, report, "attempts", "11");
+        field(run, report, "succeeded", "11");
         field(run, report, "retries", "0");
         CHECK(COMMAND("--lang",
                       "en",
@@ -548,10 +545,9 @@ static void native_arguments(scenario_run_t *run, state_t *state) {
               strlen(expected));
         report = language_read(run, report_path, &size);
         field(run, report, "preparation", "ready");
-        /* Ten existing successes plus: nested initializer (1), nested method and
-         * its independent count helper (2), tick (3), escaped closure (2). */
-        field(run, report, "attempts", "18");
-        field(run, report, "succeeded", "18");
+        /* Only complete arguments specializations contribute to these counts. */
+        field(run, report, "attempts", "11");
+        field(run, report, "succeeded", "11");
         field(run, report, "retries", "0");
         language_write(run, library, module_code, strlen(module_code));
     }

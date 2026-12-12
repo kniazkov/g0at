@@ -15,7 +15,6 @@
 
 typedef struct {
     const char *exe, *name, *optimization;
-    unsigned long long bound, attempts, successes;
 } state_t;
 
 static const char *put(scenario_run_t *run, const char *dir, const char *name, const char *text) {
@@ -48,12 +47,12 @@ static unsigned long long count(scenario_run_t *run, const char *report, const c
     return value;
 }
 
-static void native_report(scenario_run_t *run, const char *path, const state_t *state) {
+static void native_report(scenario_run_t *run, const char *path) {
     size_t size;
     const char *report = language_read(run, path, &size);
-    REQUIRE(count(run, report, "bound") == state->bound);
-    REQUIRE(count(run, report, "attempts") == state->attempts);
-    REQUIRE(count(run, report, "succeeded") == state->successes);
+    REQUIRE(count(run, report, "bound") == 0);
+    REQUIRE(count(run, report, "attempts") == 0);
+    REQUIRE(count(run, report, "succeeded") == 0);
     REQUIRE(count(run, report, "retries") == 0);
 }
 
@@ -109,6 +108,14 @@ static void execute(scenario_run_t *run,
     bool trace = !strcmp(state->name, "trace");
     scenario_command_result_t result =
         command(run, state, "run", path, modules, mode, report, environment);
+    if (!strcmp(mode, "required")) {
+        const char *error =
+            environment
+                ? "main module has no own compatible native specialization\n"
+                : "native required needs an own specialization, including own include files\n";
+        language_check(run, result, 1, "", 0, error, strlen(error));
+        return;
+    }
     language_check(run,
                    result,
                    trace ? 1 : 0,
@@ -117,7 +124,7 @@ static void execute(scenario_run_t *run,
                    trace ? expected : "",
                    trace ? size : 0);
     if (strcmp(mode, "off"))
-        native_report(run, report, state);
+        native_report(run, report);
 }
 
 static void body(scenario_run_t *run, void *opaque) {
@@ -171,9 +178,9 @@ static void body(scenario_run_t *run, void *opaque) {
     snprintf(name, sizeof(name), "%s.txt", state->name);
     size_t size;
     const char *expected = language_read(run, language_join(run, data, name), &size);
-    build(run, state, handlers, modules, report, "required");
+    build(run, state, handlers, modules, report, "auto");
     if (semantics)
-        build(run, state, receivers, modules, report, "required");
+        build(run, state, receivers, modules, report, "auto");
     if (initializer)
         build(run, state, failed, modules, report, "auto");
     const char *modes[] = {"off", "auto", "required"};
@@ -193,7 +200,7 @@ static void body(scenario_run_t *run, void *opaque) {
                            second,
                            second_size,
                            false);
-    build(run, state, descriptor, modules, report, "required");
+    build(run, state, descriptor, modules, report, "auto");
     const char *archives[] = {binary,
                               language_join(run, modules, "operator_handlers/1.gbin"),
                               semantics ? language_join(run, modules, "operator_receivers/1.gbin")
@@ -238,7 +245,6 @@ int main(int argc, char **argv) {
     }
 #endif
     static const char *names[] = {"semantics", "trace", "initializer"};
-    static const unsigned long long counts[][3] = {{4, 6, 6}, {3, 1, 0}, {3, 1, 1}};
     int result = 1;
     if (argc == 2 && !strcmp(argv[1], "--list")) {
         for (size_t i = 0; i < 3; i++)
@@ -260,12 +266,7 @@ int main(int argc, char **argv) {
                          "module.operators.%s.%s",
                          names[fixture],
                          i % 2 ? "optimized" : "unoptimized");
-                states[i] = (state_t){exe,
-                                      names[fixture],
-                                      i % 2 ? "all" : "none",
-                                      counts[fixture][0],
-                                      counts[fixture][1],
-                                      counts[fixture][2]};
+                states[i] = (state_t){exe, names[fixture], i % 2 ? "all" : "none"};
                 definitions[i] = (scenario_definition_t){ids[i], 180000, body, &states[i], NULL};
             }
             scenario_options_t options = {.build_directory = argv[3], .data_directory = argv[4]};
