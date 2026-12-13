@@ -7,8 +7,8 @@
 #include "analysis/analysis.h"
 #include "analysis_test_support.h"
 #include "cli/launcher.h"
+#include "codegen/c_module_output.h"
 #include "codegen/linker.h"
-#include "codegen/native_continuation.h"
 #include "codegen/native_pipeline.h"
 #include "functional/native_abi/test_allocator.h"
 #include "graph/expression.h"
@@ -157,17 +157,18 @@ mixed_reset_counters(object_t **arguments, uint16_t count, thread_t *thread) {
 }
 
 /** @brief Only the scalar helper has a complete native body. */
+static const gchar_t mixed_source[] =
+    U"const caller=func(a,b){if(arguments.length!=3||arguments[2]!=99)throw 1;return a+b;};"
+    U"const helper=func(n){return n+1;};"
+    U"var receiver={};"
+    U"const handler=func(b){if(this!=receiver||arguments.length!=1||b!=40)throw 2;"
+    U"var answer={};answer.value=helper(40);return answer;};"
+    U"helper(0);resetNativeCounters();"
+    U"receiver[\"+\"]=handler;var result=caller(receiver,40,99);"
+    U"if(result.value!=41)throw 3;func(){result;receiver;};";
+
 static bool mixed_operator_dispatch(void) {
-    bytecode_t *code = compile(
-        U"const caller=func(a,b){if(arguments.length!=3||arguments[2]!=99)throw 1;return a+b;};"
-        U"const helper=func(n){return n+1;};"
-        U"var receiver={};"
-        U"const handler=func(b){if(this!=receiver||arguments.length!=1||b!=40)throw 2;"
-        U"var answer={};answer.value=helper(40);return answer;};"
-        U"helper(0);resetNativeCounters();"
-        U"receiver[\"+\"]=handler;var result=caller(receiver,40,99);"
-        U"if(result.value!=41)throw 3;func(){result;receiver;};",
-        compiler);
+    bytecode_t *code = compile(mixed_source, compiler);
     ASSERT(code && preparation == NATIVE_PREPARE_READY && code->function_count == 4);
     const bytecode_function_t *caller = &code->functions[0];
     const bytecode_function_t *helper = &code->functions[1];
@@ -376,130 +377,47 @@ static bool launcher(void) {
     return true;
 }
 
-/** @brief Deferred child operators cannot accidentally select their enclosing function. */
-static bool continuation_emission(void) {
-    const instruction_t instructions[] = {{.opcode = ARG, .arg1 = 6},
-                                          {.opcode = FUNC},
-                                          {.opcode = ARG, .arg1 = 8},
-                                          {.opcode = FUNC},
-                                          {.opcode = ARG, .arg1 = 11},
-                                          {.opcode = FUNC},
-                                          {.opcode = NIL},
-                                          {.opcode = RET},
-                                          {.opcode = GETINDEX},
-                                          {.opcode = SETINDEX},
-                                          {.opcode = RET},
-                                          {.opcode = LAND},
-                                          {.opcode = CALLM},
-                                          {.opcode = BOOL},
-                                          {.opcode = RET}};
-    const bytecode_function_t functions[] = {{.id = 1, .instruction = 1, .body = 6},
-                                             {.id = 2, .instruction = 3, .body = 8},
-                                             {.id = 3, .instruction = 5, .body = 11}};
-    bytecode_t code = {.instructions = instructions,
-                       .instructions_count = sizeof(instructions) / sizeof(*instructions),
-                       .functions = functions,
-                       .function_count = 3};
-    instruction_t snapshot[sizeof(instructions) / sizeof(*instructions)];
-    memcpy(snapshot, instructions, sizeof(snapshot));
-    native_continuation_output_t output = generate_native_continuations(NULL, &code, NULL, NULL);
-    ASSERT(output.count == 2 && output.source.data);
-    ASSERT(output.entries[0].function_id == 2 && output.entries[0].function_instruction == 3
-           && output.entries[0].first_instruction == 8 && output.entries[0].instruction_count == 3);
-    ASSERT(output.entries[1].function_id == 3 && output.entries[1].first_instruction == 11
-           && output.entries[1].instruction_count == 4);
-    ASSERT(STRSTR(output.source.data, U"switch (pc)")
-           && STRSTR(output.source.data, U"context->step(context->state, 8, &next)")
-           && STRSTR(output.source.data, U"context->step(context->state, 14, &next)")
-           && !STRSTR(output.source.data, U"case 6:"));
-    ASSERT(STRSTR(output.source.data, U"if (status != GOAT_NATIVE_CONTINUE) return status;")
-           && STRSTR(output.source.data, U"goat_native_continuation_query"));
-    ASSERT(!memcmp(snapshot, instructions, sizeof(snapshot)));
-    destroy_native_continuation_output(&output);
-    ASSERT(!output.source.data && !output.count && !output.entries);
-    /* A later file's top-level operators are not part of the previous file's last body. */
-    const instruction_t split_instructions[] = {{.opcode = ARG, .arg1 = 3},
-                                                {.opcode = FUNC},
-                                                {.opcode = END},
-                                                {.opcode = ADD},
-                                                {.opcode = RET},
-                                                {.opcode = CALL},
-                                                {.opcode = ARG, .arg1 = 9},
-                                                {.opcode = FUNC},
-                                                {.opcode = END},
-                                                {.opcode = SUB},
-                                                {.opcode = RET}};
-    const bytecode_file_t files[] = {{0, 5, 0, 0}, {5, 6, 5, 0}};
-    const bytecode_function_t split_functions[] = {
-        {.id = 1, .instruction = 1, .body = 3, .file = 0},
-        {.id = 2, .instruction = 7, .body = 9, .file = 1}};
-    code = (bytecode_t){.instructions = split_instructions,
-                        .instructions_count = 11,
-                        .files = files,
-                        .file_count = 2,
-                        .functions = split_functions,
-                        .function_count = 2};
-    output = generate_native_continuations(NULL, &code, NULL, NULL);
-    ASSERT(output.count == 2 && output.entries[0].instruction_count == 2
-           && output.entries[1].instruction_count == 2);
-    ASSERT(!STRSTR(output.source.data, U"case 5:") && !STRSTR(output.source.data, U"case 8:"));
-    destroy_native_continuation_output(&output);
-    const uint8_t families[] = {UPLUS, UMINUS, INC,    DEC,   LNOT,     BOOL,     BNOT,      LAND,
-                                LOR,   BAND,   BOR,    BXOR,  SHL,      SHR,      ADD,       SUB,
-                                MUL,   DIVIDE, MODULO, POWER, LESS,     LEQ,      GREATER,   GREQ,
-                                EQUAL, DIFF,   CALL,   CALLM, GETINDEX, SETINDEX, CHECKINDEX};
-    instruction_t body[] = {{.opcode = ADD}, {.opcode = RET}};
-    const bytecode_function_t single = {.id = 1, .body = 0};
-    code = (bytecode_t){.instructions = body,
-                        .instructions_count = 2,
-                        .functions = &single,
-                        .function_count = 1};
-    for (size_t i = 0; i < sizeof(families) / sizeof(*families); ++i) {
-        body[0].opcode = families[i];
-        output = generate_native_continuations(NULL, &code, NULL, NULL);
-        ASSERT(output.count == 1 && output.entries[0].instruction_count == 2);
-        destroy_native_continuation_output(&output);
-    }
+/** @brief A mixed program emits the scalar helper without a driver for the VM body. */
+static bool scalar_emission(void) {
+    arena_t *arena = create_arena(32);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(&memory, STATIC_STRING(mixed_source));
+    ASSERT(root);
+    options_t *options = create_options();
+    ASSERT(!analyze(root, &memory, options, NULL));
+    c_module_output_t output = generate_c_module(arena, create_c_module(arena, root));
+    ASSERT(output.generated_count && output.source.data);
+    ASSERT(STRSTR(output.source.data, U"/* Goat function: helper(n)"));
+    ASSERT(STRSTR(output.source.data, U"goat_native_query_v2"));
+    ASSERT(!STRSTR(output.source.data, U"/* Goat function: caller("));
+    ASSERT(!STRSTR(output.source.data, U"/* Goat function: handler("));
+    ASSERT(!STRSTR(output.source.data, U"goat_native_continuation_query"));
+    ASSERT(!STRSTR(output.source.data, U"context->step"));
+    ASSERT(!STRSTR(output.source.data, U"switch (pc)"));
+    FREE_STRING(output.source);
+    destroy_options(options);
+    destroy_arena(arena);
     return true;
 }
 
-/** @brief Reject a legacy library before invoking either query. */
+/** @brief Either query would abort if the loader entered this incompatible library. */
 static bool reject_legacy_library(void) {
-    const instruction_t instructions[] = {{.opcode = ARG, .arg1 = 2},
-                                          {.opcode = FUNC},
-                                          {.opcode = ADD},
-                                          {.opcode = NIL},
-                                          {.opcode = RET}};
-    const bytecode_function_t function = {.id = 1, .instruction = 1, .body = 2};
-    bytecode_t code = {.instructions = instructions,
-                       .instructions_count = 5,
-                       .functions = &function,
-                       .function_count = 1};
-    arena_t *arena = create_arena(32);
-    c_module_t module = {0};
-    c_module_output_t scalar = generate_c_module(arena, &module);
-    native_continuation_output_t output =
-        generate_native_continuations(NULL, &code, &module, &scalar);
-    ASSERT(output.count == 1);
-    source_builder_t *builder = create_source_builder();
-    add_formatted_source(builder, 0, scalar.source);
-    add_formatted_source(builder, 0, output.source);
-    output.source = EMPTY_STRING_VALUE;
-    string_value_t source = build_source(builder);
-    destroy_source_builder(builder);
+    static const gchar_t source[] =
+        U"#include <stdlib.h>\n"
+        U"#include \"native_abi.h\"\n"
+        U"GOAT_NATIVE_API const goat_native_module_v2_t *GOAT_NATIVE_CALL "
+        U"goat_native_query_v2(uint32_t version) { (void)version; abort(); }\n"
+        U"GOAT_NATIVE_API const void *GOAT_NATIVE_CALL "
+        U"goat_native_continuation_query(uint32_t version) { (void)version; abort(); }\n";
     native_workspace_t *workspace = create_native_workspace();
     ASSERT(workspace);
-    native_compile_result_t compiled =
-        compile_native_library(source.data, compiler, workspace->library);
-    FREE_STRING(source);
+    native_compile_result_t compiled = compile_native_library(source, compiler, workspace->library);
     ASSERT(compiled.status == NATIVE_COMPILE_OK);
     destroy_native_compile_result(&compiled);
     native_library_result_t loaded = load_native_library(workspace->library);
     ASSERT(loaded.status == NATIVE_LIBRARY_ABI_MISMATCH && !loaded.library);
     destroy_native_library_result(&loaded);
     destroy_native_workspace(workspace);
-    destroy_native_continuation_output(&output);
-    destroy_arena(arena);
     return true;
 }
 
@@ -517,7 +435,7 @@ bool test_native_pipeline(const char *command,
         const char *name;
         bool (*test)(void);
     } tests[] = {
-        {"compiled operator continuation inventory and immutable PCs", continuation_emission},
+        {"mixed program emits only scalar bodies", scalar_emission},
         {"reject legacy libraries before dispatch", reject_legacy_library},
         {"generated numeric dispatch after graph destruction", dispatch},
         {"VM caller and operator with a native scalar helper", mixed_operator_dispatch},
