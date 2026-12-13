@@ -82,8 +82,8 @@ requires optimization `all`; unoptimized native CLI runs are not claimed.
   Their [runner](../test/src/functional/native_operator_testing.c) checks native
   binding, attempt and success counts plus zero retries, and removes source and
   compiler availability for saved execution.
-- [Native continuation component tests](../test/src/component/native_continuation_testing.c)
-  exercise real compiled continuation entry, nested runtime calls, forced GC,
+- [VM frame component tests](../test/src/component/vm_frame_testing.c)
+  exercise ordinary VM calls, nested closures, forced GC,
   errors and immutable bytecode images. Allocation pressure in the source fixture
   is not itself proof of collection during a handler.
 - [Module operator scenarios](../test/src/functional/module_operator_scenarios.c)

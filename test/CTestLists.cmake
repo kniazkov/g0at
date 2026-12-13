@@ -1785,7 +1785,7 @@ foreach(operator_case matrix order property bypass lookup lifetime continuation 
     "$<TARGET_FILE:operator_call_testing>" "${operator_case}")
 endforeach()
 
-foreach(continuation_case
+foreach(frame_case
   temporaries
   mixed
   unwind
@@ -1818,8 +1818,10 @@ foreach(continuation_case
   host-cancel
   cancel-backend
 )
-  goat_suite(component.native_continuation.${continuation_case} "component;native-continuation"
-    "$<TARGET_FILE:native_continuation_testing>" "${continuation_case}")
+  goat_suite(component.vm_frame.${frame_case} "component;vm-frame"
+    "$<TARGET_FILE:vm_frame_testing>" "${frame_case}")
+  goat_suite(core.gc_vm_frame.${frame_case} "core;gc-boundary;vm-frame"
+    "$<TARGET_FILE:vm_frame_testing>" "${frame_case}" runtime)
 endforeach()
 
 foreach(operator_case
@@ -1852,7 +1854,7 @@ endforeach()
 # Preserve existing labels so Linux and Windows CI continue running these tests.
 get_property(operator_tests DIRECTORY PROPERTY TESTS)
 foreach(operator_test IN LISTS operator_tests)
-  if(operator_test MATCHES "^(component[.]operator_|component[.]native_continuation[.]|native[.]operators[.]|native[.]index$|integration[.]module_dispatch[.]actual-vector[.]|module[.]operators[.]|core[.](unit|analysis|functional)$)")
+  if(operator_test MATCHES "^(component[.]operator_|component[.]vm_frame[.]|native[.]operators[.]|native[.]index$|integration[.]module_dispatch[.]actual-vector[.]|module[.]operators[.]|core[.](unit|analysis|functional)$)")
     set_property(TEST ${operator_test} APPEND PROPERTY LABELS operator-overloading)
   endif()
 endforeach()
@@ -1948,43 +1950,6 @@ foreach(scalar_case alias substring copy failure retry host-exception host-bad-s
       "$<TARGET_FILE:gc_scalar_native_testing>" "$<TARGET_FILE:gc_scalar_native_fixture>"
       "${scalar_case}" "${lock_depth}" runtime)
   endforeach()
-endforeach()
-
-foreach(gc_case
-  temporaries
-  mixed
-  unwind
-  escape
-  trace
-  strict-bool
-  recursion
-  method-gc
-  published-finally
-  method-recursion
-  method-unwind
-  init-vm
-  init-method
-  init-caller
-  init-static
-  init-validation
-  init-return
-  init-unwind
-  init-trace
-  init-direct-trace
-  init-cancel-direct
-  init-backend-direct
-  init-cancel
-  init-snapshot
-  init-gc-closure
-  init-gc-exception
-  init-gc-reentrant
-  no-replay
-  nested-closure
-  host-cancel
-  cancel-backend
-)
-  goat_suite(core.gc_continuation.${gc_case} "core;gc-boundary;native-continuation"
-    "$<TARGET_FILE:native_continuation_testing>" "${gc_case}" runtime)
 endforeach()
 
 foreach(scalar_case alias substring copy failure retry host-exception host-bad-status)

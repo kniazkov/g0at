@@ -41,7 +41,7 @@ lock без проверенного контракта владения и из
 | Host exception обоих ABI | Model lock берётся, публикация приостанавливается на изменение исключения, затем восстанавливается; произвольный reentry не разрешается | host-exception варианты native-wait/runtime |
 | `module_native.c`: resolver | По умолчанию запрет; допуск только явно проверенному binding, настроенному при простое | resolver cases в `core.gc_runtime` |
 | `src/vm/module_loading.c`: loader mutex/I/O, report/write | Snapshot/library стабильны на run; model lock отпускается до loader mutex; custom writer/report запрещают публикацию resolver | loading/resolver suites, `core.gc_runtime` |
-| `vm.c`: continuation driver/step | Публикуются завершённые шаги; значения на VM-стеке, driver не держит managed locals; ошибки/отмена без replay | `core.gc_continuation.*` |
+| `vm.c`: кадры VM | Принудительная сборка между инструкциями проверяет сохранность операндов и захватов. При ошибке и отмене эффекты не повторяются. | `core.gc_vm_frame.*` |
 | `src/builtins/{print,println,input}.c` | Корни receiver/аргументов, unmanaged снимок вывода; публикация на I/O, снимается до преобразования в модель | `core.gc_io.*` |
 | Observation/copy (`gc_protocol.c`, `user_defined_object.c`) | Source в корне, borrowed обход повторяется после ожидания; render/copy под lock вне публикации | `observation-*`, `copying-*` |
 | `vm.c`: join/terminal condition waits | Registry держит результат/ошибку потока; аргумент join в корне; initializer join запрещён; terminal только при глубине один | runtime wait/startup/terminal cases |
@@ -72,10 +72,10 @@ standalone/module run, вложенный другой процесс, цикл 
 ## Критерии #617 и остаток
 
 - Standalone/module VM и вложенные функции: runtime; запрет вложенного executor:
-  dispatch; сохранённое состояние: continuation/initializer. Finally — runtime,
+  dispatch; сохранённое состояние: кадры VM и инициализаторы. Finally — runtime,
   снимки конструкторов — существующие `component.init_snapshot.*`.
 - Оба scalar ABI, borrowed строки, host exception и native errors: runtime adapter,
-  scalar-native/native-wait. Ошибки/отмена continuation — `core.gc_continuation.*`.
+  scalar-native/native-wait. Ошибки и отмена в кадрах VM — `core.gc_vm_frame.*`.
   После входа в native тело VM не повторяет его.
 - Workers/bootstrap/join/terminal/reap: runtime/dispatch/I/O/startup. Ожидания
   модулей, свойств, операторов и копирования: initializer family.

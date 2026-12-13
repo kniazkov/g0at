@@ -57,7 +57,7 @@ final allocator balance are checked too.
 128, after 127 complete iterations. It requires terminal backend failure, no
 retry/fallback, clean tokens/roots and rejection of another run without executing
 the bridge again. Native retry and host cancellation remain covered by the
-scalar/continuation cases in the same selection.
+scalar and VM frame cases in the same selection.
 
 ## Memory budgets
 
@@ -84,9 +84,9 @@ callbacks can still delay collection indefinitely as documented in the audit.
 | #552 / #618 criterion | Evidence in the acceptance selection |
 |---|---|
 | Collections during mixed execution and bounded garbage | `core.gc_acceptance.*`: four runs, 1024 checkpoints per mode |
-| Temporaries, finally, constructors, module VM/native transitions | Mixed workload; `core.gc_continuation.*`, `component.init_snapshot.*`, `core.gc_runtime*` |
+| Temporaries, finally, constructors, module VM/native transitions | Mixed workload; `core.gc_vm_frame.*`, `component.init_snapshot.*`, `core.gc_runtime*` |
 | Worker startup, join, completion values and reaping | Mixed workload; `core.gc_dispatch.*`, native-startup, thread-memory tests |
-| Blocking I/O and native calls, no replay on failure/retry/cancellation | `core.gc_io.*`, scalar-native/native-wait/runtime-native and continuation cases |
+| Blocking I/O and native calls, no replay on failure/retry/cancellation | `core.gc_io.*`, scalar-native/native-wait/runtime-native and VM frame cases |
 | Lazy module waits, mutable graph ownership, observation/copy restarts | `core.gc_module_initialization.*` |
 | Deferred requests, recursive C frames, refusals and repeated execution | Mixed workload; `core.gc_embedding`, `core.gc_protocol`, runtime cases |
 | Root/refcount/pool integrity and teardown | gc ownership/roots/refcounts/sweep/mark/release/pools/stats plus fixture allocator checks |

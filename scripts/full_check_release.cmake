@@ -74,7 +74,7 @@ set(release_labels
   native-saturation-migration
   native-performance-controls
   init-snapshot
-  native-continuation
+  vm-frame
   native-operators
   module-operators
   operator-dispatch
