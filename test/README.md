@@ -385,7 +385,7 @@ preflight does not evaluate the RHS. Native integration remains tracked in #503.
 ## Operator-overloading integration matrix
 
 `ctest --test-dir build --output-on-failure -L operator-overloading` selects the
-core argument fixtures, operator component suites, native continuations and
+core argument fixtures, operator component suites, VM frame tests and
 source/saved-module integration scenarios. The existing Linux and Windows UCRT64
 CI selections retain these suites through their original labels.
 

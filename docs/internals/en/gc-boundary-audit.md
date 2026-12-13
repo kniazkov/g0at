@@ -40,7 +40,7 @@ Every row either permits a narrowly reviewed boundary or deliberately defers GC.
 | Both scalar host-exception services | Enter model lock, pause publication while mutating exception, resume before releasing added lock; no arbitrary host reentry permission | scalar host-exception variants in `core.gc_native_wait.*` and `core.gc_runtime` |
 | `module_native.c`: resolver callback | Default veto; only idle explicitly reviewed binding can publish; custom resolver retains exclusion | resolver cases in `core.gc_runtime` |
 | `src/vm/module_loading.c`: loader mutex/I/O and report/write hooks | Snapshot/library state stable for run; suspend model before loader mutex; custom writer/report veto reviewed resolution | loading/native resolver suites; `core.gc_runtime` |
-| `vm.c`: native continuation driver and step | Only completed steps publish; operands on VM stack, no model values held by driver; exceptions/cancellation do not replay | `core.gc_continuation.*` |
+| `vm.c`: VM frames | Forced collection at instruction boundaries checks live operands and captures. Exceptions and cancellation preserve prior effects. | `core.gc_vm_frame.*` |
 | `src/builtins/{print,println,input}.c` | Receiver/arguments rooted; output snapshot unmanaged; publish only during blocking I/O, withdraw before model conversion | `core.gc_io.*` |
 | Observation and copy preflights (`gc_protocol.c`, `user_defined_object.c`) | Rooted source, restart borrowed traversal after waits; render/materialize under lock with publication ended | `observation-*`, `copying-*` in `core.gc_module_initialization.*` |
 | `vm.c`: join and terminal condition waits | Thread registry retains result/exception; reviewed join argument rooted; reject initializer join; terminal publication only at depth one | `core.gc_runtime` wait/startup/terminal cases |
@@ -73,12 +73,12 @@ this test deliberately performs only same-thread recursive ownership.
 ## #617 acceptance mapping and remaining work
 
 - Standalone/module VM and nested functions: `core.gc_runtime`; controlled nested
-  executor deferral: `core.gc_dispatch`; saved pending state: continuation and
+  executor deferral: `core.gc_dispatch`; saved pending state: VM frame and
   initializer suites. Finally paths are in runtime tests; constructor snapshots
   retain existing `component.init_snapshot.*` coverage.
 - Both scalar ABIs, borrowed strings, host exception and native errors: runtime
-  adapter, scalar-native and native-wait families. Continuation errors/cancellation:
-  `core.gc_continuation.*`. Entered native bodies never fall back to replay.
+  adapter, scalar-native and native-wait families. VM frame errors/cancellation:
+  `core.gc_vm_frame.*`. Entered native bodies never fall back to replay.
 - Workers, bootstrap, join, terminal waits and reaping: runtime, dispatch, I/O and
   startup families. Module/property/operator/copy waits: initializer family.
 - Arbitrary callbacks, recursive host frames and retained deferred requests:

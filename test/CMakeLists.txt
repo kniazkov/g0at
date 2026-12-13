@@ -631,9 +631,9 @@ add_executable(operator_call_testing src/component/operator_call_testing.c
   src/unit/analysis_test_support.c)
 target_link_libraries(operator_call_testing PRIVATE goat_validation m)
 
-add_executable(native_continuation_testing src/component/native_continuation_testing.c
+add_executable(vm_frame_testing src/component/vm_frame_testing.c
   src/unit/analysis_test_support.c)
-target_link_libraries(native_continuation_testing PRIVATE goat_validation m)
+target_link_libraries(vm_frame_testing PRIVATE goat_validation m)
 
 add_executable(native_operator_testing src/functional/native_operator_testing.c)
 target_link_libraries(native_operator_testing PRIVATE goat_language_execution_support)
@@ -675,7 +675,7 @@ target_link_libraries(gc_acceptance_testing PRIVATE goat_validation m)
 add_custom_target(gc_acceptance_runners DEPENDS
   gc_acceptance_testing gc_dispatch_testing gc_protocol_testing gc_runtime_testing
   gc_scalar_native_testing gc_io_testing gc_module_initialization_testing
-  native_continuation_testing init_snapshot_testing module_thread_lifetime_testing unit_testing)
+  vm_frame_testing init_snapshot_testing module_thread_lifetime_testing unit_testing)
 
 add_executable(gc_policy_testing src/component/gc_policy_testing.c src/unit/analysis_test_support.c)
 target_link_libraries(gc_policy_testing PRIVATE goat_validation m)

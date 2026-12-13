@@ -161,7 +161,7 @@ a selected function through the ordinary method mechanism with the receiver and
 zero actual arguments. Return values use `OPERATOR_RESULT_DISCARD`; missing formal
 arguments remain null and `arguments` is empty.
 
-Both synchronous functions and suspended VM/native continuation calls resume the
+After a synchronous call or a suspended VM call, execution resumes at the
 same `INHERIT` instruction. Resumption consumes neither prototypes nor completed
 constructors again. Once exhausted, the snapshot is released and execution advances
 to the right-hand block. The owner remains `FLOW_NORMAL`: a return there still exits
@@ -174,7 +174,7 @@ unwinding; thread completion also releases outstanding snapshots. Ordinary metho
 access metadata remains attached to selected functions. Automatic selection ignores
 only the access modifier on init, not restrictions inside its body.
 
-`component.native_continuation.init-*` checks VM and native constructors, native
+`component.vm_frame.init-*` checks VM constructors, their
 callers, synchronous builtins, validation before effects, ignored results, nested
 construction, right-block return/finally, preserved throw origins, cancellation,
 backend failure, GC roots and immutable selection. Functional `init_*` fixtures
@@ -183,7 +183,7 @@ clone and object literals keep their ordinary behavior.
 
 ## Constructor lifetime regressions (#532)
 
-The native continuation test driver can force GC after a VM constructor returns
+The VM frame test driver can force GC after a VM constructor returns
 to its owning object context, before the next INHERIT step. It counts and asserts
 that these collections really occurred; the builtin `mark()` also forces GC inside
 init. `init-gc-closure` removes the ancestor's reference to a pending closure before
@@ -191,8 +191,8 @@ both collections and verifies its captured value still contributes to the result
 `init-gc-exception` additionally retains a leaked receiver, verifies earlier writes,
 and proves that later constructors and the right block do not execute.
 `init-gc-reentrant` recursively constructs the same prototype with separate receivers.
-All three require GC-root balance after run, empty operand stack, correct native
-entry/effect counts, no retry, unchanged bytecode and allocator balance after teardown.
+All three require GC-root balance after run, empty operand stack, zero native
+entries and the expected effect counts, no retry, unchanged bytecode and allocator balance after teardown.
 
 Functional fixtures `init_independent_arrays`, `init_shared_array`,
 `init_snapshot_replaced`, `init_shared_function` and `init_clone_once` provide the

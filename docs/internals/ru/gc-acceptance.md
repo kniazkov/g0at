@@ -56,7 +56,7 @@ restart размотанного контекста. После каждого r
 bridge 128 после 127 полных итераций. Проверяются terminal backend failure,
 отсутствие retry/fallback, очистка токенов/корней и отказ следующего run без
 повторного исполнения bridge. Native retry и host cancellation проверяются
-scalar/continuation сценариями того же набора.
+сценариями скалярных вызовов и кадров VM того же набора.
 
 ## Бюджеты памяти
 
@@ -83,9 +83,9 @@ run. Таймаут CTest 90 с ограничивает зависание те
 | Критерий #552 / #618 | Проверки единого набора |
 |---|---|
 | Сборки при смешанном исполнении, ограниченный мусор | `core.gc_acceptance.*`: четыре run, 1024 checkpoint на режим |
-| Временные значения, finally, конструкторы, VM/native модулей | Смешанный workload; `core.gc_continuation.*`, `component.init_snapshot.*`, `core.gc_runtime*` |
+| Временные значения, finally, конструкторы, VM/native модулей | Смешанный workload; `core.gc_vm_frame.*`, `component.init_snapshot.*`, `core.gc_runtime*` |
 | Startup/join/result/reap workers | Смешанный workload, dispatch/native-startup/thread-memory |
-| Блокирующие I/O/native, отсутствие replay при ошибке/retry/отмене | gc_io, scalar-native/native-wait/runtime-native, continuation |
+| Блокирующие I/O/native, отсутствие replay при ошибке/retry/отмене | gc_io, scalar-native/native-wait/runtime-native, кадры VM |
 | Lazy module waits, изменяемый граф, повтор observation/copy | `core.gc_module_initialization.*` |
 | Deferred request, рекурсивный C, отказ, повторный run | Смешанный workload, embedding/protocol/runtime |
 | Корни/refcounts/pools, teardown | ownership/roots/refcounts/sweep/mark/release/pools/stats и баланс fixture |

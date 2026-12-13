@@ -1,4 +1,4 @@
-/** @file native_continuation_testing.c
+/** @file vm_frame_testing.c
  * @copyright 2026 Ivan Kniazkov
  * @brief VM frame lifetimes, receiver resolution and GC at instruction boundaries.
  */

@@ -71,8 +71,8 @@ locals and captures remain lexical. This intentionally changes historical method
 The #533 mode fixtures compare exact output and constructor throw origins with
 optimization none/all in VM and saved GBIN. Native auto/required use optimize all;
 reports assert actual entries and no replay. Required means successful native
-preparation, not native execution of every instruction. Object operations may use
-VM fallback or continuations. Imported-module tests cover private init selection,
+preparation, not native execution of every instruction. The VM can execute
+object operations directly. Imported-module tests cover private init selection,
 body rights, source and persisted module execution, and auto fallback. A library
 factory creates library-owned receivers; direct construction in another module
 still raises FOREIGN_OBJECT if init tries to extend that foreign receiver.
@@ -87,7 +87,7 @@ is not a complete proof of arbitrary bytecode stack depth or control flow.
 
 Executable evidence: functional `method_this_*`, `init_*`; `native.operators.init-modes`
 and `init-trace`; `integration.module_multifile_access.init-*`; and
-`component.native_continuation.init-*`. See the paired book chapters 10 and 25,
+`component.vm_frame.init-*`. See the paired book chapters 10 and 25,
 VM instruction appendix C, and access appendix I.
 
 # Наследование через `->`
@@ -143,7 +143,7 @@ init независимы; присваивание общего массива 
 с оптимизацией none/all в VM и сохранённом GBIN. Native auto/required используют
 optimize all; отчёты проверяют реальные входы и отсутствие повторов. Required означает
 успешную подготовку native, а не нативное исполнение каждой инструкции. Операции
-объектов могут использовать VM fallback или продолжения. Тесты импортированных
+с объектами могут выполняться в VM. Тесты импортированных
 модулей проверяют закрытый init, права тела, исходные и сохранённые модули и auto fallback.
 
 Серия не меняет формат/версию GBIN и не переписывает загруженные инструкции.
@@ -156,5 +156,5 @@ optimize all; отчёты проверяют реальные входы и о�
 
 Исполняемые проверки: functional `method_this_*`, `init_*`; `native.operators.init-modes`
 и `init-trace`; `integration.module_multifile_access.init-*`;
-`component.native_continuation.init-*`. См. парные главы книги 10 и 25,
+`component.vm_frame.init-*`. См. парные главы книги 10 и 25,
 приложение C об инструкциях VM и приложение I о доступе.
