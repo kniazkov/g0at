@@ -18,11 +18,11 @@ core.gc_continuation.init-backend-direct
 core.gc_continuation.init-caller
 core.gc_continuation.init-cancel
 core.gc_continuation.init-cancel-direct
+core.gc_continuation.init-direct-trace
 core.gc_continuation.init-gc-closure
 core.gc_continuation.init-gc-exception
 core.gc_continuation.init-gc-reentrant
 core.gc_continuation.init-method
-core.gc_continuation.init-native-trace
 core.gc_continuation.init-return
 core.gc_continuation.init-snapshot
 core.gc_continuation.init-static
@@ -34,9 +34,9 @@ core.gc_continuation.method-gc
 core.gc_continuation.method-recursion
 core.gc_continuation.method-unwind
 core.gc_continuation.mixed
+core.gc_continuation.nested-closure
 core.gc_continuation.no-replay
 core.gc_continuation.published-finally
-core.gc_continuation.range
 core.gc_continuation.recursion
 core.gc_continuation.strict-bool
 core.gc_continuation.temporaries

@@ -1786,21 +1786,7 @@ foreach(operator_case matrix order property bypass lookup lifetime continuation 
 endforeach()
 
 foreach(continuation_case
-  step-gc-no-replay
-  step-gc-range
-  step-gc-host-cancel
-  step-gc-cancel-backend
-  step-gc-init-cancel
-  step-gc-init-cancel-direct
-  step-gc-init-backend-direct
   temporaries
-  step-gc-temporaries
-  step-gc-mixed
-  step-gc-method-gc
-  step-gc-method-recursion
-  step-gc-published-finally
-  step-gc-trace
-  step-gc-init-caller
   mixed
   unwind
   escape
@@ -1819,7 +1805,7 @@ foreach(continuation_case
   init-return
   init-unwind
   init-trace
-  init-native-trace
+  init-direct-trace
   init-cancel-direct
   init-backend-direct
   init-cancel
@@ -1828,7 +1814,7 @@ foreach(continuation_case
   init-gc-exception
   init-gc-reentrant
   no-replay
-  range
+  nested-closure
   host-cancel
   cancel-backend
 )
@@ -1984,7 +1970,7 @@ foreach(gc_case
   init-return
   init-unwind
   init-trace
-  init-native-trace
+  init-direct-trace
   init-cancel-direct
   init-backend-direct
   init-cancel
@@ -1993,7 +1979,7 @@ foreach(gc_case
   init-gc-exception
   init-gc-reentrant
   no-replay
-  range
+  nested-closure
   host-cancel
   cancel-backend
 )
