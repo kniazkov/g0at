@@ -14,7 +14,7 @@
 #include "model/byte_array.h"
 #include "model/context.h"
 #include "model/gc_refcount.h"
-#include "model/native_continuation_descriptor.h"
+#include "model/native_library.h"
 #include "model/object.h"
 #include "model/process.h"
 #include "model/stream.h"
@@ -1173,10 +1173,17 @@ typedef struct {
     bool drained_by_outer_release;
 } release_callback_t;
 
-static uint32_t GOAT_NATIVE_CALL
-unused_release_test_entry(const goat_native_continuation_context_t *context, uint32_t initial_pc) {
-    (void)context;
-    return initial_pc;
+/** @brief Leave the descriptor as the sole owner of the loaded scalar library. */
+static native_function_descriptor_t *load_release_descriptor(void *owner, void (*cleanup)(void *)) {
+    native_library_result_t loaded = load_native_library(LIFETIME_NATIVE_PATH);
+    native_function_descriptor_t *descriptor = NULL;
+    if (loaded.status == NATIVE_LIBRARY_OK) {
+        descriptor = create_native_function_descriptor(loaded.library, 1);
+        if (descriptor)
+            set_native_library_cleanup(loaded.library, owner, cleanup);
+    }
+    destroy_native_library_result(&loaded);
+    return descriptor;
 }
 
 /** @brief A native descriptor owner can release another object while its host is finalizing. */
@@ -1229,15 +1236,13 @@ bool test_iterative_last_ref_release(void) {
 
     object_t *array = create_array_object(proc, (object_array_t){NULL, 0});
     release_callback_t callback = {.process = proc, .extra_owner = array};
-    const goat_native_continuation_entry_t entry = {.function_id = 1,
-                                                    .instruction_count = 1,
-                                                    .invoke = unused_release_test_entry};
     native_function_descriptor_t *descriptor =
-        create_native_continuation_descriptor(&entry, &callback, release_callback_owner);
-    ASSERT(descriptor);
+        load_release_descriptor(&callback, release_callback_owner);
+    ASSERT(descriptor && get_native_function_entry_count(descriptor) == 1);
     object_t *function =
         create_function_object(proc, NULL, 0, 0, get_root_object(), descriptor, false);
     release_native_function_descriptor(descriptor);
+    ASSERT(!callback.calls);
     DECREF(function);
     ASSERT(callback.calls == 1 && callback.drained_by_outer_release);
     ASSERT(proc->objects.size == baseline && !proc->pending_releases && !proc->draining_releases);
@@ -1337,14 +1342,12 @@ bool test_owning_gc_roots(void) {
     ASSERT(buffer);
     append_substring(buffer, U"root-only", 9);
     root_teardown_probe_t probe = {.process = proc};
-    const goat_native_continuation_entry_t entry = {.function_id = 1,
-                                                    .instruction_count = 1,
-                                                    .invoke = unused_release_test_entry};
     native_function_descriptor_t *descriptor =
-        create_native_continuation_descriptor(&entry, &probe, count_root_resource_release);
-    ASSERT(descriptor);
+        load_release_descriptor(&probe, count_root_resource_release);
+    ASSERT(descriptor && get_native_function_entry_count(descriptor) == 1);
     object_t *fn = create_function_object(proc, NULL, 0, 0, child, descriptor, false);
     release_native_function_descriptor(descriptor);
+    ASSERT(!probe.releases);
     object_t *siblings[] = {child, child};
     object_t *array = create_array_object(proc, (object_array_t){siblings, 2});
     DECREF(child);
