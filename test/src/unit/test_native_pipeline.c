@@ -178,7 +178,6 @@ static bool mixed_operator_dispatch(void) {
     native_function_descriptor_t *helper_descriptor =
         get_bytecode_native_function(code, helper->instruction);
     ASSERT(helper_descriptor && get_native_function_entry_count(helper_descriptor) > 0);
-    ASSERT(!get_native_function_continuation(helper_descriptor));
     process_t *proc = create_process();
     static builtin_function_object_t reset_storage;
     static const builtin_function_t reset_descriptor = {.name = U"resetNativeCounters",

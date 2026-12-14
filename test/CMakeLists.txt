@@ -234,8 +234,10 @@ add_library(module_thread_native_fixture SHARED src/component/module_thread_nati
 target_include_directories(module_thread_native_fixture PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
 add_executable(module_thread_lifetime_testing src/component/module_thread_lifetime_testing.c)
 target_link_libraries(module_thread_lifetime_testing PRIVATE goat_validation m)
-target_compile_definitions(module_thread_lifetime_testing PRIVATE LIFETIME_NATIVE_PATH="$<TARGET_FILE:module_thread_native_fixture>")
-add_dependencies(module_thread_lifetime_testing module_thread_native_fixture)
+foreach(target module_thread_lifetime_testing unit_testing)
+  target_compile_definitions(${target} PRIVATE LIFETIME_NATIVE_PATH="$<TARGET_FILE:module_thread_native_fixture>")
+  add_dependencies(${target} module_thread_native_fixture)
+endforeach()
 
 add_executable(native_toolchain_testing src/component/native_toolchain_testing.c)
 target_link_libraries(native_toolchain_testing PRIVATE core m)
