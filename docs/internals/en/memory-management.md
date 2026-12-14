@@ -155,7 +155,7 @@ workload is described in `test/data/gc-statistics/README.md`.
 | Constructor snapshot (`init_snapshot.c`) | Context owns the snapshot and its handle for an immutable array of receiver and callables | Unregister on completion, unwind, or thread teardown; the registration owns the array | Execution lock |
 | StringBuilder storage (`string_builder.c`, `user_defined_object.c`) | The builder receiver owns the native Unicode buffer; clone/flat copy it, not its pointer | Raw character storage has no Goat edges to mark. Clear the buffer and pointer in object cleanup, including sweep and pooling. The published length is an ordinary traced field; a builder initializer captured by the constructor follows the snapshot row above | Receiver model operations share the execution lock |
 | Function and object graph (`function.c`, `array.c`, `user_defined_object.c`) | Functions retain closure, names and access captures; arrays retain elements; user objects retain prototypes and property edges per type contract | Object mark callbacks walk strong graph edges; normal last release drops owned edges. Pool list entries are not scanned as live values | Execution lock or exclusive host access |
-| Native continuations and builtin operator invocation (`function.c`) | Each invocation holds its own handle to the popped callable or to the receiver/argument aggregate | Unregister after the call; other live VM operands are on contexts/stacks, not implicit C roots | Model lock and existing synchronous invocation contract |
+| Builtin operator invocation (`function.c`) | Each invocation holds its own handle to the popped callable or to the receiver/argument aggregate | Unregister after the call; other live VM operands are on contexts/stacks, not implicit C roots | Model lock and existing synchronous invocation contract |
 | Native ABI descriptors and per-call state (`module_native.c`, `native_services.c`) | Descriptor retains independently loaded code; host owns per-invocation ABI resources | ABI scalars and memory-service blocks are not traced Goat objects. Host cleans up on return, failure or fallback; any Goat object across a possible GC needs an ordinary traced root | No generic callback or allocator safe point |
 | Explicit host roots (`gc.c`, `launcher.c`) | Each handle owns its registration (e.g. REPL session scope) | Trace registered values and release any remaining roots before the heap is disposed | Execution lock or exclusive host access |
 | Temporary C values (`vm.c` and model helpers) | A local may own or borrow a value; `operation_result_t` carries a value, with trace handled separately | Not scanned. Publish every live managed value into rooted state before any collection; local transfer/clone tables, popped operands, return values, pending callback results are not implicit roots | Model lock serializes graph mutation, but taking it does not by itself make a safe point |
@@ -219,7 +219,7 @@ lock. This audit does not certify a general in-run collection boundary.
 |---|---|---|
 | Host outside execution | The caller exclusively owns the process; live managed values use known roots, not C locals | Model-only collection is supported under that contract |
 | VM instruction boundary and worker handoff | Stack/context changes and worker result publication complete under the execution lock before roots are inspected | Queued-callable test covers startup. The production end-of-run test keeps a heap result/exception and original exception trace solely in the completed worker records; finishing an opcode does not certify other suspended paths |
-| Native continuation step, native fallback or builtin callback | The execution lock does not certify C-local owners; the callable and relevant receiver/argument aggregate use explicit owned handles; callback result must be published or protected before inspection | The existing selected continuation/constructor/builtin probes are controlled tests, not permission to trace in arbitrary callbacks or fallback |
+| VM call, native fallback or builtin callback | The execution lock does not certify C-local owners; the callable and relevant receiver/argument aggregate use explicit owned handles; callback result must be published or protected before inspection | The existing selected VM frame/constructor/builtin probes are controlled tests, not permission to trace in arbitrary callbacks or fallback |
 | Pending exception, finally and constructor transition | Root the payload in thread/context state, keep saved return/throw values and the initializer snapshot live until the transition commits; trace metadata has separate ownership | A controlled native fixture observes fresh heap return and exception payloads through finally; test statistics distinguish the known probe from normal end-of-run. Not every transfer or VM/native combination is audited |
 | Join/wait, blocking host I/O, loader or OS reap | Releasing the lock is not a safe point. A permitted test first publishes every live managed reference and prevents mutation until the collector takes the lock | Controlled test-host wait verifies one published result, stable roots and restored recursive lock depth. Arbitrary native/I/O/loader suspension has not been certified |
 | Module readiness and initialization gate | Publish scopes/results with the model lock; initializer mutex does not replace it. Existing module table keeps committed values alive | A general protocol for partially completed inclusion/loading still needs verification |
@@ -241,7 +241,7 @@ are unchanged; controlled test fixtures are not production admissions.
 | Candidate boundary | Designated owner of managed values at admission | Required stable state |
 |---|---|---|
 | VM dispatch, unwind and constructor transitions | Thread stack/context owns operands and pending outcomes, including return and throw values; the constructor snapshot owns its receiver/callables until completion or unwind | Transfers are committed; values are visible from their final owners or explicit owning roots, never solely from a C local |
-| Native continuation, builtin callback, fallback or VM re-entry | The invoking frame owns required callable/arguments; an explicit owning root or committed caller-visible state retains each live managed result | Each nested invocation has published its own live values. A nested call does not inherit admission from an outer call |
+| VM frame, builtin callback, fallback or VM re-entry | The invoking frame owns required callable/arguments; an explicit owning root or committed caller-visible state retains each live managed result | Each nested invocation has published its own live values. A nested call does not inherit admission from an outer call |
 | Worker launch, wait and resume | The published thread state owns startup values; a parked frame or explicit owning root retains suspended values; the completion record owns the outcome after completion | Ownership is established before suspension or handoff and retained until the receiving state owns the values |
 | Module/include loading, initialization or waiting | The module table owns committed state; the initiating frame or an explicit owning root retains provisional managed values and pending outcomes | Publication and synchronization are coherent with the process model lock; readiness gates alone do not grant admission |
 
@@ -280,8 +280,7 @@ allocation-triggered tracing, change #556, complete #552, or unblock #553.
    first test, use `exec_ARRAY`: it puts the result on the operand stack
    and advances the instruction index before returning. Require the top-level
    dispatch path, not merely lock
-   depth or `active_threads == 1`: `run_module_file`, include, continuation
-   stepping and nested VM calls can reach similar control flow. Do not admit
+   depth or `active_threads == 1`: `run_module_file`, include and nested VM calls can reach similar control flow. Do not admit
    while unwinding, during refcount drain or teardown, or after completion of
    the dispatch loop. The first test should retain a heap result only through
    a traced operand slot and verify normal execution after one admitted pass.
@@ -370,7 +369,7 @@ production participant-registration protocol.
 | Boundary | Current implementation | Evidence / refusal |
 |---|---|---|
 | Standalone outer post-ARRAY | Test host only, before scheduling | Initial context, dispatcher depth one, normal and pending flow, published operand result, model lock depth one, no workers or other clients, plus the admission predicate |
-| Nested function, include or continuation | Excluded | Initial-context / dispatcher provenance fails, or the runtime has no request |
+| Nested function, or include | Excluded | Initial-context / dispatcher provenance fails, or the runtime has no request |
 | Module entry, worker and parked participants | Excluded | No request is installed; no concurrent participation protocol exists |
 
 The request is consumed at the first ARRAY even on refusal. The decision does
@@ -496,19 +495,11 @@ The test-only worker publication protocol permits this stable pending exception 
 
 The adjacent native exit callbacks currently produce trace-less errors (or terminate the process); their clear-before-retain code does not reproduce #604. VM result dispatch retains the trace before entering exception dispatch; property-error traces belong to process-owned failed module files. These observations are an ownership audit, not evidence that arbitrary native/module frames are safe to collect.
 
-### Completed native continuation steps (#608)
+### VM frames, errors and cancellation (#608, #610)
 
-The dedicated continuation test driver has a `step-gc-` mode which collects after each returned `context->step`, including `CONTINUE`, `COMPLETE` and `EXCEPTION`. Its host exclusively owns one process with one active thread and holds the model lock. The driver stores only scalar PC/status values; ordinary operand/context/exception roots and the invocation's callable handle must preserve managed values. A completed step may already have destroyed its call frame, so terminal results must be rooted before the driver inspects the status.
-
-Seven scenarios cover temporary array elements and terminal results, mixed native/VM operator calls and arguments, receiver lifetime, recursive methods, fresh heap return/throw through finally, escaping exception traces and constructor callbacks. Counters require one real collection per returned step and one terminal status per invocation, distinguish builtin probes and end-of-run collection, and require garbage to be swept before completion. Existing checks retain their no-replay, root cleanup, allocator balance and immutable bytecode guarantees. The temporary-array scenario has no builtin GC probe.
-
-These are controlled single-thread probes at the driver API boundary. They do not collect inside a step's VM-only nested call, certify arbitrary generated native adapters, or publish parked native workers. Production GC admission remains unchanged.
-
-### Failed continuation steps and host cancellation (#610)
-
-The same controlled probe also collects after `FAILED`, including the early invalid-PC return, before the invocation host cleans up the remaining frame. Seven additional scenarios cover invalid PC, adapter failure after an observable effect, host cancellation, cancellation with backend failure, and cancellation during VM and native initializers. A failure generated by the adapter after a continuing step is counted separately from a failure returned by `step`; each returned step still triggers exactly one collection.
-
-The ordinary failure/cancellation calls receive a fresh heap argument with no outside owner. The fixture verifies its payload before and after collection while its call frame remains live. Terminal status counts distinguish language exceptions from backend/adapter errors. Existing checks require exit code 7 for host cancellation, no spurious exception trace on a clean cancellation, no VM replay, cleared constructor snapshots and invocation roots, balanced allocation and unchanged bytecode. These probes do not authorize production collection during cancellation or failure handling.
+The `component.vm_frame.*` and `core.gc_vm_frame.*` suites check live arguments,
+captures, receivers and exception payloads at instruction boundaries. Cancellation
+releases frames without replaying effects. These cases require no native entry.
 
 ### Borrowed scalar native strings (#612)
 
@@ -538,7 +529,7 @@ An exclusive embedding host can call `configure_gc_boundaries(process, true, tru
 
 Each executor enters a nested participant exclusion before running and leaves it only after its result has been transferred to VM-owned state. Recursive dispatcher entry cannot publish over the outer exclusion. Suspension for a scalar native adapter or blocking builtin preserves this exclusion; callbacks can request collection, but polling defers until the enclosing executor returns. A successful pass immediately withdraws publication before the next instruction or scheduler handoff. The session is closed before end-of-run cleanup, including error/exit paths.
 
-Publication requires model-lock depth one, no module image on the current runtime, no initializer depth and no enclosing executor. Live workers without publication defer collection; joined/reaped terminal workers cease to block it. Consequently a long blocking call, recursive host lock, module execution or live unpublished worker can postpone collection indefinitely. Module entry does not start a forced session yet. These are explicit limitations, not completed #617 acceptance: module-v1/initialization gates, native continuations and real worker/blocking publication still require integration. Automatic thresholds remain off.
+Publication requires model-lock depth one, no module image on the current runtime, no initializer depth and no enclosing executor. Live workers without publication defer collection; joined/reaped terminal workers cease to block it. Consequently a long blocking call, recursive host lock, module execution or live unpublished worker can postpone collection indefinitely. Module entry does not start a forced session yet. These are explicit limitations, not completed #617 acceptance: module-v1/initialization gates, real worker/blocking publication still require integration. Automatic thresholds remain off.
 
 The production-linked test (no replacement VM or direct collector call) compares enabled/disabled execution for recursive calls, closures, array cycles, return-through-finally, caught exceptions and spawn/join. A 500-iteration cycle workload checks a bounded live object count before run ends. Builtin and real scalar-v2 callbacks verify deferred polling while the executor is blocked, including suspend/resume, borrowed strings, retry, native failure and host exceptions. Recursive host depth two is a negative control. Tests check immutable bytecode, results, root/session cleanup and allocator balance.
 
@@ -550,14 +541,9 @@ The production test now runs two workers creating cyclic arrays, with 200 builti
 
 ### Published calls, module entry and waits (#617)
 
-The forced production session now also covers direct module-file entry and native
-continuation instructions. Both dispatchers use the same executor exclusion,
-request, publication, polling and scheduling sequence. CALL/CALLM register owning
-roots for the popped callable and receiver before a reviewed dynamic call can
-transfer its exclusion to a continuation. Each driver step withdraws publication
-before returning to the driver; arbitrary builtin callbacks, operator frames and
-worker startup do not inherit this permission. Constructor/reentrant paths with
-an enclosing exclusion continue to defer collection.
+The VM executes module and ordinary function bytecode. CALL and CALLM protect
+the callable and receiver during argument transfer. Permission to collect at an
+instruction boundary does not extend to an arbitrary nested callback.
 
 The direct module initializer contributes one known recursive model-lock frame.
 Only that wrapper is allowed in addition to the ordinary depth-one boundary;
@@ -582,13 +568,11 @@ implicit descendant waits. Module tests cover cyclic workers and a displaced
 exception. Module-v1 adapters verify temporary borrowed strings, extra actual
 arguments, aliased results, invalid results and recursive lock restoration:
 polling inside the adapter is deferred, with collection enabled after VM return.
-The continuation matrix reruns 31 existing scenarios under production forcing,
-including methods, recursion, finally, constructors, errors and cancellation;
-selected cases require collections inside `step`, not merely elsewhere in `run`.
-Session/root cleanup, bytecode immutability and allocator balance remain checked.
+The 31 VM frame scenarios exercise methods, recursion, finally, constructors,
+errors and cancellation under forced collection. They check session and root
+cleanup, bytecode immutability and allocator balance.
 
-These rules supersede the earlier blanket exclusions for module images,
-continuations and direct join waits. I/O, scalar adapter execution, loader frames,
+These rules cover module images and direct join waits. I/O, scalar adapter execution, loader frames,
 nested initialization gates and unreviewed C callbacks can still postpone GC
 indefinitely. #617 therefore remains open; automatic thresholds (#553) remain off.
 
@@ -760,7 +744,7 @@ callbacks, direct/initializer/startup calls, recursive-host refusal, invalid nat
 results, required resolution failure and optional VM fallback. Both allowed and
 refused polls occur while the resolver has suspended its caller's lock; borrowed
 strings must still survive the subsequent adapter. Existing initialization,
-continuation and real-loader regression suites remain part of validation.
+VM frame and real-loader regression suites remain part of validation.
 
 Remaining #617 work includes the audit of other nested C chains. Custom embedding callbacks have an explicit exclusion;
 they cannot be treated as safe without their own root/publication contract.

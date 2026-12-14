@@ -8,6 +8,8 @@ Updated in #220 against the implemented baseline [5b98271](https://github.com/kn
 
 ## 23.1. Two distinct interfaces
 
+Before entry, the runtime chooses a matching specialization or a VM frame. The compiler emits only complete bodies. Native code can call other native functions and runtime services. It cannot ask the VM to execute individual instructions.
+
 An ABI is the contract between the already-built VM and separately compiled native code. The implementation has two interfaces, not two interchangeable layouts:
 
 - Standalone source/program compilation uses [native_abi.h](../../../include/goat/native_abi.h), `goat_native_query_v2` and `goat_native_*_v2_t`. Its version argument is `GOAT_NATIVE_ABI_VERSION`; the suffix alone is not that number.

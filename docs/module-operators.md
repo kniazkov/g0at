@@ -40,11 +40,7 @@ argument domains. A custom or unknown receiver may invoke arbitrary code, so its
 unknown effects invalidate affected assumptions. A proven invalid operation is
 still a catchable runtime exception, including after serialization.
 
-Typed native scalar entry points do not acquire an object/array ABI. Existing
-[operator continuations](native-operators.md) keep ordinary function frames and
-can return arbitrary runtime values, including saved argument arrays. The
-separate pure scalar resource-retry policy does not replay an entered effectful
-operator continuation.
+Handlers that need objects or arrays use [ordinary VM frames](native-operators.md). A scalar helper can execute natively. The runtime never replays the effects of a handler.
 
 ## Immutable bytecode validation
 

@@ -33,7 +33,7 @@ A computed array on the left, such as `parents -> {}`, supplies its current elem
 
 `->` associates left to right and binds below logical operators but above assignment. Use parentheses to access the result immediately: `(Vector -> { x = 3; }).x`. A constructor exception propagates normally; a `return` inside it returns from the surrounding function. Earlier side effects are not rolled back.
 
-The AST has separate `inheritance` and `prototype list` nodes. `INHERIT` consumes the evaluated prototypes once, enters the new scope, and runs the validated init snapshot; the right-hand block then executes there and `LEAVE` returns the result. Object operations retain VM semantics, including when a native continuation drives VM instructions. A native object representation is not introduced.
+The AST has separate `inheritance` and `prototype list` nodes. `INHERIT` consumes the evaluated prototypes once, enters the new scope, and runs the validated init snapshot; the right-hand block then executes there and `LEAVE` returns the result. Object operations retain VM semantics. A native object representation is not introduced.
 
 
 ## Init and method contract
@@ -104,7 +104,7 @@ VM instruction appendix C, and access appendix I.
 
 Оператор левоассоциативен, его приоритет ниже логических операций и выше присваивания. Для немедленного доступа к результату нужны скобки: `(Vector -> { x = 3; }).x`. Исключения из конструктора распространяются обычным образом; `return` возвращает из окружающей функции. Уже выполненные побочные эффекты не отменяются.
 
-В AST выделены узлы `inheritance` и `prototype list`. Байткод `INHERIT` однократно снимает прототипы со стека, открывает область объекта и вызывает проверенный снимок init; затем выполняется правый блок, `LEAVE` возвращает объект. Операции объектов сохраняют семантику VM, в том числе под управлением native continuation; нативное представление объектов не вводится.
+В AST выделены узлы `inheritance` и `prototype list`. Байткод `INHERIT` однократно снимает прототипы со стека, открывает область объекта и вызывает проверенный снимок init; затем выполняется правый блок, `LEAVE` возвращает объект. Операции объектов сохраняют семантику VM; нативное представление объектов не вводится.
 
 
 ## Контракт init и методов

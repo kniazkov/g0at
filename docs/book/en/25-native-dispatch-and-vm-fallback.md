@@ -149,4 +149,6 @@ CLI policy and reporting are in [native_execution.c](https://github.com/kniazkov
 
 ## Methods and init (#533)
 
-Method and init calls preserve receiver semantics through VM fallback and native continuations. The init chain is validated before calls, and completed effects are not replayed. The init-modes and init-trace native scenarios assert exact bound/attempt/success counts in auto and required modes, including saved GBIN without a compiler or source file. This is hybrid execution, not a native object layout.
+Before entry, the runtime chooses a matching specialization or a VM frame. The compiler emits only complete bodies. Native code can call other native functions and runtime services. It cannot ask the VM to execute individual instructions.
+
+The VM preserves the receiver and validates the init chain before calling constructors. Completed effects are never replayed. Native entry counts can come from independent helpers.
