@@ -7,6 +7,8 @@
 
 /** @brief Platform helpers; diagnostics use the project allocator. */
 void *open_native_library_handle(const char *path, char **diagnostic);
+/** @brief Reject obsolete images by symbol presence, regardless of the export type. */
+bool has_legacy_continuation_export(void *handle);
 void close_native_library_handle(void *handle);
 bool close_native_library_handle_checked(void *handle, char **diagnostic);
 char *copy_native_library_diagnostic(const char *text);

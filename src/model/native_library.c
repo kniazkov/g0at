@@ -203,8 +203,7 @@ native_library_result_t load_native_library(const char *path) {
     native_library_t *library = CALLOC(sizeof(*library));
     atomic_init(&library->references, 1);
     library->handle = handle;
-    goat_native_continuation_query_t legacy;
-    if (get_native_continuation_query(handle, &legacy)) {
+    if (has_legacy_continuation_export(handle)) {
         result.status = NATIVE_LIBRARY_ABI_MISMATCH;
         result.diagnostic =
             copy_native_library_diagnostic("Unsupported native continuation export");
@@ -346,9 +345,8 @@ get_native_function_continuation(const native_function_descriptor_t *function) {
 }
 
 #if !defined(__linux__) && !defined(_WIN32)
-bool get_native_continuation_query(void *handle, goat_native_continuation_query_t *query) {
+bool has_legacy_continuation_export(void *handle) {
     (void)handle;
-    (void)query;
     return false;
 }
 

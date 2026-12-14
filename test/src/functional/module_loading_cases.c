@@ -227,13 +227,12 @@ static void continuation_controls(scenario_run_t *r,
                                   const char *mode) {
     const char *kinds[] = {"continuation-data",
                            "continuation-data-only",
-                           "continuation-version",
-                           "continuation-unreadable",
-                           "continuation-empty",
-                           "continuation-empty-only",
+                           "continuation-function",
+                           "continuation-function-only",
                            "continuation-cross-file"};
     for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i) {
-        const char *base = i == 6 ? loading_two_file_base(f) : loading_base(f);
+        bool multi_file = !strcmp(kinds[i], "continuation-cross-file");
+        const char *base = multi_file ? loading_two_file_base(f) : loading_base(f);
         const char *archive = loading_custom(f, kinds[i], base, kinds[i], false);
         bool rejected = !strcmp(mode, "required");
         loading_owner_t *owner = loading_owner_start(r,
@@ -246,7 +245,7 @@ static void continuation_controls(scenario_run_t *r,
                                                      NULL);
         yyjson_val *result = loading_owner_end(owner, rejected ? 3 : 0, true, false);
         REQUIRE(yyjson_is_obj(result));
-        const char *expected = i == 6 ? "42\n49\n" : "49\n64\n";
+        const char *expected = multi_file ? "42\n49\n" : "49\n64\n";
         loading_owner_expect_output(owner, rejected ? "" : expected);
         if (rejected)
             REQUIRE(number(r, result, "prepare") != 0);
