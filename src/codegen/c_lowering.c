@@ -223,7 +223,9 @@ bool c_emit_function(const node_t *node,
     function_comment(node, builder, indent);
     add_formatted_source(builder, indent, append_string(&signature, U") {"));
     if (context->module_definition) {
-        add_static_source(builder, indent + 1, U"(void)g_context; (void)g_argument_count; (void)g_arguments;");
+        add_static_source(builder,
+                          indent + 1,
+                          U"(void)g_context; (void)g_argument_count; (void)g_arguments;");
         add_static_source(builder, indent + 1, U"uint32_t g_status = g_guard_enter();");
         add_static_source(builder, indent + 1, U"if (g_status != GOAT_NATIVE_OK) return g_status;");
     }

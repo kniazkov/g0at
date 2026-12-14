@@ -13,9 +13,10 @@
 void c_emit_string_status_check(source_builder_t *prelude) {
     /* Pure string operations report invalid ranges as BAD_REQUEST. Keep the existing
        VM retry for language diagnostics without masking ABI or host failures. */
-    add_static_source(prelude,
-                      0,
-                      U"if (g_status == GOAT_NATIVE_BAD_REQUEST) g_status = GOAT_NATIVE_RESOURCE_LIMIT;");
+    add_static_source(
+        prelude,
+        0,
+        U"if (g_status == GOAT_NATIVE_BAD_REQUEST) g_status = GOAT_NATIVE_RESOURCE_LIMIT;");
     c_emit_status_check(prelude);
 }
 
