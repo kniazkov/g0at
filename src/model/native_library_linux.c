@@ -48,14 +48,10 @@ bool get_native_library_query(void *handle, goat_native_query_v2_t *query, char 
     return true;
 }
 
-bool get_native_continuation_query(void *handle, goat_native_continuation_query_t *query) {
+bool has_legacy_continuation_export(void *handle) {
     dlerror();
-    void *address = dlsym(handle, "goat_native_continuation_query");
-    if (dlerror() || !address)
-        return false;
-    _Static_assert(sizeof(*query) == sizeof(address), "POSIX function pointer representation");
-    memcpy(query, &address, sizeof(*query));
-    return true;
+    (void)dlsym(handle, "goat_native_continuation_query");
+    return dlerror() == NULL;
 }
 
 bool close_native_library_handle_checked(void *handle, char **diagnostic) {

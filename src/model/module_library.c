@@ -383,7 +383,7 @@ module_library_result_t load_module_library_observed(const char *path,
         goto failed;
     }
 #endif
-    if (symbol_address(library, "goat_native_continuation_query")) {
+    if (has_legacy_continuation_export(library->handle)) {
         failure = "Unsupported native continuation export";
         goto failed;
     }

@@ -400,15 +400,7 @@ static bool scalar_emission(void) {
     return true;
 }
 
-/** @brief Either query would abort if the loader entered this incompatible library. */
-static bool reject_legacy_library(void) {
-    static const gchar_t source[] =
-        U"#include <stdlib.h>\n"
-        U"#include \"native_abi.h\"\n"
-        U"GOAT_NATIVE_API const goat_native_module_v2_t *GOAT_NATIVE_CALL "
-        U"goat_native_query_v2(uint32_t version) { (void)version; abort(); }\n"
-        U"GOAT_NATIVE_API const void *GOAT_NATIVE_CALL "
-        U"goat_native_continuation_query(uint32_t version) { (void)version; abort(); }\n";
+static bool reject_legacy_export(const gchar_t *source) {
     native_workspace_t *workspace = create_native_workspace();
     ASSERT(workspace);
     native_compile_result_t compiled = compile_native_library(source, compiler, workspace->library);
@@ -419,6 +411,24 @@ static bool reject_legacy_library(void) {
     destroy_native_library_result(&loaded);
     destroy_native_workspace(workspace);
     return true;
+}
+
+/** @brief Reject function and data exports before querying either ABI. */
+static bool reject_legacy_library(void) {
+    static const gchar_t function_export[] =
+        U"#include <stdlib.h>\n"
+        U"#include \"native_abi.h\"\n"
+        U"GOAT_NATIVE_API const goat_native_module_v2_t *GOAT_NATIVE_CALL "
+        U"goat_native_query_v2(uint32_t version) { (void)version; abort(); }\n"
+        U"GOAT_NATIVE_API const void *GOAT_NATIVE_CALL "
+        U"goat_native_continuation_query(uint32_t version) { (void)version; abort(); }\n";
+    static const gchar_t data_export[] =
+        U"#include <stdlib.h>\n"
+        U"#include \"native_abi.h\"\n"
+        U"GOAT_NATIVE_API const goat_native_module_v2_t *GOAT_NATIVE_CALL "
+        U"goat_native_query_v2(uint32_t version) { (void)version; abort(); }\n"
+        U"GOAT_NATIVE_API const unsigned char goat_native_continuation_query[] = {1};\n";
+    return reject_legacy_export(function_export) && reject_legacy_export(data_export);
 }
 
 bool test_native_pipeline(const char *command,

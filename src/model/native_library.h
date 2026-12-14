@@ -57,8 +57,6 @@ void set_native_library_cleanup(native_library_t *library, void *resource, void 
 
 const goat_native_continuation_entry_t *
 get_native_function_continuation(const native_function_descriptor_t *function);
-/** @brief Optional symbol lookup; absence is not an error. */
-bool get_native_continuation_query(void *handle, goat_native_continuation_query_t *query);
 
 /** @brief Copies checked continuation metadata and consumes an owned external image reference. */
 native_function_descriptor_t *
