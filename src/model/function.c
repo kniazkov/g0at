@@ -696,8 +696,7 @@ static bool dynamic_call_impl(object_t *obj,
         INCREF(receiver);
     }
     /* Receiver-sensitive closures cannot use scalar specialization. Independently resolved
-       helpers may still use native code; only a resource-retry barrier disables descendants.
-       Continuation drivers preserve VM name resolution and may execute either kind of frame. */
+       helpers may still use native code; only a resource-retry barrier disables descendants. */
     ctx->native_disabled = ctx->native_disabled || retry;
     ctx->native_receiver_scope = receiver || dfobj->native_disabled;
     ctx->control_flow = FLOW_RETURN;

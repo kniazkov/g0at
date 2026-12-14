@@ -13,8 +13,8 @@ instrumented arrays as owners of the [native resource control](resource-control.
 calling an opcode executor. The current scope is OS-thread-local: a different
 worker cannot append to it when the first worker releases the model lock. Every
 instruction creates a scope, including excluded entries, so an unreviewed nested
-executor cannot borrow its enclosing executor's permission. Nested scopes are excluded unless the reviewed native driver explicitly suspends
-its outer scope. The process pointer only validates scope ownership; no process-global
+executor cannot borrow its enclosing executor's permission. The process pointer
+only validates scope ownership. No process-global
 cleanup queue is used.
 
 The test owner's last-reference destructor calls `release_model_resource`. It
@@ -95,93 +95,23 @@ Debug/Release and sanitizer jobs.
 ctest --test-dir build --output-on-failure -L resource-boundary
 ```
 
-## Reviewed native CALL drivers (#720)
+## VM calls and terminal cleanup (#720, #723, #724)
 
-Before invoking a continuation, `dynamic_call_impl` has registered the callable as
-an explicit root, captured actual arguments in the installed frame, and retained
-the receiver through that frame. CALL/CALLM also register their C owners. The
-driver itself holds only scalar instruction/status values; its frame is in the
-traced context chain until return/unwind.
+CALL and CALLM protect the callable and receiver during argument transfer.
+The call context owns captured arguments. Each cleanup batch belongs to its
+scope. Leaving a nested scope restores the outer queue. Errors and cancellation
+do not replay a handler.
 
-Only with an unblocked participant, no initializer, one execution-lock level and
-an admitted enclosing scope may the driver pause that scope. Inner VM
-instructions then own independent batches, using the same publication/drain barrier.
-This covers native-to-native and native-to-VM helpers. The outer scope is restored
-immediately after the driver returns, before frame teardown or exception propagation.
-Nested arbitrary host/builtin entries cannot borrow this permission. An outer batch
-already containing tasks is neither moved nor drained early; it remains owned by
-the suspended CALL until that executor returns.
-
-Terminal failures, pending outer packages and scalar fallback/retry are covered below. Worker startup is covered below; nested builtin and module initialization remain #728/#718. Resource
-owners are still test-only and these unsupported paths must not be used with them.
-
-Forty additional tests bind real continuation ABI drivers: ten scenarios in native
-and mixed VM/native modes, with forced or explicitly requested GC. Besides the eight
-cases above, method calls retain receiver/argument data and an operation lease outlives
-the model owner. Every case verifies native entry counters, delayed close, peer progress,
-independent peer cleanup and single close/dispose. These are ABI fixture drivers,
-not generated machine-code artifacts. Existing native continuation regressions
-are run separately to check frame and GC protocol behavior.
-
-## Terminal continuation cleanup (#723)
-
-A native failure or host cancellation can destroy a live continuation frame and
-queue its resource in the restored outer CALL scope. Once that full executor
-returns, the same admitted boundary now drains this package even with `native_failed`
-or `exit_requested` set. It publishes roots and releases the execution mutex exactly
-as for an ordinary return. Nested failed drivers restore their scopes before frame
-teardown. Cleanup never replays the body, clears terminal status, or replaces an
-existing exception/exit code with the close callback's error.
-
-Global stop remains global stop: Goat workers stop executing and the GC protocol
-continues to defer collection. Publication is still required; stop is not a reason
-to infer root safety. Native cleanup may wait for an external device/OS peer and
-has no time bound. It must not depend on another instruction in this stopped Goat
-process. Cleanup does not restart workers or add a background shutdown service.
-Resources still owned by stopped worker frames are part of the separate teardown
-work (#708), not evidence that arbitrary process shutdown is already supported.
-
-Thirty tests in `resource_native_failure_testing.c` cover ten failures with a local
-owner, a registered external model owner, or a retained native operation. They include
-FAILED, BAD_REQUEST, invalid PC/next/outcome, premature COMPLETE, a pending exception,
-host cancellation with/without backend failure, and a descriptor fault injected after
-binding. Nested frames unwind once; an independent OS observer obtains the model
-lock during delayed close and verifies publication and terminal GC refusal. Kept
-owners/operations defer their last release until after run; the fixture explicitly
-releases them outside the run, without enabling general host reentry. Root counts,
-context, call scopes, status, silent one-shot close/dispose and memory balance are checked.
-
-## Pending outer CALL packages and scalar audit (#724)
-
-Pausing a scope changes only the OS-thread-local current pointer. A pending package
-contains native records, so retaining it in the suspended C frame adds no hidden GC
-roots. The reviewed CALL already roots its managed callable/receiver/actual arguments.
-Inner instructions cannot borrow, append to or drain this package. Each completes its
-own package before its dependent caller/handler proceeds. On resumption, releases
-from native frame teardown append to the restored outer package; only after the full
-outer executor returns is that package detached and drained, before its caller resumes.
-
-This defines two distinct orders. A resource released by an inner RETURN or nested
-CALL completes before the pending outer package. A resource released while dismantling
-the outer native frame after an exception belongs to that restored package and follows
-its earlier tasks in FIFO order. No early drain is inserted into argument capture or
-frame creation. A retained model owner or native operation delays its own last native
-reference as before. Stop/error paths use the same ownership rule and #723 semantics.
-
-The 18 pending-package tests inject a preallocated obligation from a test argument's
-reference increment during real `dynamic_call_impl` argument capture. They preserve
-the actual function vtable and CALL root wrapper. Return, method receiver, active
-operation, returned/external owner, nested/direct exception and uncaught exception check both orders under
-forced/manual GC while a Goat peer drains an independent resource. Four more pending
-cases cover terminal failure, cancellation, cancellation/backend failure and descriptor
-rejection with the independent OS observer.
+`resource_boundary_testing` checks ordinary VM frames, nested methods,
+exceptions and release ordering. `resource_native_failure_testing` checks
+termination on failure and cancellation with pending cleanup.
 
 ### Native-path audit
 
 | Path | Ownership and replay rule | Evidence / remaining boundary |
 | --- | --- | --- |
-| Reviewed CALL/CALLM continuation, including pending package | Rooted frame/arguments; independent inner scopes; restored outer FIFO | `resource_boundary_testing`, including pending methods and exceptions |
-| Failed/invalid/early continuation, host cancellation | Frame teardown queues into restored scope; stop does not restart workers | `resource_native_failure_testing`, including pending packages |
+| VM CALL/CALLM, including pending package | Rooted frame/arguments; independent inner scopes; restored outer FIFO | `resource_boundary_testing`, including pending methods and exceptions |
+| Execution failure, host cancellation | Frame teardown queues into restored scope; stop does not restart workers | `resource_native_failure_testing`, including pending packages |
 | Scalar v2 success and result aliases | Adapter owns ABI data, no model resource value; outer CALL owns cleanup | `gc_scalar_native_testing` resource mode: alias, substring, copy |
 | Scalar terminal status / host exception | Adapter/body is never replayed; pending package completes once | Resource-mode failure, host-exception, host-bad-status; native/body counters |
 | Scalar pure RESOURCE_LIMIT retry | One entered adapter, then one VM body; CALL package completes before VM body | Resource-mode retry counts adapter/body/close; descendants remain native-disabled |
@@ -207,8 +137,7 @@ not widened. Model resources remain test-only until #717/#718/#708 are complete.
 `program_thread_entry` now owns a resource scope before the first instruction. It
 requires the explicit resource opt-in, an unblocked runtime participant, no initializer
 and exactly one execution-lock level. This scope encloses the full bootstrap
-`call_with_gc_scope` and the final release of the startup callable. A native driver
-may suspend it under the same reviewed root proof as an ordinary CALL.
+`call_with_gc_scope` and the final release of the startup callable.
 
 For a builtin, `static_call` has returned before the scope detaches: its C argument
 array and temporary roots have been released, and the result is on the thread stack
@@ -233,7 +162,7 @@ frames remain the teardown work in #708. Module/recursive host entry remains #71
 
 At the start of #728, there is **no general synchronous builtin-to-Goat callback
 bridge**. `call_object` is not such a bridge: a VM function installs a context for
-later dispatch, while a native continuation can complete synchronously. `run` and
+later dispatch, while a scalar adapter can complete synchronously. `run` and
 `run_module_file` reject an already active execution/session. Calling either from
 a builtin does not provide a nested executor. A new explicit bridge is tracked in
 #731; this audit does not enable one or complete #728/#717.
@@ -246,7 +175,7 @@ These roots do not cover arbitrary additional values created in a builtin's C fr
 
 | Entry | Live C state and existing proof | Synchronous Goat callback? |
 | --- | --- | --- |
-| Dynamic function (function access record) | Captured arguments and context chain; callable root; continuation driver has no additional managed locals | Reviewed native PC driver only; ordinary VM entry installs a context |
+| Dynamic function | Captured arguments, context chain and callable root | VM entry installs a context |
 | `join` | One actual argument, explicit join root; result/exception belongs to worker until transferred | Waits for another worker, not nested execution on this C stack |
 | `print`, `println`, `input` | Rooted arguments; I/O wait protocol; native text buffers, input result created after wait | No |
 | `str`, `format`, Array `toString` | Rooted input graph; observation may wait for module state; C rendering runs under model lock | No user Goat `str` callback is dispatched by this path |
@@ -414,7 +343,7 @@ serves both INCLUDE and IMPORT; the new acceptance fixtures exercise nested INCL
 Explicit cross-image IMPORT acceptance and the final audit remain #744.
 
 The module executor suspends the outer instruction's cleanup scope while driving
-inner instructions. Native CALL drivers and explicit builtin callbacks inherit the
+inner instructions. Explicit builtin callbacks inherit the
 reviewed wrapper depth and preserve separate batches. After each full instruction,
 cleanup publishes its participant, parks the entire initializer gate recursion,
 releases all execution-lock levels, drains its batch, and restores both locks.
@@ -442,7 +371,7 @@ independent Goat worker. They cover return, nested calls, retained/external owne
 explicit repeated close, caught/uncaught exceptions, finally, active operations,
 method arguments/receiver, constructor snapshots, and pending return/throw across
 finally. Each runs with VM/native/mixed outer calls, with/without explicit callbacks,
-and forced/manual/passive GC. The peer proves physical gate availability, checks
+forced, manual or passive GC. The peer proves physical gate availability, checks
 both logical initializer counters, runs bytecode and collections, and drains its
 own package before releasing close. Tests check silent close failure, publication
 success/failure, restored callback depths, and balanced roots/native tasks/memory.
@@ -455,7 +384,7 @@ admission. That gap is addressed by #746 below. Cross-image imports, nonempty
 outer module packages and the remaining host paths continue in #747. #741/#718/#712 remain open; the resource owner remains test-only
 and sweep/teardown remains #708.
 
-## Native operators and constructors (#746)
+## VM operator and constructor calls (#746)
 
 Both VM call sites of `call_operator_handler` now use `call_vm_operator`:
 `execute_selected_operator` and `advance_init_snapshot`. The bridge waits for the
@@ -467,10 +396,9 @@ as an operator does not opt it into blocking, callback, or cleanup protocols.
 Raw model/host calls remain outside this VM bridge.
 
 The selected function and receiver have an explicit GC root scope for the entire
-model call, including native continuation execution and result-policy handling.
+model call, including result-policy handling.
 Actual arguments stay on the operand stack until `dynamic_call_impl` captures them
-in the callee context's argument snapshot. Native CALL machinery then isolates the
-outer package as before. Constructor snapshots retain all remaining functions and
+in the callee context's argument snapshot. Constructor snapshots retain all remaining functions and
 the receiver; pending values and exceptions retain their existing context/thread
 owners. No borrowed constructor-array pointer is reused after the call.
 
@@ -479,12 +407,10 @@ owners. No borrowed constructor-array pointer is reused after the call.
 | Value | Returned object remains owned by the operand stack |
 | Boolean / negated boolean | Type validation and negation run after the call; errors retain their normal trace |
 | Discard (constructor / setter) | The discarded result is released into the restored outer instruction package |
-| Exception | Native boundary preserves the caller; ordinary VM unwinding resumes after the bridge |
+| Exception | The VM unwinds the frame and preserves the original throw site |
 
-Tests now bind the actual snapshot constructors to native drivers; mixed mode binds
-only the final constructor. Another 564 positive cases cover standalone execution,
-direct module entry and nested include, VM/native/mixed and callback-native calls,
-and forced/manual/passive GC. They exercise constructor failure, discarded resource
+Snapshot tests exercise constructors in ordinary VM frames with
+forced, manual or passive GC. They exercise constructor failure, discarded resource
 return, external ownership, active operations, replaced snapshot functions, and
 operator return/throw, retained/external ownership, active operations, explicit
 close, boolean validation, negated fallback, unary and setter discard. Selected
@@ -494,7 +420,7 @@ Six negative builtin-operator cases retain the reentry/GC/callback exclusions an
 their pending outer package. Both suites require silent close failure and balanced
 native tasks, GC roots and memory.
 
-This completes the native constructor/operator part of #744. Cross-image IMPORT,
+This completes the constructor/operator part of #744. Cross-image IMPORT,
 nonempty outer module packages and the final host-path matrix remain #747.
 The model resource remains test-only; sweep/teardown still belongs to #708.
 

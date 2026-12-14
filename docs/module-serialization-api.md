@@ -60,7 +60,7 @@ primitives, not new user-language mutex objects.
   are `INVALID_ARGUMENT`; self-join and cyclic joins are `INVALID_OPERATION`.
 - Both operations are `INVALID_OPERATION` while the caller's
   `initialization_depth` is nonzero. The restriction covers helper functions from
-  every file and native-to-VM paths; it does not affect other ordinary threads.
+  every file; it does not affect other ordinary threads.
   Nested initialization restores its previous depth on all exits. Repeated entry
   to an already ready file does not create a new restricted context.
 - A joined worker exception is observed by the joining program and may be caught.

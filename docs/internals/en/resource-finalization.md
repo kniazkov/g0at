@@ -81,7 +81,7 @@ inferred from a Linux run. Real blocking-I/O progress tests already exist in
 This proposes a general destruction-completion barrier, not a scan for local
 streams or compiler-inserted file closes. Other threads must not inherit or wait
 for an unrelated batch. Reference-counted resources lost on ordinary return must
-finish before caller continuation, including native-to-VM and VM-to-native
+finish before caller continuation, including scalar adapter
 returns. A cyclic local object is not destroyed by DECREF; this proposal does not
 promise detection of every unreachable cycle at every function return. Its close
 obligation arises when GC detects the cycle. If #672 intends the stronger
@@ -149,7 +149,7 @@ use a controllable backend with entry/release/completion signals. While parked,
 a real second Goat worker must make observable progress and complete GC; then a
 host controller releases close. Return/handler continuation must remain blocked
 until its own batch finishes. Shutdown instead checks worker quiescence and drain
-before infrastructure destruction. Cover bytecode, native continuations, startup
+before infrastructure destruction. Cover bytecode, VM calls, startup
 calls, nested builtin calls and initialization boundaries explicitly.
 
 Check returned/externally retained streams remain open; wrapper loss closes a

@@ -169,7 +169,7 @@ At the top level and in an object block, `this` continues to designate that scop
 
 User-defined objects expose an implicit constant `this` property without adding a dictionary entry. The method's explicit receiver binding is kept separately from activation storage and retained as a garbage-collection root until the call frame is removed. Returning or throwing restores the caller's binding; recursive calls have independent frames.
 
-Built-in methods keep their existing receiver handling. A callable object stored in a property still receives itself, not the containing object, through its `"()"` handler. Native continuation execution uses the same VM call-frame rules; scalar specialization must not bypass receiver-dependent semantics. See the [language reference](appendix-b-language.md#section-b-index) and [callable objects](../../operator-call.md).
+Built-in methods keep their existing receiver handling. A callable object stored in a property still receives itself, not the containing object, through its `"()"` handler. Scalar specialization must not bypass receiver-dependent semantics. See the [language reference](appendix-b-language.md#section-b-index) and [callable objects](../../operator-call.md).
 
 ### Nested scopes and an explicit capture
 
@@ -476,4 +476,4 @@ println(inner.x);
 10
 ```
 
-These outputs are checked in VM, persisted GBIN and native continuation paths. Native entry counters are asserted separately; auto success alone does not prove native execution. See [prototype construction](../../prototype-inheritance.md) for the full contract and compatibility boundary.
+These outputs are checked with source and saved GBIN. Native entry counters are asserted separately; auto success alone does not prove native execution. See [prototype construction](../../prototype-inheritance.md) for the full contract and compatibility boundary.

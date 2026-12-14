@@ -119,7 +119,7 @@ Compound assignments and `++`/`--` retain variable/property/index targets once. 
 
 In `obj.method()` and `obj["method"]()`, `this` is the receiver, including for inherited methods. In a plain `f()` it is the call scope; extracting a function does not bind a receiver. See [Section 10.8](10-contexts-and-closures.md#section-10-8).
 
-Indexing reuses `GETINDEX`/`SETINDEX` with their index counts and the shared operator continuation. Native handler integration belongs to #503. C/CTest coverage includes plain/optimized execution, source reconstruction, freshly decoded bytecode, immutable images, GC and exceptions.
+Indexing reuses `GETINDEX`/`SETINDEX` with their index counts and the shared VM operator dispatch. C/CTest coverage includes plain/optimized execution, source reconstruction, freshly decoded bytecode, immutable images, GC and exceptions.
 
 
 ## Arrays
@@ -152,7 +152,6 @@ and cyclic dictionary references become `{...}`. Garbage collection traverses
 elements and reclaims unreachable cycles, including mixed array/object cycles.
 
 Array values use the shared runtime, not a general typed native array ABI.
-Native operator continuations can use that runtime (see below).
 Newlines do not terminate expressions:
 use a semicolon between separate expressions `a; [1]`, since `a[1]` is indexing.
 
@@ -212,8 +211,7 @@ unwinding under the ordinary object-lifetime rules.
 The binding preserves the same observable values in VM and mixed native execution,
 including saved modules. [Native arguments](../../native-arguments.md) describes
 typed lowering of proven counts and element reads; unsupported typed expressions
-use the shared runtime. [Native operator continuations](../../native-operators.md)
-support operator-bearing functions without changing their language semantics.
+use the VM. See [operator dispatch](../../native-operators.md).
 
 ## Operator overloading
 

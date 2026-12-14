@@ -86,6 +86,15 @@ static fs_kind_t kind(scenario_run_t *r, const char *p) {
     return i.kind;
 }
 
+static void require_absent(scenario_run_t *r, const char *path) {
+    fs_error_t error = {0};
+    fs_info_t info;
+    bool found = inspect_fs_path(path, false, &info, &error);
+    bool absent = !found && error.status == FS_NOT_FOUND;
+    clear_fs_error(&error);
+    REQUIRE(absent);
+}
+
 static void move(scenario_run_t *r, const char *a, const char *b) {
     fs_error_t e = {0};
     bool ok = rename_fs_path(a, b, &e);
@@ -254,6 +263,7 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     const char *package = join(r, root, "relocated package");
     move(r, old, package);
     language_remove(r, unpacked);
+    require_absent(r, join(r, package, "include/goat/native_continuation.h"));
     const char *required[] = {"include/goat/native_abi.h",
                               "include/goat/native_runtime.h",
                               "include/goat/native_strings.h",
@@ -344,6 +354,7 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     language_remove(r, probe_source);
     command(r, probe, ARGS(NULL), work, isolated, 30);
     output(r, RUN(env, "--save-c", source), "");
+    require_absent(r, join(r, work, "native_continuation.h"));
     equal(r, join(r, work, "libgoat_native.a"), join(r, package, "lib/libgoat_native.a"));
     language_remove(r, join(r, work, "libgoat_native.a"));
     const char *headers[] = {"native_abi.h", "native_runtime.h", "native_strings.h"};

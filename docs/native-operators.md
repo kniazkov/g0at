@@ -1,39 +1,19 @@
-# Native operator continuations
+# Operators and native execution
 
-[Русский](native-operators.ru.md)
+Before entry, the runtime chooses a matching specialization or a VM frame. The compiler emits only complete bodies. Native code can call other native functions and runtime services. It cannot ask the VM to execute individual instructions.
 
-User-defined operators use the same selection, access checks, receiver, actual
-arguments and result contracts in VM and mixed native execution. Numeric/string
-specializations retain their existing typed C implementation. Operator-bearing
-functions that cannot use that implementation may instead have a compiled
-continuation.
+## Mixed execution
 
-## What executes natively
+In `native.native_pipeline`, `caller` evaluates `a + b`. Object `a` supplies
+an addition handler that checks its receiver and arguments, calls `helper(40)`
+and returns an object whose `value` is 41. The VM runs both `caller` and the
+handler. Only `helper(n)`, which returns `n + 1`, gets a C body. When it
+returns, the VM resumes the handler.
 
-A continuation is generated C with a dispatch case for each original instruction
-in one function body. The compiled driver selects the next case and calls a host
-service for one original instruction. The host uses the existing operator/runtime
-implementation. If that instruction calls a VM handler, the service executes the
-nested call until control returns to the suspended function. A handler may itself
-call an independently safe typed native helper. This is a runtime-assisted native
-path, not a claim that object arithmetic has become unboxed arithmetic or that
-these calls are faster than VM execution.
+## VM semantics
 
-The driver never hands its complete function body to a VM fallback. Its original
-instruction addresses refer to the unchanged bytecode image. A separate optional
-`goat_native_continuation_query` export identifies these functions; they do not
-pretend to have scalar signatures or purity guarantees. Existing scalar entry
-layouts and bytecode version remain unchanged.
-
-## Values, effects and exceptions
-
-The ordinary function frame is created before entering a continuation. It owns
-lexical access, the original receiver and all actual arguments, including extra
-arguments and missing-formal null bindings. The VM stack and contexts retain
-arbitrary object results and GC roots. Escaped arrays and closures use their
-ordinary lifetimes.
-
-Every runtime step uses the existing instruction semantics. In particular:
+The call frame retains the receiver, lexical environment and actual arguments.
+VM contexts and the operand stack keep object references visible to GC.
 
 - Arithmetic, bitwise, unary and call handlers may return any value.
 - Comparison, logical and negation handlers require a strict boolean result.
@@ -44,40 +24,9 @@ Every runtime step uses the existing instruction semantics. In particular:
   receiver, indices and right-hand effects exactly once.
 - Method/operator access checks and private/protected boundaries are preserved.
 
-An exception leaving the native function stops at a distinct native boundary
-before the suspended C invocation is released. The original exception and trace
-then continue through the caller's normal VM unwinding. No entered continuation
-is replayed after an exception, backend error or resource failure. The existing
-pure typed-adapter retry policy is separate. Host cancellation retains its requested
-status after frame cleanup; it is not reclassified as a native backend failure.
-Language exit remains nonreturning process termination.
-
 ## Saved modules
 
-The optional continuation export travels inside the normal native library in a
-ZIP module. Loading validates image ownership, metadata, function identity and
-original instruction ranges before binding. No source or compiler is needed to
-execute the saved library. Native-off mode uses the same original VM bytecode.
-
-A variant may contain zero scalar specializations when it contains genuine
-continuations. Only the two scalar-specialization array minimum-length rules are
-relaxed; schema fields and format versions are unchanged. Native-required mode
-must still find actual usable native functions, not merely an empty array or an
-unvalidated symbol. Continuation-bearing variants are loaded and validated during
-preparation; scalar-only variants keep their existing lazy resolution.
-
-## Verification
-
-The focused component tests check real compiled C invocation, a VM-only handler
-and a native helper, exact entry counts, arbitrary object identity, strict boolean
-failure, finally blocks, recursive GC, terminal errors and unchanged bytecode.
-Generated-driver tests separately verify dispatch, status propagation and invalid
-PC rejection. The `native.operators.*` C/CTest scenarios compare all operator
-families in unoptimized/optimized VM, native auto/required and source-less,
-compiler-less persisted execution. A native flag alone is not evidence that a
-function entered native code.
-
-This change does not add opcodes, change precedence, overload ordinary assignment
-or property-dot access, migrate old bytecode, or rewrite executable images. See
-[cross-module ownership, analysis and serialization](module-operators.md) for the
-module persistence contracts and their additional regression matrix.
+An export named `goat_native_continuation_query` disqualifies the entire native
+image before binding. In `auto` mode the module may run as bytecode. In
+`required` mode the main module needs a compatible native function of its own.
+See the [format](module-format-v1/README.md) and [module operators](module-operators.md).

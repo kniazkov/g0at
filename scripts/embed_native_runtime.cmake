@@ -8,7 +8,6 @@ set(output "/* Generated from public native headers and the built archive; do no
 foreach(name
   unicode
   native_abi
-  native_continuation
   native_runtime
   native_strings
   module_abi
