@@ -199,15 +199,25 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
                 append_string(&call, U", ");
             append_string_value(&call, arguments[i]);
         }
-        string_value_t expression = append_char(&call, U')');
         value = format_string(U"g_t%zu", context->temporary_count++);
-        add_source(prelude,
-                   0,
-                   U"%s%s %s = %s;",
-                   type == C_VALUE_DOUBLE ? U"volatile " : U"",
-                   c_type_name(type),
-                   value.data,
-                   expression.data);
+        if (context->module_definition) {
+            append_string(&call, U", &");
+            append_string_value(&call, value);
+        }
+        string_value_t expression = append_char(&call, U')');
+        if (context->module_definition) {
+            add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
+            add_source(prelude, 0, U"g_status = %s;", expression.data);
+            c_emit_status_check(prelude);
+        } else {
+            add_source(prelude,
+                       0,
+                       U"%s%s %s = %s;",
+                       type == C_VALUE_DOUBLE ? U"volatile " : U"",
+                       c_type_name(type),
+                       value.data,
+                       expression.data);
+        }
         FREE_STRING(expression);
     }
     for (size_t i = 0; i < count; i++)
@@ -230,7 +240,8 @@ void c_emit_prototype(const function_summary_t *summary,
     c_generation_context_t target = {.summary = summary};
     string_builder_t declaration;
     init_string_builder(&declaration, 64);
-    append_string(&declaration, c_type_name(c_generation_return_type(&target)));
+    const gchar_t *result = c_type_name(c_generation_return_type(&target));
+    append_string(&declaration, with_allocator ? U"uint32_t" : result);
     append_char(&declaration, U' ');
     append_substring(&declaration, name.data, name.length);
     append_char(&declaration, U'(');
@@ -244,6 +255,11 @@ void c_emit_prototype(const function_summary_t *summary,
         if (i || with_allocator)
             append_string(&declaration, U", ");
         append_string(&declaration, c_type_name(c_generation_parameter_type(&target, i)));
+    }
+    if (with_allocator) {
+        append_string(&declaration, U", ");
+        append_string(&declaration, result);
+        append_string(&declaration, U" *");
     }
     add_formatted_source(builder, 0, append_string(&declaration, U");"));
 }

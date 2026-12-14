@@ -7,6 +7,8 @@
 #include "c_generation.h"
 #include "goat/unicode.h"
 
+/** @brief Translate string domain failures before propagating the status. */
+void c_emit_string_status_check(source_builder_t *prelude);
 /** @brief Emits str for a captured primitive; strings pass through unchanged. */
 string_value_t c_string_from_value(source_builder_t *prelude,
                                    c_generation_context_t *context,

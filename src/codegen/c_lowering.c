@@ -87,6 +87,13 @@ c_real_literal(const node_t *node, c_generation_context_t *context, double value
     return literal(node, context, C_VALUE_DOUBLE, format_string(U"(%a)", text), value != 0.0);
 }
 
+void c_emit_status_check(source_builder_t *prelude) {
+    add_static_source(prelude, 0, U"if (g_status != GOAT_NATIVE_OK) {");
+    add_static_source(prelude, 1, U"g_guard_leave();");
+    add_static_source(prelude, 1, U"return g_status;");
+    add_static_source(prelude, 0, U"}");
+}
+
 bool c_emit_return(const node_t *node,
                    c_generation_context_t *context,
                    source_builder_t *builder,
@@ -100,9 +107,13 @@ bool c_emit_return(const node_t *node,
     bool valid = expression.type == c_generation_return_type(context);
     if (valid) {
         c_emit_prelude(expression.prelude, builder, indent);
-        if (context->module_definition)
+        if (context->module_definition) {
+            add_source(builder, indent, U"*g_out = %s;", expression.value.data);
             add_static_source(builder, indent, U"g_guard_leave();");
-        add_source(builder, indent, U"return %s;", expression.value.data);
+            add_static_source(builder, indent, U"return GOAT_NATIVE_OK;");
+        } else {
+            add_source(builder, indent, U"return %s;", expression.value.data);
+        }
     }
     context->terminates = valid;
     destroy_c_expression(&expression);
@@ -175,8 +186,9 @@ bool c_emit_function(const node_t *node,
     string_builder_t signature;
     init_string_builder(&signature, 64);
     if (context->module_definition)
-        append_string(&signature, U"__attribute__((noinline)) ");
-    append_string(&signature, c_type_name(c_generation_return_type(context)));
+        append_string(&signature, U"__attribute__((noinline)) uint32_t");
+    else
+        append_string(&signature, c_type_name(c_generation_return_type(context)));
     append_char(&signature, U' ');
     append_substring(&signature, context->function_name.data, context->function_name.length);
     append_char(&signature, U'(');
@@ -198,6 +210,11 @@ bool c_emit_function(const node_t *node,
         append_char(&signature, U' ');
         append_string_value(&signature, name);
     }
+    if (context->module_definition) {
+        append_string(&signature, U", ");
+        append_string(&signature, c_type_name(c_generation_return_type(context)));
+        append_string(&signature, U" *g_out");
+    }
     if (count)
         context->bindings = &bindings[count - 1];
     bool prototypes =
@@ -205,11 +222,11 @@ bool c_emit_function(const node_t *node,
     add_static_source(builder, 0, U"");
     function_comment(node, builder, indent);
     add_formatted_source(builder, indent, append_string(&signature, U") {"));
-    if (context->module_definition)
-        add_static_source(
-            builder,
-            indent + 1,
-            U"(void)g_context; (void)g_argument_count; (void)g_arguments; g_guard_enter();");
+    if (context->module_definition) {
+        add_static_source(builder, indent + 1, U"(void)g_context; (void)g_argument_count; (void)g_arguments;");
+        add_static_source(builder, indent + 1, U"uint32_t g_status = g_guard_enter();");
+        add_static_source(builder, indent + 1, U"if (g_status != GOAT_NATIVE_OK) return g_status;");
+    }
     for (size_t i = 0; i < count; i++)
         add_source(builder, indent + 1, U"(void)%s;", bindings[i].name.data);
     bool success = prototypes

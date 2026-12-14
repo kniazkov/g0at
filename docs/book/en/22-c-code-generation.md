@@ -165,6 +165,19 @@ cp docs/book/examples/22-native-module.goat build/book-native/module.goat
 ./target/goat --save-c build/book-native/module.goat
 ```
 
-This creates `module.c` beside the source. Look for integer and real specializations of both functions, temporaries, forward declarations, and adapters. `calculate` calls the typed C function for `twice` directly; no ABI packing is needed between these two functions.
+This creates `module.c` beside the source. Look for integer and real specializations of both functions, temporaries, forward declarations, and adapters. `calculate` calls the typed C function for `twice` directly.
+
+Each internal specialization receives the context, the original argument count and vector for `arguments`, typed parameters by value and a final result pointer. In the integer specialization, `calculate` calls `twice` as follows.
+
+```c
+int64_t g_t2;
+g_status = g_f1_i_(g_context, 1, g_args1, g_t0, &g_t2);
+if (g_status != GOAT_NATIVE_OK) {
+    g_guard_leave();
+    return g_status;
+}
+```
+
+Only a successful call makes `g_t2` readable. Passing a string copies its descriptor, preserving the original buffer address and length. The adapter publishes a result only on success.
 
 Body lowering is implemented in [c_lowering.c](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/src/codegen/c_lowering.c). Numeric-semantics and module-inventory checks are in [check_c_generation.sh](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/scripts/check_c_generation.sh) and [check_c_module.sh](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/scripts/check_c_module.sh). The next chapter explains the adapter code surrounding the computations themselves.

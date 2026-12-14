@@ -18,12 +18,22 @@ compile() {
 }
 # Direct internal calls must supply the same original actual values as the typed formals.
 cat > "$output_dir/direct_call.h" <<'C'
-#define CALL_I(function, arg) \
-    function(&allocator, 1, (const goat_native_value_v2_t[]) { \
-        {.type = GOAT_NATIVE_I64, .value.integer = (arg)} }, (arg))
-#define CALL_R(function, arg) \
-    function(&allocator, 1, (const goat_native_value_v2_t[]) { \
-        {.type = GOAT_NATIVE_F64, .value.real = (arg)} }, (arg))
+#define DEFINE_CALL(name, input, output, tag, field) \
+    static inline output name(const goat_native_context_v2_t *ctx, \
+                              uint32_t (*fn)(const goat_native_context_v2_t *, uint32_t, \
+                                             const goat_native_value_v2_t *, input, output *), \
+                              input arg) { \
+        const goat_native_value_v2_t actual = {.type = tag, .value.field = arg}; \
+        output result; \
+        if (fn(ctx, 1, &actual, arg, &result) != GOAT_NATIVE_OK) abort(); \
+        return result; \
+    }
+DEFINE_CALL(call_i, int64_t, int64_t, GOAT_NATIVE_I64, integer)
+DEFINE_CALL(call_ir, int64_t, double, GOAT_NATIVE_I64, integer)
+DEFINE_CALL(call_r, double, double, GOAT_NATIVE_F64, real)
+#define CALL_I(function, arg) call_i(&allocator, function, arg)
+#define CALL_IR(function, arg) call_ir(&allocator, function, arg)
+#define CALL_R(function, arg) call_r(&allocator, function, arg)
 C
 cat > "$output_dir/recursive-sample.goat" <<'GOAT'
 const fib=func(n){if(n<1)return 0;if(n==1)return 1;return fib(n-1)+fib(n-2);};
@@ -48,6 +58,17 @@ cat > "$output_dir/driver.c" <<'C'
 #include "recursive-sample.c"
 int main(void) {
     goat_native_context_v2_t allocator = test_context();
+    const goat_native_value_v2_t actual = {.type = GOAT_NATIVE_I64, .value.integer = 2};
+    g_native_guard_t guard = {.origin = (uintptr_t)&guard};
+    g_guard = &guard;
+    /* Reject the direct entry, then fail one level down in fib(2). */
+    for (unsigned depth = 32; depth >= 31; --depth) {
+        guard.depth = depth;
+        int64_t result = -777;
+        if (g_f1_i_(&allocator, 1, &actual, 2, &result) != GOAT_NATIVE_RESOURCE_LIMIT ||
+            result != -777 || guard.depth != depth) return 1;
+    }
+    g_guard = NULL;
     return CALL_I(g_f1_i_, 10)!=55 || CALL_I(g_f1_i_, 11)!=89 ||
            CALL_I(g_f2_i_, 4)!=8 || CALL_R(g_f2_r_, 0.25)!=0.5 ||
            CALL_I(g_f3_i_, 0)!=1 || CALL_I(g_f3_i_, 2)!=2;
@@ -75,12 +96,35 @@ int main(void) {
         {.type = GOAT_NATIVE_I64, .value.integer = 5},
         {.type = GOAT_NATIVE_NULL}
     };
-    return g_f1_i_(&allocator, 3, actuals, 4) != 7 ||
+    int64_t result;
+    return g_f1_i_(&allocator, 3, actuals, 4, &result) != GOAT_NATIVE_OK || result != 7 ||
            CALL_I(g_f1_i_, 4) != 5 || CALL_I(g_f2_i_, 4) != 11;
 }
 C
 compile "$output_dir/arguments_driver.c" -lm -o "$output_dir/arguments.exe"
 "$output_dir/arguments.exe"
+ok
+current='typed string calls borrow the original code units'
+cat > "$output_dir/borrow.goat" <<'GOAT'
+const identity=func(s){return s;};
+const nested=func(s){return identity(s);};
+identity("abc");nested("abc");
+GOAT
+"$interpreter" --print-c "$output_dir/borrow.goat" > "$output_dir/borrow.c"
+cat > "$output_dir/borrow_driver.c" <<'C'
+#include "test_allocator.h"
+#include "borrow.c"
+int main(void) {
+    goat_native_context_v2_t allocator = test_context();
+    const gchar_t text[] = {65, 0, 66};
+    goat_native_string_view_v2_t input = {text, 3}, output;
+    const goat_native_value_v2_t actual = {.type = GOAT_NATIVE_STRING, .value.string = &input};
+    return g_f2_s_(&allocator, 1, &actual, input, &output) != GOAT_NATIVE_OK ||
+           output.data != text || output.length != 3;
+}
+C
+compile "$output_dir/borrow_driver.c" -lm -o "$output_dir/borrow.exe"
+"$output_dir/borrow.exe"
 ok
 current='save-only mode and analysis sidecar'
 "$interpreter" --save-c --save-analysis "$output_dir/report.txt" "$output_dir/recursive-sample.goat" > "$output_dir/stdout.txt"
@@ -179,7 +223,7 @@ int main(void) {
            CALL_R(g_f4_r_, -0.25)!=4.75 || CALL_R(g_f4_r_, 0x1p63)!=0x1p63 ||
            !isnan(CALL_R(g_f4_r_, NAN)) || CALL_R(g_f4_r_, INFINITY)!=INFINITY ||
            CALL_I(g_f5_i_, 100)!=2 || CALL_I(g_f6_i_, -10)!=-4 ||
-           !signbit(CALL_I(g_f7_i_, 0)) || CALL_I(g_f8_i_, -1)!=INT64_MAX-1;
+           !signbit(CALL_IR(g_f7_i_, 0)) || CALL_I(g_f8_i_, -1)!=INT64_MAX-1;
 }
 C
 compile -c "$output_dir/replacement.c" -o "$output_dir/replacement.o"
@@ -216,7 +260,7 @@ cat > "$output_dir/deleted_driver.c" <<'C'
 #include "deleted.c"
 int main(void) {
     goat_native_context_v2_t allocator = test_context();
-    return CALL_I(g_f1_i_, -7)!=-7.0 || CALL_R(g_f1_r_, 0.25)!=0.25 ||
+    return CALL_IR(g_f1_i_, -7)!=-7.0 || CALL_R(g_f1_r_, 0.25)!=0.25 ||
            !isnan(CALL_R(g_f1_r_, NAN)) || !signbit(CALL_R(g_f1_r_, -0.0)) ||
            CALL_I(g_f2_i_, INT64_MIN)!=INT64_MIN || CALL_I(g_f3_i_, INT64_MAX)!=INT64_MAX ||
            CALL_I(g_f5_i_, 9)!=9 || CALL_I(g_f6_i_, 9)!=10 ||

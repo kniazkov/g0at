@@ -69,11 +69,11 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
         add_source(prelude, 0, U"goat_native_string_buffer_v2_t %s = {0};", buffer.data);
         add_source(prelude,
                    0,
-                   U"if (goat_native_string_concat(g_context, %s, %s, &%s) != GOAT_NATIVE_OK) "
-                   U"longjmp(g_guard->recovery, 1);",
+                   U"g_status = goat_native_string_concat(g_context, %s, %s, &%s);",
                    a.data,
                    b.data,
                    buffer.data);
+        c_emit_string_status_check(prelude);
         string_value_t value = format_string(U"goat_native_string_view(%s)", buffer.data);
         FREE_STRING(a);
         FREE_STRING(b);
