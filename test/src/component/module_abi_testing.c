@@ -69,12 +69,12 @@ static goat_module_services_v1 services = {
     .to_lower = lower,
 };
 
-static uint32_t GOAT_MODULE_CALL adapter(uint32_t version,
-                                         const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL adapter(const goat_module_context_v1 *context,
+                                         uint32_t version,
                                          uint32_t count,
                                          const goat_module_value_v1 *arguments,
                                          goat_module_value_v1 *result) {
-    assert(version == 1);
+    assert(version == GOAT_MODULE_ABI_VERSION);
     assert(!result->tag && !result->reserved && !result->payload);
     assert(!count || arguments);
     fixture_state *state = context->state;
@@ -364,7 +364,7 @@ static void load_fixture(const char *path, size_t descriptor_size) {
 #ifdef _WIN32
     HMODULE module = LoadLibraryA(path);
     assert(module);
-    FARPROC function = GetProcAddress(module, "goat_fn_1_v1");
+    FARPROC function = GetProcAddress(module, "goat_fn_1_v2");
     FARPROC descriptor_address = GetProcAddress(module, "goat_module_descriptor_v1");
     const void *descriptor;
     assert(sizeof(descriptor) == sizeof(descriptor_address));
@@ -374,7 +374,7 @@ static void load_fixture(const char *path, size_t descriptor_size) {
     if (!module)
         fprintf(stderr, "%s\n", dlerror());
     assert(module);
-    void *function = dlsym(module, "goat_fn_1_v1");
+    void *function = dlsym(module, "goat_fn_1_v2");
     const void *descriptor = dlsym(module, "goat_module_descriptor_v1");
 #endif
     assert(function && descriptor);
@@ -382,7 +382,7 @@ static void load_fixture(const char *path, size_t descriptor_size) {
      * by the test producer, never inferred from potentially hostile memory. */
     yyjson_doc *doc = NULL;
     assert(goat_module_descriptor_read(descriptor, descriptor_size, &doc) == GOAT_ABI_OK);
-    goat_module_adapter_v1 invoke;
+    goat_module_adapter_v2 invoke;
     assert(sizeof(invoke) == sizeof(function));
     memcpy(&invoke, &function, sizeof(invoke));
     fixture_state state = {0};
@@ -411,7 +411,7 @@ static void load_fixture(const char *path, size_t descriptor_size) {
 #else
     assert(dlclose(module) == 0);
 #endif
-    printf("Real module-v1 adapter returned 42 (%zu-bit process)\n", sizeof(void *) * 8);
+    printf("Real module ABI 2 adapter returned 42 (%zu-bit process)\n", sizeof(void *) * 8);
 }
 
 int main(int argc, char **argv) {

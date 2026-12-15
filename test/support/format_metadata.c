@@ -364,7 +364,7 @@ bool format_metadata_guards_overlap(yyjson_mut_val *a, yyjson_mut_val *b) {
 static bool
 guards(yyjson_mut_val *variant, yyjson_mut_val *functions, char *error, size_t error_size) {
     yyjson_mut_val *entries = GET(variant, "specializations");
-    bool v2 = yyjson_mut_get_uint(GET(variant, "goatAbiVersion")) == 2;
+    uint64_t abi = yyjson_mut_get_uint(GET(variant, "goatAbiVersion"));
     REQUIRE(distinct(entries, specialization_compare), "duplicate specializationId");
     REQUIRE(distinct(entries, symbol_compare), "duplicate native symbol");
     size_t i, n;
@@ -382,7 +382,8 @@ guards(yyjson_mut_val *variant, yyjson_mut_val *functions, char *error, size_t e
                 found = yyjson_mut_arr_size(GET(f, "parameters")) == yyjson_mut_arr_size(arguments);
             REQUIRE(found, "specialization arity");
         }
-        REQUIRE(is(GET(sig, "id"), v2 ? "goat.adapter.v2" : "goat.adapter.v1"), "adapter version");
+        bool v2 = is(GET(sig, "id"), "goat.adapter.v2");
+        REQUIRE(abi > 2 || abi == (v2 ? 2u : 1u), "adapter version");
         char symbol[64];
         snprintf(symbol,
                  sizeof(symbol),

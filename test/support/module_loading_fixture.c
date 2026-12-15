@@ -332,7 +332,7 @@ const char *loading_custom(loading_fixture_t *f,
     REQUIRE(description);
     yyjson_mut_doc_set_root(doc, description);
     REQUIRE(yyjson_mut_obj_add_uint(doc, description, "formatVersion", 1)
-            && yyjson_mut_obj_add_uint(doc, description, "goatAbiVersion", 1));
+            && yyjson_mut_obj_add_uint(doc, description, "goatAbiVersion", 2));
     const char *keys[] = {"module", "version", "mainHash", "target", "specializations"};
     yyjson_mut_val *values[] = {yyjson_mut_obj_get(root(a), "name"),
                                 yyjson_mut_obj_get(root(a), "version"),
@@ -432,8 +432,8 @@ const char *loading_custom(loading_fixture_t *f,
                     || symbol[j] == '_' || (j && symbol[j] >= '0' && symbol[j] <= '9'));
         ok = ok
              && fprintf(file,
-                        "\nGOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL %s(uint32_t abi,const "
-                        "goat_module_context_v1*c,uint32_t n,const "
+                        "\nGOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL %s(const "
+                        "goat_module_context_v1*c,uint32_t abi,uint32_t n,const "
                         "goat_module_value_v1*a,goat_module_value_v1*r){(void)abi;(void)c;(void)n;"
                         "mark('C');\n",
                         symbol)
@@ -506,21 +506,21 @@ loading_transform(loading_fixture_t *f, const char *name, const char *original, 
     if (!strcmp(kind, "plain")) {
         REQUIRE(
             yyjson_mut_obj_put(root(a), yyjson_mut_str(a->doc, "native"), yyjson_mut_arr(a->doc)));
-    } else if (!strcmp(kind, "abi2")) {
+    } else if (!strcmp(kind, "abi1")) {
         /* Change only the manifest. Selection must stop before extracting the library. */
         yyjson_mut_val *v = variant(r, a);
-        REQUIRE(yyjson_mut_set_uint(yyjson_mut_obj_get(v, "goatAbiVersion"), 2));
+        REQUIRE(yyjson_mut_set_uint(yyjson_mut_obj_get(v, "goatAbiVersion"), 1));
         yyjson_mut_val *specs = yyjson_mut_obj_get(v, "specializations");
         REQUIRE(yyjson_mut_arr_size(specs));
         size_t i, n;
         yyjson_mut_val *spec;
         yyjson_mut_arr_foreach(specs, i, n, spec) {
             yyjson_mut_val *signature = yyjson_mut_obj_get(spec, "signature");
-            REQUIRE(yyjson_mut_set_str(yyjson_mut_obj_get(signature, "id"), "goat.adapter.v2"));
+            REQUIRE(yyjson_mut_set_str(yyjson_mut_obj_get(signature, "id"), "goat.adapter.v1"));
             char symbol[40];
             snprintf(symbol,
                      sizeof(symbol),
-                     "goat_fn_%llu_v2",
+                     "goat_fn_%llu_v1",
                      (unsigned long long)yyjson_mut_get_uint(
                          yyjson_mut_obj_get(spec, "specializationId")));
             REQUIRE(yyjson_mut_obj_put(spec,

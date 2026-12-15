@@ -12,6 +12,7 @@
 #include "lib/strings/string_ext.h"
 #include "lib/wire/wire.h"
 
+#include <goat/module_abi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,7 +36,7 @@ static bool scalar(uint32_t value) {
     return value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff);
 }
 
-/** The legacy language permits full uint32 characters. Module ABI v1 permits
+/** The legacy language permits full uint32 characters. Module ABI 2 permits
  * Unicode scalars only; reject unproven construction rather than fail after entry.
  * Character/string inputs are checked by the host before entering this code.
  */
@@ -332,13 +333,13 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
         c_generation_context_t context = {.summary = entry->summary};
         size_t id = entry->id + 1;
         char symbol[64];
-        snprintf(symbol, sizeof(symbol), "goat_fn_%zu_v1", id);
+        snprintf(symbol, sizeof(symbol), "goat_fn_%zu_v2", id);
         yyjson_mut_val *spec = yyjson_mut_obj(doc), *signature = yyjson_mut_obj(doc),
                        *when = yyjson_mut_obj(doc), *types = yyjson_mut_arr(doc);
         yyjson_mut_obj_add_uint(doc, spec, "specializationId", id);
         yyjson_mut_obj_add_uint(doc, spec, "functionId", entry->function_id);
         yyjson_mut_obj_add_strcpy(doc, spec, "symbol", symbol);
-        yyjson_mut_obj_add_str(doc, signature, "id", "goat.adapter.v1");
+        yyjson_mut_obj_add_str(doc, signature, "id", "goat.adapter.v2");
         for (size_t i = 0; i < entry->summary->parameter_count; ++i)
             yyjson_mut_arr_add_str(doc, types, kind(c_generation_parameter_type(&context, i)));
         yyjson_mut_obj_add_val(doc, signature, "arguments", types);
@@ -347,11 +348,11 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
         yyjson_mut_obj_add_val(doc, spec, "signature", signature);
         yyjson_mut_obj_add_val(doc, spec, "when", when);
         yyjson_mut_arr_append(specs, spec);
-        add_source(builder,
-                   0,
-                   U"GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_fn_%zu_v1(uint32_t version,",
-                   id);
-        add_static_source(builder, 1, U"const goat_module_context_v1 *context, uint32_t count,");
+        add_source(builder, 0, U"GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_fn_%zu_v2(", id);
+        add_static_source(
+            builder,
+            1,
+            U"const goat_module_context_v1 *context, uint32_t version, uint32_t count,");
         add_static_source(
             builder,
             1,
@@ -395,7 +396,7 @@ string_value_t append_c_module_v1_descriptor(string_view_t source,
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_uint(doc, root, "formatVersion", 1);
-    yyjson_mut_obj_add_uint(doc, root, "goatAbiVersion", 1);
+    yyjson_mut_obj_add_uint(doc, root, "goatAbiVersion", GOAT_MODULE_ABI_VERSION);
     yyjson_mut_obj_add_val(doc,
                            root,
                            "module",

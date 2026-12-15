@@ -346,8 +346,8 @@ static bool resolution_probe, resolution_reviewed, resolution_failure, resolutio
 static size_t resolution_calls;
 static module_files_t *resolution_files;
 
-static uint32_t GOAT_MODULE_CALL module_adapter(uint32_t abi,
-                                                const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL module_adapter(const goat_module_context_v1 *context,
+                                                uint32_t abi,
                                                 uint32_t count,
                                                 const goat_module_value_v1 *args,
                                                 goat_module_value_v1 *result) {
@@ -393,7 +393,7 @@ static uint32_t GOAT_MODULE_CALL module_adapter(uint32_t abi,
 static bool
 resolve_adapter(void *state, uint32_t id, const char *symbol, module_native_entry_t *out) {
     (void)state;
-    assert(id == 1 && !strcmp(symbol, "goat_fn_1_v1"));
+    assert(id == 1 && !strcmp(symbol, "goat_fn_1_v2"));
     if (resolution_probe) {
         process_t *p = adapter_process;
         gc_session_t *session = p->gc_session;
@@ -446,9 +446,9 @@ static void module_native_case(bool failure, bool recursive) {
     module_compilation_error_t error = {0};
     assert(compile_module_sources(&sources, &compiled, &error));
     const char variant_text[] =
-        "{\"goatAbiVersion\":1,\"specializations\":[{\"functionId\":1,"
-        "\"specializationId\":1,\"symbol\":\"goat_fn_1_v1\","
-        "\"signature\":{\"id\":\"goat.adapter.v1\",\"arguments\":[\"string\"],"
+        "{\"goatAbiVersion\":2,\"specializations\":[{\"functionId\":1,"
+        "\"specializationId\":1,\"symbol\":\"goat_fn_1_v2\","
+        "\"signature\":{\"id\":\"goat.adapter.v2\",\"arguments\":[\"string\"],"
         "\"result\":\"string\"},\"when\":{\"argumentTypes\":[\"string\"]}}]}";
     yyjson_doc *variant = yyjson_read(variant_text, sizeof(variant_text) - 1, 0);
     assert(variant);

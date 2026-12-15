@@ -298,8 +298,8 @@ Each specialization must match the variant's `goatAbiVersion`.
 | 1 | `goat.adapter.v1` | `goat_fn_<specializationId>_v1` |
 | 2 | `goat.adapter.v2` | `goat_fn_<specializationId>_v2` |
 
-A mismatch invalidates native metadata. The ABI 1 loader excludes ABI 2 before
-library extraction. With only an ABI 2 variant, `auto` runs the bytecode and
+A mismatch invalidates native metadata. The ABI 2 loader excludes ABI 1 before
+library extraction. With only an ABI 1 variant, `auto` runs the bytecode and
 `required` rejects the module. The archive and bytecode versions stay at 1.
 
 `signature.arguments` and `when.argumentTypes` must match and
@@ -353,16 +353,16 @@ Never find the length by unbounded strlen. OS-loading may execute constructors;
 this format is not a sandbox against malicious native code. Inspect performs
 these operations in its isolated process.
 
-Each ABI 1 specialization exports `goat_fn_<specializationId>_v1` with C linkage and
+Each ABI 2 specialization exports `goat_fn_<specializationId>_v2` with C linkage and
 the target C ABI (__cdecl on 32-bit Windows). There is no arbitrary native
 function-signature inference. Prototype:
 
 ```c
-uint32_t adapter(uint32_t abi_version, const context *ctx,
+uint32_t adapter(const context *ctx, uint32_t abi_version,
                  uint32_t argument_count, const value *arguments, value *result);
 ```
 
-ABI version argument is 1. `value` is 16 bytes, alignment 8: tag:u32 at 0,
+ABI version argument is 2. `value` is 16 bytes, alignment 8: tag:u32 at 0,
 reserved:u32=0 at 4, payload:u64 at 8. Tags: null=0, integer=1, real=2, string=3,
 boolean=4, character=5. Payload holds int64 two's-complement bits, binary64 bits,
 or a pointer to a borrowed string view; boolean is 0/1, character a Unicode

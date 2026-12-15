@@ -163,9 +163,9 @@ execution on minimum Windows 10/older-glibc systems; those require dedicated val
 The .gmod CLI and list-native-targets presentation are integrated in #191
 ([commands](module-cli-api.md)); lazy OS loading is provided by #210.
 
-## Граница символов ABI v1 / ABI v1 character boundary
+## Граница символов ABI v2 / ABI v2 character boundary
 
-Goat допускает полное значение uint32 у символа, тогда как ABI модулей v1 передаёт
+Goat допускает полное значение uint32 у символа, тогда как ABI модулей v2 передаёт
 только Unicode scalar values. Поэтому модульный backend не выпускает специализацию
 с непроверенным вызовом chr и исключает зависящих от неё нативных вызывающих.
 Доказанная скалярная константа допустима; некорректные константы символов и строк
@@ -175,7 +175,7 @@ Goat допускает полное значение uint32 у символа, 
 аргументов, а не на наблюдённых значениях: например, наблюдение square(7) разрешает
 тот же адаптер для square(9).
 
-Goat character values span uint32, whereas module ABI v1 carries Unicode scalars.
+Goat character values span uint32, whereas module ABI v2 carries Unicode scalars.
 The module backend therefore omits unproven chr constructions and dependent native
 callers. A proven scalar constant is allowed; invalid character/string constants
 are omitted too. VM and legacy direct-native semantics remain unchanged. If no own

@@ -1,6 +1,6 @@
 /** @file module_abi.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Fixed module-v1 scalar ABI, separate from the legacy native query ABI.
+ * @brief Module ABI 2 adapters using the original fixed-width value and service layouts.
  */
 #pragma once
 #include <stddef.h>
@@ -23,7 +23,7 @@ extern "C" {
 #endif
 
 enum {
-    GOAT_MODULE_ABI_VERSION = 1,
+    GOAT_MODULE_ABI_VERSION = 2,
     GOAT_MODULE_NULL = 0,
     GOAT_MODULE_INTEGER = 1,
     GOAT_MODULE_REAL = 2,
@@ -113,8 +113,9 @@ static inline uint32_t goat_module_request_exit(const goat_module_context_v1 *co
     return context->services->request_exit(context->state, count, type, code);
 }
 
-typedef uint32_t(GOAT_MODULE_CALL *goat_module_adapter_v1)(uint32_t abi_version,
-                                                           const goat_module_context_v1 *context,
+/** ABI 2 puts the context first. Publish the result only on success. */
+typedef uint32_t(GOAT_MODULE_CALL *goat_module_adapter_v2)(const goat_module_context_v1 *context,
+                                                           uint32_t abi_version,
                                                            uint32_t argument_count,
                                                            const goat_module_value_v1 *arguments,
                                                            goat_module_value_v1 *result);

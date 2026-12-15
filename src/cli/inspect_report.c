@@ -7,6 +7,7 @@
 #include "lib/memory/allocate.h"
 #include "vm/module_graph_diagnostics.h"
 
+#include <goat/module_abi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -438,7 +439,7 @@ static yyjson_mut_val *native_json(report_t *r,
                                    size_t node_index) {
     yyjson_val *source = yyjson_obj_get(metadata, "native"), *variant;
     size_t i, max, matches = 0;
-    const uint32_t abi = 1;
+    const uint32_t abi = GOAT_MODULE_ABI_VERSION;
     yyjson_mut_val *a = array(r);
     if (node->snapshot) {
         yyjson_arr_foreach(source, i, max, variant) {

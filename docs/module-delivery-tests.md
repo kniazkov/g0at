@@ -76,7 +76,7 @@ C-runner `module_musl_scenarios` со сценарием `integration.module_mus
 средах; `integration.module_musl.verify` проверяет сохранённые артефакты в каждой
 среде. Полный интерфейс, аргументы и условия запуска приведены в
 [карте C-сценариев](../test/data/module-musl/README.md). Сравниваются переносимый
-байткод и основной хеш; проверяются ABI 1, собственные хеши библиотек, базовые
+байткод и основной хеш; проверяются ABI 2, собственные хеши библиотек, базовые
 CPU-требования и runtime. Версия musl в требованиях равна консервативной границе
 по libc выбранного toolchain и подтверждается на исполняющем runtime этой версии.
 Это не доказательство совместимости с более старой musl.
@@ -184,7 +184,7 @@ musl toolchains in their respective environments. `integration.module_musl.verif
 checks the preserved artifacts in each environment. See the
 [C scenario map](../test/data/module-musl/README.md) for the complete invocation
 and real-runtime prerequisites.
-It compares portable bytecode and mainHash, checks ABI 1, per-library hashes,
+It compares portable bytecode and mainHash, checks ABI 2, per-library hashes,
 baseline CPU requirements and runtime. The musl requirement is a conservative
 floor taken from the selected toolchain's libc, verified on that executing runtime
 version. It does not prove compatibility with an older musl.

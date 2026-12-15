@@ -750,12 +750,16 @@ static void json_checks(suite_t *s, inspect_value_t *record, report_t report) {
         for (size_t i = 0; i < 3; i++)
             REQUIRE(format_json_equal(get(target, fields[i]), get(profile, fields[i])));
         inspect_value_t *m = root_module(s, json), *native = get(m, "native");
+        /* Even a matching target cannot make the archived ABI 1 callable. */
         REQUIRE(eq(get(get(native_named(r, native, "native/test.so"), "compatibility"), "state"),
-                   "compatible"));
+                   "incompatible"));
+        REQUIRE(has_code(json, "NO_NATIVE_VARIANT", NULL));
         REQUIRE(eq(get(get(native_named(r, native, "native/other.so"), "compatibility"), "state"),
                    "incompatible"));
         inspect_value_t *metadata_native = get(get(m, "metadata"), "native");
         REQUIRE(yyjson_mut_arr_size(metadata_native) == 2);
+        REQUIRE(yyjson_mut_get_uint(get(yyjson_mut_arr_get(metadata_native, 0), "goatAbiVersion"))
+                == 1);
         REQUIRE(eq(get(get(yyjson_mut_arr_get(metadata_native, 0), "cCompiler"), "version"),
                    "17.4 fixture"));
     }

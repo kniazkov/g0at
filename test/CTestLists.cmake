@@ -437,8 +437,8 @@ foreach(module_loading_case
   plain-required
   foreign-auto
   foreign-required
-  abi2-auto
-  abi2-required
+  abi1-auto
+  abi1-required
   ambiguous-auto
   ambiguous-required
   ambiguous-off

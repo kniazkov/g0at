@@ -260,8 +260,8 @@ Inspect --target принимает ID (базовый CPU; неизвестны
 | 1 | `goat.adapter.v1` | `goat_fn_<specializationId>_v1` |
 | 2 | `goat.adapter.v2` | `goat_fn_<specializationId>_v2` |
 
-Несовпадение означает ошибку метаданных. Загрузчик ABI 1 исключает вариант ABI 2
-до извлечения библиотеки. Если доступен только ABI 2, режим `auto` запускает
+Несовпадение означает ошибку метаданных. Загрузчик ABI 2 исключает вариант ABI 1
+до извлечения библиотеки. Если доступен только ABI 1, режим `auto` запускает
 байткод, а `required` отклоняет модуль. Версии архива и байткода остаются равны 1.
 
 arguments/result — скалярные ABI типы. arguments
@@ -310,15 +310,15 @@ DLL/SO и не утверждение, что его условный mainHash �
 Не применять неограниченный strlen. Конструкторы библиотеки могут выполняться:
 это не sandbox против злонамеренного native. Inspect работает в дочернем процессе.
 
-Специализация ABI 1 экспортирует goat_fn_<specializationId>_v1 с C linkage и системным
+Специализация ABI 2 экспортирует goat_fn_<specializationId>_v2 с C linkage и системным
 C ABI (__cdecl для Windows x86). Сигнатура:
 
 ```c
-uint32_t adapter(uint32_t abi_version, const context *ctx,
+uint32_t adapter(const context *ctx, uint32_t abi_version,
                  uint32_t argument_count, const value *arguments, value *result);
 ```
 
-abi_version=1. value занимает 16 байт, выравнивание 8: tag:u32@0,
+abi_version=2. value занимает 16 байт, выравнивание 8: tag:u32@0,
 reserved:u32=0@4, payload:u64@8. Теги: null=0, integer=1, real=2, string=3,
 boolean=4, character=5. Payload — биты int64/binary64, указатель на string view,
 0/1 для boolean, scalar для character, ноль для null. Неиспользуемые старшие

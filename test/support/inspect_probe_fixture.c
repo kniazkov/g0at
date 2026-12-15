@@ -298,7 +298,7 @@ const char *ip_custom(ip_fixture_t *f, const char *original, const char *kind) {
     REQUIRE(object);
     yyjson_mut_doc_set_root(description, object);
     REQUIRE(yyjson_mut_obj_add_uint(description, object, "formatVersion", 1)
-            && yyjson_mut_obj_add_uint(description, object, "goatAbiVersion", 1)
+            && yyjson_mut_obj_add_uint(description, object, "goatAbiVersion", 2)
             && yyjson_mut_obj_add_str(description, object, "module", str(r, root(a), "name"))
             && yyjson_mut_obj_add_str(description, object, "version", str(r, root(a), "version"))
             && yyjson_mut_obj_add_str(
@@ -367,7 +367,7 @@ const char *ip_custom(ip_fixture_t *f, const char *original, const char *kind) {
                text,
                capacity,
                &used,
-               "(uint32_t abi,const goat_module_context_v1*c,uint32_t n,"
+               "(const goat_module_context_v1*c,uint32_t abi,uint32_t n,"
                "const goat_module_value_v1*a,goat_module_value_v1*r){"
                "(void)abi;(void)c;(void)n;(void)a;(void)r;mark(\"called\");abort();return 0;}");
     }

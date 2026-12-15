@@ -78,7 +78,7 @@ void module_abi_real(scenario_run_t *r, const char *host, const char *vectors) {
     yyjson_mut_doc *target = format_json_parse(profile, (size_t)length, NULL, 0);
     scenario_require(r, target != NULL, "ABI target JSON");
     scenario_defer(r, release_doc, target);
-    yyjson_mut_doc *d = read_json(r, language_join(r, vectors, "native-description.json"));
+    yyjson_mut_doc *d = read_json(r, language_join(r, vectors, "native-description-v2.json"));
     yyjson_mut_val *root = yyjson_mut_doc_get_root(d);
     scenario_require(
         r,
@@ -111,10 +111,10 @@ void module_abi_real(scenario_run_t *r, const char *host, const char *vectors) {
     const char *prefix = "#include <goat/module_abi.h>\n#include <string.h>\n"
                          "GOAT_MODULE_EXPORT const unsigned char goat_module_descriptor_v1[] = {";
     const char *suffix =
-        "};\nGOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_fn_1_v1(\n"
-        "uint32_t version, const goat_module_context_v1 *ctx, uint32_t count,\n"
+        "};\nGOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_fn_1_v2(\n"
+        "const goat_module_context_v1 *ctx, uint32_t version, uint32_t count,\n"
         "const goat_module_value_v1 *arguments, goat_module_value_v1 *result) {\n"
-        "if (version != 1) return GOAT_MODULE_ABI_MISMATCH;\n"
+        "if (version != 2) return GOAT_MODULE_ABI_MISMATCH;\n"
         "if (!ctx || !ctx->services || ctx->services->struct_size < GOAT_MODULE_SERVICES_SIZE)\n"
         "return GOAT_MODULE_BAD_REQUEST;\n"
         "if (count != 2 || arguments[0].tag != GOAT_MODULE_INTEGER || arguments[1].tag != "

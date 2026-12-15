@@ -371,8 +371,8 @@ static operation_result_t monitor(object_t **args, uint16_t count, thread_t *thr
 static process_t *native_process;
 static size_t native_calls;
 
-static uint32_t GOAT_MODULE_CALL adapter(uint32_t abi,
-                                         const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL adapter(const goat_module_context_v1 *context,
+                                         uint32_t abi,
                                          uint32_t count,
                                          const goat_module_value_v1 *args,
                                          goat_module_value_v1 *result) {
@@ -396,7 +396,7 @@ static uint32_t GOAT_MODULE_CALL adapter(uint32_t abi,
 
 static bool resolve(void *state, uint32_t id, const char *symbol, module_native_entry_t *out) {
     (void)state;
-    assert(id == 1 && !strcmp(symbol, "goat_fn_1_v1"));
+    assert(id == 1 && !strcmp(symbol, "goat_fn_1_v2"));
     *out = (module_native_entry_t){.adapter = adapter};
     return true;
 }
@@ -449,9 +449,9 @@ static void runtime(bool module, bool telemetry, bool enable, bool native) {
         assert(create_module_files_from_snapshot(p, compiled->metadata, compiled->code, &files));
         if (native) {
             const char variant_text[] =
-                "{\"goatAbiVersion\":1,\"specializations\":[{\"functionId\":1,"
-                "\"specializationId\":1,\"symbol\":\"goat_fn_1_v1\","
-                "\"signature\":{\"id\":\"goat.adapter.v1\",\"arguments\":[\"string\"],"
+                "{\"goatAbiVersion\":2,\"specializations\":[{\"functionId\":1,"
+                "\"specializationId\":1,\"symbol\":\"goat_fn_1_v2\","
+                "\"signature\":{\"id\":\"goat.adapter.v2\",\"arguments\":[\"string\"],"
                 "\"result\":\"string\"},\"when\":{\"argumentTypes\":[\"string\"]}}]}";
             yyjson_doc *variant = yyjson_read(variant_text, sizeof(variant_text) - 1, 0);
             assert(variant

@@ -121,8 +121,8 @@ static yyjson_mut_doc *spec(scenario_run_t *r, config_t *c, const char *kind) {
     char buf[1024];
     snprintf(buf,
              sizeof(buf),
-             "[{\"specializationId\":1,\"functionId\":1,\"symbol\":\"goat_fn_1_v1\",\"signature\":{"
-             "\"id\":\"goat.adapter.v1\",\"arguments\":[\"%s\"],\"result\":\"%s\"},\"when\":{"
+             "[{\"specializationId\":1,\"functionId\":1,\"symbol\":\"goat_fn_1_v2\",\"signature\":{"
+             "\"id\":\"goat.adapter.v2\",\"arguments\":[\"%s\"],\"result\":\"%s\"},\"when\":{"
              "\"argumentTypes\":[\"%s\"]}}]",
              kind,
              kind,
@@ -134,22 +134,20 @@ static yyjson_mut_doc *spec(scenario_run_t *r, config_t *c, const char *kind) {
 
 static void descriptors(scenario_run_t *r, config_t *c) {
     check(r, c, c->base, 0);
-    /* All combinations of the variant version, signature ID and exported symbol.
-     * ABI 2 is well-formed but must not be handed to the ABI 1 dispatcher. */
+    /* Only the complete ABI 1 triple is valid but unsupported. Mixed versions
+     * are invalid metadata, including a v1 signature with a v2 export. */
     for (unsigned mask = 1; mask < 8; ++mask) {
         yyjson_mut_doc *d = copy(r, c->base);
         yyjson_mut_val *entry = A(G(R(d), "specializations"), 0);
         if (mask & 1)
-            set(d, R(d), "goatAbiVersion", yyjson_mut_uint(d, 2));
+            set(d, R(d), "goatAbiVersion", yyjson_mut_uint(d, 1));
         if (mask & 2)
-            set(d, G(entry, "signature"), "id", yyjson_mut_str(d, "goat.adapter.v2"));
+            set(d, G(entry, "signature"), "id", yyjson_mut_str(d, "goat.adapter.v1"));
         if (mask & 4)
-            set(d, entry, "symbol", yyjson_mut_str(d, "goat_fn_1_v2"));
+            set(d, entry, "symbol", yyjson_mut_str(d, "goat_fn_1_v1"));
         check(r, c, d, mask == 7 ? 3 : 4);
     }
-    /* Empty scalar metadata is structurally valid for a continuation-only image.
-     * This descriptor check does not claim that the library has a callable native
-     * entry; required-mode readiness is checked separately by the runtime loader. */
+    /* Descriptor validation does not imply a callable specialization. */
     yyjson_mut_doc *empty = copy(r, c->base);
     set(empty, R(empty), "specializations", yyjson_mut_arr(empty));
     check(r, c, empty, 0);
@@ -247,7 +245,7 @@ static void descriptors(scenario_run_t *r, config_t *c) {
     }
     const char *sf[] =
         {"symbol", "functionId", "functionId", "specializationId", "signature", "when"};
-    const char *sv[] = {"\"goat_fn_2_v1\"", "0", "4294967296", "0", "{}", "{}"};
+    const char *sv[] = {"\"goat_fn_2_v2\"", "0", "4294967296", "0", "{}", "{}"};
     for (size_t i = 0; i < N(sf); i++) {
         yyjson_mut_doc *d = copy(r, c->base), *x = parse(r, sv[i], strlen(sv[i]));
         set(d, A(G(R(d), "specializations"), 0), sf[i], yyjson_mut_val_mut_copy(d, R(x)));
@@ -268,7 +266,7 @@ static void combinations(scenario_run_t *r, config_t *c) {
         if (which == 0) {
             set(d, first, "specializationId", yyjson_mut_uint(d, UINT32_MAX));
             set(d, first, "functionId", yyjson_mut_uint(d, UINT32_MAX));
-            set(d, first, "symbol", yyjson_mut_str(d, "goat_fn_4294967295_v1"));
+            set(d, first, "symbol", yyjson_mut_str(d, "goat_fn_4294967295_v2"));
         } else {
             yyjson_mut_val *second;
             if (which == 5) {
@@ -282,9 +280,9 @@ static void combinations(scenario_run_t *r, config_t *c) {
                 second,
                 "symbol",
                 yyjson_mut_str(d,
-                               sid == 1   ? "goat_fn_1_v1"
-                               : sid == 2 ? "goat_fn_2_v1"
-                                          : "goat_fn_3_v1"));
+                               sid == 1   ? "goat_fn_1_v2"
+                               : sid == 2 ? "goat_fn_2_v2"
+                                          : "goat_fn_3_v2"));
             if (which == 1 || which == 4)
                 set(d, second, "functionId", yyjson_mut_uint(d, which == 1 ? 3 : 2));
             yyjson_mut_arr_append(array, second);
@@ -304,7 +302,7 @@ static void combinations(scenario_run_t *r, config_t *c) {
                            v,
                            "hash",
                            "1111111111111111111111111111111111111111111111111111111111111111");
-    yyjson_mut_obj_add_uint(d, v, "goatAbiVersion", 1);
+    yyjson_mut_obj_add_uint(d, v, "goatAbiVersion", 2);
     set(d, v, "target", yyjson_mut_val_mut_copy(d, G(R(c->base), "target")));
     set(d, v, "specializations", yyjson_mut_val_mut_copy(d, G(R(c->base), "specializations")));
     yyjson_mut_arr_append(a, v);
@@ -409,7 +407,8 @@ static void body(scenario_run_t *r, void *u) {
     child_options_t o = {.executable = c->exe, .arguments = args};
     scenario_command(r, &o, 0);
     size_t n;
-    const char *s = language_read(r, language_join(r, c->vectors, "native-description.json"), &n);
+    const char *s =
+        language_read(r, language_join(r, c->vectors, "native-description-v2.json"), &n);
     c->base = parse(r, s, n);
     descriptors(r, c);
     combinations(r, c);

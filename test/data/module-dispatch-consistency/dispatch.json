@@ -15,9 +15,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -55,9 +55,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -95,9 +95,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -135,9 +135,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "null"
@@ -193,9 +193,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -241,9 +241,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -268,9 +268,9 @@
         {
           "specializationId": 2,
           "functionId": 1,
-          "symbol": "goat_fn_2_v1",
+          "symbol": "goat_fn_2_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -317,9 +317,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -334,9 +334,9 @@
         {
           "specializationId": 2,
           "functionId": 1,
-          "symbol": "goat_fn_2_v1",
+          "symbol": "goat_fn_2_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -373,9 +373,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "boolean"
             ],
@@ -411,9 +411,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "character"
             ],
@@ -449,9 +449,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "real"
             ],
@@ -487,9 +487,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "real"
             ],
@@ -525,9 +525,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -563,9 +563,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "string"
           },
@@ -597,9 +597,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -645,9 +645,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -693,9 +693,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -731,9 +731,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -769,9 +769,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -827,9 +827,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -861,9 +861,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -895,9 +895,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -929,9 +929,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "boolean"
           },
@@ -963,9 +963,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "character"
           },
@@ -997,9 +997,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "string"
           },
@@ -1031,9 +1031,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -1065,9 +1065,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -1099,9 +1099,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -1135,9 +1135,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -1177,9 +1177,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -1211,9 +1211,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -1247,9 +1247,9 @@
         {
           "specializationId": 1,
           "functionId": 2,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -1281,9 +1281,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -1321,9 +1321,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -1361,9 +1361,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -1401,9 +1401,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "null"
@@ -1459,9 +1459,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -1507,9 +1507,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -1534,9 +1534,9 @@
         {
           "specializationId": 2,
           "functionId": 1,
-          "symbol": "goat_fn_2_v1",
+          "symbol": "goat_fn_2_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -1583,9 +1583,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -1600,9 +1600,9 @@
         {
           "specializationId": 2,
           "functionId": 1,
-          "symbol": "goat_fn_2_v1",
+          "symbol": "goat_fn_2_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -1639,9 +1639,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "boolean"
             ],
@@ -1677,9 +1677,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "character"
             ],
@@ -1715,9 +1715,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "real"
             ],
@@ -1753,9 +1753,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "real"
             ],
@@ -1791,9 +1791,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -1829,9 +1829,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "string"
           },
@@ -1863,9 +1863,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -1911,9 +1911,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -1959,9 +1959,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -1997,9 +1997,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -2035,9 +2035,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "string"
             ],
@@ -2093,9 +2093,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2127,9 +2127,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2161,9 +2161,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2195,9 +2195,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "boolean"
           },
@@ -2229,9 +2229,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "character"
           },
@@ -2263,9 +2263,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "string"
           },
@@ -2297,9 +2297,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2331,9 +2331,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2365,9 +2365,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2401,9 +2401,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -2443,9 +2443,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2477,9 +2477,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2513,9 +2513,9 @@
         {
           "specializationId": 1,
           "functionId": 2,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2547,9 +2547,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -2574,9 +2574,9 @@
         {
           "specializationId": 2,
           "functionId": 1,
-          "symbol": "goat_fn_2_v1",
+          "symbol": "goat_fn_2_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -2623,9 +2623,9 @@
         {
           "specializationId": 1,
           "functionId": 99,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -2661,9 +2661,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -2701,9 +2701,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -2741,9 +2741,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -2781,9 +2781,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -2821,9 +2821,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer",
               "integer"
@@ -2861,9 +2861,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2895,9 +2895,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -2934,9 +2934,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [],
             "result": "integer"
           },
@@ -2968,9 +2968,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "integer"
             ],
@@ -3007,9 +3007,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "null",
               "null"
@@ -3026,9 +3026,9 @@
         {
           "specializationId": 2,
           "functionId": 1,
-          "symbol": "goat_fn_2_v1",
+          "symbol": "goat_fn_2_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "null",
               "integer"
@@ -3067,9 +3067,9 @@
         {
           "specializationId": 1,
           "functionId": 1,
-          "symbol": "goat_fn_1_v1",
+          "symbol": "goat_fn_1_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "null",
               "null"
@@ -3086,9 +3086,9 @@
         {
           "specializationId": 2,
           "functionId": 1,
-          "symbol": "goat_fn_2_v1",
+          "symbol": "goat_fn_2_v2",
           "signature": {
-            "id": "goat.adapter.v1",
+            "id": "goat.adapter.v2",
             "arguments": [
               "null",
               "integer"

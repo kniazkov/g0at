@@ -3,7 +3,7 @@
 ## Русский
 
 Этап #210 соединяет проверенный снимок графа `module_snapshot_t` с диспетчеризацией
-модульного ABI v1. API `src/vm/module_loading.h` подготавливает режим выполнения
+модульного ABI v2. API `src/vm/module_loading.h` подготавливает режим выполнения
 до пользовательского кода. Он не заменяет `load_module_snapshot`: весь граф,
 структура и хеши **всех** нативных частей, включая чужие платформы и режим `off`,
 сначала проверяются общим валидатором. Повреждение не разрешает переход на VM.
@@ -108,7 +108,7 @@ CLI `.gmod`/`.gbin` подключён в #191 ([команды](module-cli-api.
 
 ## English
 
-Step #210 connects the validated `module_snapshot_t` graph to module ABI v1
+Step #210 connects the validated `module_snapshot_t` graph to module ABI v2
 call dispatch. `src/vm/module_loading.h` prepares execution mode before user code.
 It does not replace `load_module_snapshot`: the common validator first checks the
 whole graph, structure and hashes of **all** native payloads, including foreign

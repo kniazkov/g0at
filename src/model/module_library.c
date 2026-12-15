@@ -24,7 +24,7 @@
 
 typedef struct {
     char *symbol;
-    goat_module_adapter_v1 adapter;
+    goat_module_adapter_v2 adapter;
 } module_symbol_t;
 
 #ifdef __linux__

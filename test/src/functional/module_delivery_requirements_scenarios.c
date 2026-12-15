@@ -579,7 +579,7 @@ static void selected(suite_t *s,
 }
 
 static void select_one(suite_t *s, archive_t *a, jval_t *profile, int expected) {
-    uint32_t abi = 1;
+    uint32_t abi = 2;
     selected(s, a, profile, expected, &abi, 1);
 }
 
@@ -591,7 +591,7 @@ static unsigned selector_matrix(suite_t *s, archive_t *a) {
     REQUIRE(x64 || arm || eq(arch, "x86"));
     unsigned before = s->count;
     select_one(s, a, t, 0);
-    uint32_t abis[] = {0, 2, UINT32_MAX};
+    uint32_t abis[] = {0, 1, UINT32_MAX};
     selected(s, a, t, 3, NULL, 0);
     for (size_t i = 0; i < 3; i++)
         selected(s, a, t, 3, abis + i, 1);

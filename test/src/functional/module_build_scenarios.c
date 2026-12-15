@@ -212,7 +212,7 @@ static void run(scenario_run_t *r, void *arg) {
         REQUIRE(cpu);
         yyjson_val *version = yyjson_obj_get(yyjson_obj_get(target, "runtime"), "minimumVersion");
         REQUIRE(yyjson_is_arr(version) && yyjson_arr_size(version));
-        REQUIRE(yyjson_get_uint(yyjson_obj_get(v, "goatAbiVersion")) == 1);
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(v, "goatAbiVersion")) == 2);
         yyjson_val *fid = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(doc, "externals"), "square"),
                                          "functionId"),
                    *specializations = yyjson_obj_get(v, "specializations");

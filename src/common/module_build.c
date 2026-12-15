@@ -13,6 +13,7 @@
 #include "module/module_native.h"
 #include "vm/binary.h"
 
+#include <goat/module_abi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,7 +144,7 @@ static bool install_variant(module_compilation_t *compilation,
     yyjson_mut_obj_put(root, yyjson_mut_str(doc, "native"), variants);
     yyjson_mut_obj_add_strcpy(doc, variant, "library", build->native_name);
     yyjson_mut_obj_add_strcpy(doc, variant, "hash", hash);
-    yyjson_mut_obj_add_uint(doc, variant, "goatAbiVersion", 1);
+    yyjson_mut_obj_add_uint(doc, variant, "goatAbiVersion", GOAT_MODULE_ABI_VERSION);
     yyjson_mut_obj_add_val(doc,
                            variant,
                            "target",
