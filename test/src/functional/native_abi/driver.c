@@ -23,7 +23,7 @@ find(const goat_native_module_v2_t *module, uint64_t function, uint32_t first) {
 
 int test_native_abi(goat_native_query_v2_t query) {
     assert(!query(0));
-    assert(!query(0));
+    assert(!query(1)); /* Same query symbol, incompatible version-first adapter. */
     assert(!query(GOAT_NATIVE_ABI_VERSION + 1));
     const goat_native_module_v2_t *module = query(GOAT_NATIVE_ABI_VERSION);
     assert(module && module == query(GOAT_NATIVE_ABI_VERSION));
@@ -52,31 +52,31 @@ int test_native_abi(goat_native_query_v2_t query) {
     assert(reverse->parameter_count == 2 && reverse->parameter_types[1] == GOAT_NATIVE_I64);
     assert(!constant->parameter_count && !constant->parameter_types);
     goat_native_value_v2_t untouched = {.type = 99};
-    assert(constant->invoke(0, NULL, 0, NULL, &untouched) == GOAT_NATIVE_ABI_MISMATCH);
-    assert(constant->invoke(GOAT_NATIVE_ABI_VERSION, NULL, 0, NULL, &untouched)
+    assert(constant->invoke(NULL, 0, 0, NULL, &untouched) == GOAT_NATIVE_ABI_MISMATCH);
+    assert(constant->invoke(NULL, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
            == GOAT_NATIVE_BAD_REQUEST);
     goat_native_context_v2_t allocator = test_context();
     goat_native_services_v2_t services = *allocator.services;
     allocator.services = &services;
     services.struct_size = 0;
-    assert(constant->invoke(GOAT_NATIVE_ABI_VERSION, &allocator, 0, NULL, &untouched)
+    assert(constant->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
            == GOAT_NATIVE_BAD_REQUEST);
     services.struct_size = sizeof(services);
     services.allocate = NULL;
-    assert(constant->invoke(GOAT_NATIVE_ABI_VERSION, &allocator, 0, NULL, &untouched)
+    assert(constant->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
            == GOAT_NATIVE_BAD_REQUEST);
     allocator.services = NULL;
-    assert(constant->invoke(GOAT_NATIVE_ABI_VERSION, &allocator, 0, NULL, &untouched)
+    assert(constant->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
            == GOAT_NATIVE_BAD_REQUEST);
     allocator = test_context();
     services = *allocator.services;
     allocator.services = &services;
     services.deallocate = NULL;
-    assert(constant->invoke(GOAT_NATIVE_ABI_VERSION, &allocator, 0, NULL, &untouched)
+    assert(constant->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
            == GOAT_NATIVE_BAD_REQUEST);
     services = *test_context().services;
     services.deallocate_all = NULL;
-    assert(constant->invoke(GOAT_NATIVE_ABI_VERSION, &allocator, 0, NULL, &untouched)
+    assert(constant->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
            == GOAT_NATIVE_BAD_REQUEST);
     assert(untouched.type == 99);
 
@@ -87,7 +87,7 @@ int test_native_abi(goat_native_query_v2_t query) {
 
     extended.memory.struct_size = sizeof(extended);
     allocator.services = &extended.memory;
-    assert(constant->invoke(GOAT_NATIVE_ABI_VERSION, &allocator, 0, NULL, &untouched)
+    assert(constant->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
                == GOAT_NATIVE_OK
            && untouched.value.integer == 42);
 

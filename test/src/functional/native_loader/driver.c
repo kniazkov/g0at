@@ -58,14 +58,14 @@ int main(int argc, char **argv) {
     assert(unloads(marker) == 1);
     rejected(missing_dependency, NATIVE_LIBRARY_OPEN_FAILED);
     assert(unloads(marker) == 1);
-    for (int which = 1; which <= 33; which++) {
+    for (int which = 1; which <= 34; which++) {
         char text[20];
         snprintf(text, sizeof(text), "%d", which);
         environment("GOAT_TEST_METADATA", text);
         long before = unloads(marker);
         rejected(provider,
-                 which <= 7 || which == 26 ? NATIVE_LIBRARY_ABI_MISMATCH
-                                           : NATIVE_LIBRARY_INVALID_METADATA);
+                 which <= 7 || which == 26 || which == 34 ? NATIVE_LIBRARY_ABI_MISMATCH
+                                                          : NATIVE_LIBRARY_INVALID_METADATA);
         assert(unloads(marker) == before + 1);
     }
     /* The marker is now a real file, but it is not a native library. */

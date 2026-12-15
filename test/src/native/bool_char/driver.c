@@ -50,7 +50,7 @@ int main(void) {
                                              .value.integer = -123};
             goat_native_value_v2_t original = result;
             uint32_t status =
-                entry->invoke(GOAT_NATIVE_ABI_VERSION, &context, 1, &argument, &result);
+                entry->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &argument, &result);
             if (type == GOAT_NATIVE_BOOL && values[j] > 1) {
                 assert(status == GOAT_NATIVE_BAD_REQUEST);
                 assert(!memcmp(&result, &original, sizeof(result)));
@@ -63,14 +63,14 @@ int main(void) {
         }
         goat_native_value_v2_t argument = {.type = GOAT_NATIVE_I64, .value.integer = 1};
         goat_native_value_v2_t result = {.type = GOAT_NATIVE_I64, .value.integer = 123};
-        assert(entry->invoke(GOAT_NATIVE_ABI_VERSION, &context, 1, &argument, &result)
+        assert(entry->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &argument, &result)
                == GOAT_NATIVE_TYPE_MISMATCH);
         argument.type = type == GOAT_NATIVE_BOOL ? GOAT_NATIVE_CHAR : GOAT_NATIVE_BOOL;
-        assert(entry->invoke(GOAT_NATIVE_ABI_VERSION, &context, 1, &argument, &result)
+        assert(entry->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &argument, &result)
                == GOAT_NATIVE_TYPE_MISMATCH);
         argument.type = type;
         argument.reserved = 1;
-        assert(entry->invoke(GOAT_NATIVE_ABI_VERSION, &context, 1, &argument, &result)
+        assert(entry->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &argument, &result)
                == GOAT_NATIVE_BAD_REQUEST);
         assert(result.type == GOAT_NATIVE_I64 && result.value.integer == 123);
     }

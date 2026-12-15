@@ -39,7 +39,7 @@ static inline uint32_t test_invoke(goat_native_adapter_v2_t invoke,
                                    const goat_native_value_v2_t *args,
                                    goat_native_value_v2_t *result) {
     goat_native_context_v2_t allocator = test_context();
-    uint32_t status = invoke(version, &allocator, count, args, result);
+    uint32_t status = invoke(&allocator, version, count, args, result);
     goat_native_deallocate_all(&allocator);
     return status;
 }

@@ -11,8 +11,8 @@
 
 static int64_t calls;
 
-static uint32_t GOAT_NATIVE_CALL identity(uint32_t version,
-                                          const goat_native_context_v2_t *allocator,
+static uint32_t GOAT_NATIVE_CALL identity(const goat_native_context_v2_t *allocator,
+                                          uint32_t version,
                                           uint32_t count,
                                           const goat_native_value_v2_t *args,
                                           goat_native_value_v2_t *result) {
@@ -28,8 +28,8 @@ static uint32_t GOAT_NATIVE_CALL identity(uint32_t version,
     return GOAT_NATIVE_OK;
 }
 
-static uint32_t GOAT_NATIVE_CALL difference(uint32_t version,
-                                            const goat_native_context_v2_t *allocator,
+static uint32_t GOAT_NATIVE_CALL difference(const goat_native_context_v2_t *allocator,
+                                            uint32_t version,
                                             uint32_t count,
                                             const goat_native_value_v2_t *args,
                                             goat_native_value_v2_t *result) {
@@ -47,8 +47,8 @@ static uint32_t GOAT_NATIVE_CALL difference(uint32_t version,
     return GOAT_NATIVE_OK;
 }
 
-static uint32_t GOAT_NATIVE_CALL constant(uint32_t version,
-                                          const goat_native_context_v2_t *allocator,
+static uint32_t GOAT_NATIVE_CALL constant(const goat_native_context_v2_t *allocator,
+                                          uint32_t version,
                                           uint32_t count,
                                           const goat_native_value_v2_t *args,
                                           goat_native_value_v2_t *result) {
@@ -64,8 +64,8 @@ static uint32_t GOAT_NATIVE_CALL constant(uint32_t version,
     return GOAT_NATIVE_OK;
 }
 
-static uint32_t GOAT_NATIVE_CALL failure(uint32_t version,
-                                         const goat_native_context_v2_t *allocator,
+static uint32_t GOAT_NATIVE_CALL failure(const goat_native_context_v2_t *allocator,
+                                         uint32_t version,
                                          uint32_t count,
                                          const goat_native_value_v2_t *args,
                                          goat_native_value_v2_t *result) {
@@ -88,8 +88,8 @@ static uint32_t GOAT_NATIVE_CALL failure(uint32_t version,
     return mode == 8 ? 99 : GOAT_NATIVE_OK;
 }
 
-static uint32_t GOAT_NATIVE_CALL counter(uint32_t version,
-                                         const goat_native_context_v2_t *allocator,
+static uint32_t GOAT_NATIVE_CALL counter(const goat_native_context_v2_t *allocator,
+                                         uint32_t version,
                                          uint32_t count,
                                          const goat_native_value_v2_t *args,
                                          goat_native_value_v2_t *result) {
@@ -101,8 +101,8 @@ static uint32_t GOAT_NATIVE_CALL counter(uint32_t version,
     return GOAT_NATIVE_OK;
 }
 
-static uint32_t GOAT_NATIVE_CALL limited(uint32_t version,
-                                         const goat_native_context_v2_t *allocator,
+static uint32_t GOAT_NATIVE_CALL limited(const goat_native_context_v2_t *allocator,
+                                         uint32_t version,
                                          uint32_t count,
                                          const goat_native_value_v2_t *args,
                                          goat_native_value_v2_t *result) {
@@ -115,8 +115,8 @@ static uint32_t GOAT_NATIVE_CALL limited(uint32_t version,
 }
 
 /** @brief A corrupt provider must not smuggle a noncanonical boolean into the VM. */
-static uint32_t GOAT_NATIVE_CALL malformed_boolean(uint32_t version,
-                                                   const goat_native_context_v2_t *context,
+static uint32_t GOAT_NATIVE_CALL malformed_boolean(const goat_native_context_v2_t *context,
+                                                   uint32_t version,
                                                    uint32_t count,
                                                    const goat_native_value_v2_t *args,
                                                    goat_native_value_v2_t *result) {
@@ -129,8 +129,8 @@ static uint32_t GOAT_NATIVE_CALL malformed_boolean(uint32_t version,
 }
 
 /** @brief Checks every original actual value, including ignored and null extras. */
-static uint32_t GOAT_NATIVE_CALL actual_payload(uint32_t version,
-                                                const goat_native_context_v2_t *context,
+static uint32_t GOAT_NATIVE_CALL actual_payload(const goat_native_context_v2_t *context,
+                                                uint32_t version,
                                                 uint32_t count,
                                                 const goat_native_value_v2_t *args,
                                                 goat_native_value_v2_t *result) {

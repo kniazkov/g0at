@@ -35,8 +35,8 @@ __attribute__((destructor)) static void unloaded(void) {
 }
 
 #ifndef NO_QUERY
-static uint32_t GOAT_NATIVE_CALL identity(uint32_t version,
-                                          const goat_native_context_v2_t *allocator,
+static uint32_t GOAT_NATIVE_CALL identity(const goat_native_context_v2_t *allocator,
+                                          uint32_t version,
                                           uint32_t count,
                                           const goat_native_value_v2_t *args,
                                           goat_native_value_v2_t *result) {
@@ -95,7 +95,7 @@ goat_native_query_v2(uint32_t version) {
         case 1:
             return NULL;
         case 2:
-            module.abi_version++;
+            module.abi_version = 1; /* Incompatible version-first adapter. */
             break;
         case 3:
             module.struct_size = 8;
@@ -206,6 +206,9 @@ goat_native_query_v2(uint32_t version) {
             module.entries = large;
             break;
         }
+        case 34:
+            module.abi_version++;
+            break;
         case 40:
             module.entry_count = 0;
             module.entries = NULL;

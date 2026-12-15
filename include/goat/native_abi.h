@@ -24,7 +24,7 @@
 #    endif
 
 enum {
-    GOAT_NATIVE_ABI_VERSION = 1,
+    GOAT_NATIVE_ABI_VERSION = 2,
     GOAT_NATIVE_INVALID = 0,
     GOAT_NATIVE_I64 = 1,
     GOAT_NATIVE_F64 = 2,
@@ -193,13 +193,14 @@ static inline void goat_native_deallocate_all(const goat_native_context_v2_t *co
 }
 
 /** @brief Receives every actual value in source order, without formal null padding.
+ * Context comes first. Only GOAT_NATIVE_OK publishes a value through the last parameter.
  * Arguments and their borrowed string storage remain alive until invoke returns.
  * Typed formal parameters are checked separately; assignments never modify this snapshot.
  * Unsupported values must select the shared runtime before adapter entry, not be dropped.
  */
 typedef uint32_t(GOAT_NATIVE_CALL *goat_native_adapter_v2_t)(
-    uint32_t version,
     const goat_native_context_v2_t *context,
+    uint32_t version,
     uint32_t argument_count,
     const goat_native_value_v2_t *arguments,
     goat_native_value_v2_t *result);
