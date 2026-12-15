@@ -83,6 +83,10 @@ struct vm_execution_t {
 #    include "gc_dispatch_probe.h"
 #endif
 
+const bytecode_t *vm_entry_bytecode(const process_t *process, const module_t *module) {
+    return process->execution && module == process->module ? process->execution->entry_code : NULL;
+}
+
 /** @brief Only known module wrappers may add recursive execution-lock frames. */
 static bool reviewed_cleanup_depth(thread_t *thread, size_t extra) {
     process_t *p = thread->process;

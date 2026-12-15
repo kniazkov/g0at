@@ -10,6 +10,7 @@
 #include "module/module_guards.h"
 #include "module/module_json_internal.h"
 #include "native_library.h"
+#include "native_trace.h"
 #include "object.h"
 #include "process.h"
 #include "vm/gc_protocol.h"
@@ -38,6 +39,7 @@ typedef struct {
     size_t count;
     module_native_entry_t entry;
     exit_request_t exit_request;
+    native_frames_t frames;
 } call_memory_t;
 
 static void *GOAT_MODULE_CALL allocate_memory(void *state, uint64_t size) {
@@ -94,6 +96,11 @@ static uint32_t GOAT_MODULE_CALL request_exit(void *state,
     return GOAT_MODULE_HOST_EXCEPTION;
 }
 
+static void GOAT_MODULE_CALL report_frame(void *state, uint32_t id) {
+    call_memory_t *memory = state;
+    record_native_frame(&memory->frames, id);
+}
+
 static const goat_module_services_v1 services = {sizeof(goat_module_services_v1),
                                                  0,
                                                  allocate_memory,
@@ -102,7 +109,8 @@ static const goat_module_services_v1 services = {sizeof(goat_module_services_v1)
                                                  is_space,
                                                  to_upper,
                                                  to_lower,
-                                                 request_exit};
+                                                 request_exit,
+                                                 report_frame};
 
 static bool contains(const void *base, size_t size, const void *pointer, size_t length) {
     uintptr_t begin = (uintptr_t)base, address = (uintptr_t)pointer;
@@ -220,6 +228,7 @@ diagnostic(module_files_t *files, uint32_t function, const char *requirement, th
 }
 
 static module_native_call_status_t failure(module_files_t *files,
+                                           const native_frames_t *frames,
                                            const bytecode_function_t *function,
                                            const char *requirement,
                                            uint32_t status,
@@ -229,10 +238,11 @@ static module_native_call_status_t failure(module_files_t *files,
     thread->native_status = status ? status : GOAT_MODULE_BAD_REQUEST;
     diagnostic(files, function->id, requirement, thread);
     clear_exception(&thread->exception);
-    thread->exception.trace = capture_native_exception_trace(thread->context,
-                                                             module_files_identity(files),
-                                                             function->file,
-                                                             function->body);
+    thread->exception.trace = resolve_native_trace(
+        thread->context,
+        (native_trace_entry_t){module_files_identity(files), function->file, function->body},
+        module_files_bytecode(files),
+        frames);
     return MODULE_NATIVE_ERROR;
 }
 
@@ -338,6 +348,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
             && goat_module_guard_matches(spec, formal_count, arguments)) {
             if (selected) {
                 outcome = failure(files,
+                                  &memory.frames,
                                   function,
                                   "ambiguous native specialization guards",
                                   GOAT_MODULE_BAD_REQUEST,
@@ -364,6 +375,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
     if (!resolved || !memory.entry.adapter) {
         if (binding->required || memory.entry.integrity_failed) {
             outcome = failure(files,
+                              &memory.frames,
                               function,
                               memory.entry.failure_reason
                                   ? memory.entry.failure_reason
@@ -406,10 +418,11 @@ module_native_call_status_t call_module_native(module_files_t *files,
         /* A language exception requested through the host is not a broken ABI.
            The operation already happened, so it must never replay on the VM. */
         if (!thread->exception.trace)
-            thread->exception.trace = capture_native_exception_trace(thread->context,
-                                                                     module_files_identity(files),
-                                                                     file_id,
-                                                                     body);
+            thread->exception.trace = resolve_native_trace(
+                thread->context,
+                (native_trace_entry_t){module_files_identity(files), file_id, body},
+                code,
+                &memory.frames);
         outcome = MODULE_NATIVE_ERROR;
         goto done;
     }
@@ -424,6 +437,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
     }
     if (error != GOAT_ABI_OK) {
         outcome = failure(files,
+                          &memory.frames,
                           function,
                           error == GOAT_ABI_VALUE
                               ? "native result violates declared ABI type or value representation"

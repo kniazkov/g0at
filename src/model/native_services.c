@@ -79,6 +79,12 @@ static uint32_t GOAT_NATIVE_CALL request_exit(void *state,
                                  : GOAT_NATIVE_BAD_REQUEST;
 }
 
+static void GOAT_NATIVE_CALL report_frame(void *state, uint32_t id) {
+    native_memory_t *memory = state;
+    if (memory->frames)
+        record_native_frame(memory->frames, id);
+}
+
 /** @brief Shared immutable table; mutable state belongs exclusively to each invocation. */
 static const goat_native_services_v2_t services = {sizeof(goat_native_services_v2_t),
                                                    allocate_memory,
@@ -87,7 +93,8 @@ static const goat_native_services_v2_t services = {sizeof(goat_native_services_v
                                                    string_is_space,
                                                    string_to_upper,
                                                    string_to_lower,
-                                                   request_exit};
+                                                   request_exit,
+                                                   report_frame};
 
 goat_native_context_v2_t init_native_context(native_memory_t *memory) {
     return (goat_native_context_v2_t){&services, memory};

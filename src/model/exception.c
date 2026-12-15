@@ -7,6 +7,7 @@
 #include "context.h"
 #include "lib/memory/allocate.h"
 #include "module_files.h"
+#include "native_trace.h"
 
 #include <stdatomic.h>
 
@@ -78,6 +79,29 @@ const exception_trace_t *capture_native_exception_trace(context_t *caller,
                                                         instr_index_t body) {
     const native_trace_entry_t entry = {module, file, body};
     return capture_native_exception_chain(caller, &entry, 1);
+}
+
+const exception_trace_t *resolve_native_trace(context_t *caller,
+                                              native_trace_entry_t outer,
+                                              const bytecode_t *code,
+                                              const native_frames_t *frames) {
+    if (!code || !frames || !frames->count)
+        return capture_native_exception_chain(caller, &outer, 1);
+    native_trace_entry_t entries[NATIVE_FRAME_LIMIT + 1];
+    size_t count = 0;
+    for (size_t i = 0; i < frames->count; ++i) {
+        /* IDs are module-local identities, not indexes or source coordinates. */
+        for (size_t j = 0; j < code->function_count; ++j) {
+            const bytecode_function_t *function = &code->functions[j];
+            if (function->id == frames->ids[i]) {
+                entries[count++] =
+                    (native_trace_entry_t){outer.module, function->file, function->body};
+                break;
+            }
+        }
+    }
+    entries[count++] = outer;
+    return capture_native_exception_chain(caller, entries, count);
 }
 
 const exception_trace_t *retain_exception_trace(const exception_trace_t *trace) {

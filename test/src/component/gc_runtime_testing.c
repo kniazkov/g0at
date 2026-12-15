@@ -394,6 +394,12 @@ static uint32_t GOAT_MODULE_CALL module_adapter(const goat_module_context_v1 *co
     }
     process_execution_leave(adapter_process);
     assert(first->data[1] == 'b' && extra->data[1] == 'd');
+    if (adapter_failure && !adapter_startup) {
+        goat_module_report_frame(context, 2);
+        goat_module_report_frame(context, UINT32_MAX);
+        for (unsigned i = 0; i < 64; ++i)
+            goat_module_report_frame(context, 2);
+    }
     ++adapter_calls;
     *result = adapter_failure ? (goat_module_value_v1){99, 0, 0} : args[0];
     return adapter_host_exception ? GOAT_MODULE_HOST_EXCEPTION : GOAT_MODULE_SUCCESS;
@@ -434,7 +440,7 @@ static void module_native_case(bool failure, bool recursive) {
                        ? "external t=spawn(func(x){return x;},\"a\"+\"b\",\"c\"+\"d\");"
                          "external result=join(t);if(result!=\"ab\")throw 42;"
                        : "external f=func(x){return x;};external result=f(\"a\"+\"b\",\"c\"+\"d\");"
-                         "if(result!=\"ab\")throw 42;";
+                         "if(result!=\"ab\")throw 42;external inner=func(){return 1;};";
     module_source_t input[] = {{.path = "main.goat", .name = "main.goat", .source = source},
                                {.path = "init.goat", .name = "init.goat", .source = source}};
     size_t target = 1;
@@ -491,6 +497,18 @@ static void module_native_case(bool failure, bool recursive) {
     assert((run_module_file(p, module_files_main(files)) != 0) == failure);
     assert(adapter_calls == (resolution_failure ? 0 : 1) && p->main_thread->native_retries == 0);
     assert(resolution_calls == (resolution_probe ? 1 : 0));
+    if (failure && adapter_calls && !adapter_startup && !adapter_initializer) {
+        const exception_trace_t *trace = p->main_thread->exception.trace;
+        const bytecode_t *image = module_files_bytecode(files);
+        assert(image->function_count == 2);
+        for (size_t i = 0; i < 32; ++i) {
+            const exception_trace_frame_t *entry = exception_trace_frame(trace, i);
+            assert(entry && entry->native_entry && entry->module == module_files_identity(files));
+            assert(entry->instruction == image->functions[i == 31 ? 0 : 1].body);
+        }
+        assert(!exception_trace_frame(trace, 32)
+               || !exception_trace_frame(trace, 32)->native_entry);
+    }
     if (adapter_host_exception)
         assert(p->main_thread->exception.value == get_exception_invalid_argument());
     assert(!p->gc_session && !p->gc_roots_size);

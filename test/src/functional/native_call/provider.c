@@ -78,6 +78,16 @@ static uint32_t GOAT_NATIVE_CALL failure(const goat_native_context_v2_t *allocat
     if (version != GOAT_NATIVE_ABI_VERSION || count != 1)
         return GOAT_NATIVE_BAD_REQUEST;
     int64_t mode = args[0].value.integer;
+    if (mode == 9 || mode == 10) {
+        uint32_t status = mode == 9 ? GOAT_NATIVE_BAD_REQUEST
+                                    : goat_native_request_exit(allocator, 1, GOAT_NATIVE_I64, 256);
+        goat_native_report_frame(allocator, 2);
+        goat_native_report_frame(allocator, UINT32_MAX);
+        goat_native_report_frame(allocator, 0);
+        for (unsigned i = 0; i < 64; ++i)
+            goat_native_report_frame(allocator, 3);
+        return status;
+    }
     if (mode < 6)
         return (uint32_t)mode;
     *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_I64, .value.integer = 999};

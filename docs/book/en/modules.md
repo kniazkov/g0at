@@ -4524,15 +4524,18 @@ module/file/location tables, without opening sources or archives. Output retains
 module name/version, escaped logical filename, external marker/index, line/column
 and function name (`<anonymous>` or `<top-level>` when appropriate). Initialization
 retries preserve the original origin even after GC. Native backend errors use the
-same mapping and explicitly mark `[native entry]`: the status-only ABI supplies
-the callee body-entry location, not an exact failing expression. No source text or
+same mapping. The marker `[native entry]` identifies the start of a function
+body. It does not identify a particular failing expression. No source text or
 absolutized build path is serialized. The component runner uses the shared API;
 the module CLI uses the same formatter (#191). See [API and checks](../../module-source-diagnostics-api.md).
 
 The runtime can build a trace from several native entries followed by the VM
 callers. It keeps recursive frames in order, starting at the innermost failure.
 Each frame retains its module identity so equal file numbers in different
-modules remain distinct. Current adapters supply only the outer entry.
+modules remain distinct. Through the optional `report_frame` service a caller can
+report its failed callee by function ID. The host keeps the first 32 nonzero
+IDs, resolves them in its own bytecode and appends the outer entry once.
+Without reports the trace still includes the outer entry and VM callers.
 
 
 ## Serialized initialization and equal execution threads (#217)
