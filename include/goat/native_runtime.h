@@ -126,27 +126,26 @@ static inline unsigned g_compare_i64_double(int64_t integer, double real) {
 }
 #    endif
 
-#    include <setjmp.h>
 #    if !defined(__GNUC__) && !defined(__clang__)
 #        error Bounded Goat functions require GCC or Clang noinline support
 #    endif
 typedef struct {
-    jmp_buf recovery;
     unsigned depth;
     uintptr_t origin;
 } g_native_guard_t;
 
 static _Thread_local g_native_guard_t *g_guard;
 
-static inline void g_guard_enter(void) {
+static inline uint32_t g_guard_enter(void) {
     if (!g_guard)
-        return;
+        return GOAT_NATIVE_OK;
     char position;
     uintptr_t here = (uintptr_t)&position;
     uintptr_t distance = here > g_guard->origin ? here - g_guard->origin : g_guard->origin - here;
     if (g_guard->depth >= 32 || distance >= 65536)
-        longjmp(g_guard->recovery, 1);
+        return GOAT_NATIVE_RESOURCE_LIMIT;
     g_guard->depth++;
+    return GOAT_NATIVE_OK;
 }
 
 static inline void g_guard_leave(void) {

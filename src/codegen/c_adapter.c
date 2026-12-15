@@ -109,10 +109,6 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
     add_static_source(builder, 1, U"g_native_guard_t guard = {.depth = 0};");
     add_static_source(builder, 1, U"guard.origin = (uintptr_t)&guard;");
     add_static_source(builder, 1, U"g_native_guard_t *previous = g_guard;");
-    add_static_source(builder, 1, U"if (setjmp(guard.recovery)) {");
-    add_static_source(builder, 2, U"g_guard = previous;");
-    add_static_source(builder, 2, U"return GOAT_NATIVE_RESOURCE_LIMIT;");
-    add_static_source(builder, 1, U"}");
     add_static_source(builder, 1, U"g_guard = &guard;");
     add_static_source(builder, 1, U"goat_native_value_v2_t value = {0};");
     add_source(builder, 1, U"value.type = %s;", type_tag(c_generation_return_type(&context)));
@@ -130,24 +126,23 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
         append_string_value(&call, argument);
         FREE_STRING(argument);
     }
-    string_value_t expression = append_char(&call, U')');
-    if (c_generation_return_type(&context) == C_VALUE_STRING) {
-        add_source(builder, 1, U"goat_native_string_view_v2_t string_value = %s;", expression.data);
+    c_value_type_t result_type = c_generation_return_type(&context);
+    add_source(builder, 1, U"%s output;", c_type_name(result_type));
+    string_value_t expression = append_string(&call, U", &output)");
+    add_source(builder, 1, U"uint32_t status = %s;", expression.data);
+    FREE_STRING(expression);
+    add_static_source(builder, 1, U"g_guard = previous;");
+    add_static_source(builder, 1, U"if (status != GOAT_NATIVE_OK) return status;");
+    if (result_type == C_VALUE_STRING) {
         add_static_source(builder,
                           1,
                           U"goat_native_string_view_v2_t *string_result = "
                           U"goat_native_allocate(g_context, sizeof(*string_result));");
-        add_static_source(builder, 1, U"*string_result = string_value;");
+        add_static_source(builder, 1, U"*string_result = output;");
         add_static_source(builder, 1, U"value.value.string = string_result;");
     } else {
-        add_source(builder,
-                   1,
-                   U"value.value.%s = %s;",
-                   value_field(c_generation_return_type(&context)),
-                   expression.data);
+        add_source(builder, 1, U"value.value.%s = output;", value_field(result_type));
     }
-    FREE_STRING(expression);
-    add_static_source(builder, 1, U"g_guard = previous;");
     add_static_source(builder, 1, U"*result = value;");
     add_static_source(builder, 1, U"return GOAT_NATIVE_OK;");
     add_static_source(builder, 0, U"}");

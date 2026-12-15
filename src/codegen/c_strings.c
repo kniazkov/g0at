@@ -10,6 +10,16 @@
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 
+void c_emit_string_status_check(source_builder_t *prelude) {
+    /* Pure string operations report invalid ranges as BAD_REQUEST. Keep the existing
+       VM retry for language diagnostics without masking ABI or host failures. */
+    add_static_source(
+        prelude,
+        0,
+        U"if (g_status == GOAT_NATIVE_BAD_REQUEST) g_status = GOAT_NATIVE_RESOURCE_LIMIT;");
+    c_emit_status_check(prelude);
+}
+
 string_value_t c_string_from_value(source_builder_t *prelude,
                                    c_generation_context_t *context,
                                    c_value_type_t type,
@@ -27,11 +37,11 @@ string_value_t c_string_from_value(source_builder_t *prelude,
     add_source(prelude, 0, U"goat_native_string_buffer_v2_t %s = {0};", buffer.data);
     add_source(prelude,
                0,
-               U"if (goat_native_str_%s(g_context, %s, &%s) != GOAT_NATIVE_OK) "
-               U"longjmp(g_guard->recovery, 1);",
+               U"g_status = goat_native_str_%s(g_context, %s, &%s);",
                suffix,
                value,
                buffer.data);
+    c_emit_string_status_check(prelude);
     string_value_t result = format_string(U"goat_native_string_view(%s)", buffer.data);
     FREE_STRING(buffer);
     return result;

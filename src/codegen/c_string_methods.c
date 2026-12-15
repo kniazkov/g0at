@@ -213,10 +213,8 @@ c_generated_expression_t c_string_method_call(const node_t *site,
             append_string(&call, U", &");
             append_string_value(&call, output);
             string_value_t text = append_char(&call, U')');
-            add_source(prelude,
-                       0,
-                       U"if (%s != GOAT_NATIVE_OK) longjmp(g_guard->recovery, 1);",
-                       text.data);
+            add_source(prelude, 0, U"g_status = %s;", text.data);
+            c_emit_string_status_check(prelude);
             FREE_STRING(text);
         }
         result = buffer ? format_string(U"goat_native_string_view(%s)", output.data)

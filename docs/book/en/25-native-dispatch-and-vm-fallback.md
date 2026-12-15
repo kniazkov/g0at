@@ -76,7 +76,7 @@ A separate guard operates inside the generated module:
 
 Depth decreases on function return. Sequential calls and loop iterations have no cumulative limit; a broad, shallow call tree does not trigger a retry merely because it performs many calls. The limit of 128 is checked during generation; the others are checked during execution.
 
-The adapter installs local guard state through a thread-local pointer and `setjmp` (a destination for a nonlocal return in C). An entry check that exceeds a limit uses `longjmp`; the adapter then restores previous state and returns `RESOURCE_LIMIT`. Internal functions are marked `noinline` so external optimization does not remove the intended frame boundaries.
+The adapter saves the previous thread-local guard and installs its own. If an entry exceeds a limit, the function returns `GOAT_NATIVE_RESOURCE_LIMIT` before incrementing depth. Each caller that entered successfully decrements depth and propagates the failure without reading the result. The adapter restores the previous guard before checking the status. The `noinline` attribute preserves frame boundaries.
 
 > [!CAUTION]
 > These are fixed limits of the current backend, not language parameters. The guard does not catch arbitrary memory corruption or hardware stack overflow, and it does not limit total native or VM runtime. Falling back may continue a long-running or nonterminating computation.
