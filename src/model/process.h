@@ -60,6 +60,7 @@ struct process_t {
     module_t *launch_module;
     uint32_t launch_file;       /**< Entry source index inside launch_module. */
     object_t *launch_directory; /**< Owned shared directory, also a GC root. */
+    object_t *script_arguments; /**< Owned read-only process-wide argv. */
 
     /** @brief Host-requested VM cancellation; language exit terminates the OS process. */
     bool exit_requested;

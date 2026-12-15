@@ -4,20 +4,42 @@
  */
 #include "execution.h"
 
+#include "lib/memory/allocate.h"
+#include "lib/strings/string_ext.h"
+#include "model/array.h"
 #include "model/context.h"
 #include "model/resource_release.h"
 #include "model/thread.h"
 #include "vm/gc_policy.h"
 
-#include <stdlib.h>
+/** Publish only a complete array. No host strings are retained by the process. */
+static bool copy_script_arguments(process_t *process, const vector_t *arguments) {
+    if (!arguments || !arguments->size)
+        return true;
+    object_t **items = ALLOC(arguments->size * sizeof(*items));
+    size_t count = 0;
+    for (; count < arguments->size; ++count) {
+        string_value_t value = decode_utf8(arguments->data[count]);
+        if (!value.data)
+            break;
+        items[count] = create_string_object(process, value);
+    }
+    if (count == arguments->size)
+        process->script_arguments =
+            create_read_only_array_object(process, (object_array_t){items, count});
+    for (size_t i = 0; i < count; ++i)
+        DECREF(items[i]);
+    FREE(items);
+    return process->script_arguments != NULL;
+}
 
-void configure_cli_execution(process_t *process) {
+bool configure_cli_execution(process_t *process, const vector_t *arguments) {
     process_execution_enter(process);
     bool ready = configure_gc_policy(process, GC_POLICY_DEFAULT_MIN_BYTES, true)
-                 && configure_resource_cleanup(process, true, true);
+                 && configure_resource_cleanup(process, true, true)
+                 && copy_script_arguments(process, arguments);
     process_execution_leave(process);
-    if (!ready)
-        abort();
+    return ready;
 }
 
 void prepare_interactive_line(process_t *process,

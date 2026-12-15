@@ -3,6 +3,7 @@
  * @brief Exclusive CLI ownership of VM resources and interactive session roots.
  */
 #pragma once
+#include "lib/collections/vector.h"
 #include "vm/gc.h"
 
 typedef struct {
@@ -10,8 +11,9 @@ typedef struct {
     gc_root_handle_t root;
 } interactive_session_t;
 
-/** Configure the idle, exclusively owned CLI process before running Goat code. */
-void configure_cli_execution(process_t *process);
+/** Configure the idle CLI process once, copying its borrowed UTF-8 script arguments.
+ * A NULL vector denotes an empty argument list. */
+bool configure_cli_execution(process_t *process, const vector_t *arguments);
 /** Restore the session frame and finish cleanup before the next VM entry.
  * The previous run has returned and all its workers have joined. */
 void prepare_interactive_line(process_t *process,

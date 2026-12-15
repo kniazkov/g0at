@@ -82,6 +82,7 @@ static void mark_reachable_objects(process_t *proc, gc_pass_sample_t *sample) {
         enqueue_mark(proc->standard_streams[i], true, &work);
     if (proc->launch_directory)
         enqueue_mark(proc->launch_directory, true, &work);
+    enqueue_mark(proc->script_arguments, true, &work);
     for (size_t index = 0; index < proc->string_cache_size; index++) {
         if (proc->string_cache[index])
             enqueue_mark(proc->string_cache[index], true, &work);

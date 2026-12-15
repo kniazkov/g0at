@@ -129,6 +129,7 @@ void destroy_process(process_t *process) {
     for (size_t i = 0; i <= STANDARD_ERROR; ++i)
         DECREFIF(process->standard_streams[i]);
     DECREFIF(process->launch_directory);
+    DECREFIF(process->script_arguments);
     release_module_identity(process->launch_module);
     clear_gc_roots(process);
     destroy_all_objects_in_the_list(&process->objects);

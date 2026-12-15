@@ -192,7 +192,10 @@ static int execute_snapshot(const options_t *options,
         FREE_STRING(text);
     }
     process_t *process = module_snapshot_process(snapshot);
-    configure_cli_execution(process);
+    if (!configure_cli_execution(process, options->script_args)) {
+        FPRINTF(stderr, "Could not initialize program execution.\n");
+        return 1;
+    }
     int status = run_module_file(process, module_files_main(files));
     thread_t *thread = process->main_thread;
     do {
