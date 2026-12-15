@@ -362,6 +362,12 @@ uint32_t adapter(const context *ctx, uint32_t abi_version,
                  uint32_t argument_count, const value *arguments, value *result);
 ```
 
+When all normal exits return `null`, the typed C function returns only a status.
+It has no output parameter. Nested calls check that status before continuing.
+The public adapter retains the uniform signature and publishes a zero-payload
+`null` only on success. A mixture of null and non-null results cannot use this
+specialization.
+
 ABI version argument is 2. `value` is 16 bytes, alignment 8: tag:u32 at 0,
 reserved:u32=0 at 4, payload:u64 at 8. Tags: null=0, integer=1, real=2, string=3,
 boolean=4, character=5. Payload holds int64 two's-complement bits, binary64 bits,

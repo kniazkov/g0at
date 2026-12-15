@@ -37,17 +37,7 @@ static bool usable(const function_summary_t *summary) {
         || get_node_child_count(get_node_child(summary->function, 0)) != summary->parameter_count)
         return false;
     c_generation_context_t context = {.summary = summary};
-    c_value_type_t type = c_generation_return_type(&context);
-    if (type != C_VALUE_BOOL && type != C_VALUE_CHAR && type != C_VALUE_INT64
-        && type != C_VALUE_DOUBLE && type != C_VALUE_STRING)
-        return false;
-    for (size_t i = 0; i < summary->parameter_count; i++) {
-        type = c_generation_parameter_type(&context, i);
-        if (type != C_VALUE_BOOL && type != C_VALUE_CHAR && type != C_VALUE_INT64
-            && type != C_VALUE_DOUBLE && type != C_VALUE_STRING)
-            return false;
-    }
-    return true;
+    return c_generation_signature_supported(&context);
 }
 
 bool c_emit_callee_prototypes(c_generation_context_t *context, source_builder_t *builder) {
@@ -199,16 +189,20 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
                 append_string(&call, U", ");
             append_string_value(&call, arguments[i]);
         }
-        value = format_string(U"g_t%zu", context->temporary_count++);
-        if (context->module_definition) {
+        if (type != C_VALUE_NULL)
+            value = format_string(U"g_t%zu", context->temporary_count++);
+        if (context->module_definition && type != C_VALUE_NULL) {
             append_string(&call, U", &");
             append_string_value(&call, value);
         }
         string_value_t expression = append_char(&call, U')');
         if (context->module_definition) {
-            add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
+            if (type != C_VALUE_NULL)
+                add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
             add_source(prelude, 0, U"g_status = %s;", expression.data);
             c_emit_status_check(prelude);
+        } else if (type == C_VALUE_NULL) {
+            add_source(prelude, 0, U"%s;", expression.data);
         } else {
             add_source(prelude,
                        0,
@@ -241,7 +235,7 @@ void c_emit_prototype(const function_summary_t *summary,
     string_builder_t declaration;
     init_string_builder(&declaration, 64);
     const gchar_t *result = c_type_name(c_generation_return_type(&target));
-    append_string(&declaration, with_allocator ? U"uint32_t" : result);
+    append_string(&declaration, with_allocator ? U"uint32_t" : result ? result : U"void");
     append_char(&declaration, U' ');
     append_substring(&declaration, name.data, name.length);
     append_char(&declaration, U'(');
@@ -256,7 +250,7 @@ void c_emit_prototype(const function_summary_t *summary,
             append_string(&declaration, U", ");
         append_string(&declaration, c_type_name(c_generation_parameter_type(&target, i)));
     }
-    if (with_allocator) {
+    if (with_allocator && result) {
         append_string(&declaration, U", ");
         append_string(&declaration, result);
         append_string(&declaration, U" *");

@@ -195,7 +195,8 @@ bool c_emit_statement(const node_t *node,
     if (!expression.success)
         return false;
     c_emit_prelude(expression.prelude, builder, indent);
-    add_source(builder, indent, U"(void)(%s);", expression.value.data);
+    if (expression.type != C_VALUE_NULL)
+        add_source(builder, indent, U"(void)(%s);", expression.value.data);
     destroy_c_expression(&expression);
     return true;
 }

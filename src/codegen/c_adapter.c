@@ -12,6 +12,7 @@ static const gchar_t *type_tag(c_value_type_t type) {
     return type == C_VALUE_INT64    ? U"GOAT_NATIVE_I64"
            : type == C_VALUE_BOOL   ? U"GOAT_NATIVE_BOOL"
            : type == C_VALUE_CHAR   ? U"GOAT_NATIVE_CHAR"
+           : type == C_VALUE_NULL   ? U"GOAT_NATIVE_NULL"
            : type == C_VALUE_STRING ? U"GOAT_NATIVE_STRING"
                                     : U"GOAT_NATIVE_F64";
 }
@@ -127,8 +128,11 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
         FREE_STRING(argument);
     }
     c_value_type_t result_type = c_generation_return_type(&context);
-    add_source(builder, 1, U"%s output;", c_type_name(result_type));
-    string_value_t expression = append_string(&call, U", &output)");
+    if (result_type != C_VALUE_NULL) {
+        add_source(builder, 1, U"%s output;", c_type_name(result_type));
+        append_string(&call, U", &output");
+    }
+    string_value_t expression = append_char(&call, U')');
     add_source(builder, 1, U"uint32_t status = %s;", expression.data);
     FREE_STRING(expression);
     add_static_source(builder, 1, U"g_guard = previous;");
@@ -140,7 +144,7 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
                           U"goat_native_allocate(g_context, sizeof(*string_result));");
         add_static_source(builder, 1, U"*string_result = output;");
         add_static_source(builder, 1, U"value.value.string = string_result;");
-    } else {
+    } else if (result_type != C_VALUE_NULL) {
         add_source(builder, 1, U"value.value.%s = output;", value_field(result_type));
     }
     add_static_source(builder, 1, U"*result = value;");

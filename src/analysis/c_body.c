@@ -120,11 +120,7 @@ static function_summary_t *call_target(const node_t *site,
         while (i < s->parameter_count && s->parameter_types[i] == function_summary_type(args[i]))
             i++;
         if (i == s->parameter_count && s->status == FUNCTION_ANALYZED
-            && (classify_c_value_type(s->return_type->type) == C_VALUE_INT64
-                || classify_c_value_type(s->return_type->type) == C_VALUE_DOUBLE
-                || classify_c_value_type(s->return_type->type) == C_VALUE_STRING
-                || classify_c_value_type(s->return_type->type) == C_VALUE_BOOL
-                || classify_c_value_type(s->return_type->type) == C_VALUE_CHAR))
+            && c_result_supported(classify_c_result_type(s->return_type->type)))
             return s;
     }
     return NULL;
@@ -213,10 +209,7 @@ static bool refine_returns(function_call_graph_t *graph, size_t max_iterations) 
             bool incomplete = false;
             const lattice_element_t *value =
                 evaluate_function_c_signature(s, &context, &incomplete);
-            c_value_type_t type = classify_c_value_type(value->type);
-            if (!incomplete
-                && (type == C_VALUE_INT64 || type == C_VALUE_DOUBLE || type == C_VALUE_STRING
-                    || type == C_VALUE_BOOL || type == C_VALUE_CHAR)) {
+            if (!incomplete && c_result_supported(classify_c_result_type(value->type))) {
                 s->return_type = value;
                 s->status = FUNCTION_ANALYZED;
                 changed = true;

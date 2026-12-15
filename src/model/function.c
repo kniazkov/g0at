@@ -431,6 +431,8 @@ invoke_native_entry(const goat_native_entry_v2_t *entry, uint16_t count, thread_
         && (!result.value.string || (!result.value.string->data && result.value.string->length)
             || result.value.string->length > SIZE_MAX / sizeof(gchar_t) - 1))
         status = GOAT_NATIVE_BAD_REQUEST;
+    if (status == GOAT_NATIVE_OK && result.type == GOAT_NATIVE_NULL && result.value.integer)
+        status = GOAT_NATIVE_BAD_REQUEST;
     if (status == GOAT_NATIVE_OK && result.type == GOAT_NATIVE_BOOL && result.value.boolean > 1)
         status = GOAT_NATIVE_BAD_REQUEST;
     thread->native_status = status;
@@ -440,7 +442,9 @@ invoke_native_entry(const goat_native_entry_v2_t *entry, uint16_t count, thread_
     }
     thread->native_successes++;
     object_t *value;
-    if (result.type == GOAT_NATIVE_I64)
+    if (result.type == GOAT_NATIVE_NULL)
+        value = get_null_object();
+    else if (result.type == GOAT_NATIVE_I64)
         value = create_integer_object(thread->process, result.value.integer);
     else if (result.type == GOAT_NATIVE_F64)
         value = create_real_number_object(thread->process, result.value.real);

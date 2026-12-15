@@ -21,6 +21,7 @@ static const char *kind(c_value_type_t type) {
     return type == C_VALUE_INT64    ? "integer"
            : type == C_VALUE_BOOL   ? "boolean"
            : type == C_VALUE_CHAR   ? "character"
+           : type == C_VALUE_NULL   ? "null"
            : type == C_VALUE_STRING ? "string"
                                     : "real";
 }
@@ -276,6 +277,7 @@ static void bridge(source_builder_t *builder) {
     add_static_source(builder, 1, U"if (status) return status;");
     add_static_source(builder, 1, U"goat_module_value_v1 output = {value.type, 0, 0};");
     add_static_source(builder, 1, U"switch (value.type) {");
+    add_static_source(builder, 2, U"case GOAT_NATIVE_NULL: output.tag = GOAT_MODULE_NULL; break;");
     add_static_source(
         builder,
         2,

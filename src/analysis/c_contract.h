@@ -6,7 +6,7 @@
 
 #include "function_summary.h"
 
-/** @brief Unboxed representation; BOOL is an expression temporary, not an interface type. */
+/** @brief Unboxed representation; NULL denotes a status-only result. */
 typedef enum {
     C_VALUE_UNKNOWN,
     C_VALUE_UNSUPPORTED,
@@ -14,7 +14,8 @@ typedef enum {
     C_VALUE_DOUBLE,
     C_VALUE_BOOL,
     C_VALUE_CHAR,
-    C_VALUE_STRING
+    C_VALUE_STRING,
+    C_VALUE_NULL
 } c_value_type_t;
 
 /** @brief Failed or pending checks; BODY remains until an entire body is proven. */
@@ -30,6 +31,22 @@ typedef enum {
 
 /** @brief Classifies the representation of an interface value, not an expression's semantics. */
 c_value_type_t classify_c_value_type(lattice_type_t type);
+
+/** @brief A proven null return needs no storage. Parameters still require a value type. */
+static inline c_value_type_t classify_c_result_type(lattice_type_t type) {
+    return type == LATTICE_NULL ? C_VALUE_NULL : classify_c_value_type(type);
+}
+
+/** @brief Only concrete scalar types carry data in typed native calls. */
+static inline bool c_has_payload(c_value_type_t type) {
+    return type == C_VALUE_BOOL || type == C_VALUE_CHAR || type == C_VALUE_INT64
+           || type == C_VALUE_DOUBLE || type == C_VALUE_STRING;
+}
+
+/** @brief Null is supported only as a result. */
+static inline bool c_result_supported(c_value_type_t type) {
+    return type == C_VALUE_NULL || c_has_payload(type);
+}
 
 /** @brief Checks one signature's preconditions; never claims body support. */
 void check_function_c_contract(function_summary_t *summary);

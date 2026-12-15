@@ -94,20 +94,37 @@ void c_emit_status_check(source_builder_t *prelude) {
     add_static_source(prelude, 0, U"}");
 }
 
+static void
+emit_null_return(c_generation_context_t *context, source_builder_t *builder, size_t indent) {
+    if (context->module_definition) {
+        add_static_source(builder, indent, U"g_guard_leave();");
+        add_static_source(builder, indent, U"return GOAT_NATIVE_OK;");
+    } else {
+        add_static_source(builder, indent, U"return;");
+    }
+    context->terminates = true;
+}
+
 bool c_emit_return(const node_t *node,
                    c_generation_context_t *context,
                    source_builder_t *builder,
                    size_t indent) {
     const node_t *value = get_node_child(node, 0);
-    if (!value)
-        return fail_c_generation(context, node, C_GENERATION_UNSUPPORTED);
+    if (!value || replacement_original(value)->vtbl->type == NODE_NULL) {
+        if (c_generation_return_type(context) != C_VALUE_NULL)
+            return fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+        emit_null_return(context, builder, indent);
+        return true;
+    }
     c_generated_expression_t expression = generate_c_code_from_node(value, context);
     if (!expression.success)
         return false;
     bool valid = expression.type == c_generation_return_type(context);
     if (valid) {
         c_emit_prelude(expression.prelude, builder, indent);
-        if (context->module_definition) {
+        if (expression.type == C_VALUE_NULL) {
+            emit_null_return(context, builder, indent);
+        } else if (context->module_definition) {
             add_source(builder, indent, U"*g_out = %s;", expression.value.data);
             add_static_source(builder, indent, U"g_guard_leave();");
             add_static_source(builder, indent, U"return GOAT_NATIVE_OK;");
@@ -187,6 +204,8 @@ bool c_emit_function(const node_t *node,
     init_string_builder(&signature, 64);
     if (context->module_definition)
         append_string(&signature, U"__attribute__((noinline)) uint32_t");
+    else if (c_generation_return_type(context) == C_VALUE_NULL)
+        append_string(&signature, U"void");
     else
         append_string(&signature, c_type_name(c_generation_return_type(context)));
     append_char(&signature, U' ');
@@ -210,7 +229,7 @@ bool c_emit_function(const node_t *node,
         append_char(&signature, U' ');
         append_string_value(&signature, name);
     }
-    if (context->module_definition) {
+    if (context->module_definition && c_generation_return_type(context) != C_VALUE_NULL) {
         append_string(&signature, U", ");
         append_string(&signature, c_type_name(c_generation_return_type(context)));
         append_string(&signature, U" *g_out");
@@ -236,6 +255,8 @@ bool c_emit_function(const node_t *node,
                                                          context,
                                                          builder,
                                                          indent + 1);
+    if (success && !context->terminates && c_generation_return_type(context) == C_VALUE_NULL)
+        emit_null_return(context, builder, indent + 1);
     if (success && !context->terminates)
         success = fail_c_generation(context, node, C_GENERATION_UNSUPPORTED);
     if (success)
