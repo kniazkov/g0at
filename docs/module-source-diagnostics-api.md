@@ -28,6 +28,18 @@ resolve a frame. `<top-level>` and `<anonymous>` are explicit fallbacks. `0:0`
 retains the v1 meaning of compiler-generated code; no nearest source line is
 invented. Source text and build-machine absolute paths are not serialized.
 
+The internal `capture_native_exception_chain` helper accepts an array of
+host-resolved module identities, file IDs and function body entries. The first
+entry identifies the innermost failure. Each following entry identifies a
+native caller up to the outer adapter. Recursion preserves repeated entries.
+The helper appends the VM caller chain using each context's saved instruction.
+It copies coordinates and retains each module identity before returning, so
+the host can immediately reuse its array. Release the immutable trace with
+`release_exception_trace`.
+
+The current adapter boundary supplies one native entry. The array belongs to
+the runtime and is never passed across the library ABI.
+
 Terminal native backend failures preserve a callee-origin frame before returning
 to the caller, using the same trace and mapping. `[native entry]` explicitly marks
 the callee body-entry location: the current native ABI returns a status, not an

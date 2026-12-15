@@ -4529,6 +4529,11 @@ the callee body-entry location, not an exact failing expression. No source text 
 absolutized build path is serialized. The component runner uses the shared API;
 the module CLI uses the same formatter (#191). See [API and checks](../../module-source-diagnostics-api.md).
 
+The runtime can build a trace from several native entries followed by the VM
+callers. It keeps recursive frames in order, starting at the innermost failure.
+Each frame retains its module identity so equal file numbers in different
+modules remain distinct. Current adapters supply only the outer entry.
+
 
 ## Serialized initialization and equal execution threads (#217)
 

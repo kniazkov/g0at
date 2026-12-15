@@ -31,8 +31,11 @@ void clear_exception(exception_t *exception) {
     *exception = (exception_t){0};
 }
 
-const exception_trace_t *capture_exception_trace(context_t *context, instr_index_t instruction) {
-    size_t count = 0;
+static const exception_trace_t *capture_trace(context_t *context,
+                                              instr_index_t instruction,
+                                              const native_trace_entry_t *entries,
+                                              size_t native_count) {
+    size_t count = native_count;
     context_t *root = get_root_context();
     for (context_t *ctx = context; ctx && ctx != root; ctx = ctx->previous)
         count = allocation_size_add(count, 1);
@@ -41,7 +44,14 @@ const exception_trace_t *capture_exception_trace(context_t *context, instr_index
                                   allocation_size_multiply(count, sizeof(*trace->frames))));
     atomic_init(&trace->references, 1);
     trace->count = count;
-    size_t index = 0;
+    for (size_t i = 0; i < native_count; i++) {
+        const native_trace_entry_t *entry = &entries[i];
+        trace->frames[i] = (exception_trace_frame_t){retain_module_identity(entry->module),
+                                                     entry->file_id,
+                                                     entry->body,
+                                                     true};
+    }
+    size_t index = native_count;
     for (context_t *ctx = context; ctx && ctx != root; ctx = ctx->previous) {
         trace->frames[index++] =
             (exception_trace_frame_t){retain_module_identity(ctx->module),
@@ -52,14 +62,22 @@ const exception_trace_t *capture_exception_trace(context_t *context, instr_index
     return trace;
 }
 
+const exception_trace_t *capture_exception_trace(context_t *context, instr_index_t instruction) {
+    return capture_trace(context, instruction, NULL, 0);
+}
+
+const exception_trace_t *capture_native_exception_chain(context_t *caller,
+                                                        const native_trace_entry_t *entries,
+                                                        size_t count) {
+    return capture_trace(caller, caller ? caller->instruction : BAD_INSTR_INDEX, entries, count);
+}
+
 const exception_trace_t *capture_native_exception_trace(context_t *caller,
                                                         module_t *module,
                                                         uint32_t file,
                                                         instr_index_t body) {
-    context_t origin = {.module = module, .access = {.file_id = file}, .previous = caller};
-    exception_trace_t *trace = (exception_trace_t *)capture_exception_trace(&origin, body);
-    trace->frames[0].native_entry = true;
-    return trace;
+    const native_trace_entry_t entry = {module, file, body};
+    return capture_native_exception_chain(caller, &entry, 1);
 }
 
 const exception_trace_t *retain_exception_trace(const exception_trace_t *trace) {
