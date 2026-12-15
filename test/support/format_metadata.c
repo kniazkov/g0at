@@ -362,7 +362,9 @@ bool format_metadata_guards_overlap(yyjson_mut_val *a, yyjson_mut_val *b) {
 }
 
 static bool
-guards(yyjson_mut_val *entries, yyjson_mut_val *functions, char *error, size_t error_size) {
+guards(yyjson_mut_val *variant, yyjson_mut_val *functions, char *error, size_t error_size) {
+    yyjson_mut_val *entries = GET(variant, "specializations");
+    bool v2 = yyjson_mut_get_uint(GET(variant, "goatAbiVersion")) == 2;
     REQUIRE(distinct(entries, specialization_compare), "duplicate specializationId");
     REQUIRE(distinct(entries, symbol_compare), "duplicate native symbol");
     size_t i, n;
@@ -380,11 +382,13 @@ guards(yyjson_mut_val *entries, yyjson_mut_val *functions, char *error, size_t e
                 found = yyjson_mut_arr_size(GET(f, "parameters")) == yyjson_mut_arr_size(arguments);
             REQUIRE(found, "specialization arity");
         }
+        REQUIRE(is(GET(sig, "id"), v2 ? "goat.adapter.v2" : "goat.adapter.v1"), "adapter version");
         char symbol[64];
         snprintf(symbol,
                  sizeof(symbol),
-                 "goat_fn_%" PRIu64 "_v1",
-                 yyjson_mut_get_uint(GET(e, "specializationId")));
+                 "goat_fn_%" PRIu64 "_v%u",
+                 yyjson_mut_get_uint(GET(e, "specializationId")),
+                 v2 ? 2u : 1u);
         REQUIRE(is(GET(e, "symbol"), symbol), "symbol identity");
         yyjson_mut_val *conditions = GET(g, "conditions"), *p;
         size_t pi, pn;
@@ -542,14 +546,14 @@ bool format_metadata_normalize(yyjson_mut_doc *doc,
         yyjson_mut_val *arities = functions ? functions : yyjson_mut_arr(doc);
         EACH(native, i, n, item) {
             if (!target(GET(item, "target"), defs, error, error_size)
-                || !guards(GET(item, "specializations"), arities, error, error_size))
+                || !guards(item, arities, error, error_size))
                 return false;
         }
         REQUIRE(distinct(native, library_compare), "duplicate native library");
         sort(native, native_compare);
     } else if (!strcmp(kind, "native")) {
         if (!target(GET(v, "target"), defs, error, error_size)
-            || !guards(GET(v, "specializations"), NULL, error, error_size))
+            || !guards(v, NULL, error, error_size))
             return false;
     } else if (!strcmp(kind, "target")) {
         if (!target(v, defs, error, error_size))

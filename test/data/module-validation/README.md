@@ -32,6 +32,10 @@ claims below refer to the original migration corpus.
 
 ## Contracts and provenance
 
+The original foreign-abi archive declares ABI 2 with a v1 signature and symbol.
+Since #979 the native validation phase rejects this mismatch. The expected
+diagnostic and status reflect that rule. The input archive is unchanged.
+
 `scenarios.json` contains the exact original Python archive/input bytes, the
 handwritten expected status/limits/metadata-presence parameter, and the diagnostic
 JSON/results observed while **all original Python assertions passed**. These are

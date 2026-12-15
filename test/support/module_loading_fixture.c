@@ -506,6 +506,27 @@ loading_transform(loading_fixture_t *f, const char *name, const char *original, 
     if (!strcmp(kind, "plain")) {
         REQUIRE(
             yyjson_mut_obj_put(root(a), yyjson_mut_str(a->doc, "native"), yyjson_mut_arr(a->doc)));
+    } else if (!strcmp(kind, "abi2")) {
+        /* Change only the manifest. Selection must stop before extracting the library. */
+        yyjson_mut_val *v = variant(r, a);
+        REQUIRE(yyjson_mut_set_uint(yyjson_mut_obj_get(v, "goatAbiVersion"), 2));
+        yyjson_mut_val *specs = yyjson_mut_obj_get(v, "specializations");
+        REQUIRE(yyjson_mut_arr_size(specs));
+        size_t i, n;
+        yyjson_mut_val *spec;
+        yyjson_mut_arr_foreach(specs, i, n, spec) {
+            yyjson_mut_val *signature = yyjson_mut_obj_get(spec, "signature");
+            REQUIRE(yyjson_mut_set_str(yyjson_mut_obj_get(signature, "id"), "goat.adapter.v2"));
+            char symbol[40];
+            snprintf(symbol,
+                     sizeof(symbol),
+                     "goat_fn_%llu_v2",
+                     (unsigned long long)yyjson_mut_get_uint(
+                         yyjson_mut_obj_get(spec, "specializationId")));
+            REQUIRE(yyjson_mut_obj_put(spec,
+                                       yyjson_mut_str(a->doc, "symbol"),
+                                       yyjson_mut_strcpy(a->doc, symbol)));
+        }
     } else if (!strcmp(kind, "foreign") || !strcmp(kind, "foreign-damaged")) {
         yyjson_mut_val *minimum = yyjson_mut_arr(a->doc);
         REQUIRE(minimum && yyjson_mut_arr_add_uint(a->doc, minimum, 999)

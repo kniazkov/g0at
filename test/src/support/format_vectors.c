@@ -299,6 +299,15 @@ static void vectors(void) {
         envelope[8 + i] = (unsigned char)((uint64_t)nn >> (8 * i));
     memcpy(envelope + 16, nj, nn);
     hex_file("vectors/native-envelope.hex", envelope, nn + 17);
+    yyjson_mut_val *spec = yyjson_mut_arr_get_first(yyjson_mut_obj_get(nv, "specializations"));
+    put_string(native, spec, "symbol", "goat_fn_1_v2");
+    put_string(native, yyjson_mut_obj_get(spec, "signature"), "id", "goat.adapter.v2");
+    if (!yyjson_mut_obj_put(nv,
+                            yyjson_mut_str(native, "goatAbiVersion"),
+                            yyjson_mut_uint(native, 2))
+        || !format_metadata_normalize(native, nv, "native", source, error, sizeof(error)))
+        fail("ABI 2 native normalize");
+    json_file("vectors/native-description-v2.json", nv, true);
     json_file("vectors/target.json", yyjson_mut_obj_get(nv, "target"), true);
     emit("vectors/empty.gbin", archive, an);
     emit("vectors/empty.bytecode.bin", b, bn);
@@ -419,5 +428,5 @@ int main(int argc, char **argv) {
            count,
            zlibVersion());
     free_fs_arguments(argc, argv);
-    return count == 26 ? EXIT_SUCCESS : EXIT_FAILURE;
+    return count == 27 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

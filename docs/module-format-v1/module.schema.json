@@ -622,7 +622,10 @@
       "type": "object",
       "properties": {
         "id": {
-          "const": "goat.adapter.v1"
+          "enum": [
+            "goat.adapter.v1",
+            "goat.adapter.v2"
+          ]
         },
         "arguments": {
           "type": "array",
@@ -670,7 +673,7 @@
         },
         "symbol": {
           "type": "string",
-          "pattern": "^goat_fn_[1-9][0-9]*_v1$"
+          "pattern": "^goat_fn_[1-9][0-9]*_v[12]$"
         },
         "signature": {
           "$ref": "#/$defs/signature"
