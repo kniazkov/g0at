@@ -9,6 +9,12 @@ baseline `77894149bbdf306ea57ac4a6558ebfcc1a125c34`. The executable is
 
 ## Cases and oracles
 
+For #979 the ABI 2 variants in `future-abi.2`, `foreign-variant` and both
+`foreign-invalid.*` archives use `goat.adapter.v2` and the matching export suffix.
+Only those two version digits and the ZIP CRCs changed in each input. The invalid
+symbol still refers to specialization 99 and the invalid CPU still requests
+NEON on x86-64. All expected statuses are unchanged.
+
 - **Dispatch:** 77 independently selected source/configuration cases (39 auto,
   37 required, one off), plus the real component `--identity` check. The JSON
   corpus preserves the original sources, include files, native adapter actions,

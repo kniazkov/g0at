@@ -64,7 +64,7 @@ the corresponding group with a fresh graph and environment.
 | Plain required failure | `execution`, `end-to-end` | Nonzero status with diagnostic and empty stdout before initializer effects |
 | Delivered archive immutability after execution | `execution`, `end-to-end` | Every pre-existing `.gbin` remains byte-identical |
 | Inspect app and absent path | `execution`, `end-to-end` | Published JSON schema, report version/success, error-code presence, empty stderr, missing-file failure |
-| Unknown native ABI 2 | `unknown-abi`, `end-to-end` | Same portable identity; off/auto execute; required fails before initialization; every own variant incompatible and not checked with `NO_COMPATIBLE_VARIANT` |
+| Unknown native ABI 3 | `unknown-abi`, `end-to-end` | Same portable identity; off/auto execute; required fails before initialization; every own variant incompatible and not checked with `NO_COMPATIBLE_VARIANT` |
 | Windows MINGW64 and UCRT64 producer compiler probes | `windows-runtimes`, `end-to-end` | Mandatory absolute real compiler files, x86-64 dumpmachine/macros, compiler's own bin first on PATH, real DLLs and exact runtime target families |
 | Mixed/foreign Windows merges | `windows-runtimes`, `end-to-end` | MINGW32 gets three mixed/two foreign variants; 64-bit gets two mixed/one foreign, both CRT families; avoid rebuilding the own target twice |
 | Fake MSYSTEM MINGW32/MINGW64/UCRT64 × off/auto/required | `windows-runtimes`, `end-to-end` | Nine actual executions, environment cannot select an incompatible native target |
