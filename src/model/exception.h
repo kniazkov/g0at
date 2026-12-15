@@ -36,6 +36,22 @@ exception_t retain_exception(exception_t exception);
 void clear_exception(exception_t *exception);
 /** @brief Captures a new immutable context trace. Caller owns the reference. */
 const exception_trace_t *capture_exception_trace(context_t *context, instr_index_t instruction);
+
+/** @brief Host-resolved native function entry. Module identity is borrowed until capture. */
+typedef struct {
+    module_t *module;
+    uint32_t file_id;
+    instr_index_t body;
+} native_trace_entry_t;
+
+/** @brief Copy entries in failure-to-caller order, then append the VM caller chain.
+ * Entries must be resolved by the host. A zero count needs no array.
+ * The returned trace owns all module references, including repeated recursive frames.
+ */
+const exception_trace_t *capture_native_exception_chain(context_t *caller,
+                                                        const native_trace_entry_t *entries,
+                                                        size_t count);
+
 /** @brief Capture native callee entry and caller chain without allocating a VM call context. */
 const exception_trace_t *capture_native_exception_trace(context_t *caller,
                                                         module_t *module,

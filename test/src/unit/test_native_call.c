@@ -330,9 +330,37 @@ static bool foreign_native_origin(void) {
     return true;
 }
 
+/** @brief Recursive frames survive scratch reuse, VM teardown and module release. */
+static bool nested_native_origin(void) {
+    process_t *proc = create_process();
+    module_t *inner = create_module_identity();
+    module_t *outer = create_module_identity();
+    context_t *caller = proc->main_thread->context;
+    caller->access.file_id = 7;
+    caller->instruction = 123;
+    native_trace_entry_t entries[] = {{inner, 7, 11}, {inner, 7, 11}, {outer, 7, 22}};
+    const exception_trace_t *trace = capture_native_exception_chain(caller, entries, 3);
+    entries[0] = (native_trace_entry_t){0};
+    caller->instruction = 456;
+    module_t *vm = proc->module;
+    release_module_identity(inner);
+    release_module_identity(outer);
+    destroy_process(proc);
+    ASSERT(exception_trace_size(trace) == 4);
+    for (size_t i = 0; i < 4; ++i) {
+        const exception_trace_frame_t *frame = exception_trace_frame(trace, i);
+        ASSERT(frame && frame->file_id == 7 && frame->native_entry == (i < 3));
+        ASSERT(frame->module == (i < 2 ? inner : i == 2 ? outer : vm));
+        ASSERT(frame->instruction == (i < 2 ? 11 : i == 2 ? 22 : 123));
+    }
+    release_exception_trace(trace);
+    return true;
+}
+
 /** @brief Native failure text is resolved solely from checked compiled module data. */
 static bool mapped_native_origin(void) {
-    char source[] = "external f=func(n){\n    throw 123;\n};\nf(0);";
+    char source[] =
+        "external f=func(n){\n    throw 123;\n};\nf(0);\nexternal outer=func(n){return f(n);};";
     module_source_t file = {.path = "/private/build-machine/math.goat",
                             .name = "math.goat",
                             .external = true,
@@ -346,6 +374,18 @@ static bool mapped_native_origin(void) {
     module_files_t *files = NULL;
     ASSERT(
         create_module_files_from_snapshot(proc, compilation->metadata, compilation->code, &files));
+    const bytecode_t *image = module_files_bytecode(files);
+    ASSERT(image->function_count == 2);
+    module_t *module = module_files_identity(files);
+    const native_trace_entry_t entries[] = {{module, 0, image->functions[0].body},
+                                            {module, 0, image->functions[1].body}};
+    const exception_trace_t *chain = capture_native_exception_chain(NULL, entries, 2);
+    string_value_t formatted = format_exception_trace(proc, chain);
+    const gchar_t *inner = STRSTR(formatted.data, U"f [native entry]");
+    const gchar_t *outer = STRSTR(formatted.data, U"outer [native entry]");
+    ASSERT(inner && outer && inner < outer);
+    FREE_STRING(formatted);
+    release_exception_trace(chain);
     ASSERT(bind_function(module_files_bytecode(files), 0, 4));
     int64_t before = calls();
     ASSERT(run_module_file(proc, module_files_main(files)) != 0 && calls() == before + 1);
@@ -532,6 +572,7 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"native call preserves context, stack and numeric edges", native_without_context},
         {"backend failures stop without retry or Goat catch", backend_failures},
         {"native failure preserves foreign callee origin and caller", foreign_native_origin},
+        {"nested native origins preserve recursion and VM caller", nested_native_origin},
         {"native diagnostics resolve compiled logical source mapping", mapped_native_origin},
         {"noncanonical boolean results are rejected before commit", invalid_boolean_result},
         {"unmatched signature preserves bytecode throw/catch", fallback_exception},
