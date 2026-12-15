@@ -28,8 +28,8 @@ static void check_strings(const goat_native_value_v2_t *args) {
     assert(!memcmp(args[1].value.string->data, extra, sizeof(extra) - sizeof(*extra)));
 }
 
-static uint32_t GOAT_NATIVE_CALL invoke(uint32_t version,
-                                        const goat_native_context_v2_t *context,
+static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_context_v2_t *context,
+                                        uint32_t version,
                                         uint32_t count,
                                         const goat_native_value_v2_t *args,
                                         goat_native_value_v2_t *result) {

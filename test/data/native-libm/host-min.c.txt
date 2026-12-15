@@ -17,7 +17,7 @@ int main(void) {
             int64_t x[]={INT64_MIN,-2,-1,0,1,2,INT64_MAX}, y[]={2,3,2,2,3,2,2};
             for (unsigned j=0;j<7;j++) {
                 a[0].value.integer=x[j]; a[1].value.integer=y[j];
-                assert(e->invoke(GOAT_NATIVE_ABI_VERSION,&allocator,2,a,&r)==GOAT_NATIVE_OK);
+                assert(e->invoke(&allocator,GOAT_NATIVE_ABI_VERSION,2,a,&r)==GOAT_NATIVE_OK);
                 assert(r.type==GOAT_NATIVE_F64);
                 volatile double expected=fmin((double)x[j],(double)y[j]);
                 if (isnan(expected)) assert(isnan(r.value.real));
@@ -29,7 +29,7 @@ int main(void) {
             double x[]={-0.0,0.0,-INFINITY,INFINITY,NAN,-3.5}, y[]={0.0,-0.0,2.0,2.0,1.0,2.0};
             for (unsigned j=0;j<6;j++) {
                 a[0].value.real=x[j]; a[1].value.real=y[j];
-                assert(e->invoke(GOAT_NATIVE_ABI_VERSION,&allocator,2,a,&r)==GOAT_NATIVE_OK && r.type==GOAT_NATIVE_F64);
+                assert(e->invoke(&allocator,GOAT_NATIVE_ABI_VERSION,2,a,&r)==GOAT_NATIVE_OK && r.type==GOAT_NATIVE_F64);
                 volatile double expected=(x[j]==0.0 && y[j]==0.0) ? ((signbit(x[j]) || signbit(y[j])) ? -0.0 : 0.0) : fmin(x[j],y[j]);
                 if (isnan(expected)) assert(isnan(r.value.real));
                 else { assert(r.value.real==expected);

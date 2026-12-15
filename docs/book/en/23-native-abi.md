@@ -12,8 +12,10 @@ Before entry, the runtime chooses a matching specialization or a VM frame. The c
 
 An ABI is the contract between the already-built VM and separately compiled native code. The implementation has two interfaces, not two interchangeable layouts:
 
-- Standalone source/program compilation uses [native_abi.h](../../../include/goat/native_abi.h), `goat_native_query_v2` and `goat_native_*_v2_t`. Its version argument is `GOAT_NATIVE_ABI_VERSION`; the suffix alone is not that number.
+- Standalone source/program compilation uses [native_abi.h](../../../include/goat/native_abi.h), `goat_native_query_v2` and `goat_native_*_v2_t`.
 - ZIP modules use [module_abi.h](../../../include/goat/module_abi.h), the `goat.adapter.v1` contract, embedded descriptor `goat_module_descriptor_v1`, and adapters `goat_fn_<specializationId>_v1`.
+
+The standalone adapter takes `(context, version, count, arguments, result)`. The host requests `GOAT_NATIVE_ABI_VERSION` (2) and checks the returned metadata before calling any adapter. Rebuild libraries compiled for version 1 even if they export `goat_native_query_v2`. Only `GOAT_NATIVE_OK` publishes a result. A returned string can borrow its input buffer until the host copies the data.
 
 Both use C linkage and `__cdecl` on Windows/x86. Never cast structures or function pointers from one interface to the other. Neither exposes VM objects, AST nodes or closure contexts to native code.
 

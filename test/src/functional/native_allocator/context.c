@@ -32,14 +32,14 @@ int main(void) {
     size_t baseline = get_allocated_memory_size();
     goat_native_value_v2_t arg = {.type = GOAT_NATIVE_I64, .value.integer = 10};
     goat_native_value_v2_t result = {0};
-    assert(fib->invoke(GOAT_NATIVE_ABI_VERSION, &a, 1, &arg, &result) == GOAT_NATIVE_OK);
+    assert(fib->invoke(&a, GOAT_NATIVE_ABI_VERSION, 1, &arg, &result) == GOAT_NATIVE_OK);
     assert(result.value.integer == 55 && allocations > 10 && state.first);
     goat_native_deallocate_all(&a);
     assert(!state.first && get_allocated_memory_size() == baseline);
     allocations = 0;
     arg.value.integer = 10000;
     result.value.integer = -123;
-    assert(fib->invoke(GOAT_NATIVE_ABI_VERSION, &a, 1, &arg, &result)
+    assert(fib->invoke(&a, GOAT_NATIVE_ABI_VERSION, 1, &arg, &result)
            == GOAT_NATIVE_RESOURCE_LIMIT);
     assert(result.value.integer == -123 && allocations > 1 && state.first);
     goat_native_deallocate_all(&a);

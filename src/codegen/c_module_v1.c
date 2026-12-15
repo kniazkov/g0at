@@ -267,7 +267,7 @@ static void bridge(source_builder_t *builder) {
     add_static_source(
         builder,
         1,
-        U"uint32_t status = adapter(GOAT_NATIVE_ABI_VERSION, &lowered, count, values, &value);");
+        U"uint32_t status = adapter(&lowered, GOAT_NATIVE_ABI_VERSION, count, values, &value);");
     add_static_source(builder, 1, U"g_v1_context = previous;");
     add_static_source(builder,
                       1,

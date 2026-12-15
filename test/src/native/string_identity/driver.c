@@ -36,7 +36,10 @@ int main(void) {
     goat_native_string_view_v2_t view = {data, 3};
     goat_native_value_v2_t argument = {.type = GOAT_NATIVE_STRING, .value.string = &view};
     goat_native_value_v2_t result = {.type = GOAT_NATIVE_I64, .value.integer = 123};
-    assert(entry->invoke(GOAT_NATIVE_ABI_VERSION, &context, 1, &argument, &result)
+    assert(entry->invoke(&context, 1, 1, &argument, &result) == GOAT_NATIVE_ABI_MISMATCH);
+    assert(result.type == GOAT_NATIVE_I64 && result.value.integer == 123);
+    assert(get_allocated_memory_size() == baseline);
+    assert(entry->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &argument, &result)
            == GOAT_NATIVE_OK);
     assert(result.type == GOAT_NATIVE_STRING && result.reserved == 0);
     assert(result.value.string->data == data && result.value.string->length == 3);
@@ -45,7 +48,7 @@ int main(void) {
     goat_native_deallocate_all(&context);
     assert(get_allocated_memory_size() == baseline);
     view = (goat_native_string_view_v2_t){0};
-    assert(entry->invoke(GOAT_NATIVE_ABI_VERSION, &context, 1, &argument, &result)
+    assert(entry->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &argument, &result)
            == GOAT_NATIVE_OK);
     assert(result.value.string && !result.value.string->length && !result.value.string->data);
     goat_native_deallocate_all(&context);
@@ -69,7 +72,7 @@ int main(void) {
             expected = GOAT_NATIVE_TYPE_MISMATCH;
         result = (goat_native_value_v2_t){.type = GOAT_NATIVE_I64, .value.integer = 123};
         assert(
-            entry->invoke(GOAT_NATIVE_ABI_VERSION, &context, mode == 5 ? 0 : 1, &argument, &result)
+            entry->invoke(&context, GOAT_NATIVE_ABI_VERSION, mode == 5 ? 0 : 1, &argument, &result)
             == expected);
         assert(result.type == GOAT_NATIVE_I64 && result.value.integer == 123);
         assert(get_allocated_memory_size() == baseline);

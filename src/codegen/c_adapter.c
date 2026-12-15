@@ -38,8 +38,8 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
     add_source(builder, 0, U"/* Native ABI adapter for %s. */", entry->name.data);
     add_source(builder,
                0,
-               U"static uint32_t GOAT_NATIVE_CALL g_adapter_%zu(uint32_t version, const "
-               U"goat_native_context_v2_t *g_context, uint32_t count,",
+               U"static uint32_t GOAT_NATIVE_CALL g_adapter_%zu(const "
+               U"goat_native_context_v2_t *g_context, uint32_t version, uint32_t count,",
                entry->id);
     add_static_source(builder,
                       1,

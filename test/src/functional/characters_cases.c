@@ -68,7 +68,7 @@ void characters_cases(scenario_run_t *run, const char *exe) {
         "int64_t values[]={0,65,65535,65536,128512,1114111,2147483648LL,4294967295LL,-1};\n"
         "for(unsigned i=0;i<sizeof(values)/sizeof(*values);i++){\n"
         "goat_native_value_v2_t a={0},r={0}; a.type=GOAT_NATIVE_I64; a.value.integer=values[i];\n"
-        "if(m->entries[0].invoke(GOAT_NATIVE_ABI_VERSION,&allocator,1,&a,&r)!=GOAT_NATIVE_OK) "
+        "if(m->entries[0].invoke(&allocator,GOAT_NATIVE_ABI_VERSION,1,&a,&r)!=GOAT_NATIVE_OK) "
         "return 2;\n"
         "if(r.type!=GOAT_NATIVE_I64 || r.value.integer!=(int64_t)(uint32_t)values[i]) return 3;\n"
         "}return 0;}\n";
