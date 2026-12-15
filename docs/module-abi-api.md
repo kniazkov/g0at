@@ -25,10 +25,11 @@
   предоставленная хостом проверка читаемого диапазона. Этот callback не является
   пользовательским кодом языка. Память остаётся стабильной до копирования результата.
 - `goat_module_abi_invoke`: один вызов адаптера после проверки контекста и аргументов.
-  Результат предварительно обнулён; проверяются статус, тип и представление.
+  Адаптер получает временный обнулённый буфер. Хост записывает результат в буфер
+  вызывающего только после проверки статуса, типа и представления.
   Ненулевой статус возвращается хосту как ошибка вызова. Только PURE_RETRY
-  допускает отдельно проверяемый чистый повтор, описанный ниже. На ошибке результат снова нулевой. Строки заимствованы:
-  хост копирует их до освобождения аргументов/контекста. Буферы результата и
+  допускает отдельно проверяемый чистый повтор, описанный ниже. При ошибке прежнее
+  значение сохраняется. Хост копирует заимствованные строки до освобождения аргументов/контекста. Буферы результата и
   аргументов должны быть отдельными. Хостовые таблицы и массив аргументов являются
   доверенными доступными объектами; размеры этих объектов обеспечивает вызывающий.
 
@@ -103,9 +104,10 @@ The memory must remain stable through validation and consumption. Trusted host
 service tables and argument arrays must be accessible objects of the stated size;
 output and argument buffers must be separate. The host controls their lifetime.
 
-Invocation initializes the output to zero, calls once, then checks status and
-expected type/representation. Every nonzero or unknown status after entry is a
-failure, never permission to replay effects on the VM. Failed results are cleared.
+The host passes a zeroed temporary to the adapter and publishes its value only
+after checking the status, expected type and representation. Every nonzero or
+unknown status after entry signals failure. The caller's buffer remains unchanged.
+The VM must never replay observable effects after a failed call.
 Strings are borrowed and copied before outer-call cleanup. Allocation uses host
 services and the same opaque state; only the outer owner performs bulk cleanup.
 Unicode services use 17.0.0; full string case mapping needs the pinned algorithm,

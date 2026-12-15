@@ -48,7 +48,7 @@ bool goat_module_context_valid(const goat_module_context_v1 *context);
  * recorded the matching rejected service request. This low-level validator still
  * reports CALL_FAILED; an unbacked/forged status is a terminal ABI violation.
  * Model module_native dispatch supplies guards and VM conversion. Arguments must already be the
- * formal slots. Result is zeroed before entry and cleared on every failure. native_status reports
+ * formal slots. Only a validated success replaces the caller's result. native_status reports
  * the raw adapter status (including unknown codes), or UINT32_MAX before entry.
  * Result must not overlap arguments. Host service tables and the stated argument
  * array must be valid accessible objects supplied by the trusted caller.

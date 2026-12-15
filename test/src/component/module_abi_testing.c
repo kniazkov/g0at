@@ -196,6 +196,9 @@ static void api_checks(void) {
                                   &native_status)
            == GOAT_ABI_OK);
     assert(state.calls == 1 && result.payload == 42 && native_status == 0);
+    /* The fixture writes a valid integer even when it reports failure. */
+    const goat_module_value_v1 sentinel = {GOAT_MODULE_REAL, 0, UINT64_C(0x4000000000000000)};
+    result = sentinel;
     for (uint32_t status = 1; status <= 6; status++) {
         state.adapter_status = status;
         unsigned before = state.calls;
@@ -210,7 +213,7 @@ static void api_checks(void) {
                                       &native_status)
                == GOAT_ABI_CALL_FAILED);
         assert(state.calls == before + 1 && native_status == status);
-        assert(!result.tag && !result.reserved && !result.payload);
+        assert(!memcmp(&result, &sentinel, sizeof(result)));
     }
     state.adapter_status = UINT32_MAX;
     assert(goat_module_abi_invoke(adapter,
@@ -223,6 +226,7 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_CALL_FAILED);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     state.adapter_status = 0;
     state.output.reserved = 1;
     assert(goat_module_abi_invoke(adapter,
@@ -235,6 +239,7 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_VALUE);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     state.output = (goat_module_value_v1){GOAT_MODULE_BOOLEAN, 0, 2};
     assert(goat_module_abi_invoke(adapter,
                                   GOAT_MODULE_BOOLEAN,
@@ -246,6 +251,7 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_VALUE);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     state.output = (goat_module_value_v1){GOAT_MODULE_REAL, 0, 0};
     assert(goat_module_abi_invoke(adapter,
                                   GOAT_MODULE_INTEGER,
@@ -257,6 +263,7 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_VALUE);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     unsigned calls = state.calls;
     argument.reserved = 1;
     assert(goat_module_abi_invoke(adapter,
@@ -269,6 +276,7 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_VALUE);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     assert(state.calls == calls && native_status == UINT32_MAX);
     assert(goat_module_abi_invoke(adapter,
                                   GOAT_MODULE_INTEGER,
@@ -280,6 +288,7 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_CONTEXT);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     assert(goat_module_abi_invoke(NULL,
                                   GOAT_MODULE_INTEGER,
                                   &context,
@@ -290,9 +299,11 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_ARGUMENT);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     assert(
         goat_module_abi_invoke(adapter, 99, &context, 0, NULL, &result, NULL, NULL, &native_status)
         == GOAT_ABI_ARGUMENT);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     assert(goat_module_abi_invoke(adapter,
                                   GOAT_MODULE_INTEGER,
                                   &context,
@@ -303,6 +314,7 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_ARGUMENT);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     assert(goat_module_abi_invoke(adapter,
                                   GOAT_MODULE_INTEGER,
                                   &context,
@@ -325,8 +337,25 @@ static void api_checks(void) {
                                   NULL,
                                   &native_status)
            == GOAT_ABI_ARGUMENT);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
 #endif
     assert(state.calls == calls);
+
+    view.data = scalars;
+    view.length = 3;
+    argument = (goat_module_value_v1){GOAT_MODULE_STRING, 0, (uintptr_t)&view};
+    state.output = argument;
+    assert(goat_module_abi_invoke(adapter,
+                                  GOAT_MODULE_STRING,
+                                  &context,
+                                  1,
+                                  &argument,
+                                  &result,
+                                  readable,
+                                  ranges,
+                                  &native_status)
+           == GOAT_ABI_OK);
+    assert(result.tag == GOAT_MODULE_STRING && result.payload == argument.payload);
     assert(!state.bulk_releases);
     puts("Module ABI layouts, values, services and one-shot invocation passed");
 }
