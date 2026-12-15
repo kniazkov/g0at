@@ -9,7 +9,7 @@
 ## Генерация QR-кода
 
 Для запуска нужна сборка Goat с поддержкой
-[`argv`](../../docs/book/ru/appendix-e-launch-interfaces.md). Выполняйте команды
+[`Process.current().arguments`](../../docs/book/ru/appendix-e-launch-interfaces.md). Выполняйте команды
 из корня репозитория. Библиотеку достаточно собрать один раз и пересобирать
 после изменения её исходников.
 

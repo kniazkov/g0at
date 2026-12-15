@@ -47,6 +47,7 @@ process_t *create_process() {
     init_object_list(&process->characters);
     process->builtins = *get_root_context()->data;
     process->builtins.process = process;
+    init_process_objects(process);
     create_thread(process, create_context(process, get_root_context(), NULL));
     return process;
 }
@@ -129,7 +130,8 @@ void destroy_process(process_t *process) {
     for (size_t i = 0; i <= STANDARD_ERROR; ++i)
         DECREFIF(process->standard_streams[i]);
     DECREFIF(process->launch_directory);
-    DECREFIF(process->script_arguments);
+    DECREFIF(process->current_process.arguments);
+    DECREFIF(process->process_proto.arguments);
     release_module_identity(process->launch_module);
     clear_gc_roots(process);
     destroy_all_objects_in_the_list(&process->objects);

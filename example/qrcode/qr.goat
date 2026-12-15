@@ -87,4 +87,4 @@ const main = func(args) {
         fail("Cannot write " + options.path + " (" + e + ")", 1);
     }
 };
-main(argv);
+main(Process.current().arguments);

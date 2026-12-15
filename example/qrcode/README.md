@@ -9,7 +9,7 @@ are written in Goat and run with native generation disabled.
 ## Generate a code
 
 Run these commands from the repository root with a build of Goat that supports
-[`argv`](../../docs/book/en/appendix-e-launch-interfaces.md). Build the library
+[`Process.current().arguments`](../../docs/book/en/appendix-e-launch-interfaces.md). Build the library
 once and rebuild it when its sources change.
 
 ```sh

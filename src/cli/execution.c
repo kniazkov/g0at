@@ -25,12 +25,12 @@ static bool copy_script_arguments(process_t *process, const vector_t *arguments)
         items[count] = create_string_object(process, value);
     }
     if (count == arguments->size)
-        process->script_arguments =
+        process->current_process.arguments =
             create_read_only_array_object(process, (object_array_t){items, count});
     for (size_t i = 0; i < count; ++i)
         DECREF(items[i]);
     FREE(items);
-    return process->script_arguments != NULL;
+    return process->current_process.arguments != NULL;
 }
 
 bool configure_cli_execution(process_t *process, const vector_t *arguments) {
