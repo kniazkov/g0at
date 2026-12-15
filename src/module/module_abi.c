@@ -124,7 +124,6 @@ goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v1 adapter,
         *native_status = UINT32_MAX;
     if (!result)
         return GOAT_ABI_ARGUMENT;
-    memset(result, 0, sizeof(*result));
     if (!adapter || expected_result > GOAT_MODULE_CHARACTER || (count && !arguments))
         return GOAT_ABI_ARGUMENT;
 #if SIZE_MAX <= UINT32_MAX
@@ -136,15 +135,15 @@ goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v1 adapter,
     for (uint32_t i = 0; i < count; i++)
         if (!goat_module_value_valid(arguments + i, readable, state))
             return GOAT_ABI_VALUE;
-    uint32_t status = adapter(GOAT_MODULE_ABI_VERSION, context, count, arguments, result);
+    /* An external adapter can write a partial value before reporting failure. */
+    goat_module_value_v1 output = {0};
+    uint32_t status = adapter(GOAT_MODULE_ABI_VERSION, context, count, arguments, &output);
     if (native_status)
         *native_status = status;
-    goat_module_abi_error error = GOAT_ABI_OK;
     if (status != GOAT_MODULE_SUCCESS)
-        error = GOAT_ABI_CALL_FAILED;
-    else if (result->tag != expected_result || !goat_module_value_valid(result, readable, state))
-        error = GOAT_ABI_VALUE;
-    if (error)
-        memset(result, 0, sizeof(*result));
-    return error;
+        return GOAT_ABI_CALL_FAILED;
+    if (output.tag != expected_result || !goat_module_value_valid(&output, readable, state))
+        return GOAT_ABI_VALUE;
+    *result = output;
+    return GOAT_ABI_OK;
 }

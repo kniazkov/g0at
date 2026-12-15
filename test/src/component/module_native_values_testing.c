@@ -151,6 +151,8 @@ static void string_case(const char *name,
     assert(result.tag == 3 && result.payload && result.payload <= UINTPTR_MAX);
     goat_module_string_v1 *actual = (void *)(uintptr_t)result.payload;
     assert(actual->length == expected_length);
+    if (!strcmp(name, "text"))
+        assert(actual->data == input);
     assert(!expected_length || !memcmp(actual->data, expected, expected_length * sizeof(uint32_t)));
 #if UINTPTR_MAX == UINT32_MAX
     assert(!actual->reserved);
@@ -259,13 +261,18 @@ int main(int argc, char **argv) {
     const uint32_t trimmed[] = {'a'};
     string_case("trim", padded, 3, trimmed, 1);
     assert(space_calls >= 3);
-    goat_module_value_v1 argument = {1, 0, 7}, result = {0};
+    const goat_module_value_v1 sentinel = {GOAT_MODULE_INTEGER, 0, 42};
+    goat_module_value_v1 argument = {1, 0, 7}, result = sentinel;
     assert(adapter("square")(99, &context, 1, &argument, &result) == GOAT_MODULE_ABI_MISMATCH);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     assert(adapter("square")(1, &context, 0, NULL, &result) == GOAT_MODULE_TYPE_MISMATCH);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     argument = (goat_module_value_v1){4, 0, 2};
     assert(adapter("boolean")(1, &context, 1, &argument, &result) == GOAT_MODULE_BAD_REQUEST);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     argument = (goat_module_value_v1){5, 0, 0xd800};
     assert(adapter("character")(1, &context, 1, &argument, &result) == GOAT_MODULE_BAD_REQUEST);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
     clear();
     calls += 4;
 #ifdef _WIN32

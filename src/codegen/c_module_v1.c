@@ -174,7 +174,6 @@ static void bridge(source_builder_t *builder) {
                       2,
                       U"!services->is_space || !services->to_upper || !services->to_lower) return "
                       U"GOAT_MODULE_BAD_REQUEST;");
-    add_static_source(builder, 1, U"*result = (goat_module_value_v1){0};");
     add_static_source(builder,
                       1,
                       U"if ((uint64_t)count * sizeof(goat_native_value_v2_t) > SIZE_MAX ||");
@@ -274,22 +273,22 @@ static void bridge(source_builder_t *builder) {
                       U"services->deallocate(context->state, values); "
                       U"services->deallocate(context->state, strings);");
     add_static_source(builder, 1, U"if (status) return status;");
-    add_static_source(builder, 1, U"result->tag = value.type;");
+    add_static_source(builder, 1, U"goat_module_value_v1 output = {value.type, 0, 0};");
     add_static_source(builder, 1, U"switch (value.type) {");
     add_static_source(
         builder,
         2,
-        U"case GOAT_NATIVE_I64: memcpy(&result->payload, &value.value.integer, 8); break;");
+        U"case GOAT_NATIVE_I64: memcpy(&output.payload, &value.value.integer, 8); break;");
     add_static_source(
         builder,
         2,
-        U"case GOAT_NATIVE_F64: memcpy(&result->payload, &value.value.real, 8); break;");
+        U"case GOAT_NATIVE_F64: memcpy(&output.payload, &value.value.real, 8); break;");
     add_static_source(builder,
                       2,
-                      U"case GOAT_NATIVE_BOOL: result->payload = value.value.boolean; break;");
+                      U"case GOAT_NATIVE_BOOL: output.payload = value.value.boolean; break;");
     add_static_source(builder,
                       2,
-                      U"case GOAT_NATIVE_CHAR: result->payload = value.value.character; break;");
+                      U"case GOAT_NATIVE_CHAR: output.payload = value.value.character; break;");
     add_static_source(builder, 2, U"case GOAT_NATIVE_STRING: {");
     add_static_source(
         builder,
@@ -302,13 +301,11 @@ static void bridge(source_builder_t *builder) {
     add_static_source(
         builder,
         3,
-        U"view->length = value.value.string->length; result->payload = (uintptr_t)view; break;");
+        U"view->length = value.value.string->length; output.payload = (uintptr_t)view; break;");
     add_static_source(builder, 2, U"}");
-    add_static_source(
-        builder,
-        2,
-        U"default: *result = (goat_module_value_v1){0}; return GOAT_MODULE_EXTERNAL_ERROR;");
+    add_static_source(builder, 2, U"default: return GOAT_MODULE_EXTERNAL_ERROR;");
     add_static_source(builder, 1, U"}");
+    add_static_source(builder, 1, U"*result = output;");
     add_static_source(builder, 1, U"return GOAT_MODULE_SUCCESS;");
     add_static_source(builder, 0, U"}");
 }
