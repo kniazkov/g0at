@@ -4571,7 +4571,7 @@ implemented separately by #230; explicit exit does not join blocked workers.
 
 ### Per-call native specialization checks implemented (#232)
 
-The VM dispatches module ABI v1 after ordinary access and declaring-file checks.
+The VM dispatches module ABI v2 after ordinary access and declaring-file checks.
 Guards are retested against already evaluated arguments without user code; no
 match permits VM, including required mode. Ambiguity and post-entry ABI violations
 are errors, never permission to repeat execution. Binding uses the exact module

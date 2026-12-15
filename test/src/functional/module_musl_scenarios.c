@@ -404,7 +404,7 @@ static archive_t *checked(suite_t *s, const char *path, const char *family) {
     scenario_run_t *r = s->r;
     archive_t *a = contents(s, path, false);
     jval_t *t = target(r, a), *n = yyjson_mut_arr_get(get(doc(a), "native"), 0);
-    REQUIRE(integer(r, get(n, "goatAbiVersion")) == 1);
+    REQUIRE(integer(r, get(n, "goatAbiVersion")) == 2);
     REQUIRE(eq(get(t, "os"), "linux") && eq(get(t, "architecture"), architecture(r)));
     REQUIRE(integer(r, get(t, "bits")) == 64 && eq(get(get(t, "runtime"), "family"), family));
     jval_t *f = get(t, "cpuFeatures");

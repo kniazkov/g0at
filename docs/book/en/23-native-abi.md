@@ -13,7 +13,7 @@ Before entry, the runtime chooses a matching specialization or a VM frame. The c
 An ABI is the contract between the already-built VM and separately compiled native code. The implementation has two interfaces, not two interchangeable layouts:
 
 - Standalone source/program compilation uses [native_abi.h](../../../include/goat/native_abi.h), `goat_native_query_v2` and `goat_native_*_v2_t`.
-- ZIP modules use [module_abi.h](../../../include/goat/module_abi.h), the `goat.adapter.v1` contract, embedded descriptor `goat_module_descriptor_v1`, and adapters `goat_fn_<specializationId>_v1`.
+- ZIP modules use [module_abi.h](../../../include/goat/module_abi.h), the `goat.adapter.v2` contract, embedded descriptor `goat_module_descriptor_v1`, and adapters `goat_fn_<specializationId>_v2`.
 
 The standalone adapter takes `(context, version, count, arguments, result)`. The host requests `GOAT_NATIVE_ABI_VERSION` (2) and checks the returned metadata before calling any adapter. Rebuild libraries compiled for version 1 even if they export `goat_native_query_v2`. Only `GOAT_NATIVE_OK` publishes a result. A returned string can borrow its input buffer until the host copies the data.
 
@@ -31,7 +31,7 @@ Representation, padding, boolean values, Unicode scalars, readable ranges and st
 
 ## 23.3. One checked call
 
-The module adapter accepts the ABI version, host context, argument count, an array of values and a separate result buffer. Before entry, the VM applies access checks, ordinary call semantics and the specialization’s declarative guards. Missing arguments count as null; extra arguments have already been evaluated once. Guards do not call Goat code or overloaded operators.
+The module adapter accepts host context, the ABI version, argument count, an array of values and a separate result buffer. Before entry, the VM applies access checks, ordinary call semantics and the specialization’s declarative guards. Missing arguments count as null; extra arguments have already been evaluated once. Guards do not call Goat code or overloaded operators.
 
 The host initializes the result and validates both status and returned representation. No matching specialization means VM execution **before** any native attempt. After entry, only `GOAT_MODULE_PURE_RETRY` with a matching metadata proof of no effects permits VM replay; ordinary `RESOURCE_LIMIT` is terminal. See [dispatch](../../module-dispatch-api.md) and chapter 25.
 

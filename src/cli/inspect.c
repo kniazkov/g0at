@@ -10,6 +10,7 @@
 #include "module/module_native.h"
 #include "vm/module_graph_diagnostics.h"
 
+#include <goat/module_abi.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,7 +159,7 @@ static void exports(yyjson_val *metadata) {
 static void variants(yyjson_val *metadata, const goat_native_environment *target, bool valid) {
     yyjson_val *array = yyjson_obj_get(metadata, "native"), *variant;
     size_t index, maximum, matches = 0;
-    const uint32_t abi = 1;
+    const uint32_t abi = GOAT_MODULE_ABI_VERSION;
     fputs("  Native variants:\n", stdout);
     if (!yyjson_arr_size(array))
         fputs("    (none)\n", stdout);
@@ -600,7 +601,7 @@ int inspect_module_command(int argc, char **argv) {
         if (!probes.graph_valid || !probes.local_target)
             continue;
         const goat_module_container *container = validated_module_container(nodes[i]->snapshot);
-        const uint32_t abi = 1;
+        const uint32_t abi = GOAT_MODULE_ABI_VERSION;
         goat_native_error native_error;
         if (goat_module_native_select(container,
                                       &target,

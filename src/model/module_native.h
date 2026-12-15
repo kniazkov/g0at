@@ -12,7 +12,7 @@
  * readable must not call Goat code; it covers only trusted library-owned ranges.
  */
 typedef struct module_native_entry_t {
-    goat_module_adapter_v1 adapter;
+    goat_module_adapter_v2 adapter;
     goat_module_readable readable;
     void *readable_state;
     bool integrity_failed;      /**< Corruption is terminal even in auto mode. */

@@ -82,8 +82,8 @@ static operation_result_t host(object_t **args, uint16_t count, thread_t *thread
     return operation_success(get_null_object());
 }
 
-static uint32_t GOAT_MODULE_CALL native(uint32_t abi,
-                                        const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL native(const goat_module_context_v1 *context,
+                                        uint32_t abi,
                                         uint32_t count,
                                         const goat_module_value_v1 *args,
                                         goat_module_value_v1 *result) {
@@ -124,9 +124,9 @@ static void execute(process_t *p, bool use_native) {
     assert(create_module_files_from_snapshot(p, compiled->metadata, compiled->code, &files));
     module_file_t *file = module_files_main(files);
     if (use_native) {
-        const char json[] = "{\"goatAbiVersion\":1,\"specializations\":[{\"functionId\":1,"
-                            "\"specializationId\":1,\"symbol\":\"goat_fn_1_v1\","
-                            "\"signature\":{\"id\":\"goat.adapter.v1\",\"arguments\":[\"integer\"],"
+        const char json[] = "{\"goatAbiVersion\":2,\"specializations\":[{\"functionId\":1,"
+                            "\"specializationId\":1,\"symbol\":\"goat_fn_1_v2\","
+                            "\"signature\":{\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\"],"
                             "\"result\":\"integer\"},"
                             "\"when\":{\"argumentTypes\":[\"integer\"]}}]}";
         yyjson_doc *variant = yyjson_read(json, sizeof(json) - 1, 0);

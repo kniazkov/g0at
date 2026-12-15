@@ -85,7 +85,7 @@ module_consistency_status_t match_module_descriptor_metadata(const yyjson_val *m
     if (!metadata || !variant || !snapshot)
         return MODULE_CONSISTENCY_ARGUMENT;
     yyjson_doc *doc = NULL;
-    if (goat_module_descriptor_read(snapshot, size, &doc))
+    if (goat_module_descriptor_read_metadata(snapshot, size, &doc))
         return MODULE_CONSISTENCY_DESCRIPTOR;
     const yyjson_val *descriptor = yyjson_doc_get_root(doc);
     bool equal =

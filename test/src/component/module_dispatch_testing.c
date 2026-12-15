@@ -37,8 +37,8 @@ static os_condition_t *block_condition;
 static bool fail_resolution;
 static yyjson_val *actions, *specializations;
 
-static uint32_t GOAT_MODULE_CALL first(uint32_t abi,
-                                       const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL first(const goat_module_context_v1 *context,
+                                       uint32_t abi,
                                        uint32_t count,
                                        const goat_module_value_v1 *args,
                                        goat_module_value_v1 *result) {
@@ -49,8 +49,8 @@ static uint32_t GOAT_MODULE_CALL first(uint32_t abi,
     return GOAT_MODULE_SUCCESS;
 }
 
-static uint32_t GOAT_MODULE_CALL second(uint32_t abi,
-                                        const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL second(const goat_module_context_v1 *context,
+                                        uint32_t abi,
                                         uint32_t count,
                                         const goat_module_value_v1 *args,
                                         goat_module_value_v1 *result) {
@@ -62,8 +62,8 @@ static uint32_t GOAT_MODULE_CALL second(uint32_t abi,
 }
 
 /** Assert the actual vector, independently of the formal guard signature. */
-static uint32_t GOAT_MODULE_CALL actual_vector(uint32_t abi,
-                                               const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL actual_vector(const goat_module_context_v1 *context,
+                                               uint32_t abi,
                                                uint32_t count,
                                                const goat_module_value_v1 *args,
                                                goat_module_value_v1 *result) {
@@ -85,8 +85,8 @@ static uint32_t GOAT_MODULE_CALL actual_vector(uint32_t abi,
     return GOAT_MODULE_SUCCESS;
 }
 
-static uint32_t GOAT_MODULE_CALL sum(uint32_t abi,
-                                     const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL sum(const goat_module_context_v1 *context,
+                                     uint32_t abi,
                                      uint32_t count,
                                      const goat_module_value_v1 *args,
                                      goat_module_value_v1 *result) {
@@ -99,8 +99,8 @@ static uint32_t GOAT_MODULE_CALL sum(uint32_t abi,
 }
 
 #define FIXED_ADAPTER(name, tag_value, reserved_value, payload_value, status_value)                \
-    static uint32_t GOAT_MODULE_CALL name(uint32_t abi,                                            \
-                                          const goat_module_context_v1 *context,                   \
+    static uint32_t GOAT_MODULE_CALL name(const goat_module_context_v1 *context,                   \
+                                          uint32_t abi,                                            \
                                           uint32_t count,                                          \
                                           const goat_module_value_v1 *args,                        \
                                           goat_module_value_v1 *result) {                          \
@@ -125,8 +125,8 @@ FIXED_ADAPTER(status_resource, GOAT_MODULE_INTEGER, 0, 7, GOAT_MODULE_RESOURCE_L
 FIXED_ADAPTER(status_pure_retry, GOAT_MODULE_INTEGER, 0, 7, GOAT_MODULE_PURE_RETRY)
 FIXED_ADAPTER(status_unknown, GOAT_MODULE_INTEGER, 0, 7, UINT32_MAX)
 
-static uint32_t GOAT_MODULE_CALL allocated_string(uint32_t abi,
-                                                  const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL allocated_string(const goat_module_context_v1 *context,
+                                                  uint32_t abi,
                                                   uint32_t count,
                                                   const goat_module_value_v1 *args,
                                                   goat_module_value_v1 *result) {
@@ -147,8 +147,8 @@ static uint32_t GOAT_MODULE_CALL allocated_string(uint32_t abi,
 }
 
 /** Native host-service calls, without any independent C/OS termination path. */
-static uint32_t GOAT_MODULE_CALL native_exit(uint32_t abi,
-                                             const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL native_exit(const goat_module_context_v1 *context,
+                                             uint32_t abi,
                                              uint32_t count,
                                              const goat_module_value_v1 *args,
                                              goat_module_value_v1 *result) {
@@ -161,20 +161,20 @@ static uint32_t GOAT_MODULE_CALL native_exit(uint32_t abi,
                                     count ? (int64_t)args[0].payload : 0);
 }
 
-static uint32_t GOAT_MODULE_CALL native_exit_ignored(uint32_t abi,
-                                                     const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL native_exit_ignored(const goat_module_context_v1 *context,
+                                                     uint32_t abi,
                                                      uint32_t count,
                                                      const goat_module_value_v1 *args,
                                                      goat_module_value_v1 *result) {
-    (void)native_exit(abi, context, count, args, result);
+    (void)native_exit(context, abi, count, args, result);
     *result = (goat_module_value_v1){GOAT_MODULE_INTEGER, 0, 0};
     return GOAT_MODULE_SUCCESS;
 }
 
 FIXED_ADAPTER(forged_exception, GOAT_MODULE_INTEGER, 0, 0, GOAT_MODULE_HOST_EXCEPTION)
 
-static uint32_t GOAT_MODULE_CALL native_loop(uint32_t abi,
-                                             const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL native_loop(const goat_module_context_v1 *context,
+                                             uint32_t abi,
                                              uint32_t count,
                                              const goat_module_value_v1 *args,
                                              goat_module_value_v1 *result) {
@@ -188,8 +188,8 @@ static uint32_t GOAT_MODULE_CALL native_loop(uint32_t abi,
     }
 }
 
-static uint32_t GOAT_MODULE_CALL native_block(uint32_t abi,
-                                              const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL native_block(const goat_module_context_v1 *context,
+                                              uint32_t abi,
                                               uint32_t count,
                                               const goat_module_value_v1 *args,
                                               goat_module_value_v1 *result) {
@@ -204,8 +204,8 @@ static uint32_t GOAT_MODULE_CALL native_block(uint32_t abi,
         assert(wait_os_condition(block_condition, block_mutex) == OS_THREAD_OK);
 }
 
-static uint32_t GOAT_MODULE_CALL native_wait(uint32_t abi,
-                                             const goat_module_context_v1 *context,
+static uint32_t GOAT_MODULE_CALL native_wait(const goat_module_context_v1 *context,
+                                             uint32_t abi,
                                              uint32_t count,
                                              const goat_module_value_v1 *args,
                                              goat_module_value_v1 *result) {
@@ -249,10 +249,10 @@ static void exit_service_prefixes(void) {
            == GOAT_NATIVE_BAD_REQUEST);
 }
 
-static goat_module_adapter_v1 lookup(const char *action) {
+static goat_module_adapter_v2 lookup(const char *action) {
     struct {
         const char *name;
-        goat_module_adapter_v1 adapter;
+        goat_module_adapter_v2 adapter;
     } entries[] = {{"first", first},
                    {"second", second},
                    {"actual-vector", actual_vector},
@@ -378,7 +378,7 @@ int main(int argc, char **argv) {
         yyjson_mut_doc *variant = yyjson_mut_doc_new(NULL);
         yyjson_mut_val *object = yyjson_mut_obj(variant);
         yyjson_mut_doc_set_root(variant, object);
-        yyjson_mut_obj_add_uint(variant, object, "goatAbiVersion", 1);
+        yyjson_mut_obj_add_uint(variant, object, "goatAbiVersion", GOAT_MODULE_ABI_VERSION);
         yyjson_mut_obj_add_val(variant,
                                object,
                                "specializations",

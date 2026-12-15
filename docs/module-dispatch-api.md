@@ -2,7 +2,7 @@
 
 ## Русский
 
-Этап #232 подключает ABI `goat.adapter.v1` к настоящему вызову функции VM.
+Этап #232 подключает ABI `goat.adapter.v2` к настоящему вызову функции VM.
 `src/model/module_native.h` предоставляет `bind_module_files_native`: до исполнения
 хост привязывает к конкретному экземпляру модуля уже проверенный схемой и выбранный
 для платформы вариант. Привязка копирует метаданные, проверяет условия и ссылки на
@@ -55,12 +55,12 @@ production resolver API. Сценарии 91–100 проверяются вме
 
 Предварительное требование собственной совместимой специализации главного модуля,
 извлечение/загрузка DLL/SO, проверка mapped ranges и фактического описания библиотеки
-реализованы отдельным слоем #210. Выпуск ABI-v1 native-вариантов из `.gmod` — #211.
-Общая CLI-интеграция остаётся #191; legacy query ABI не подменяет модульный ABI v1.
+реализованы отдельным слоем #210. Выпуск ABI-v2 native-вариантов из `.gmod` — #211.
+Общая CLI-интеграция остаётся #191; legacy query ABI не подменяет модульный ABI v2.
 
 ## English
 
-Step #232 connects `goat.adapter.v1` to real VM function calls.
+Step #232 connects `goat.adapter.v2` to real VM function calls.
 `src/model/module_native.h` exposes `bind_module_files_native`: before execution,
 the host binds an already schema-validated, platform-selected variant to one exact
 module instance. The binding copies metadata and validates guards, local function
@@ -111,8 +111,8 @@ verified per PR, not inferred merely from having test code.
 
 Root-module required preflight, DLL/SO extraction/loading, mapped-range validation
 and actual library descriptor matching are implemented by the separate #210 layer.
-Producing ABI-v1 native variants from `.gmod` is provided by #211; full CLI integration
-remains #191. The legacy query ABI never substitutes for module v1.
+Producing ABI-v2 native variants from `.gmod` is provided by #211; full CLI integration
+remains #191. The legacy query ABI never substitutes for module ABI 2.
 
 ## Безопасный повтор чистой функции
 

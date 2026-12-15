@@ -96,7 +96,7 @@ in `cases.json`; cases never depend on another CTest process's output or files.
 | four empty optional fields omitted, exact integer 9007199254740993, significant spaces, three invalid metadata forms | `json-099`–`json-107` |
 | retained metadata/hash failure, deterministic bytes, locale-independent diagnostic-code sequence | `json-108`–`json-111` |
 | multiple invalid-field diagnostics; malformed JSON prerequisite-skips; damaged containers never invent hash failures | `json-112`–`json-118` |
-| compatibility is not loading; native compiler provenance/absence; failed native hash makes compatibility not checked | `json-119`–`json-121` |
+| ABI 1 rejection on a matching target, native compiler provenance/absence, failed native hash makes compatibility not checked | `json-119`–`json-121` |
 | looping bytecode and valid/invalid native constructor archives never execute | `json-122`–`json-124` |
 | sorted shared graph, input-order-independent JSON, distinct paths to missing shared dependency, deterministic error bytes | `json-125`–`json-128` |
 | dependency hash mismatch, named-root cycle, invalid function reference | `json-129`–`json-131` |

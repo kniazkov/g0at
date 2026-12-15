@@ -1,6 +1,6 @@
 /** @file module_abi.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Bounded descriptor parsing and checked module-v1 adapter boundary.
+ * @brief Bounded descriptor parsing and checked ABI 2 adapter boundary.
  */
 #pragma once
 #include "module_json.h"
@@ -26,6 +26,10 @@ typedef enum goat_module_abi_error {
  * match_module_descriptor compares identity/target/specializations with the archive.
  */
 goat_module_abi_error goat_module_descriptor_read(const void *bytes, size_t size, yyjson_doc **out);
+
+/** Offline identity checks also understand ABI 1. Never use this for call admission. */
+goat_module_abi_error
+goat_module_descriptor_read_metadata(const void *bytes, size_t size, yyjson_doc **out);
 
 /** Validate specialization declarations in one schema-validated variant/descriptor.
  * No library is loaded. read_module_consistency checks Function/FUNC cross-links.
@@ -54,7 +58,7 @@ bool goat_module_context_valid(const goat_module_context_v1 *context);
  * array must be valid accessible objects supplied by the trusted caller.
  * Strings remain borrowed and must be copied by the caller before cleanup.
  */
-goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v1 adapter,
+goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v2 adapter,
                                              uint32_t expected_result,
                                              const goat_module_context_v1 *context,
                                              uint32_t count,

@@ -60,13 +60,14 @@ static goat_native_merge_status overlaps(const yyjson_val *a, const yyjson_val *
         environment.runtime_version.components[i] = UINT32_MAX;
     }
     environment.cpu_features = UINT64_MAX;
-    /* Only implemented ABIs can establish an actual compatibility witness.
-     * Unknown versions remain preserved but unselectable, like unknown CPU names. */
-    uint32_t supported[] = {GOAT_MODULE_ABI_VERSION};
+    /* An archive must be unambiguous for each known ABI, even when the
+     * current VM cannot execute that version. This check never loads code. */
+    const uint32_t known[] = {1, GOAT_MODULE_ABI_VERSION};
+    const size_t count = sizeof(known) / sizeof(*known);
     goat_native_compatibility_result result;
     *out =
-        goat_module_native_compatibility(a, &environment, supported, 1, &result) == GOAT_NATIVE_OK
-        && goat_module_native_compatibility(b, &environment, supported, 1, &result)
+        goat_module_native_compatibility(a, &environment, known, count, &result) == GOAT_NATIVE_OK
+        && goat_module_native_compatibility(b, &environment, known, count, &result)
                == GOAT_NATIVE_OK;
     return GOAT_NATIVE_MERGE_OK;
 }

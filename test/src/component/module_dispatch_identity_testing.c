@@ -22,8 +22,8 @@ static unsigned identity_calls[3], identity_resolutions[3], identity_cleanups[3]
 static bool identity_failure;
 
 #define IDENTITY_ADAPTER(name, index)                                                              \
-    static uint32_t GOAT_MODULE_CALL name(uint32_t abi,                                            \
-                                          const goat_module_context_v1 *context,                   \
+    static uint32_t GOAT_MODULE_CALL name(const goat_module_context_v1 *context,                   \
+                                          uint32_t abi,                                            \
                                           uint32_t count,                                          \
                                           const goat_module_value_v1 *arguments,                   \
                                           goat_module_value_v1 *result) {                          \
@@ -50,9 +50,9 @@ static bool resolve_identity(void *state,
                              const char *symbol,
                              module_native_entry_t *out) {
     size_t index = *(size_t *)state;
-    assert(index < 3 && specialization == 1 && !strcmp(symbol, "goat_fn_1_v1"));
+    assert(index < 3 && specialization == 1 && !strcmp(symbol, "goat_fn_1_v2"));
     ++identity_resolutions[index];
-    goat_module_adapter_v1 adapters[] = {identity_first, identity_second, identity_third};
+    goat_module_adapter_v2 adapters[] = {identity_first, identity_second, identity_third};
     *out = (module_native_entry_t){.adapter = adapters[index]};
     return true;
 }
@@ -114,9 +114,9 @@ static void check_module_dispatch_identity(unsigned receiver_case) {
     assert(compilation->code->function_count == (receiver_case == 4 ? 2 : 1)
            && compilation->code->functions[0].id == 1);
     const char variant_text[] =
-        "{\"goatAbiVersion\":1,\"specializations\":[{\"functionId\":1,"
-        "\"specializationId\":1,\"symbol\":\"goat_fn_1_v1\","
-        "\"signature\":{\"id\":\"goat.adapter.v1\",\"arguments\":[\"integer\"],"
+        "{\"goatAbiVersion\":2,\"specializations\":[{\"functionId\":1,"
+        "\"specializationId\":1,\"symbol\":\"goat_fn_1_v2\","
+        "\"signature\":{\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\"],"
         "\"result\":\"integer\"},\"when\":{\"argumentTypes\":[\"integer\"]}}]}";
     yyjson_doc *variant = yyjson_read(variant_text, sizeof(variant_text) - 1, 0);
     assert(variant);

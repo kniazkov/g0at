@@ -98,7 +98,7 @@ static uint64_t number(yyjson_val *value) {
                                 : yyjson_get_uint(value);
 }
 
-static goat_module_adapter_v1 adapter(const char *name) {
+static goat_module_adapter_v2 adapter(const char *name) {
     yyjson_val *external = yyjson_obj_get(yyjson_obj_get(metadata, "externals"), name);
     assert(external);
     uint64_t id = number(yyjson_obj_get(external, "functionId"));
@@ -120,7 +120,7 @@ static goat_module_adapter_v1 adapter(const char *name) {
     void *pointer = dlsym(library, symbol);
 #endif
     assert(pointer);
-    goat_module_adapter_v1 result;
+    goat_module_adapter_v2 result;
     assert(sizeof(result) == sizeof(pointer));
     memcpy(&result, &pointer, sizeof(result));
     return result;
@@ -128,7 +128,8 @@ static goat_module_adapter_v1 adapter(const char *name) {
 
 static goat_module_value_v1 invoke(const char *name, goat_module_value_v1 argument) {
     goat_module_value_v1 result = {0};
-    assert(adapter(name)(1, &context, 1, &argument, &result) == GOAT_MODULE_SUCCESS);
+    assert(adapter(name)(&context, GOAT_MODULE_ABI_VERSION, 1, &argument, &result)
+           == GOAT_MODULE_SUCCESS);
     assert(!result.reserved);
     ++calls;
     return result;
@@ -263,15 +264,18 @@ int main(int argc, char **argv) {
     assert(space_calls >= 3);
     const goat_module_value_v1 sentinel = {GOAT_MODULE_INTEGER, 0, 42};
     goat_module_value_v1 argument = {1, 0, 7}, result = sentinel;
-    assert(adapter("square")(99, &context, 1, &argument, &result) == GOAT_MODULE_ABI_MISMATCH);
+    assert(adapter("square")(&context, 1, 1, &argument, &result) == GOAT_MODULE_ABI_MISMATCH);
     assert(!memcmp(&result, &sentinel, sizeof(result)));
-    assert(adapter("square")(1, &context, 0, NULL, &result) == GOAT_MODULE_TYPE_MISMATCH);
+    assert(adapter("square")(&context, GOAT_MODULE_ABI_VERSION, 0, NULL, &result)
+           == GOAT_MODULE_TYPE_MISMATCH);
     assert(!memcmp(&result, &sentinel, sizeof(result)));
     argument = (goat_module_value_v1){4, 0, 2};
-    assert(adapter("boolean")(1, &context, 1, &argument, &result) == GOAT_MODULE_BAD_REQUEST);
+    assert(adapter("boolean")(&context, GOAT_MODULE_ABI_VERSION, 1, &argument, &result)
+           == GOAT_MODULE_BAD_REQUEST);
     assert(!memcmp(&result, &sentinel, sizeof(result)));
     argument = (goat_module_value_v1){5, 0, 0xd800};
-    assert(adapter("character")(1, &context, 1, &argument, &result) == GOAT_MODULE_BAD_REQUEST);
+    assert(adapter("character")(&context, GOAT_MODULE_ABI_VERSION, 1, &argument, &result)
+           == GOAT_MODULE_BAD_REQUEST);
     assert(!memcmp(&result, &sentinel, sizeof(result)));
     clear();
     calls += 4;

@@ -10,7 +10,7 @@
 
 #include <string.h>
 
-goat_module_abi_error goat_module_abi_validate(const yyjson_val *variant) {
+static goat_module_abi_error validate_variant(const yyjson_val *variant, bool metadata_only) {
     if (!variant)
         return GOAT_ABI_ARGUMENT;
     int64_t abi = 0;
@@ -18,11 +18,18 @@ goat_module_abi_error goat_module_abi_validate(const yyjson_val *variant) {
         return GOAT_ABI_METADATA;
     if (!goat_module_guards_validate(yyjson_obj_get(variant, "specializations"), (uint32_t)abi))
         return GOAT_ABI_METADATA;
-    return abi == GOAT_MODULE_ABI_VERSION ? GOAT_ABI_OK : GOAT_ABI_UNSUPPORTED;
+    /* Offline identity checks may compare old descriptors without admitting a call. */
+    if (abi == GOAT_MODULE_ABI_VERSION || (metadata_only && abi == 1))
+        return GOAT_ABI_OK;
+    return GOAT_ABI_UNSUPPORTED;
 }
 
-goat_module_abi_error
-goat_module_descriptor_read(const void *bytes, size_t size, yyjson_doc **out) {
+goat_module_abi_error goat_module_abi_validate(const yyjson_val *variant) {
+    return validate_variant(variant, false);
+}
+
+static goat_module_abi_error
+read_descriptor(const void *bytes, size_t size, yyjson_doc **out, bool metadata_only) {
     if (!out)
         return GOAT_ABI_ARGUMENT;
     *out = NULL;
@@ -48,12 +55,22 @@ goat_module_descriptor_read(const void *bytes, size_t size, yyjson_doc **out) {
     }
     goat_module_json_free(canonical);
     if (error == GOAT_ABI_OK)
-        error = goat_module_abi_validate(yyjson_doc_get_root(doc));
+        error = validate_variant(yyjson_doc_get_root(doc), metadata_only);
     if (error == GOAT_ABI_OK)
         *out = doc;
     else
         yyjson_doc_free(doc);
     return error;
+}
+
+goat_module_abi_error
+goat_module_descriptor_read(const void *bytes, size_t size, yyjson_doc **out) {
+    return read_descriptor(bytes, size, out, false);
+}
+
+goat_module_abi_error
+goat_module_descriptor_read_metadata(const void *bytes, size_t size, yyjson_doc **out) {
+    return read_descriptor(bytes, size, out, true);
 }
 
 static bool scalar(uint32_t value) {
@@ -111,7 +128,7 @@ bool goat_module_context_valid(const goat_module_context_v1 *context) {
            && s->deallocate && s->deallocate_all && s->is_space && s->to_upper && s->to_lower;
 }
 
-goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v1 adapter,
+goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v2 adapter,
                                              uint32_t expected_result,
                                              const goat_module_context_v1 *context,
                                              uint32_t count,
@@ -137,7 +154,7 @@ goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v1 adapter,
             return GOAT_ABI_VALUE;
     /* An external adapter can write a partial value before reporting failure. */
     goat_module_value_v1 output = {0};
-    uint32_t status = adapter(GOAT_MODULE_ABI_VERSION, context, count, arguments, &output);
+    uint32_t status = adapter(context, GOAT_MODULE_ABI_VERSION, count, arguments, &output);
     if (native_status)
         *native_status = status;
     if (status != GOAT_MODULE_SUCCESS)

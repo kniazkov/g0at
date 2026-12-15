@@ -2,12 +2,17 @@
 
 ## Русский
 
-Этап #209 реализован отдельно от старого `goat_native_query_v2`:
-`include/goat/module_abi.h` задаёт точный ABI `goat.adapter.v1` для готовых модулей.
-Номер ABI равен 1 и не выводится из версии выпуска Goat. Старые структуры не
-приводятся к новым: в частности, строковая длина теперь uint64, а значение и
-строковый вид имеют размер/выравнивание 16/8 даже в MINGW32. Экспортируемые
-`goat_fn_<specializationId>_v1` используют C linkage и `__cdecl` на Windows/x86.
+`include/goat/module_abi.h` определяет контракт `goat.adapter.v2`. Каждая
+специализация экспортирует `goat_fn_<specializationId>_v2` с C linkage
+и `__cdecl` на Windows/x86. Адаптер получает контекст, номер ABI (2), число
+аргументов, массив значений и указатель на результат. Он возвращает статус.
+Структуры значений, строк, сервисов и контекста сохраняют раскладку v1.
+Длина строки имеет тип uint64. Размер значения и строкового представления
+равен 16 байтам, выравнивание — 8 байт, включая MINGW32.
+
+Загрузчик исключает ABI 1 до извлечения библиотеки. Проверка метаданных
+`goat_module_descriptor_read_metadata` позволяет сравнивать старые описания
+с архивом без загрузки кода. Для нативного запуска пересобери модуль.
 
 `src/module/module_abi.h` предоставляет:
 
@@ -82,12 +87,16 @@ MINGW32/MINGW64/UCRT64 запускает тот же набор. Сборка �
 
 ## English
 
-Step #209 adds `include/goat/module_abi.h`, the exact `goat.adapter.v1` module
-boundary, independently of the legacy `goat_native_query_v2` ABI. ABI 1 is not a
-Goat release number. Never reinterpret legacy structures: values and string views
-are 16-byte, 8-aligned objects on all targets, including MINGW32; string lengths
-are uint64. Export `goat_fn_<specializationId>_v1` with C linkage and Windows/x86
-`__cdecl`.
+`include/goat/module_abi.h` defines `goat.adapter.v2`. Export each specialization
+as `goat_fn_<specializationId>_v2` with C linkage and Windows/x86 `__cdecl`.
+The adapter takes the context, ABI version (2), argument count, value array
+and result pointer. It returns a status. Values, strings, services and contexts
+retain their v1 layouts. String lengths are uint64. Values and string views
+occupy 16 bytes with 8-byte alignment, including on MINGW32.
+
+The loader rejects ABI 1 before extraction. Offline tools can compare an old
+descriptor with the archive through `goat_module_descriptor_read_metadata`
+without loading code. Rebuild the module to run its native functions.
 
 `src/module/module_abi.h` provides bounded canonical `GOATND01` snapshot parsing,
 strict native JSON schema support, exact ABI/symbol validation and checked one-shot

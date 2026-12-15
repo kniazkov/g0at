@@ -24,7 +24,7 @@ typedef struct {
  * simultaneously compatible variants using the production selector's requirements.
  * Equality uses normalized declared target fields, not invented CPU prerequisite
  * expansion: different overlapping declarations remain an ambiguity. Unknown
- * CPU requirements and unsupported ABIs cannot establish a compatibility witness.
+ * CPU requirements and unknown ABI versions cannot establish a compatibility witness.
  * No I/O, loading, host detection or execution. Result names are unique and stable;
  * inputs must remain alive until publication. Failure clears an initially empty result.
  */

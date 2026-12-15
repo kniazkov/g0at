@@ -11,6 +11,7 @@
 #include "model/process.h"
 #include "module/module_native.h"
 
+#include <goat/module_abi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -255,7 +256,7 @@ module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapsh
         environment = *options->environment;
     else if (options->mode != NATIVE_OFF)
         goat_native_environment_detect(&environment);
-    const uint32_t abi = 1;
+    const uint32_t abi = GOAT_MODULE_ABI_VERSION;
     module_loading_result_t outcome = result(MODULE_LOADING_OK, SIZE_MAX, NULL);
     for (size_t i = 0; i < count; i++) {
         loading_module_t *module = run->modules + i;

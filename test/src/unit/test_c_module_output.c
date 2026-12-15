@@ -53,8 +53,11 @@ static bool module_v1_output(arena_t *arena) {
     ASSERT(yyjson_get_uint(yyjson_obj_get(yyjson_arr_get(specs, 1), "functionId")) == 7);
     ASSERT(yyjson_get_uint(yyjson_obj_get(yyjson_arr_get(specs, 2), "functionId")) == 91);
     ASSERT(STRSTR(output.source.data, U"g_f7_i_") && STRSTR(output.source.data, U"g_f91_i_"));
-    ASSERT(STRSTR(output.source.data, U"goat_fn_1_v1")
-           && STRSTR(output.source.data, U"goat_fn_3_v1"));
+    ASSERT(!STRSTR(output.source.data, U"goat_fn_1_v1"));
+    ASSERT(STRSTR(output.source.data,
+                  U"const goat_module_context_v1 *context, uint32_t version, uint32_t count,"));
+    ASSERT(STRSTR(output.source.data, U"goat_fn_1_v2")
+           && STRSTR(output.source.data, U"goat_fn_3_v2"));
     c_module_v1_output_t repeat = generate_c_module_v1(arena, (const node_t *const *)roots, 2);
     ASSERT(!STRCMP(output.source.data, repeat.source.data));
     const char metadata[] = "{\"name\":\"demo\",\"version\":\"1\",\"mainHash\":"
@@ -70,7 +73,7 @@ static bool module_v1_output(arena_t *arena) {
                                                           yyjson_doc_get_root(platform),
                                                           output.specializations);
     ASSERT(source.data && STRSTR(source.data, U"goat_module_descriptor_v1[]"));
-    ASSERT(STRSTR(source.data, U"goat_fn_3_v1"));
+    ASSERT(STRSTR(source.data, U"goat_fn_3_v2"));
     FREE_STRING(source);
     source = append_c_module_v1_descriptor(VALUE_TO_VIEW(output.source),
                                            NULL,

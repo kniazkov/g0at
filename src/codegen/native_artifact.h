@@ -15,7 +15,7 @@ native_artifact_t *open_native_artifact_bytes(const void *bytes, size_t size, ch
 void close_native_artifact(native_artifact_t *artifact);
 /** @brief Borrow the exact file-backed descriptor envelope until close.
  * This checks envelope bounds/magic/terminator, not JSON semantics; the caller
- * passes the returned snapshot to goat_module_descriptor_read and compares it.
+ * passes the returned snapshot to goat_module_descriptor_read_metadata for comparison.
  */
 bool native_artifact_descriptor(const native_artifact_t *artifact,
                                 const void **bytes,
