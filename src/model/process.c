@@ -193,10 +193,30 @@ void process_execution_resume(process_t *process, size_t depth) {
         process_execution_enter(process);
 }
 
+void submit_exit_request(exit_request_t *request, bool single_integer, int64_t code) {
+    if (request->error != EXIT_REQUEST_NONE)
+        return;
+    if (!single_integer || code < 0 || code > 255)
+        request->error = EXIT_REQUEST_INVALID_ARGUMENT;
+    else if (request->initializing)
+        request->error = EXIT_REQUEST_DURING_INITIALIZATION;
+    else
+        process_exit_request((unsigned)code);
+}
+
+static object_t *exit_exception(exit_request_error_t error) {
+    assert(error != EXIT_REQUEST_NONE);
+    return error == EXIT_REQUEST_DURING_INITIALIZATION ? get_exception_exit_during_initialization()
+                                                       : get_exception_invalid_argument();
+}
+
 operation_result_t request_program_exit(thread_t *thread, int64_t code) {
-    if (!thread || code < 0 || code > 255)
-        return operation_exception(get_exception_invalid_argument());
-    if (thread->initialization_depth)
-        return operation_exception(get_exception_exit_during_initialization());
-    process_exit_request((unsigned)code);
+    exit_request_t request = {.initializing = thread && thread->initialization_depth};
+    submit_exit_request(&request, thread != NULL, code);
+    return operation_exception(exit_exception(request.error));
+}
+
+void publish_exit_error(thread_t *thread, exit_request_error_t error) {
+    clear_exception(&thread->exception);
+    thread->exception.value = exit_exception(error);
 }

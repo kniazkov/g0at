@@ -511,7 +511,11 @@ This is not a public callback service or a general native-worker safepoint. Conc
 
 ### Scalar host exception (#614)
 
-A scalar adapter now also requests an invalid host exit before the controlled collection. Pending InvalidArgument survives GC alongside borrowed strings. Returning HOST_EXCEPTION propagates a language exception with native origin; returning OK despite that host error becomes BAD_REQUEST, clears the language value and preserves a native failure trace without replay. Both outcomes are tested at ordinary and recursive lock depth. Production admission is unchanged.
+A scalar adapter requests an invalid exit before a controlled collection. The test
+checks that the thread has no pending exception during GC and that a second exit
+cannot override the first rejection. Returning `HOST_EXCEPTION` delivers
+`InvalidArgument` with a native trace. Returning success instead produces
+`BAD_REQUEST` with a failure trace and no replay.
 
 ### Runtime collection sessions (#616)
 
@@ -595,12 +599,11 @@ unused arguments and borrowed print strings. `println`'s intermediate result is
 the immutable null singleton; input's decoded line is unmanaged storage until it
 is converted to a Goat string after withdrawal.
 
-Native exit services acquire the model lock, pause an existing publication and
-restore the executor exclusion before changing the pending exception/exit state.
-They republish before releasing the service lock. This restoration uses the
-already reviewed token, not the original caller's lock depth: a direct module
-call has two lock levels, whereas its service reacquires one. Exceptions remain
-ordinary thread roots; terminal process states still veto collection.
+Both native exit services use the initialization flag captured at entry.
+They keep the first rejection code in the outer call context without acquiring
+the model lock or changing GC publication. After the adapter returns, the host
+restores the lock, ends the wait and checks the status before setting the thread
+exception. The error code needs no GC root.
 
 Production tests collect inside both scalar ABIs with temporary/extra borrowed
 strings and recursive-host negative controls. Seven real-library scenarios park

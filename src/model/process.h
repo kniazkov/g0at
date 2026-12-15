@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "exit_request.h"
 #include "lib/files/file_backend.h"
 #include "lib/resources/resource_cleanup.h"
 #include "lib/threads/os_thread.h"
@@ -173,3 +174,6 @@ void process_execution_resume(process_t *process, size_t depth);
  * The caller provides its own live thread context (under the model lock).
  */
 operation_result_t request_program_exit(thread_t *thread, int64_t code);
+
+/** @brief Publish a rejected native exit after the VM has resumed under its lock. */
+void publish_exit_error(thread_t *thread, exit_request_error_t error);

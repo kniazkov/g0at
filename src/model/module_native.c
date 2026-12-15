@@ -37,8 +37,7 @@ typedef struct {
     const goat_module_string_v1 *strings;
     size_t count;
     module_native_entry_t entry;
-    thread_t *thread;
-    bool host_exception;
+    exit_request_t exit_request;
 } call_memory_t;
 
 static void *GOAT_MODULE_CALL allocate_memory(void *state, uint64_t size) {
@@ -91,19 +90,7 @@ static uint32_t GOAT_MODULE_CALL request_exit(void *state,
                                               uint32_t type,
                                               int64_t code) {
     call_memory_t *memory = state;
-    thread_t *thread = memory->thread;
-    process_execution_enter(thread->process);
-    gc_participant_t *wait = gc_call_wait_pause(thread);
-    if (!memory->host_exception) {
-        operation_result_t result = count == 1 && type == GOAT_MODULE_INTEGER
-                                        ? request_program_exit(thread, code)
-                                        : operation_exception(get_exception_invalid_argument());
-        clear_exception(&thread->exception);
-        thread->exception = (exception_t){result.value, retain_exception_trace(result.trace)};
-        memory->host_exception = true;
-    }
-    gc_call_wait_resume(wait);
-    process_execution_leave(thread->process);
+    submit_exit_request(&memory->exit_request, count == 1 && type == GOAT_MODULE_INTEGER, code);
     return GOAT_MODULE_HOST_EXCEPTION;
 }
 
@@ -333,7 +320,9 @@ module_native_call_status_t call_module_native(module_files_t *files,
         CALLOC(allocation_size_multiply(storage_count, sizeof(*arguments)));
     goat_module_string_v1 *strings =
         CALLOC(allocation_size_multiply(storage_count, sizeof(*strings)));
-    call_memory_t memory = {.strings = strings, .count = storage_count, .thread = thread};
+    call_memory_t memory = {.strings = strings,
+                            .count = storage_count,
+                            .exit_request.initializing = thread->initialization_depth != 0};
     module_native_call_status_t outcome = MODULE_NATIVE_FALLBACK;
     for (size_t i = 0; i < actual_count; i++) {
         object_t *arg = peek_object_from_stack(thread->data_stack, actual_count - 1 - i);
@@ -411,7 +400,9 @@ module_native_call_status_t call_module_native(module_files_t *files,
                                                          &native_status);
     process_execution_resume(thread->process, depth);
     gc_call_wait_end(wait);
-    if (memory.host_exception && native_status == GOAT_MODULE_HOST_EXCEPTION) {
+    if (memory.exit_request.error != EXIT_REQUEST_NONE
+        && native_status == GOAT_MODULE_HOST_EXCEPTION) {
+        publish_exit_error(thread, memory.exit_request.error);
         /* A language exception requested through the host is not a broken ABI.
            The operation already happened, so it must never replay on the VM. */
         if (!thread->exception.trace)
@@ -422,9 +413,9 @@ module_native_call_status_t call_module_native(module_files_t *files,
         outcome = MODULE_NATIVE_ERROR;
         goto done;
     }
-    if (memory.host_exception)
+    if (memory.exit_request.error != EXIT_REQUEST_NONE)
         error = GOAT_ABI_CALL_FAILED;
-    if (!memory.host_exception && !thread->process->exit_requested
+    if (memory.exit_request.error == EXIT_REQUEST_NONE && !thread->process->exit_requested
         && !thread->process->native_failed && error == GOAT_ABI_CALL_FAILED
         && native_status == GOAT_MODULE_PURE_RETRY
         && module_function_is_pure(files, function->id, formal_count, arguments)) {
