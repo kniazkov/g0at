@@ -57,7 +57,7 @@ Code pointers retain their loaded library. Shared module state, native libraries
 
 A malformed result, false status, or other detected ABI violation after module adapter entry is terminal: no VM replay, Goat catch, or later thread join may resume user code. This is distinct from an ordinary language exception explicitly saved by a host service.
 
-Both service tables have an optional `request_exit` tail, checked by size and callback presence before use. Valid `exit(0..255)` goes through the shared whole-process mechanism and never returns. An invalid argument or forbidden initialization context saves a Goat exception and returns `HOST_EXCEPTION`; the adapter must immediately propagate it. A fabricated host-exception status, or continuing after that failure, is an ABI violation. The original mandatory service-table prefix remains compatible. See [exit](../../module-exit-api.md).
+Both service tables have an optional `request_exit` tail, checked by size and callback presence before use. Valid `exit(0..255)` goes through the shared whole-process mechanism and never returns. An invalid argument or forbidden initialization context records the first error code in the call context and returns `HOST_EXCEPTION`. The adapter must propagate this status immediately. The VM sets the thread exception after the adapter returns. A fabricated host-exception status, or continuing after that failure, is an ABI violation. The original mandatory service-table prefix remains compatible. See [exit](../../module-exit-api.md).
 
 Loading or invoking native code is **not a security sandbox**. Initializers and arbitrary faulty machine code cannot be made safe merely by checking metadata.
 

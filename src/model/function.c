@@ -366,21 +366,7 @@ static uint32_t GOAT_NATIVE_CALL native_request_exit(void *state,
                                                      uint32_t type,
                                                      int64_t code) {
     native_memory_t *memory = state;
-    thread_t *thread = memory->thread;
-    if (!thread)
-        return GOAT_NATIVE_BAD_REQUEST;
-    process_execution_enter(thread->process);
-    gc_participant_t *wait = gc_call_wait_pause(thread);
-    if (!memory->host_exception) {
-        operation_result_t result = count == 1 && type == GOAT_NATIVE_I64
-                                        ? request_program_exit(thread, code)
-                                        : operation_exception(get_exception_invalid_argument());
-        clear_exception(&thread->exception);
-        thread->exception = (exception_t){result.value, retain_exception_trace(result.trace)};
-        memory->host_exception = true;
-    }
-    gc_call_wait_resume(wait);
-    process_execution_leave(thread->process);
+    submit_exit_request(&memory->exit_request, count == 1 && type == GOAT_NATIVE_I64, code);
     return GOAT_NATIVE_HOST_EXCEPTION;
 }
 
@@ -388,7 +374,8 @@ static uint32_t GOAT_NATIVE_CALL native_request_exit(void *state,
 static bool
 invoke_native_entry(const goat_native_entry_v2_t *entry, uint16_t count, thread_t *thread) {
     goat_native_value_v2_t *args = count ? CALLOC(count * sizeof(*args)) : NULL;
-    native_memory_t memory = {.thread = thread, .exit_callback = native_request_exit};
+    native_memory_t memory = {.exit_request.initializing = thread->initialization_depth != 0,
+                              .exit_callback = native_request_exit};
     goat_native_context_v2_t native_context = init_native_context(&memory);
     for (uint32_t i = 0; i < count; i++) {
         object_t *arg = peek_object_from_stack(thread->data_stack, count - 1 - i);
@@ -418,12 +405,13 @@ invoke_native_entry(const goat_native_entry_v2_t *entry, uint16_t count, thread_
     process_execution_resume(thread->process, execution_depth);
     gc_call_wait_end(wait);
     FREE(args);
-    if (memory.host_exception && status == GOAT_NATIVE_HOST_EXCEPTION) {
+    if (memory.exit_request.error != EXIT_REQUEST_NONE && status == GOAT_NATIVE_HOST_EXCEPTION) {
+        publish_exit_error(thread, memory.exit_request.error);
         thread->native_status = GOAT_NATIVE_OK;
         goat_native_deallocate_all(&native_context);
         return false;
     }
-    if (memory.host_exception)
+    if (memory.exit_request.error != EXIT_REQUEST_NONE)
         status = GOAT_NATIVE_BAD_REQUEST;
     if (status == GOAT_NATIVE_OK && (result.type != entry->return_type || result.reserved))
         status = GOAT_NATIVE_BAD_REQUEST;

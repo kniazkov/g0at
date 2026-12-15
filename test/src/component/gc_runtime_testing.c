@@ -351,9 +351,13 @@ static uint32_t GOAT_MODULE_CALL module_adapter(const goat_module_context_v1 *co
                                                 uint32_t count,
                                                 const goat_module_value_v1 *args,
                                                 goat_module_value_v1 *result) {
-    if (adapter_host_exception)
+    if (adapter_host_exception) {
         assert(context->services->request_exit(context->state, 0, 0, 0)
                == GOAT_MODULE_HOST_EXCEPTION);
+        /* During initialization a second request would report a different error. */
+        assert(context->services->request_exit(context->state, 1, GOAT_MODULE_INTEGER, 42)
+               == GOAT_MODULE_HOST_EXCEPTION);
+    }
     assert(abi == GOAT_MODULE_ABI_VERSION && count == 2);
     assert(args[0].tag == GOAT_MODULE_STRING && args[1].tag == GOAT_MODULE_STRING);
     const goat_module_string_v1 *first = (const void *)(uintptr_t)args[0].payload;
@@ -383,6 +387,11 @@ static uint32_t GOAT_MODULE_CALL module_adapter(const goat_module_context_v1 *co
     assert(gc_session_poll(session) == (adapter_recursive ? GC_DEFERRED : GC_COLLECTED));
     assert(adapter_process->gc_statistics->explicit_collections
            == before + (adapter_recursive ? 0 : 1));
+    if (adapter_host_exception) {
+        thread_t *main = adapter_process->main_thread;
+        thread_t *caller = adapter_startup ? main->waiting_for : main;
+        assert(!caller->exception.value);
+    }
     process_execution_leave(adapter_process);
     assert(first->data[1] == 'b' && extra->data[1] == 'd');
     ++adapter_calls;

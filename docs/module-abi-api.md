@@ -61,8 +61,8 @@ Exit не является самостоятельным C exit: общий м�
 и указатель callback; старые провайдеры без хвоста допустимы. Допустимый exit
 не возвращается. Отказ проверок аргументов/контекста возвращает
 `GOAT_MODULE_HOST_EXCEPTION` (6), который адаптер немедленно передаёт наружу.
-Только при наличии действительно сохранённого исключения хоста runtime
-превращает этот статус в обычное исключение Goat; поддельный статус, игнорирование
+После возврата адаптера VM создаёт исключение Goat только при наличии кода
+отказа в контексте вызова. Поддельный статус, игнорирование
 отказа или продолжение с успешным статусом остаются нарушением ABI. Повтора на VM
 нет. Legacy native v2 получает такой же необязательный хвост с собственными
 именами типов, `GOAT_NATIVE_EXIT_SERVICES_SIZE` и `GOAT_NATIVE_HOST_EXCEPTION`;
@@ -129,8 +129,8 @@ native merely because their signatures contain scalar types.
 remain valid. Check `GOAT_MODULE_EXIT_SERVICES_SIZE` and the callback before use.
 Valid exit never returns. Rejected argument/context checks return
 `GOAT_MODULE_HOST_EXCEPTION` (6), which the adapter must propagate immediately.
-Only an actual pending host exception permits the runtime to interpret this
-status as a Goat exception. A forged status or an adapter ignoring the rejected
+The runtime raises a Goat exception after the adapter returns only when the
+call context also holds a rejection code. A forged status or an adapter ignoring the rejected
 request remains an ABI violation. No VM replay occurs. Legacy native v2 has an
 equivalent optional tail with its own types, `GOAT_NATIVE_EXIT_SERVICES_SIZE` and
 `GOAT_NATIVE_HOST_EXCEPTION`; the two ABIs must not be reinterpreted. Value wire

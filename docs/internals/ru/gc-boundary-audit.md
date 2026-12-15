@@ -38,7 +38,7 @@ lock без проверенного контракта владения и из
 | `vm.c`: execute_module_file, initializer frames | Saved exception в корне, frame/scope/caller сохранены; глубина lock/executor восстанавливается при ошибке | `core.gc_runtime`, initializer suites |
 | `src/model/function.c`: scalar-v2 invoke | Аргументы на VM-стеке; native allocations unmanaged; публикация только на время вызова | `core.gc_runtime_native.*`, `core.gc_native_wait.*`, `core.gc_native_startup.*` |
 | `src/model/module_native.c`: scalar-v1 invoke | Корни аргументов и стабильный binding; результат конвертируется после снятия публикации; ошибка не повторяет тело | module adapter cases в `core.gc_runtime` |
-| Host exception обоих ABI | Model lock берётся, публикация приостанавливается на изменение исключения, затем восстанавливается; произвольный reentry не разрешается | host-exception варианты native-wait/runtime |
+| Host exception обоих ABI | Сервис сохраняет первый отказ в контексте вызова без изменения публикации. VM устанавливает исключение потока после завершения нативного ожидания | host-exception варианты native-wait/runtime |
 | `module_native.c`: resolver | По умолчанию запрет; допуск только явно проверенному binding, настроенному при простое | resolver cases в `core.gc_runtime` |
 | `src/vm/module_loading.c`: loader mutex/I/O, report/write | Snapshot/library стабильны на run; model lock отпускается до loader mutex; custom writer/report запрещают публикацию resolver | loading/resolver suites, `core.gc_runtime` |
 | `vm.c`: кадры VM | Принудительная сборка между инструкциями проверяет сохранность операндов и захватов. При ошибке и отмене эффекты не повторяются. | `core.gc_vm_frame.*` |

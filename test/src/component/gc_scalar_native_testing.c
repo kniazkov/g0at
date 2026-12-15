@@ -122,7 +122,7 @@ static void GOAT_NATIVE_CALL collect_in_adapter(void) {
             assert(stats->collections == before + (expect_publication ? 1 : 0));
         }
         if (expect_host_exception)
-            assert(main->thread->exception.value == get_exception_invalid_argument());
+            assert(!main->thread->exception.value);
         if (resource_mode) {
             resource_control_t *control =
                 create_resource_control(NULL, resource_close, resource_dispose);
@@ -136,10 +136,10 @@ static void GOAT_NATIVE_CALL collect_in_adapter(void) {
     }
     assert(stats->collections == 0);
     if (expect_host_exception)
-        assert(process->main_thread->exception.value == get_exception_invalid_argument());
+        assert(!process->main_thread->exception.value);
     collect_garbage(process);
     if (expect_host_exception)
-        assert(process->main_thread->exception.value == get_exception_invalid_argument());
+        assert(!process->main_thread->exception.value);
     assert(stats->explicit_collections == 1 && stats->run_end_collections == 0);
     assert(stats->last.before.objects > stats->last.after.objects);
     ++probes;

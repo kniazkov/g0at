@@ -20,7 +20,7 @@
 
 ## Explicit termination / Явное завершение
 
-`request_program_exit` performs the shared language/context checks, then calls
+`submit_exit_request` checks the argument and initialization state, then calls
 `process_exit_request` (`lib/process/process_exit.h`), which never returns. Its
 `process_exit_select`/`process_exit_selected` arbiter uses one atomic encoded
 state/status, independently testable without terminating a process.
@@ -77,7 +77,11 @@ SIGPIPE on that thread so a closed output pipe cannot replace the selected statu
 The host service tables provide an optional size-checked `request_exit` tail.
 Existing mandatory prefixes and value layouts stay unchanged. The service
 retains exact argument count/type/range and the owning thread's dynamic
-initializer context. Valid exit does not return. A rejected request returns the
+initializer context, captured before releasing the model lock. Valid exit does
+not return. The first rejection records an error code in the outer call state.
+A subsequent request cannot override it or terminate the process. The VM sets
+the thread exception only after the adapter returns and the lock is restored.
+A rejected request returns the
 host-exception status, and the adapter must immediately propagate it without
 further effects; the host raises the original Goat exception, never retries on
 VM. Exit-containing code that is not safely supported by code generation remains
@@ -86,7 +90,11 @@ on the VM; generated code must never substitute a private C/OS exit.
 Нативный ABI использует дополнительный хвост таблицы сервисов `request_exit`,
 наличие которого проверяется по размеру. Обязательный префикс и формат значений
 не меняются. Проверки аргументов и контекста выполняет общий механизм хоста.
-Отказ возвращает статус исключения хоста: адаптер сразу передаёт его наружу,
+Перед входом в нативный код хост запоминает, идёт ли инициализация. Сервис
+сохраняет код первого отказа в контексте вызова. Последующий запрос не может
+заменить ошибку или завершить процесс. VM устанавливает исключение потока
+после возврата из адаптера и восстановления блокировки.
+При отказе адаптер сразу передаёт статус исключения хоста наружу,
 не продолжает эффекты и не запускается повторно на VM. Неподдерживаемый генератором
 вызов остаётся на VM, а не заменяется самостоятельным C exit.
 
