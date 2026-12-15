@@ -1,6 +1,6 @@
 # Loading scenario map (#369)
 
-Original `scripts/check_module_loading.py` has 52 checked groups, expanded into 94 independently repeatable CTest IDs. All original modes, faults, native-call markers, exit codes and JSON counters are retained.
+Original `scripts/check_module_loading.py` has 52 checked groups, expanded into 94 independently repeatable CTest IDs. Two additional cases exercise ABI 2 selection in #979. All original modes, faults, native-call markers, exit codes and JSON counters are retained.
 
 | CTest suffix (`integration.module_loading.`) | Original family | Mode | Fault/kind |
 |---|---|---|---|
@@ -13,6 +13,8 @@ Original `scripts/check_module_loading.py` has 52 checked groups, expanded into 
 | `plain-required` | plain | required |  |
 | `foreign-auto` | foreign | auto |  |
 | `foreign-required` | foreign | required |  |
+| `abi2-auto` | foreign | auto | ABI 2, execute bytecode without extracting the library |
+| `abi2-required` | foreign | required | ABI 2, reject before extraction |
 | `ambiguous-auto` | ambiguous | auto |  |
 | `ambiguous-required` | ambiguous | required |  |
 | `ambiguous-off` | ambiguous | off |  |

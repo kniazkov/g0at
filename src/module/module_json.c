@@ -156,8 +156,8 @@ static bool pattern_valid(yyjson_val *v, const json_schema *s) {
             return true;
         }
         case PATTERN_SYMBOL:
-            if (n < 12 || memcmp(p, "goat_fn_", 8) || memcmp(p + n - 3, "_v1", 3) || p[8] < '1'
-                || p[8] > '9')
+            if (n < 12 || memcmp(p, "goat_fn_", 8) || memcmp(p + n - 3, "_v", 2)
+                || (p[n - 1] != '1' && p[n - 1] != '2') || p[8] < '1' || p[8] > '9')
                 return false;
             for (size_t i = 9; i < n - 3; i++)
                 if (p[i] < '0' || p[i] > '9')

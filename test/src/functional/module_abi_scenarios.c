@@ -134,6 +134,19 @@ static yyjson_mut_doc *spec(scenario_run_t *r, config_t *c, const char *kind) {
 
 static void descriptors(scenario_run_t *r, config_t *c) {
     check(r, c, c->base, 0);
+    /* All combinations of the variant version, signature ID and exported symbol.
+     * ABI 2 is well-formed but must not be handed to the ABI 1 dispatcher. */
+    for (unsigned mask = 1; mask < 8; ++mask) {
+        yyjson_mut_doc *d = copy(r, c->base);
+        yyjson_mut_val *entry = A(G(R(d), "specializations"), 0);
+        if (mask & 1)
+            set(d, R(d), "goatAbiVersion", yyjson_mut_uint(d, 2));
+        if (mask & 2)
+            set(d, G(entry, "signature"), "id", yyjson_mut_str(d, "goat.adapter.v2"));
+        if (mask & 4)
+            set(d, entry, "symbol", yyjson_mut_str(d, "goat_fn_1_v2"));
+        check(r, c, d, mask == 7 ? 3 : 4);
+    }
     /* Empty scalar metadata is structurally valid for a continuation-only image.
      * This descriptor check does not claim that the library has a callable native
      * entry; required-mode readiness is checked separately by the runtime loader. */
@@ -211,7 +224,7 @@ static void descriptors(scenario_run_t *r, config_t *c) {
     }
     for (int i = 0; i < 2; i++) {
         yyjson_mut_doc *d = copy(r, c->base);
-        set(d, R(d), "goatAbiVersion", yyjson_mut_uint(d, i ? UINT32_MAX : 2));
+        set(d, R(d), "goatAbiVersion", yyjson_mut_uint(d, i ? UINT32_MAX : 3));
         check(r, c, d, 3);
     }
     size_t idx, max;
@@ -277,7 +290,7 @@ static void combinations(scenario_run_t *r, config_t *c) {
             yyjson_mut_arr_append(array, second);
             expected = which == 4 ? 2 : (which == 2 || which == 3 || which == 6) ? 4 : 0;
             if (which == 6)
-                set(d, R(d), "goatAbiVersion", yyjson_mut_uint(d, 2));
+                set(d, R(d), "goatAbiVersion", yyjson_mut_uint(d, 3));
         }
         check(r, c, d, expected);
     }

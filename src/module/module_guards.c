@@ -273,7 +273,8 @@ bool goat_module_guards_overlap(const yyjson_val *first, const yyjson_val *secon
     return true;
 }
 
-bool goat_module_guards_validate(const yyjson_val *specializations) {
+bool goat_module_guards_validate(const yyjson_val *specializations, uint32_t abi) {
+    const char *signature_id = abi == 2 ? "goat.adapter.v2" : "goat.adapter.v1";
     if (!yyjson_is_arr(specializations))
         return false;
     for (size_t i = 0; i < yyjson_arr_size(specializations); i++) {
@@ -282,7 +283,7 @@ bool goat_module_guards_validate(const yyjson_val *specializations) {
         const yyjson_val *arguments = yyjson_obj_get(signature, "arguments");
         const yyjson_val *guard = yyjson_obj_get(entry, "when");
         const yyjson_val *types = yyjson_obj_get(guard, "argumentTypes");
-        if (!is(yyjson_obj_get(signature, "id"), "goat.adapter.v1")
+        if (!is(yyjson_obj_get(signature, "id"), signature_id)
             || goat_module_scalar_tag(yyjson_obj_get(signature, "result")) == UINT32_MAX
             || !yyjson_is_arr(arguments) || !yyjson_is_arr(types)
             || yyjson_arr_size(arguments) != yyjson_arr_size(types))
@@ -290,8 +291,9 @@ bool goat_module_guards_validate(const yyjson_val *specializations) {
         char symbol[40];
         snprintf(symbol,
                  sizeof(symbol),
-                 "goat_fn_%" PRIu32 "_v1",
-                 number(yyjson_obj_get(entry, "specializationId")));
+                 "goat_fn_%" PRIu32 "_v%u",
+                 number(yyjson_obj_get(entry, "specializationId")),
+                 abi == 2 ? 2u : 1u);
         if (!is(yyjson_obj_get(entry, "symbol"), symbol))
             return false;
         for (size_t j = 0; j < yyjson_arr_size(arguments); j++) {

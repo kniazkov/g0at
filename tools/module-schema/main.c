@@ -183,7 +183,7 @@ static const char *pattern_name(yyjson_val *v) {
                               "^[0-9a-f]{64}$",
                               "^(host|[a-z0-9][a-z0-9_-]*(\\+[a-z0-9_-]+)*)$",
                               "^native/[a-z0-9][a-z0-9._-]*\\.(dll|so)$",
-                              "^goat_fn_[1-9][0-9]*_v1$"};
+                              "^goat_fn_[1-9][0-9]*_v[12]$"};
     const char *names[] = {"PATTERN_NAME",
                            "PATTERN_HASH",
                            "PATTERN_TARGET",

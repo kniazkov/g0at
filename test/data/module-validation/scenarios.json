@@ -8819,7 +8819,7 @@
   {
     "line": 217,
     "role": "compiler",
-    "status": 0,
+    "status": 5,
     "label": "fixture.gbin",
     "limits": null,
     "metadata": null,
@@ -8983,9 +8983,9 @@
       },
       {
         "check": 3,
-        "state": 0,
+        "state": 1,
         "prerequisite": 0,
-        "detail": 0,
+        "detail": 2,
         "containerPrerequisite": 0,
         "container": 0,
         "zip": 0,
@@ -8996,8 +8996,8 @@
       }
     ],
     "result": {
-      "status": 0,
-      "failures": 0,
+      "status": 5,
+      "failures": 1,
       "skipped": 0,
       "events": 13,
       "metadata": {

@@ -59,8 +59,10 @@ static const case_t cases[] = {
     {"no-match-required", NO_MATCH, "required", ""},
     {"plain-auto", PLAIN, "auto", ""},
     {"plain-required", PLAIN, "required", ""},
-    {"foreign-auto", FOREIGN, "auto", ""},
-    {"foreign-required", FOREIGN, "required", ""},
+    {"foreign-auto", FOREIGN, "auto", "foreign"},
+    {"foreign-required", FOREIGN, "required", "foreign"},
+    {"abi2-auto", FOREIGN, "auto", "abi2"},
+    {"abi2-required", FOREIGN, "required", "abi2"},
     {"ambiguous-auto", AMBIGUOUS, "auto", ""},
     {"ambiguous-required", AMBIGUOUS, "required", ""},
     {"ambiguous-off", AMBIGUOUS, "off", ""},
@@ -280,7 +282,7 @@ void loading_normal_case_run(scenario_run_t *r,
         case AMBIGUOUS:
         case DAMAGED: {
             const char *kind = c->kind == PLAIN       ? "plain"
-                               : c->kind == FOREIGN   ? "foreign"
+                               : c->kind == FOREIGN   ? c->detail
                                : c->kind == AMBIGUOUS ? "ambiguous"
                                                       : "damaged";
             archive = loading_transform(f, kind, loading_base(f), kind);
@@ -488,6 +490,8 @@ void loading_normal_case_run(scenario_run_t *r,
             REQUIRE(number(r, result, "writes") == 0);
             break;
         case PLAIN:
+        case FOREIGN:
+            no_native_call(r, owner);
             if (required) {
                 REQUIRE(number(r, result, "prepare") != 0);
                 no_cleaner(r, owner);
@@ -495,10 +499,6 @@ void loading_normal_case_run(scenario_run_t *r,
                 REQUIRE(number(r, result, "writes") == 0);
                 no_directory(r, result);
             }
-            break;
-        case FOREIGN:
-            if (!required)
-                REQUIRE(number(r, result, "writes") == 0);
             break;
         case AMBIGUOUS:
             break;

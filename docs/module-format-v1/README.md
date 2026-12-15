@@ -291,8 +291,18 @@ the spelling is shared with requirements to avoid a second divergent structure.
 Missing knowledge is reported as unverified and prevents a positive native
 availability claim. Only the current actual environment permits OS load probes.
 
-Each specialization uses the fixed tagged-value adapter signature
-`goat.adapter.v1`. `signature.arguments` and `when.argumentTypes` must match and
+Each specialization must match the variant's `goatAbiVersion`.
+
+| ABI | `signature.id` | Export |
+|---|---|---|
+| 1 | `goat.adapter.v1` | `goat_fn_<specializationId>_v1` |
+| 2 | `goat.adapter.v2` | `goat_fn_<specializationId>_v2` |
+
+A mismatch invalidates native metadata. The ABI 1 loader excludes ABI 2 before
+library extraction. With only an ABI 2 variant, `auto` runs the bytecode and
+`required` rejects the module. The archive and bytecode versions stay at 1.
+
+`signature.arguments` and `when.argumentTypes` must match and
 have the function's formal arity; result is a scalar ABI type. Missing actual
 arguments are null; extra actual arguments are evaluated normally and do not add
 formal slots. Guards are a conjunction of exact type checks and conditions.
@@ -343,7 +353,7 @@ Never find the length by unbounded strlen. OS-loading may execute constructors;
 this format is not a sandbox against malicious native code. Inspect performs
 these operations in its isolated process.
 
-Each specialization exports `goat_fn_<specializationId>_v1` with C linkage and
+Each ABI 1 specialization exports `goat_fn_<specializationId>_v1` with C linkage and
 the target C ABI (__cdecl on 32-bit Windows). There is no arbitrary native
 function-signature inference. Prototype:
 
@@ -379,8 +389,8 @@ tables/algorithm in the generated runtime, not a loop of simple callbacks.
 
 Status codes: 0 success, 1 type mismatch, 2 bad request, 3 ABI mismatch,
 4 resource limit, 5 external error. Any nonzero result after adapter entry is a
-failure, never permission to retry via VM. Initialize result to null/zero before
-entry; validate status/tag/payload/expected result type before exposing a result.
+failure, never permission to retry via VM. The adapter receives a zeroed temporary.
+Only a validated success replaces the caller's result.
 The producer exports only operations supported by this scalar boundary and its
 runtime services; unsupported object/callback/capture operations stay in VM.
 No claim of universal native compilation follows from format validity.
@@ -430,7 +440,7 @@ build/format/format_vectors --check --root .
 ctest --test-dir build/format -R '^format[.]reference$' --output-on-failure
 ```
 
-`format_vectors --check` compares all 26 generated files without writes. Explicit
+`format_vectors --check` compares all 27 generated files without writes. Explicit
 `build/format/format_vectors --write --root .` regenerates them for review; use a
 separate destination and `--source docs/module-format-v1/schema-source.json` to
 review output outside the checkout. On Windows executables have the `.exe`

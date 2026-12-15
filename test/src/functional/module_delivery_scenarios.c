@@ -587,7 +587,7 @@ write_archive(suite_t *s, const char *path, archive_t *a, const char *change, co
             jval_t *native = yyjson_mut_arr_get(get(root, "native"), 0);
             REQUIRE(yyjson_mut_obj_put(native,
                                        yyjson_mut_str(copy, "goatAbiVersion"),
-                                       yyjson_mut_uint(copy, 2)));
+                                       yyjson_mut_uint(copy, 3)));
             size_t n;
             char *json = format_json_canonical(root, &n);
             if (json)

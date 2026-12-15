@@ -385,9 +385,9 @@ static bool pattern(const char *p, const char *s, size_t n) {
                 return false;
         return true;
     }
-    if (!strcmp(p, "^goat_fn_[1-9][0-9]*_v1$")) {
-        if (n < 12 || memcmp(s, "goat_fn_", 8) || memcmp(s + n - 3, "_v1", 3) || s[8] < '1'
-            || s[8] > '9')
+    if (!strcmp(p, "^goat_fn_[1-9][0-9]*_v[12]$")) {
+        if (n < 12 || memcmp(s, "goat_fn_", 8) || memcmp(s + n - 3, "_v", 2)
+            || (s[n - 1] != '1' && s[n - 1] != '2') || s[8] < '1' || s[8] > '9')
             return false;
         for (size_t i = 9; i < n - 3; i++)
             if (s[i] < '0' || s[i] > '9')

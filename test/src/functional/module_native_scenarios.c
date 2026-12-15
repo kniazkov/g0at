@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
     const char *exe, *vectors;
     yyjson_mut_doc *doc, *schema;
-    yyjson_mut_val *base, *descriptor;
+    yyjson_mut_val *base, *descriptor, *descriptor_v2;
     bytes_t bytecode;
     size_t count;
 } configuration_t;
@@ -139,7 +139,10 @@ static yyjson_mut_val *variant(scenario_run_t *r,
     str(c, v, "hash", digest);
     number(c, v, "goatAbiVersion", abi);
     put(c, v, "target", profile ? copy(c, profile) : target(r, c, 0));
-    put(c, v, "specializations", copy(c, get(c->descriptor, "specializations")));
+    put(c,
+        v,
+        "specializations",
+        copy(c, get(abi == 2 ? c->descriptor_v2 : c->descriptor, "specializations")));
     return v;
 }
 
@@ -792,6 +795,8 @@ static void body(scenario_run_t *r, void *user) {
     c->base = parse_n(r, c, (const char *)b.data, b.size);
     b = read_file(r, c->vectors, "native-description.json");
     c->descriptor = parse_n(r, c, (const char *)b.data, b.size);
+    b = read_file(r, c->vectors, "native-description-v2.json");
+    c->descriptor_v2 = parse_n(r, c, (const char *)b.data, b.size);
     b = read_file(r, c->vectors, "../schema-source.json");
     char error[256] = {0};
     c->schema = format_json_parse((const char *)b.data, b.size, error, sizeof(error));

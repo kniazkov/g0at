@@ -199,6 +199,7 @@ static const json_field fields_87[] = {
 };
 static const json_literal literals_88[] = {
     {JSON_STRING, "goat.adapter.v1"},
+    {JSON_STRING, "goat.adapter.v2"},
 };
 static const json_literal literals_90[] = {
     {JSON_STRING, "null"},
@@ -380,7 +381,7 @@ static const json_schema schemas[157] = {
     {.types = JSON_ARRAY, .items = &schemas[86]},
     {.reference = &schemas[78]},
     {.types = JSON_OBJECT, .fields = fields_87, .field_count = 3, .closed = true},
-    {.literals = literals_88, .literal_count = 1},
+    {.literals = literals_88, .literal_count = 2},
     {.types = JSON_ARRAY, .items = &schemas[90]},
     {.literals = literals_90, .literal_count = 6},
     {.literals = literals_91, .literal_count = 6},

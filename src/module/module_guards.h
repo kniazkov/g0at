@@ -1,6 +1,6 @@
 /** @file module_guards.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Side-effect-free scalar specialization predicates for module ABI v1.
+ * @brief Side-effect-free scalar specialization predicates for native modules.
  */
 #pragma once
 
@@ -13,10 +13,10 @@
 
 /** Return the ABI scalar tag, or UINT32_MAX for an unknown type. */
 uint32_t goat_module_scalar_tag(const yyjson_val *type);
-/** Validate strict-schema specialization records, symbol identities and disjoint guards.
+/** Validate strict-schema specialization records, ABI-specific symbols and disjoint guards.
  * Does not resolve function IDs/arity against bytecode or load native code.
  */
-bool goat_module_guards_validate(const yyjson_val *specializations);
+bool goat_module_guards_validate(const yyjson_val *specializations, uint32_t abi);
 /** Compare two strict-schema guards by finding a witness in every scalar domain. */
 bool goat_module_guards_overlap(const yyjson_val *first, const yyjson_val *second);
 /** Test a validated specialization using borrowed, validated ABI values.

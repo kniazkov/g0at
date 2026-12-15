@@ -16,7 +16,7 @@ goat_module_abi_error goat_module_abi_validate(const yyjson_val *variant) {
     int64_t abi = 0;
     if (!goat_json_integer(yyjson_obj_get(variant, "goatAbiVersion"), &abi))
         return GOAT_ABI_METADATA;
-    if (!goat_module_guards_validate(yyjson_obj_get(variant, "specializations")))
+    if (!goat_module_guards_validate(yyjson_obj_get(variant, "specializations"), (uint32_t)abi))
         return GOAT_ABI_METADATA;
     return abi == GOAT_MODULE_ABI_VERSION ? GOAT_ABI_OK : GOAT_ABI_UNSUPPORTED;
 }

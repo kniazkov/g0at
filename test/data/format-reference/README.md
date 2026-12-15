@@ -78,10 +78,10 @@ and frozen-sample integrity remain separate C tooling contracts below.
 ## Complete vector generator
 
 `format_vectors` replaces the complete `reference.py` CLI, not only schema
-serialization. It independently generates 21 vectors, the opcode map and four
+serialization. It independently generates 22 vectors, the opcode map and four
 schemas using test-layer binary/ZIP/JSON helpers. The default and `--check` are
 read-only. `--write` requires an explicit `--root`; `--source` allows a separate
-schema source when writing a fresh destination. All 26 results were compared
+schema source when writing a fresh destination. The original 26 results were compared
 byte-for-byte with separately executed historical Python generation.
 
 ```sh
@@ -92,7 +92,7 @@ build/format/format_vectors --write --root /tmp/reviewed-vector-output --source 
 ```
 
 `format.vectors.controls` owns a unique build child and retains it on failure.
-It checks all 26 files for roundtrip, missing and stale detection without repair,
+It checks all 27 files for roundtrip, missing and stale detection without repair,
 and all eleven original invalid schema sources before any output creation or
 change. Windows paths use the shared UTF-8 filesystem interface. No production
 format validator is used by the oracle/generator; filesystem services are shared.
