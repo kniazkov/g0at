@@ -4,7 +4,6 @@
  * @brief Defines the root context for the Goat programming language execution.
  */
 
-#include "array.h"
 #include "builtins/registry.h"
 #include "byte_array.h"
 #include "common_methods.h"
@@ -40,7 +39,7 @@ static pair_t type_properties[] = {
 static const string_value_t process_names[] = {[STANDARD_INPUT] = STATIC_STRING(U"stdin"),
                                                [STANDARD_OUTPUT] = STATIC_STRING(U"stdout"),
                                                [STANDARD_ERROR] = STATIC_STRING(U"stderr"),
-                                               [STANDARD_ERROR + 1] = STATIC_STRING(U"argv")};
+                                               [STANDARD_ERROR + 1] = STATIC_STRING(U"Process")};
 
 enum {
     process_key_count = sizeof(process_names) / sizeof(process_names[0])
@@ -93,11 +92,7 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
                     continue;
                 if (i <= STANDARD_ERROR)
                     return get_standard_stream(obj->process, (standard_channel_t)i);
-                // Empty launches and embedded processes allocate argv only on first access.
-                if (!obj->process->script_arguments)
-                    obj->process->script_arguments =
-                        create_read_only_array_object(obj->process, (object_array_t){0});
-                return obj->process->script_arguments;
+                return &obj->process->process_proto.base;
             }
         }
         static pair_t properties[] = {

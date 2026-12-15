@@ -15,7 +15,7 @@ goat [options] --interactive
 
 Options are also recognized after the input filename. Option values are separate arguments; `--native=auto` is not supported. The first non-option word becomes the input path; subsequent words are retained as script arguments. Parsing is implemented in [options.c](https://github.com/kniazkov/g0at/blob/5b98271e26cb17bdc5589aaf827316016ba2e00a/src/cli/options.c).
 
-The built-in name `argv` holds a read-only array of strings. Index 0 is the
+`Process.current().arguments` is a read-only array of strings. Index 0 is the
 first script argument. The interpreter and input file names are excluded.
 Without arguments the array is empty. The first `--` stops Goat option parsing.
 Every subsequent value is passed literally, including an empty string or another `--`.
@@ -24,13 +24,12 @@ For example, running `goat demo.goat -- --name "Hello world"` prints
 `--name` and `Hello world` on separate lines.
 
 ```goat
-for (const item in argv) println(item);
+for (const item in Process.current().arguments) println(item);
 ```
 
-All modules and threads of one execution share the array. Use `argv.slice()`
-to make a mutable copy. Arguments are supplied at launch and never saved in
-a `.gbin` archive. Inside a function, `arguments` still holds the arguments of
-that particular call.
+To get a mutable copy, call `Process.current().arguments.slice()`. Each run gets
+its own arguments, even when loading a saved `.gbin` archive. Inside a function,
+`arguments` still holds the arguments of that particular call.
 
 > [!CAUTION]
 > The `--help` flag prints help, but the current `main` returns a nonzero status because option parsing returns `NULL`. Keep this in mind in automation.

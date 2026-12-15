@@ -26,14 +26,16 @@ foreach(input main.goat main.gbin)
 endforeach()
 check_arguments(--optimize none main.goat)
 
-file(WRITE "${WORK}/lib.goat" "external args = argv;")
+file(WRITE "${WORK}/lib.goat" "external proc = Process.current();")
 file(WRITE "${WORK}/lib.gmod" [=[
 {"formatVersion":1,"name":"lib","version":"1","main":"lib.goat"}
 ]=])
 file(WRITE "${WORK}/app.goat" [=[
 const lib = import "lib";
-if (lib.args != argv || argv.length != 1) throw "module argv";
-print(argv[0]);
+const proc = Process.current();
+if (lib.proc != proc || lib.proc.arguments != proc.arguments) throw "module process";
+if (proc.arguments.length != 1) throw "module argument count";
+print(proc.arguments[0]);
 ]=])
 file(WRITE "${WORK}/app.gmod" [=[
 {"formatVersion":1,"name":"app","version":"1","main":"app.goat","dependencies":{"lib":"1"}}

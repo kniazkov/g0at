@@ -31,6 +31,12 @@ struct gc_stats_t;
 #define GOAT_POOL_TYPE_LIMIT ((size_t)1024)
 #define GOAT_POOL_VECTOR_SLOT_LIMIT ((size_t)64)
 
+/** @brief A process-owned Goat object with its own read-only arguments array. */
+typedef struct {
+    object_t base;
+    object_t *arguments; /**< Owned GC root, allocated lazily for empty lists. */
+} process_object_t;
+
 /** @brief A process in Goat. */
 struct process_t {
     /** @brief Short recursive model lock; never retained across user blocking waits. */
@@ -60,7 +66,6 @@ struct process_t {
     module_t *launch_module;
     uint32_t launch_file;       /**< Entry source index inside launch_module. */
     object_t *launch_directory; /**< Owned shared directory, also a GC root. */
-    object_t *script_arguments; /**< Owned read-only process-wide argv. */
 
     /** @brief Host-requested VM cancellation; language exit terminates the OS process. */
     bool exit_requested;
@@ -126,12 +131,18 @@ struct process_t {
     bool gc_collecting; /**< Protects the current tracing/sweep pass from reentry. */
     bool destroying;    /**< Teardown allows unregister but forbids registration and GC. */
 
+    process_object_t process_proto;                 /**< Process, with an empty arguments array. */
+    process_object_t current_process;               /**< Stable result of Process.current(). */
+    object_t *process_topology[2];                  /**< Lookup order, Process then Object. */
     object_t builtins;                              /**< Process-bound root property lookup. */
     object_t *standard_streams[STANDARD_ERROR + 1]; /**< Owned lazy GC roots. */
 };
 
 /** @brief Creates a new process. */
 process_t *create_process();
+
+/** @brief Bind the Process prototype and its current instance to their runtime owner. */
+void init_process_objects(process_t *process);
 
 /** @brief Enqueues a DYING graph object and drains at the outermost release boundary. */
 void enqueue_last_ref_release(object_t *obj);

@@ -113,6 +113,10 @@ Native lowering covers proven numeric/math calls, scalar conversions and support
 
 ## Process and module execution
 
+- `Process.current()` takes no arguments and returns the same object in every
+  module and thread of a Goat process. Its direct prototype is `Process`.
+  `Process.current().arguments` contains the [script arguments](appendix-e-launch-interfaces.md#section-e-1).
+  The prototype has its own empty array, `Process.arguments`. Both arrays are read-only.
 - `exit(code)` accepts an integer in 0–255; invalid arguments or use during module
   initialization raise ordinary exceptions. A valid exit ends the whole process,
   without user `finally`, join, or VM replay. The first valid caller fixes the code;

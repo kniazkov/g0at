@@ -9,11 +9,36 @@
 #include "model/thread.h"
 #include "test_macro.h"
 #include "test_model.h"
+#include "vm/gc.h"
 #include "vm/vm.h"
+
+/** The embedded objects must keep their arrays live without any Goat stack references. */
+static bool check_process_objects(process_t *a, process_t *b) {
+    object_static_string_t name = {0}, key = {0};
+    object_t *process = get_static_string_object(&name, U"Process");
+    object_t *arguments = get_static_string_object(&key, U"arguments");
+    object_t *proto = get_object_property(&a->builtins, process);
+    object_t *other = get_object_property(&b->builtins, process);
+    object_t *current = &a->current_process.base;
+    ASSERT(proto && other && proto != other);
+    ASSERT(!clone_object(b, proto) && !clone_object(b, current));
+    object_array_t parents = get_object_prototypes(current);
+    ASSERT(parents.size == 1 && parents.items[0] == proto);
+    object_t *empty = get_object_property(proto, arguments);
+    object_t *args = get_object_property(current, arguments);
+    ASSERT(empty && args && empty != args && get_object_property(other, arguments) != empty);
+    size_t objects = a->objects.size;
+    collect_garbage(a);
+    ASSERT(a->objects.size == objects);
+    ASSERT(get_object_property(proto, arguments) == empty && is_read_only_array(empty));
+    ASSERT(get_object_property(current, arguments) == args && is_read_only_array(args));
+    return true;
+}
 
 bool test_gc_process_ownership(void) {
     size_t initial = get_allocated_memory_size();
     process_t *a = create_process(), *b = create_process();
+    ASSERT(check_process_objects(a, b));
     object_t *own = create_array_object(a, (object_array_t){0});
     object_t *foreign = create_array_object(b, (object_array_t){0});
     object_t *batch[] = {own, get_null_object(), foreign};

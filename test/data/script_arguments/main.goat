@@ -1,35 +1,51 @@
 // Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
-if (argv.length == 0) {
+const proc = Process.current();
+if (proc == Process || !proc.instanceOf(Process) || !Process.instanceOf(Object))
+    throw "process prototype";
+if (proc != Process.current() || proc.current != Process.current) throw "process identity";
+if (!Process.arguments.instanceOf(Array) || Process.arguments.length != 0)
+    throw "prototype arguments";
+if (!proc.arguments.instanceOf(Array) || proc.arguments == Process.arguments)
+    throw "instance arguments";
+if (argv != null) throw "unexpected global argv";
+
+const expect = func(change, error) {
+    try { change(); } catch (e) {
+        if (e == error) return;
+        throw e;
+    }
+    throw "expected " + error;
+};
+expect(func() { Process.current(1); }, Exceptions.INVALID_ARGUMENT);
+expect(func() { Process.arguments = []; }, Exceptions.IMMUTABLE_OBJECT);
+expect(func() { Process.arguments.push("extra"); }, Exceptions.IMMUTABLE_OBJECT);
+expect(func() { proc.arguments = []; }, Exceptions.IMMUTABLE_OBJECT);
+expect(func() { proc.arguments.push("extra"); }, Exceptions.IMMUTABLE_OBJECT);
+
+if (proc.arguments.length == 0) {
     print("empty");
 } else {
-    // Drop temporary cycles before taking a local reference to argv.
+    // Allow a collection before holding either array in a local variable.
     for (var i = 0; i < 1000; i++) {
         const cycle = [];
         cycle.push(cycle);
     }
+    const args = proc.arguments;
     const expected = ["first", "--native", "two words", "", "🥐 Привет", "--"];
-    if (argv.length != expected.length) throw "argument count";
+    if (args.length != expected.length) throw "argument count";
     for (var i = 0; i < expected.length; i++) {
-        if (argv[i] != expected[i]) throw "argument " + i;
+        if (args[i] != expected[i]) throw "argument " + i;
     }
-    const immutable = func(change) {
-        try { change(); } catch (e) {
-            if (e == Exceptions.IMMUTABLE_OBJECT) return;
-            throw e;
-        }
-        throw "mutable argv";
-    };
-    immutable(func() { argv[0] = "changed"; });
-    immutable(func() { argv.push("extra"); });
-    const copy = argv.slice();
+    if (Process.arguments.length != 0) throw "prototype changed";
+    expect(func() { args[0] = "changed"; }, Exceptions.IMMUTABLE_OBJECT);
+    const copy = args.slice();
     copy[0] = "changed";
-    if (argv[0] != "first") throw "copy changed argv";
+    if (args[0] != "first") throw "copy changed arguments";
     const worker = func(value) {
-        if (arguments.length != 1 || arguments[0] != value) throw "arguments";
-        return argv;
+        if (arguments.length != 1 || arguments[0] != value) throw "function arguments";
+        if (Process.current().arguments != args) throw "thread arguments";
+        return Process.current();
     };
-    if (join(spawn(worker, 42)) != argv) throw "thread argv";
-    const shadow = func(argv) { return argv; };
-    if (shadow(123) != 123) throw "parameter shadowing";
+    if (join(spawn(worker, 42)) != proc) throw "thread process";
     print("ok");
 }
