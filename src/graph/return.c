@@ -18,15 +18,20 @@
 #include "lib/memory/allocate.h"
 #include "lib/memory/arena.h"
 #include "lib/strings/string_ext.h"
+#include "replacement.h"
 #include "statement.h"
 
 /** @brief Implements node_vtbl_t::can_generate_c_code for a complete numeric body. */
 static bool can_generate_c_code(const node_t *node,
                                 const lattice_element_t *value,
                                 const c_expression_context_t *context) {
-    return context && context->graph && get_node_child_count(node) == 1
-           && c_expression_type(context, get_node_child(node, 0))
-                  == classify_c_value_type(context->summary->return_type->type);
+    if (!context || !context->graph)
+        return false;
+    const node_t *child = get_node_child(node, 0);
+    c_value_type_t type = classify_c_result_type(context->summary->return_type->type);
+    if (!child || replacement_original(child)->vtbl->type == NODE_NULL)
+        return type == C_VALUE_NULL;
+    return c_expression_type(context, child) == type;
 }
 
 /** @brief AST node representing a return statement. */

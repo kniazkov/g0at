@@ -94,7 +94,13 @@ void record_c_expression(c_expression_context_t *context,
     c_value_type_t type = C_VALUE_UNKNOWN;
     if (!node_may_dispatch_operator(node, context) && node->vtbl->can_generate_c_code
         && node->vtbl->can_generate_c_code(node, value, context)) {
-        type = classify_c_value_type(value->type);
+        /* Only a discarded or returned call can have a status without an operand. */
+        const node_t *parent = node->parent;
+        type = node->vtbl->type == NODE_FUNCTION_CALL && parent
+                       && (parent->vtbl->type == NODE_RETURN
+                           || parent->vtbl->type == NODE_STATEMENT_EXPRESSION)
+                   ? classify_c_result_type(value->type)
+                   : classify_c_value_type(value->type);
         if (value->type == LATTICE_TRUE || value->type == LATTICE_FALSE
             || value->type == LATTICE_BOOLEAN)
             type = C_VALUE_BOOL;
@@ -147,6 +153,7 @@ const gchar_t *c_expression_type_name(c_value_type_t type) {
            : type == C_VALUE_DOUBLE ? U"double"
            : type == C_VALUE_BOOL   ? U"bool"
            : type == C_VALUE_CHAR   ? U"char"
+           : type == C_VALUE_NULL   ? U"null"
            : type == C_VALUE_STRING ? U"string"
                                     : U"unknown";
 }

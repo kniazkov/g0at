@@ -31,7 +31,7 @@ enum {
     GOAT_NATIVE_STRING = 3,
     GOAT_NATIVE_BOOL = 4,
     GOAT_NATIVE_CHAR = 5,
-    GOAT_NATIVE_NULL = 6 ///< Actual null slot; not a typed parameter/result specialization.
+    GOAT_NATIVE_NULL = 6 ///< Null slot or status-only result. Payload must be zero.
 };
 
 enum {

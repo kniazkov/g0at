@@ -1,0 +1,20 @@
+const explicit = func() { return null; };
+external empty = func() {};
+external bare = func() { return; };
+external nested = func() { return explicit(); };
+external maybe = func(x) { if (x) return 7; };
+const down = func(n) {
+    if (n <= 0) return null;
+    return down(n - 1);
+};
+external discarded = func() { explicit(); };
+external recursive = func(n) { return down(n); };
+
+println(explicit());
+println(empty());
+println(bare());
+println(nested());
+println(maybe(true));
+println(maybe(false));
+println(discarded());
+println(recursive(48));

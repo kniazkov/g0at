@@ -20,8 +20,17 @@ c_value_type_t c_generation_parameter_type(const c_generation_context_t *context
 
 c_value_type_t c_generation_return_type(const c_generation_context_t *context) {
     const function_summary_t *summary = context ? context->summary : NULL;
-    return summary && summary->return_type ? classify_c_value_type(summary->return_type->type)
+    return summary && summary->return_type ? classify_c_result_type(summary->return_type->type)
                                            : C_VALUE_UNKNOWN;
+}
+
+bool c_generation_signature_supported(const c_generation_context_t *context) {
+    if (!c_result_supported(c_generation_return_type(context)))
+        return false;
+    for (size_t i = 0; i < context->summary->parameter_count; i++)
+        if (!c_has_payload(c_generation_parameter_type(context, i)))
+            return false;
+    return true;
 }
 
 c_value_type_t c_generation_expression_type(const c_generation_context_t *context,
@@ -115,19 +124,8 @@ static c_generation_result_t generate_function(const function_summary_t *summary
                                       .bindings = bindings,
                                       .callees = callees,
                                       .module_definition = definition};
-    if (c_generation_return_type(&context) != C_VALUE_BOOL
-        && c_generation_return_type(&context) != C_VALUE_INT64
-        && c_generation_return_type(&context) != C_VALUE_DOUBLE
-        && c_generation_return_type(&context) != C_VALUE_CHAR
-        && c_generation_return_type(&context) != C_VALUE_STRING)
+    if (!c_generation_signature_supported(&context))
         return (c_generation_result_t){.status = C_GENERATION_NOT_PROVEN, .failed_node = function};
-    for (size_t i = 0; i < summary->parameter_count; i++) {
-        c_value_type_t type = c_generation_parameter_type(&context, i);
-        if (type != C_VALUE_BOOL && type != C_VALUE_CHAR && type != C_VALUE_INT64
-            && type != C_VALUE_DOUBLE && type != C_VALUE_STRING)
-            return (c_generation_result_t){.status = C_GENERATION_NOT_PROVEN,
-                                           .failed_node = function};
-    }
     context.required_bindings = create_vector();
     size_t previous;
     do {

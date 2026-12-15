@@ -50,7 +50,7 @@ void check_function_c_contract(function_summary_t *summary) {
             blockers |= C_BLOCKER_PARAMETERS;
         unsupported |= type == C_VALUE_UNSUPPORTED;
     }
-    c_value_type_t result = classify_c_value_type(summary->return_type->type);
+    c_value_type_t result = classify_c_result_type(summary->return_type->type);
     if (result == C_VALUE_UNKNOWN || result == C_VALUE_UNSUPPORTED)
         blockers |= C_BLOCKER_RETURN;
     unsupported |= result == C_VALUE_UNSUPPORTED;
