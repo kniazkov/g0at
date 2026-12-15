@@ -1,0 +1,27 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+
+const data = include "data.goat";
+const rs = include "reed_solomon.goat";
+const matrix = include "matrix.goat";
+const svg = include "svg.goat";
+
+external encode = func(payload, correction) {
+    const selected = correction == null ? "M" : correction;
+    const message = data.prepare(payload, selected);
+    const words = rs.interleave(message.data, message.blocks, message.parity);
+    const grid = matrix.build(message.version, selected, words);
+    return {
+        external version = message.version;
+        external level = selected;
+        external mask = grid.maskIndex;
+        external size = 17 + 4 * version;
+        external toSvg = func(scale, margin) {
+            return svg.render(grid.modules, size, scale, margin);
+        };
+        external isDark = func(x, y) {
+            if (!x.instanceOf(Integer) || !y.instanceOf(Integer) ||
+                x < 0 || x >= size || y < 0 || y >= size) throw "Invalid QR coordinates";
+            return grid.modules[y * size + x] == 1;
+        };
+    };
+};

@@ -1,0 +1,77 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+
+// The eight mask functions repeat every 12 rows and 6 columns.
+// One bit per function lets placement look up all eight flips at once.
+public patterns = [];
+for (var y = 0; y < 12; y++) {
+    const row = #;
+    for (var x = 0; x < 6; x++) {
+        const product = x * y;
+        var bits = 0;
+        if ((x + y) % 2 == 0) bits += 1;
+        if (y % 2 == 0) bits += 2;
+        if (x % 3 == 0) bits += 4;
+        if ((x + y) % 3 == 0) bits += 8;
+        if ((int(y / 2) + int(x / 3)) % 2 == 0) bits += 16;
+        if (product % 6 == 0) bits += 32;
+        if ((product % 2 + product % 3) % 2 == 0) bits += 64;
+        if (((x + y) % 2 + product % 3) % 2 == 0) bits += 128;
+        row << bits;
+    }
+    patterns.push(row);
+}
+
+// N1 counts long runs. For N3 include the quiet zone only when looking
+// for a 1:1:3:1:1 finder-like sequence with four light units on either side.
+const linePenalty = func(cells, start, step, size) {
+    const runs = [];
+    var color = 0;
+    var length = 0;
+    var score = 0;
+    var pos = start;
+    for (var i = 0; i < size; i++) {
+        const bit = cells[pos];
+        if (bit != color) {
+            runs.push(length);
+            if (length >= 5) score += length - 2;
+            length = 0;
+            color = bit;
+        }
+        length++;
+        pos += step;
+    }
+    if (length >= 5) score += length - 2;
+    runs.push(length);
+    if (color == 1) runs.push(0);
+    runs[0] += size;
+    runs[runs.length - 1] += size;
+    for (var i = 1; i + 5 < runs.length; i += 2) {
+        const n = runs[i];
+        if (runs[i + 2] != 3 * n || runs[i + 1] != n ||
+            runs[i + 3] != n || runs[i + 4] != n) continue;
+        const before = runs[i - 1];
+        const after = runs[i + 5];
+        if (before >= 4 * n && after >= n) score += 40;
+        if (after >= 4 * n && before >= n) score += 40;
+    }
+    return score;
+};
+
+public penalty = func(cells, size) {
+    var score = 0;
+    var dark = 0;
+    for (var y = 0; y < size; y++) {
+        score += linePenalty(cells, y * size, 1, size);
+        score += linePenalty(cells, y, size, size);
+        for (var x = 0; x < size; x++) {
+            const pos = y * size + x;
+            const bit = cells[pos];
+            dark += bit;
+            // N2: overlapping uniform 2x2 squares.
+            if (x > 0 && y > 0 && cells[pos - 1] == bit &&
+                cells[pos - size] == bit && cells[pos - size - 1] == bit) score += 3;
+        }
+    }
+    // N4: ten points per full five percentage points away from half dark.
+    return score + 10 * int(abs(20 * dark - 10 * cells.length) / cells.length);
+};

@@ -1,0 +1,130 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+
+const masks = include "masks.goat";
+const vacant = 2;
+
+// Draw a finder plus its white separator, or a smaller alignment target.
+const target = func(cells, size, cx, cy, radius) {
+    for (var y = cy - radius; y <= cy + radius; y++) {
+        if (y < 0 || y >= size) continue;
+        for (var x = cx - radius; x <= cx + radius; x++) {
+            if (x < 0 || x >= size) continue;
+            const distance = max(abs(x - cx), abs(y - cy));
+            if (radius == 4) cells[y * size + x] = distance == 4 || distance == 2 ? 0 : 1;
+            else cells[y * size + x] = distance == 1 ? 0 : 1;
+        }
+    }
+};
+
+const drawTargets = func(cells, size, version) {
+    for (var i = 0; i < size; i++) {
+        cells[i * size + 6] = 1 - i % 2;
+        cells[6 * size + i] = 1 - i % 2;
+    }
+    target(cells, size, 3, 3, 4);
+    target(cells, size, size - 4, 3, 4);
+    target(cells, size, 3, size - 4, 4);
+    if (version == 1) return;
+
+    // Alignment centres are spaced from the far edge. Version 32 uses
+    // a special stride, and the first centre is always at coordinate 6.
+    const count = int(version / 7) + 2;
+    const step = version == 32 ? 26 : 2 * int(ceil((size - 13) / (2 * (count - 1))));
+    const centres = [6];
+    for (var i = count - 2; i >= 0; i--) centres.push(size - 7 - i * step);
+    for (var y = 0; y < count; y++) {
+        for (var x = 0; x < count; x++) {
+            if (x == 0 && (y == 0 || y == count - 1)) continue;
+            if (y == 0 && x == count - 1) continue;
+            target(cells, size, centres[x], centres[y], 2);
+        }
+    }
+};
+
+// BCH protection of the version and format fields, most significant bit first.
+const protect = func(value, degree, polynomial) {
+    var rest = value;
+    for (var i = 0; i < degree; i++) {
+        rest = rest << 1;
+        if ((rest >> degree) != 0) rest = rest ^ polynomial;
+    }
+    return (value << degree) | rest;
+};
+
+const drawVersion = func(cells, size, version) {
+    if (version < 7) return;
+    const bits = protect(version, 12, 7973);
+    for (var i = 0; i < 18; i++) {
+        const a = size - 11 + i % 3;
+        const b = int(i / 3);
+        const bit = (bits >> i) & 1;
+        cells[b * size + a] = bit;
+        cells[a * size + b] = bit;
+    }
+};
+
+const drawFormat = func(cells, size, level, mask) {
+    const value = (["M", "L", "H", "Q"].indexOf(level) << 3) | mask;
+    const bits = protect(value, 10, 1335) ^ 21522;
+    for (var i = 0; i < 15; i++) {
+        const bit = (bits >> i) & 1;
+        // The first copy skips the two timing tracks at coordinate 6.
+        if (i < 8) cells[(i < 6 ? i : i + 1) * size + 8] = bit;
+        else cells[8 * size + (i == 8 ? 7 : 14 - i)] = bit;
+        if (i < 8) cells[8 * size + size - 1 - i] = bit;
+        else cells[(size - 15 + i) * size + 8] = bit;
+    }
+    cells[(size - 8) * size + 8] = 1;
+};
+
+// Alternating two-column strips start in the lower right. The timing
+// column is skipped, function modules stay fixed and remainder bits are 0.
+const place = func(cells, size, words, flips) {
+    var bit = 0;
+    var up = true;
+    for (var right = size - 1; right > 0; right -= 2) {
+        if (right == 6) right--;
+        for (var row = 0; row < size; row++) {
+            const y = up ? size - row - 1 : row;
+            const pattern = masks.patterns[y % 12];
+            for (var x = right; x >= right - 1; x--) {
+                const pos = y * size + x;
+                if (cells[pos] != vacant) continue;
+                const index = bit >> 3;
+                cells[pos] = index < words.length ? (words[index] >> (7 - bit % 8)) & 1 : 0;
+                flips[pos] = pattern[x % 6];
+                bit++;
+            }
+        }
+        up = !up;
+    }
+    if ((bit >> 3) != words.length) throw "Invalid QR matrix capacity";
+};
+
+public build = func(version, level, words) {
+    const size = 17 + 4 * version;
+    const cells = #.resize(size * size, vacant);
+    drawTargets(cells, size, version);
+    drawVersion(cells, size, version);
+    drawFormat(cells, size, level, 0);
+    const flips = #.resize(size * size);
+    place(cells, size, words, flips);
+
+    var best = null;
+    var bestMask = 0;
+    var minimum = 0;
+    for (var mask = 0; mask < 8; mask++) {
+        const candidate = #.resize(cells.length);
+        for (var i = 0; i < cells.length; i++) {
+            candidate[i] = cells[i] ^ ((flips[i] >> mask) & 1);
+        }
+        drawFormat(candidate, size, level, mask);
+        const score = masks.penalty(candidate, size);
+        if (mask == 0 || score < minimum) {
+            minimum = score;
+            best = candidate;
+            bestMask = mask;
+        }
+    }
+    return { public modules = best; public maskIndex = bestMask; };
+};

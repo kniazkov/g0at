@@ -333,6 +333,8 @@ Portability claims are bounded by evidence: current CI executes relocated native
 
 ## More language guides
 
+The [QR code example](example/qrcode/README.md) includes a reusable Goat module and a command that writes SVG.
+
 Prototype-based object construction and multiple inheritance are described in [the `->` operator guide](docs/prototype-inheritance.md) (English and Russian).
 
 See [loops and loop transfers](docs/loops.md) for syntax, scopes, and native support (English and Russian).

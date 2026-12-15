@@ -1,0 +1,7 @@
+{
+  "formatVersion": 1,
+  "name": "qrcode",
+  "version": "1.0",
+  "main": "src/qrcode.goat",
+  "native": { "mode": "off" }
+}
