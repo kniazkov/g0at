@@ -161,6 +161,20 @@ static inline void goat_native_report_frame(const goat_native_context_v2_t *cont
         (offsetof(goat_native_services_v2_t, begin_effect)                                         \
          + sizeof(((goat_native_services_v2_t *)0)->begin_effect))
 
+#    define GOAT_NATIVE_PRINTLN_INT_SERVICES_SIZE                                                  \
+        (offsetof(goat_native_services_v2_t, println_int)                                          \
+         + sizeof(((goat_native_services_v2_t *)0)->println_int))
+
+/** Optional output service. Propagate failure immediately, including after a partial write. */
+static inline uint32_t goat_native_println_int(const goat_native_context_v2_t *context,
+                                               int64_t value) {
+    if (!context || !context->services
+        || context->services->struct_size < GOAT_NATIVE_PRINTLN_INT_SERVICES_SIZE
+        || !context->services->println_int)
+        return GOAT_NATIVE_ABI_MISMATCH;
+    return context->services->println_int(context->state, value);
+}
+
 /** Propagate any failure before performing the observable action. */
 static inline uint32_t goat_native_begin_effect(const goat_native_context_v2_t *context) {
     if (!context || !context->services

@@ -37,6 +37,8 @@ The host initializes the result and validates both status and returned represent
 
 Before the first observable action, including a partial write, an effectful service must mark the outer invocation. The optional `begin_effect` callback shares this state across nested calls. An adapter must propagate a missing or failed callback before acting. A successful mark vetoes replay until the outer call ends. It preserves normal success and exception handling. See [dispatch](../../module-dispatch-api.md) and chapter 25.
 
+The optional `println_int` service takes a signed 64-bit integer. The host binds the process stdout before suspending VM execution. The service writes decimal digits with an optional minus sign and the platform line ending under a single stream lease, then flushes before releasing it. A short successful write continues at the first unwritten byte. On failure the adapter propagates `HOST_EXCEPTION` immediately. The host creates the Goat exception after the native chain returns, even if the stream already accepted a prefix.
+
 <a id="section-23-4"></a>
 
 ## 23.4. Descriptor and identity

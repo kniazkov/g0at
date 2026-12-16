@@ -85,6 +85,13 @@ static void GOAT_NATIVE_CALL report_frame(void *state, uint32_t id) {
         record_native_frame(&memory->call->frames, id);
 }
 
+static uint32_t GOAT_NATIVE_CALL println_int(void *state, int64_t value) {
+    native_invocation_t *call = ((native_memory_t *)state)->call;
+    if (!call || !call->output.println_int)
+        return GOAT_NATIVE_BAD_REQUEST;
+    return native_println_int(call, value) ? GOAT_NATIVE_OK : GOAT_NATIVE_HOST_EXCEPTION;
+}
+
 static uint32_t GOAT_NATIVE_CALL begin_effect(void *state) {
     native_memory_t *memory = state;
     if (!memory->call)

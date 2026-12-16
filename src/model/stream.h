@@ -49,7 +49,7 @@ typedef int (*stream_write_bytes_t)(void *payload,
 /** Native transfers run under one operation lease outside the model lock.
  * Return zero on success and set transferred to the accepted prefix size.
  * A successful empty read means EOF. A nonempty write must make progress. */
-typedef struct {
+typedef struct byte_stream_backend_t {
     stream_read_bytes_t read;
     stream_write_bytes_t write;
     object_t *(*error)(process_t *process, int status);

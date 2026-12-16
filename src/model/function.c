@@ -20,6 +20,7 @@
 #include "object.h"
 #include "object_state.h"
 #include "process.h"
+#include "standard_stream.h"
 #include "thread.h"
 #include "transfer.h"
 #include "vm/gc.h"
@@ -367,6 +368,8 @@ static uint32_t GOAT_NATIVE_CALL native_request_exit(void *state,
                                                      uint32_t type,
                                                      int64_t code) {
     native_memory_t *memory = state;
+    if (memory->call->output.failed)
+        return GOAT_NATIVE_HOST_EXCEPTION;
     submit_exit_request(&memory->call->exit_request, count == 1 && type == GOAT_NATIVE_I64, code);
     return GOAT_NATIVE_HOST_EXCEPTION;
 }
@@ -400,6 +403,7 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
         }
     }
     goat_native_value_v2_t result = {0};
+    bind_native_output(thread->process, &call->output);
     thread->native_attempts++;
     gc_participant_t *wait = gc_call_wait_begin(thread);
     size_t execution_depth = process_execution_suspend(thread->process);
@@ -407,13 +411,13 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
     process_execution_resume(thread->process, execution_depth);
     gc_call_wait_end(wait);
     FREE(args);
-    if (call->exit_request.error != EXIT_REQUEST_NONE && status == GOAT_NATIVE_HOST_EXCEPTION) {
-        publish_exit_error(thread, call->exit_request.error);
+    if (native_service_failed(call) && status == GOAT_NATIVE_HOST_EXCEPTION) {
+        publish_native_service_error(thread, call);
         thread->native_status = GOAT_NATIVE_OK;
         goat_native_deallocate_all(&native_context);
         return false;
     }
-    if (call->exit_request.error != EXIT_REQUEST_NONE)
+    if (native_service_failed(call))
         status = GOAT_NATIVE_BAD_REQUEST;
     if (status == GOAT_NATIVE_OK && (result.type != entry->return_type || result.reserved))
         status = GOAT_NATIVE_BAD_REQUEST;

@@ -4,10 +4,15 @@
  */
 #pragma once
 #include "lib/files/file_backend.h"
+#include "native_invocation.h"
 #include "stream.h"
 
 /** Borrow the process's unique stream for this channel under the model lock. */
 object_t *get_standard_stream(process_t *process, standard_channel_t channel);
+
+/** Snapshot native stdout under the model lock and publish errors only after resuming. */
+void bind_native_output(process_t *process, native_output_t *output);
+void publish_native_service_error(thread_t *thread, const native_invocation_t *call);
 
 /** Write an already converted value and flush under one stdout lease. */
 operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline);

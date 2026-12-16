@@ -40,10 +40,7 @@ static bool fail_resolution;
 static yyjson_val *actions, *specializations;
 
 static uint32_t nested_output(const goat_module_context_v1 *context) {
-    uint32_t status = goat_module_begin_effect(context);
-    if (status == GOAT_MODULE_SUCCESS)
-        fputs("partial", stdout);
-    return status;
+    return goat_module_println_int(context, -37);
 }
 
 static uint32_t GOAT_MODULE_CALL effect_failure(const goat_module_context_v1 *context,
@@ -319,6 +316,12 @@ static void exit_service_prefixes(void) {
     legacy.struct_size = GOAT_NATIVE_EFFECT_SERVICES_SIZE;
     assert(goat_module_begin_effect(&module_context) == GOAT_MODULE_ABI_MISMATCH);
     assert(goat_native_begin_effect(&legacy_context) == GOAT_NATIVE_ABI_MISMATCH);
+    assert(goat_module_println_int(&module_context, 0) == GOAT_MODULE_ABI_MISMATCH);
+    assert(goat_native_println_int(&legacy_context, 0) == GOAT_NATIVE_ABI_MISMATCH);
+    module.struct_size = GOAT_MODULE_PRINTLN_INT_SERVICES_SIZE;
+    legacy.struct_size = GOAT_NATIVE_PRINTLN_INT_SERVICES_SIZE;
+    assert(goat_module_println_int(&module_context, 0) == GOAT_MODULE_ABI_MISMATCH);
+    assert(goat_native_println_int(&legacy_context, 0) == GOAT_NATIVE_ABI_MISMATCH);
     native_memory_t standalone = {0};
     legacy_context = init_native_context(&standalone);
     assert(goat_native_begin_effect(&legacy_context) == GOAT_NATIVE_BAD_REQUEST);
