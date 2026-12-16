@@ -90,7 +90,11 @@ static string_value_t read_command(thread_t *thread) {
  */
 static int run_interactive(options_t *opt) {
     process_t *process = create_process();
-    configure_cli_execution(process);
+    if (!configure_cli_execution(process, opt->script_args)) {
+        FPRINTF(stderr, "Could not initialize the interactive session.\n");
+        destroy_process(process);
+        return -1;
+    }
     thread_t *thread = process->main_thread;
 
     /* Bytecode accumulates into a session-wide image because Goat function objects reference the

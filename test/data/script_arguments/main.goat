@@ -1,0 +1,51 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const proc = Process.current();
+if (proc == Process || !proc.instanceOf(Process) || !Process.instanceOf(Object))
+    throw "process prototype";
+if (proc != Process.current() || proc.current != Process.current) throw "process identity";
+if (!Process.arguments.instanceOf(Array) || Process.arguments.length != 0)
+    throw "prototype arguments";
+if (!proc.arguments.instanceOf(Array) || proc.arguments == Process.arguments)
+    throw "instance arguments";
+if (argv != null) throw "unexpected global argv";
+
+const expect = func(change, error) {
+    try { change(); } catch (e) {
+        if (e == error) return;
+        throw e;
+    }
+    throw "expected " + error;
+};
+expect(func() { Process.current(1); }, Exceptions.INVALID_ARGUMENT);
+expect(func() { Process.arguments = []; }, Exceptions.IMMUTABLE_OBJECT);
+expect(func() { Process.arguments.push("extra"); }, Exceptions.IMMUTABLE_OBJECT);
+expect(func() { proc.arguments = []; }, Exceptions.IMMUTABLE_OBJECT);
+expect(func() { proc.arguments.push("extra"); }, Exceptions.IMMUTABLE_OBJECT);
+
+if (proc.arguments.length == 0) {
+    print("empty");
+} else {
+    // Allow a collection before holding either array in a local variable.
+    for (var i = 0; i < 1000; i++) {
+        const cycle = [];
+        cycle.push(cycle);
+    }
+    const args = proc.arguments;
+    const expected = ["first", "--native", "two words", "", "🥐 Привет", "--"];
+    if (args.length != expected.length) throw "argument count";
+    for (var i = 0; i < expected.length; i++) {
+        if (args[i] != expected[i]) throw "argument " + i;
+    }
+    if (Process.arguments.length != 0) throw "prototype changed";
+    expect(func() { args[0] = "changed"; }, Exceptions.IMMUTABLE_OBJECT);
+    const copy = args.slice();
+    copy[0] = "changed";
+    if (args[0] != "first") throw "copy changed arguments";
+    const worker = func(value) {
+        if (arguments.length != 1 || arguments[0] != value) throw "function arguments";
+        if (Process.current().arguments != args) throw "thread arguments";
+        return Process.current();
+    };
+    if (join(spawn(worker, 42)) != proc) throw "thread process";
+    print("ok");
+}

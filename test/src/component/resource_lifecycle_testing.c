@@ -101,7 +101,7 @@ static int interactive_close(void *data) {
 
 static void interactive(void) {
     process_t *p = create_process();
-    configure_cli_execution(p);
+    assert(configure_cli_execution(p, NULL));
     assert(p->gc_policy.enabled && p->resource_cleanup_enabled);
     thread_t *thread = p->main_thread;
     execution_lock = p->execution_mutex;

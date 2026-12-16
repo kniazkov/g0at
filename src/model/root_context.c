@@ -12,6 +12,7 @@
 #include "lib/strings/string_ext.h"
 #include "model/stream.h"
 #include "object.h"
+#include "process.h"
 #include "standard_stream.h"
 #include "string_builder.h"
 
@@ -35,9 +36,14 @@ static pair_t type_properties[] = {
     {U"StringStream", get_string_stream_proto},
 };
 
-static const string_value_t standard_names[] = {[STANDARD_INPUT] = STATIC_STRING(U"stdin"),
-                                                [STANDARD_OUTPUT] = STATIC_STRING(U"stdout"),
-                                                [STANDARD_ERROR] = STATIC_STRING(U"stderr")};
+static const string_value_t process_names[] = {[STANDARD_INPUT] = STATIC_STRING(U"stdin"),
+                                               [STANDARD_OUTPUT] = STATIC_STRING(U"stdout"),
+                                               [STANDARD_ERROR] = STATIC_STRING(U"stderr"),
+                                               [STANDARD_ERROR + 1] = STATIC_STRING(U"Process")};
+
+enum {
+    process_key_count = sizeof(process_names) / sizeof(process_names[0])
+};
 
 object_array_t get_root_binding_keys(void) {
     enum {
@@ -45,8 +51,8 @@ object_array_t get_root_binding_keys(void) {
     };
 
     static object_static_string_t type_names[type_count];
-    static object_static_string_t stream_names[STANDARD_ERROR + 1];
-    static object_t *keys[BUILTIN_FUNCTION_COUNT + 2 + type_count + STANDARD_ERROR + 1];
+    static object_static_string_t process_keys[process_key_count];
+    static object_t *keys[BUILTIN_FUNCTION_COUNT + 2 + type_count + process_key_count];
     static size_t key_count = 0;
     if (key_count == 0) {
         object_array_t builtin = get_builtin_context_keys();
@@ -58,8 +64,8 @@ object_array_t get_root_binding_keys(void) {
                 get_static_string_object(&type_names[index],
                                          (const gchar_t *)type_properties[index].key);
         }
-        for (size_t i = 0; i <= STANDARD_ERROR; ++i)
-            keys[key_count++] = get_static_string_object(&stream_names[i], standard_names[i].data);
+        for (size_t i = 0; i < process_key_count; ++i)
+            keys[key_count++] = get_static_string_object(&process_keys[i], process_names[i].data);
     }
     return (object_array_t){keys, key_count};
 }
@@ -67,7 +73,7 @@ object_array_t get_root_binding_keys(void) {
 static object_array_t get_keys(const object_t *obj) {
     object_array_t keys = get_root_binding_keys();
     if (!obj->process)
-        keys.size -= STANDARD_ERROR + 1;
+        keys.size -= process_key_count;
     return keys;
 }
 
@@ -81,9 +87,13 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
         if (function)
             return function->get_object();
         if (obj->process) {
-            for (size_t i = 0; i <= STANDARD_ERROR; ++i)
-                if (string_view_equals(VALUE_TO_VIEW(key_str), VALUE_TO_VIEW(standard_names[i])))
+            for (size_t i = 0; i < process_key_count; ++i) {
+                if (!string_view_equals(VALUE_TO_VIEW(key_str), VALUE_TO_VIEW(process_names[i])))
+                    continue;
+                if (i <= STANDARD_ERROR)
                     return get_standard_stream(obj->process, (standard_channel_t)i);
+                return &obj->process->process_proto.base;
+            }
         }
         static pair_t properties[] = {
             {U"Exceptions", get_exceptions_object},
