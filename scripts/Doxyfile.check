@@ -1,6 +1,7 @@
 # Lightweight documentation validation; run from the repository root.
 @INCLUDE = src/Doxyfile
 INPUT = lib src include tools test/src test/support docs/internals
+INCLUDE_PATH = include
 EXCLUDE_PATTERNS = */unicode_data.h */module_json_schema.h */README.md */frozen_samples.md
 EXCLUDE = tools/unicode/README.md tools/module-schema/README.md test/support/README.md test/support/frozen_samples.md
 FILE_PATTERNS = *.c *.h *.md
