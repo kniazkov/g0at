@@ -114,27 +114,10 @@ typedef struct goat_native_value_v2_t {
  */
 typedef struct goat_native_services_v2_t {
     uint32_t struct_size;
-    void *(GOAT_NATIVE_CALL *allocate)(void *state, size_t size);
-    void(GOAT_NATIVE_CALL *deallocate)(void *state, void *pointer);
-    void(GOAT_NATIVE_CALL *deallocate_all)(void *state);
-    /** @brief Optional string services use the pinned Unicode 17.0.0 tables. */
-    int(GOAT_NATIVE_CALL *string_is_space)(gchar_t value);
-    gchar_t(GOAT_NATIVE_CALL *string_to_upper)(gchar_t value);
-    gchar_t(GOAT_NATIVE_CALL *string_to_lower)(gchar_t value);
-    /** Optional termination service, after the unchanged memory/string prefix.
-     * Check GOAT_NATIVE_EXIT_SERVICES_SIZE before use. Valid exit never returns;
-     * rejected calls return HOST_EXCEPTION, which must be returned immediately.
-     * count/type preserve language validation; code is used only for one I64.
-     */
-    uint32_t(GOAT_NATIVE_CALL *request_exit)(void *state,
-                                             uint32_t count,
-                                             uint32_t type,
-                                             int64_t code);
-    /** Optional diagnostic. Report the failed nested callee once per unwind edge,
-     * innermost first. The host supplies the outer entry. Never changes status. */
-    void(GOAT_NATIVE_CALL *report_frame)(void *state, uint32_t function_id);
-    /** Permanently veto replay for this invocation before starting an effect. */
-    uint32_t(GOAT_NATIVE_CALL *begin_effect)(void *state);
+#    define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises)     \
+        result(GOAT_NATIVE_CALL *field) args;
+#    include "native_services.def"
+#    undef GOAT_SERVICE
 } goat_native_services_v2_t;
 
 /** @brief Borrowed host context. State is opaque to native code and thread-confined.
@@ -201,10 +184,15 @@ static inline uint32_t goat_native_request_exit(const goat_native_context_v2_t *
 
 /** @brief Checks the memory-service prefix before entering a generated module. */
 static inline int goat_native_has_memory_services(const goat_native_context_v2_t *context) {
-    return context && context->services
-           && context->services->struct_size >= GOAT_NATIVE_MEMORY_SERVICES_SIZE
-           && context->services->allocate && context->services->deallocate
-           && context->services->deallocate_all;
+    if (!context || !context->services
+        || context->services->struct_size < GOAT_NATIVE_MEMORY_SERVICES_SIZE)
+        return 0;
+#    define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises)     \
+        if (required && !context->services->field)                                                 \
+            return 0;
+#    include "native_services.def"
+#    undef GOAT_SERVICE
+    return 1;
 }
 
 /** @brief Dispatches allocation to the interpreter; contains no allocation implementation. */

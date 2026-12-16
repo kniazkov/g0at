@@ -1,0 +1,42 @@
+/* Copyright 2026 Ivan Kniazkov
+ * Append only. Intentionally included repeatedly, once per projection.
+ * GOAT_SERVICE(field, required, result, parameters, host, bridge, builtin, effect, may_throw)
+ * GOAT_PAIR selects the native or fixed-width module spelling where the ABIs differ.
+ * The opaque state is invocation-local. No callback can enter the VM.
+ */
+#ifdef GOAT_SERVICE_MODULE
+#    define GOAT_PAIR(native, module) module
+#else
+#    define GOAT_PAIR(native, module) native
+#endif
+
+GOAT_SERVICE(allocate, 1, void *, (void *state, GOAT_PAIR(size_t, uint64_t) size),
+             allocate_memory, g_v1_allocate, NULL, NONE, 0)
+GOAT_SERVICE(deallocate, 1, void, (void *state, void *pointer),
+             deallocate_memory, g_v1_deallocate, NULL, NONE, 0)
+GOAT_SERVICE(deallocate_all, 1, void, (void *state),
+             GOAT_PAIR(deallocate_all_memory, deallocate_all), g_v1_deallocate_all, NULL, NONE, 0)
+
+/* Unicode 17.0.0. Optional on the native side, mandatory in module adapters. */
+GOAT_SERVICE(GOAT_PAIR(string_is_space, is_space), GOAT_PAIR(0, 1), GOAT_PAIR(int, uint32_t),
+             (GOAT_PAIR(gchar_t, uint32_t) value), GOAT_PAIR(string_is_space, is_space),
+             g_v1_space, NULL, NONE, 0)
+GOAT_SERVICE(GOAT_PAIR(string_to_upper, to_upper), GOAT_PAIR(0, 1), GOAT_PAIR(gchar_t, uint32_t),
+             (GOAT_PAIR(gchar_t, uint32_t) value), GOAT_PAIR(string_to_upper, to_upper),
+             g_v1_upper, NULL, NONE, 0)
+GOAT_SERVICE(GOAT_PAIR(string_to_lower, to_lower), GOAT_PAIR(0, 1), GOAT_PAIR(gchar_t, uint32_t),
+             (GOAT_PAIR(gchar_t, uint32_t) value), GOAT_PAIR(string_to_lower, to_lower),
+             g_v1_lower, NULL, NONE, 0)
+
+/* Valid exit never returns. Propagate HOST_EXCEPTION immediately on rejection.
+ * Preserve arity and type for validation. Only one integer supplies a code. */
+GOAT_SERVICE(request_exit, 0, uint32_t, (void *state, uint32_t count, uint32_t type, int64_t code),
+             request_exit, g_v1_exit, &builtin_exit, TERMINATION, 1)
+/* Report one failed callee per unwind edge, innermost first. Never change status. */
+GOAT_SERVICE(report_frame, 0, void, (void *state, uint32_t function_id),
+             report_frame, g_v1_frame, NULL, NONE, 0)
+/* Veto replay permanently before the first observable effect. */
+GOAT_SERVICE(begin_effect, 0, uint32_t, (void *state),
+             begin_effect, g_v1_begin_effect, NULL, NONE, 0)
+
+#undef GOAT_PAIR

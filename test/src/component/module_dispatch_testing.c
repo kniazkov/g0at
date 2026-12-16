@@ -10,6 +10,8 @@
 #define GOAT_NATIVE_OK GOAT_MODULE_NATIVE_OK
 #include "common/module_compilation.h"
 #undef GOAT_NATIVE_OK
+#include "analysis/native_builtin.h"
+#include "builtins/registry.h"
 #include "lib/files/binary_file.h"
 #include "lib/files/file_system.h"
 #include "lib/files/io.h"
@@ -245,8 +247,36 @@ static void GOAT_MODULE_CALL save_frame(void *state, uint32_t id) {
     *(uint32_t *)state = id;
 }
 
+/** The same slot supplies analysis metadata, the generated bridge and the host callback. */
+static void check_service_registry(void) {
+    size_t count;
+    const native_service_info_t *entries = native_service_registry(&count);
+    const native_service_info_t *service = NULL;
+    for (size_t i = 0; i < count; ++i) {
+        if (!strcmp(entries[i].field, "request_exit")) {
+            assert(!service);
+            service = &entries[i];
+        }
+    }
+    assert(service && service->builtin == &builtin_exit);
+    assert(service->effects == builtin_exit.effects && service->may_throw && !service->required);
+    assert(!strcmp(service->result, "uint32_t"));
+    assert(
+        !strcmp(service->parameters, "(void *state, uint32_t count, uint32_t type, int64_t code)"));
+    assert(!STRCMP(service->bridge, U"g_v1_exit"));
+    native_memory_t memory = {0};
+    goat_native_context_v2_t context = init_native_context(&memory);
+    goat_native_services_v2_t table = *context.services;
+    context.services = &table;
+    table.struct_size = GOAT_NATIVE_MEMORY_SERVICES_SIZE;
+    assert(goat_native_has_memory_services(&context));
+    table.deallocate_all = NULL;
+    assert(!goat_native_has_memory_services(&context));
+}
+
 /** Exact optional-prefix boundaries; no extension access with an old provider. */
 static void exit_service_prefixes(void) {
+    check_service_registry();
     goat_module_services_v1 module = {0};
     goat_module_context_v1 module_context = {&module, NULL};
     module.struct_size = GOAT_MODULE_SERVICES_SIZE;

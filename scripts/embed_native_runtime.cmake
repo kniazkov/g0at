@@ -8,6 +8,7 @@ set(output "/* Generated from public native headers and the built archive; do no
 foreach(name
   unicode
   native_abi
+  native_services
   native_runtime
   native_strings
   module_abi
@@ -16,6 +17,8 @@ foreach(name
   # HEX preserves source bytes and avoids locale/encoding dependencies.
   if(name STREQUAL "native_archive")
     file(READ "${ARCHIVE_FILE}" data HEX)
+  elseif(name STREQUAL "native_services")
+    file(READ "${INPUT_DIR}/native_services.def" data HEX)
   else()
     file(READ "${INPUT_DIR}/${name}.h" data HEX)
   endif()

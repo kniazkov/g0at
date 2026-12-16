@@ -22,6 +22,7 @@ static const struct {
     const unsigned char *data;
     size_t size;
 } files[] = {{"unicode.h", unicode_data, sizeof(unicode_data)},
+             {"native_services.def", native_services_data, sizeof(native_services_data)},
              {"native_abi.h", native_abi_data, sizeof(native_abi_data)},
              {"native_runtime.h", native_runtime_data, sizeof(native_runtime_data)},
              {"native_strings.h", native_strings_data, sizeof(native_strings_data)},

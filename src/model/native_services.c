@@ -94,16 +94,13 @@ static uint32_t GOAT_NATIVE_CALL begin_effect(void *state) {
 }
 
 /** @brief Shared immutable table; mutable state belongs exclusively to each invocation. */
-static const goat_native_services_v2_t services = {sizeof(goat_native_services_v2_t),
-                                                   allocate_memory,
-                                                   deallocate_memory,
-                                                   deallocate_all_memory,
-                                                   string_is_space,
-                                                   string_to_upper,
-                                                   string_to_lower,
-                                                   request_exit,
-                                                   report_frame,
-                                                   begin_effect};
+static const goat_native_services_v2_t services = {
+    sizeof(goat_native_services_v2_t),
+
+#define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises) host,
+#include "goat/native_services.def"
+#undef GOAT_SERVICE
+};
 
 goat_native_context_v2_t init_native_context(native_memory_t *memory) {
     return (goat_native_context_v2_t){&services, memory};

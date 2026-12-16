@@ -267,6 +267,7 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     const char *required[] = {"include/goat/native_abi.h",
                               "include/goat/native_runtime.h",
                               "include/goat/native_strings.h",
+                              "include/goat/native_services.def",
                               "lib/libgoat_native.a",
                               "README.md",
                               "LICENSE.txt",
@@ -357,8 +358,11 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     require_absent(r, join(r, work, "native_continuation.h"));
     equal(r, join(r, work, "libgoat_native.a"), join(r, package, "lib/libgoat_native.a"));
     language_remove(r, join(r, work, "libgoat_native.a"));
-    const char *headers[] = {"native_abi.h", "native_runtime.h", "native_strings.h"};
-    for (size_t i = 0; i < 3; i++) {
+    const char *headers[] = {"native_abi.h",
+                             "native_runtime.h",
+                             "native_strings.h",
+                             "native_services.def"};
+    for (size_t i = 0; i < sizeof(headers) / sizeof(*headers); i++) {
         const char *p = join(r, work, headers[i]);
         equal(r, p, join(r, join(r, package, "include/goat"), headers[i]));
         language_remove(r, p);

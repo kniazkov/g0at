@@ -109,17 +109,16 @@ static uint32_t GOAT_MODULE_CALL begin_effect(void *state) {
     return GOAT_MODULE_SUCCESS;
 }
 
-static const goat_module_services_v1 services = {sizeof(goat_module_services_v1),
-                                                 0,
-                                                 allocate_memory,
-                                                 deallocate_memory,
-                                                 deallocate_all,
-                                                 is_space,
-                                                 to_upper,
-                                                 to_lower,
-                                                 request_exit,
-                                                 report_frame,
-                                                 begin_effect};
+static const goat_module_services_v1 services = {
+    sizeof(goat_module_services_v1),
+    0,
+
+#define GOAT_SERVICE_MODULE
+#define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises) host,
+#include "goat/native_services.def"
+#undef GOAT_SERVICE
+#undef GOAT_SERVICE_MODULE
+};
 
 static bool contains(const void *base, size_t size, const void *pointer, size_t length) {
     uintptr_t begin = (uintptr_t)base, address = (uintptr_t)pointer;

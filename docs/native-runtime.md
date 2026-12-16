@@ -17,14 +17,20 @@
 ОС, архитектуре, CRT и ABI интерпретатора. Нужный код включается в результирующую
 DLL/SO; отдельная динамическая библиотека Goat при запуске не требуется.
 
-Релизный пакет содержит `bin/goat`, `include/goat/*.h` и `lib/libgoat_native.a`.
+В `include/goat/native_services.def` порядок записей задаёт порядок полей обоих ABI.
+Новые сервисы добавляют в конец. Из реестра компилятор C получает типы полей,
+инициализаторы и проверки обязательных указателей. Анализатор и генератор C
+используют те же записи для описания сигнатур, эффектов, возможных исключений
+и выбора функций моста. Наличие записи само по себе не разрешает нативный вызов.
+
+Релизный пакет содержит `bin/goat`, заголовки и реестр в `include/goat`, а также `lib/libgoat_native.a`.
 При этом готовый архив вместе с заголовками встроен и в интерпретатор. Для
 автоматической компиляции (`--native`, `--save-library`) интерпретатор извлекает
 их в приватный временный каталог, передаёт архив линкеру **после C-файла** и
 удаляет временные файлы. Поиск библиотек в исходниках, PATH или текущей папке
 не нужен; перенос одного исполняемого файла сохраняет эту возможность.
 
-`--save-c` сохраняет рядом с C-файлом три заголовка и `libgoat_native.a`.
+`--save-c` сохраняет рядом с C-файлом заголовки, `native_services.def` и `libgoat_native.a`.
 Идентичные файлы переиспользуются; отличающиеся не перезаписываются, и экспорт
 завершается ошибкой. Для новой версии используй новый каталог или явно убери
 старые файлы SDK. Ручная сборка экспортированного модуля на Linux:
@@ -67,13 +73,19 @@ built with PIC and without LTO for linking into native DLL/SO modules. Match the
 archive's OS, architecture, CRT and ABI to the interpreter. Linked code becomes
 part of the resulting module; no additional Goat DLL/SO is needed at execution.
 
+The order of entries in `include/goat/native_services.def` fixes the field order
+in both ABIs. Append new services at the end. The C compiler derives the typed
+fields, host initializers and required callback checks from this registry.
+Analysis and C generation share the signatures, effects, exception flags and
+bridge names. A registry entry alone never authorizes native execution.
+
 Release packages contain `bin`, `include/goat` and `lib/libgoat_native.a`.
 The interpreter also embeds the matching archive and headers: automatic native
 compilation stages them privately, links the archive after the generated source,
 and removes the temporary SDK. No checkout or installation-path discovery is
 required, even when only the interpreter executable is relocated.
 
-`--save-c` exports three headers and the archive beside the C source. Identical
+`--save-c` exports the headers, `native_services.def` and the archive beside the C source. Identical
 files are reused; conflicting files are preserved and cause export failure.
 Use a new directory when upgrading the SDK. The commands above show Linux
 manual linking of exported C and `--print-c` output with an installed package.
