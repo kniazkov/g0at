@@ -133,6 +133,8 @@ typedef struct goat_native_services_v2_t {
     /** Optional diagnostic. Report the failed nested callee once per unwind edge,
      * innermost first. The host supplies the outer entry. Never changes status. */
     void(GOAT_NATIVE_CALL *report_frame)(void *state, uint32_t function_id);
+    /** Permanently veto replay for this invocation before starting an effect. */
+    uint32_t(GOAT_NATIVE_CALL *begin_effect)(void *state);
 } goat_native_services_v2_t;
 
 /** @brief Borrowed host context. State is opaque to native code and thread-confined.
@@ -170,6 +172,19 @@ static inline void goat_native_report_frame(const goat_native_context_v2_t *cont
         && context->services->struct_size >= GOAT_NATIVE_FRAME_SERVICES_SIZE
         && context->services->report_frame)
         context->services->report_frame(context->state, function_id);
+}
+
+#    define GOAT_NATIVE_EFFECT_SERVICES_SIZE                                                       \
+        (offsetof(goat_native_services_v2_t, begin_effect)                                         \
+         + sizeof(((goat_native_services_v2_t *)0)->begin_effect))
+
+/** Propagate any failure before performing the observable action. */
+static inline uint32_t goat_native_begin_effect(const goat_native_context_v2_t *context) {
+    if (!context || !context->services
+        || context->services->struct_size < GOAT_NATIVE_EFFECT_SERVICES_SIZE
+        || !context->services->begin_effect)
+        return GOAT_NATIVE_ABI_MISMATCH;
+    return context->services->begin_effect(context->state);
 }
 
 /** @brief Requests shared host termination, never a private C/OS exit. */

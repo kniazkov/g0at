@@ -3110,5 +3110,161 @@
       "resolverFailure": false,
       "bindingFailure": false
     }
+  },
+  {
+    "name": "effect-retry",
+    "source": "const f = func(n) { return n + 1; }; println(f(41));",
+    "expected": "partial",
+    "calls": 1,
+    "mode": "auto",
+    "fail": true,
+    "files": {},
+    "diagnostic": "VM replay is forbidden",
+    "resolutions": null,
+    "id": "integration.module_dispatch.effect-retry.auto",
+    "configuration": {
+      "specializations": [
+        {
+          "specializationId": 1,
+          "functionId": 1,
+          "symbol": "goat_fn_1_v2",
+          "signature": {
+            "id": "goat.adapter.v2",
+            "arguments": [
+              "integer"
+            ],
+            "result": "integer"
+          },
+          "when": {
+            "argumentTypes": [
+              "integer"
+            ]
+          }
+        }
+      ],
+      "actions": [
+        "effect-failure"
+      ],
+      "resolverFailure": false,
+      "bindingFailure": false
+    },
+    "retries": 0
+  },
+  {
+    "name": "effect-error",
+    "source": "const f = func(n) { return n + 1; }; println(f(42));",
+    "expected": "partial",
+    "calls": 1,
+    "mode": "auto",
+    "fail": true,
+    "files": {},
+    "diagnostic": "VM replay is forbidden",
+    "resolutions": null,
+    "id": "integration.module_dispatch.effect-error.auto",
+    "configuration": {
+      "specializations": [
+        {
+          "specializationId": 1,
+          "functionId": 1,
+          "symbol": "goat_fn_1_v2",
+          "signature": {
+            "id": "goat.adapter.v2",
+            "arguments": [
+              "integer"
+            ],
+            "result": "integer"
+          },
+          "when": {
+            "argumentTypes": [
+              "integer"
+            ]
+          }
+        }
+      ],
+      "actions": [
+        "effect-failure"
+      ],
+      "resolverFailure": false,
+      "bindingFailure": false
+    },
+    "retries": 0
+  },
+  {
+    "name": "effect-retry",
+    "source": "const f = func(n) { return n + 1; }; println(f(41));",
+    "expected": "partial",
+    "calls": 1,
+    "mode": "required",
+    "fail": true,
+    "files": {},
+    "diagnostic": "VM replay is forbidden",
+    "resolutions": null,
+    "id": "integration.module_dispatch.effect-retry.required",
+    "configuration": {
+      "specializations": [
+        {
+          "specializationId": 1,
+          "functionId": 1,
+          "symbol": "goat_fn_1_v2",
+          "signature": {
+            "id": "goat.adapter.v2",
+            "arguments": [
+              "integer"
+            ],
+            "result": "integer"
+          },
+          "when": {
+            "argumentTypes": [
+              "integer"
+            ]
+          }
+        }
+      ],
+      "actions": [
+        "effect-failure"
+      ],
+      "resolverFailure": false,
+      "bindingFailure": false
+    },
+    "retries": 0
+  },
+  {
+    "name": "effect-error",
+    "source": "const f = func(n) { return n + 1; }; println(f(42));",
+    "expected": "partial",
+    "calls": 1,
+    "mode": "required",
+    "fail": true,
+    "files": {},
+    "diagnostic": "VM replay is forbidden",
+    "resolutions": null,
+    "id": "integration.module_dispatch.effect-error.required",
+    "configuration": {
+      "specializations": [
+        {
+          "specializationId": 1,
+          "functionId": 1,
+          "symbol": "goat_fn_1_v2",
+          "signature": {
+            "id": "goat.adapter.v2",
+            "arguments": [
+              "integer"
+            ],
+            "result": "integer"
+          },
+          "when": {
+            "argumentTypes": [
+              "integer"
+            ]
+          }
+        }
+      ],
+      "actions": [
+        "effect-failure"
+      ],
+      "resolverFailure": false,
+      "bindingFailure": false
+    },
+    "retries": 0
   }
 ]

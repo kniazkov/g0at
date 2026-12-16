@@ -532,6 +532,52 @@ static bool lifetime(const char *path, const char *marker) {
     return true;
 }
 
+/** Even a nominally pure adapter must not replay a partially completed operation. */
+static bool effect_veto(void) {
+    for (unsigned mode = 41; mode <= 43; ++mode) {
+        gchar_t source[160];
+        SNPRINTF(source, 160, U"const f=func(n){return n;};var a=f(%u);var b=f(4);", mode);
+        bytecode_t *code = compile(source);
+        ASSERT(code && bind_function(code, 0, 6));
+        process_t *proc = create_process();
+        int64_t before = calls();
+        int status = run(proc, code);
+        thread_t *thread = proc->main_thread;
+        ASSERT(calls() == before + 1);
+        if (mode == 43) {
+            ASSERT(!status && thread->native_successes == 1 && thread->native_retries == 1);
+            ASSERT(integer_variable(proc, U"a", 43) && integer_variable(proc, U"b", 4));
+        } else {
+            ASSERT(status && thread->native_attempts == 1 && !thread->native_retries);
+            ASSERT(!thread->native_successes && !thread->exception.value);
+            ASSERT(thread->native_status
+                   == (mode == 41 ? GOAT_NATIVE_RESOURCE_LIMIT : GOAT_NATIVE_EXTERNAL_ERROR));
+            ASSERT(exception_trace_frame(thread->exception.trace, 0)->native_entry);
+        }
+        free_bytecode(code);
+        destroy_process(proc);
+    }
+    return true;
+}
+
+/** The effect veto must preserve a catchable service failure on return to the VM. */
+static bool exception_after_effect(void) {
+    for (unsigned native = 0; native < 2; ++native) {
+        bytecode_t *code =
+            compile(U"const f=func(n){exit(n);};var caught=0;"
+                    U"try {f(256);}catch(e){if(e==Exceptions.INVALID_ARGUMENT)caught=1;}");
+        ASSERT(code && (!native || bind_function(code, 0, 6)));
+        process_t *proc = create_process();
+        int64_t before = calls();
+        ASSERT(!run(proc, code) && integer_variable(proc, U"caught", 1));
+        ASSERT(calls() == before + native);
+        ASSERT(proc->main_thread->native_attempts == native && !proc->main_thread->native_retries);
+        free_bytecode(code);
+        destroy_process(proc);
+    }
+    return true;
+}
+
 /** @brief A bytecode exception must unwind the retry scope, including nested TRY contexts. */
 static bool retry_exception(void) {
     bytecode_t *code = compile(U"const g=func(n){return n;};"
@@ -659,6 +705,8 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"native diagnostics resolve compiled logical source mapping", mapped_native_origin},
         {"noncanonical boolean results are rejected before commit", invalid_boolean_result},
         {"unmatched signature preserves bytecode throw/catch", fallback_exception},
+        {"nested service effects veto replay only for their own invocation", effect_veto},
+        {"service exception after effect reaches VM catch", exception_after_effect},
         {"resource retry scope restores native entry after exception unwind", retry_exception}};
 
     for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {

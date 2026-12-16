@@ -367,7 +367,7 @@ static uint32_t GOAT_NATIVE_CALL native_request_exit(void *state,
                                                      uint32_t type,
                                                      int64_t code) {
     native_memory_t *memory = state;
-    submit_exit_request(&memory->exit_request, count == 1 && type == GOAT_NATIVE_I64, code);
+    submit_exit_request(&memory->call->exit_request, count == 1 && type == GOAT_NATIVE_I64, code);
     return GOAT_NATIVE_HOST_EXCEPTION;
 }
 
@@ -375,11 +375,9 @@ static uint32_t GOAT_NATIVE_CALL native_request_exit(void *state,
 static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
                                 uint16_t count,
                                 thread_t *thread,
-                                native_frames_t *frames) {
+                                native_invocation_t *call) {
     goat_native_value_v2_t *args = count ? CALLOC(count * sizeof(*args)) : NULL;
-    native_memory_t memory = {.frames = frames,
-                              .exit_request.initializing = thread->initialization_depth != 0,
-                              .exit_callback = native_request_exit};
+    native_memory_t memory = {.call = call, .exit_callback = native_request_exit};
     goat_native_context_v2_t native_context = init_native_context(&memory);
     for (uint32_t i = 0; i < count; i++) {
         object_t *arg = peek_object_from_stack(thread->data_stack, count - 1 - i);
@@ -409,13 +407,13 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
     process_execution_resume(thread->process, execution_depth);
     gc_call_wait_end(wait);
     FREE(args);
-    if (memory.exit_request.error != EXIT_REQUEST_NONE && status == GOAT_NATIVE_HOST_EXCEPTION) {
-        publish_exit_error(thread, memory.exit_request.error);
+    if (call->exit_request.error != EXIT_REQUEST_NONE && status == GOAT_NATIVE_HOST_EXCEPTION) {
+        publish_exit_error(thread, call->exit_request.error);
         thread->native_status = GOAT_NATIVE_OK;
         goat_native_deallocate_all(&native_context);
         return false;
     }
-    if (memory.exit_request.error != EXIT_REQUEST_NONE)
+    if (call->exit_request.error != EXIT_REQUEST_NONE)
         status = GOAT_NATIVE_BAD_REQUEST;
     if (status == GOAT_NATIVE_OK && (result.type != entry->return_type || result.reserved))
         status = GOAT_NATIVE_BAD_REQUEST;
@@ -658,17 +656,17 @@ static bool dynamic_call_impl(object_t *obj,
             ? NULL
             : select_native_entry(dfobj, arg_count, thread->data_stack);
     if (entry) {
-        native_frames_t frames = {0};
+        native_invocation_t call = {.exit_request.initializing = thread->initialization_depth != 0};
         if (!native_stack_has_headroom()) {
             retry = true;
-        } else if (invoke_native_entry(entry, arg_count, thread, &frames)) {
+        } else if (invoke_native_entry(entry, arg_count, thread, &call)) {
             return true;
         } else if (!thread->native_status && thread->exception.value) {
             if (!thread->exception.trace)
-                thread->exception.trace = source_trace(thread, dfobj, module, &frames);
+                thread->exception.trace = source_trace(thread, dfobj, module, &call.frames);
             return false;
         } else if (thread->native_status == GOAT_NATIVE_RESOURCE_LIMIT
-                   && (entry->flags & GOAT_NATIVE_PURE)) {
+                   && (entry->flags & GOAT_NATIVE_PURE) && native_replay_allowed(&call)) {
             retry = true;
         } else {
             /* Native adapters do not allocate a VM call frame. Preserve the callee's
@@ -676,7 +674,7 @@ static bool dynamic_call_impl(object_t *obj,
              * this terminal backend failure. It remains a backend error, not a catchable
              * Goat exception, and must never cause a second execution of the body. */
             clear_exception(&thread->exception);
-            thread->exception.trace = source_trace(thread, dfobj, module, &frames);
+            thread->exception.trace = source_trace(thread, dfobj, module, &call.frames);
             return false;
         }
     }

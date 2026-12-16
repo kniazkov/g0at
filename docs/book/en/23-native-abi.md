@@ -33,7 +33,9 @@ Representation, padding, boolean values, Unicode scalars, readable ranges and st
 
 The module adapter accepts host context, the ABI version, argument count, an array of values and a separate result buffer. Before entry, the VM applies access checks, ordinary call semantics and the specialization’s declarative guards. Missing arguments count as null; extra arguments have already been evaluated once. Guards do not call Goat code or overloaded operators.
 
-The host initializes the result and validates both status and returned representation. No matching specialization means VM execution **before** any native attempt. After entry, only `GOAT_MODULE_PURE_RETRY` with a matching metadata proof of no effects permits VM replay; ordinary `RESOURCE_LIMIT` is terminal. See [dispatch](../../module-dispatch-api.md) and chapter 25.
+The host initializes the result and validates both status and returned representation. No matching specialization means VM execution **before** any native attempt. After entry, VM replay requires `GOAT_MODULE_PURE_RETRY`, a matching purity proof and a call that has started no observable effect. Ordinary `RESOURCE_LIMIT` is terminal for a module.
+
+Before the first observable action, including a partial write, an effectful service must mark the outer invocation. The optional `begin_effect` callback shares this state across nested calls. An adapter must propagate a missing or failed callback before acting. A successful mark vetoes replay until the outer call ends. It preserves normal success and exception handling. See [dispatch](../../module-dispatch-api.md) and chapter 25.
 
 <a id="section-23-4"></a>
 
