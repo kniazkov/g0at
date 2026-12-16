@@ -551,6 +551,48 @@ static bool retry_exception(void) {
 }
 
 /** @brief Generated adapters validate extras, not just their typed formal prefix. */
+typedef struct {
+    uint32_t ids[32];
+    size_t count;
+} reported_chain_t;
+
+static void GOAT_NATIVE_CALL collect_frame(void *state, uint32_t id) {
+    reported_chain_t *chain = state;
+    if (chain->count < 32)
+        chain->ids[chain->count] = id;
+    ++chain->count;
+}
+
+/** The first three declarations precede the shared down, middle and outer fixture. */
+static bool generated_failure_chain(void) {
+    const goat_native_entry_v2_t *outer = NULL;
+    for (uint32_t i = 0; i < get_native_library_entry_count(library); ++i) {
+        const goat_native_entry_v2_t *entry = get_native_library_entry(library, i);
+        if (entry->function_id == 6)
+            outer = entry;
+    }
+    ASSERT(outer);
+    reported_chain_t chain = {0};
+    goat_native_services_v2_t services = *test_context().services;
+    services.struct_size = sizeof(services);
+    services.report_frame = collect_frame;
+    goat_native_context_v2_t context = {&services, &chain};
+    goat_native_value_v2_t arg = {.type = GOAT_NATIVE_I64, .value.integer = 48};
+    goat_native_value_v2_t result = {.type = GOAT_NATIVE_I64, .value.integer = 777};
+    ASSERT(outer->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &arg, &result)
+           == GOAT_NATIVE_RESOURCE_LIMIT);
+    ASSERT(result.type == GOAT_NATIVE_I64 && result.value.integer == 777);
+    ASSERT(chain.count >= 2 && chain.count <= 32);
+    ASSERT(chain.ids[chain.count - 1] == 5);
+    for (size_t i = 0; i + 1 < chain.count; i++)
+        ASSERT(chain.ids[i] == 4);
+    chain.count = 0;
+    arg.value.integer = 1;
+    ASSERT(outer->invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &arg, &result) == GOAT_NATIVE_OK);
+    ASSERT(!chain.count && result.type == GOAT_NATIVE_I64 && !result.value.integer);
+    return true;
+}
+
 static bool generated_actual_validation(void) {
     const goat_native_entry_v2_t *entry = NULL;
     for (uint32_t i = 0; i < get_native_library_entry_count(library); i++) {
@@ -663,6 +705,10 @@ bool test_native_calls(const char *provider, const char *generated, const char *
     } else {
         ok = false;
     }
+    bool frames = loaded.status == NATIVE_LIBRARY_OK && generated_failure_chain();
+    test_output_case(frames, "generated failure reports nested callees only on unwind");
+    passed += frames;
+    failed += !frames;
     bool validation = loaded.status == NATIVE_LIBRARY_OK && generated_actual_validation();
     test_output_case(validation, "generated adapters reject malformed extra actual values");
     passed += validation;

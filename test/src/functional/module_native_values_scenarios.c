@@ -312,6 +312,15 @@ static void body(scenario_run_t *r, void *user) {
     bool rejected = !strcmp(c->kind, "required-unsafe-only");
     const char *source =
         copy_text(r, c, abi ? "values.goat" : "unsafe-character.goat", "main.goat");
+    if (abi) {
+        /* Keep the original migration fixture byte-exact on disk. */
+        bytes_t base = read_bytes(r, source);
+        bytes_t trace = read_bytes(r, language_join(r, c->fixtures, "trace.goat"));
+        unsigned char *combined = language_owned(r, ALLOC(base.size + trace.size));
+        memcpy(combined, base.data, base.size);
+        memcpy(combined + base.size, trace.data, trace.size);
+        language_write(r, source, combined, base.size + trace.size);
+    }
     const char *descriptor = copy_text(r, c, "module.gmod", "module.gmod");
     const char *archive = language_join(r,
                                         scenario_work_directory(scenario_run_context(r)),

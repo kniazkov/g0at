@@ -33,6 +33,7 @@ typedef struct c_generation_callee_t {
     const struct c_generation_callee_t *next;
     const function_summary_t *summary;
     string_view_t name;
+    size_t function_id; /**< Module-local identity for failure reporting. */
 } c_generation_callee_t;
 
 enum {

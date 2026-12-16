@@ -130,6 +130,7 @@ static void dependencies(c_module_t *module, arena_t *arena, c_module_function_t
             c_generation_callee_t *callee = alloc_zeroed_from_arena(arena, sizeof(*callee));
             callee->summary = target->summary;
             callee->name = target->name;
+            callee->function_id = target->function_id;
             if (callee_tail)
                 callee_tail->next = callee;
             else

@@ -1,0 +1,5 @@
+const part = func(s, n) { return s.toUpperCase().substring(n); };
+const forward = func(s, n) { return part(s, n); };
+external outer = func(s, n) { return forward(s, n); };
+try { println(outer("abc", 9)); } catch(e) { println(e); }
+println(outer("xyz", 1));

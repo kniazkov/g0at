@@ -720,6 +720,7 @@ set(dispatch_consistency_ids
   integration.module_consistency.api
   integration.module_consistency.producer-identities
   integration.module_consistency.null-result
+  integration.module_consistency.nested-range
 )
 foreach(dispatch_consistency_fixture dispatch consistency)
   set(dispatch_consistency_path "${PROJECT_SOURCE_DIR}/test/data/module-dispatch-consistency/${dispatch_consistency_fixture}.json")
@@ -1515,7 +1516,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1932 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1933 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

@@ -87,8 +87,10 @@ c_real_literal(const node_t *node, c_generation_context_t *context, double value
     return literal(node, context, C_VALUE_DOUBLE, format_string(U"(%a)", text), value != 0.0);
 }
 
-void c_emit_status_check(source_builder_t *prelude) {
+void c_emit_status_check(source_builder_t *prelude, size_t callee_id) {
     add_static_source(prelude, 0, U"if (g_status != GOAT_NATIVE_OK) {");
+    if (callee_id)
+        add_source(prelude, 1, U"goat_native_report_frame(g_context, UINT32_C(%zu));", callee_id);
     add_static_source(prelude, 1, U"g_guard_leave();");
     add_static_source(prelude, 1, U"return g_status;");
     add_static_source(prelude, 0, U"}");
