@@ -121,11 +121,7 @@ bool goat_module_value_valid(const goat_module_value_v1 *value,
 }
 
 bool goat_module_context_valid(const goat_module_context_v1 *context) {
-    if (!context || !context->services)
-        return false;
-    const goat_module_services_v1 *s = context->services;
-    return s->struct_size >= GOAT_MODULE_SERVICES_SIZE && !s->reserved && s->allocate
-           && s->deallocate && s->deallocate_all && s->is_space && s->to_upper && s->to_lower;
+    return context && goat_module_has_required_services(context->services);
 }
 
 goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v2 adapter,

@@ -71,27 +71,12 @@ typedef struct goat_module_value_v1 {
 typedef struct goat_module_services_v1 {
     uint32_t struct_size;
     uint32_t reserved;
-    void *(GOAT_MODULE_CALL *allocate)(void *state, uint64_t size);
-    void(GOAT_MODULE_CALL *deallocate)(void *state, void *pointer);
-    void(GOAT_MODULE_CALL *deallocate_all)(void *state);
-    uint32_t(GOAT_MODULE_CALL *is_space)(uint32_t value);
-    uint32_t(GOAT_MODULE_CALL *to_upper)(uint32_t value);
-    uint32_t(GOAT_MODULE_CALL *to_lower)(uint32_t value);
-    /** Optional appended service. Check GOAT_MODULE_EXIT_SERVICES_SIZE first.
-     * count/type preserve exact language arity/type checks; code is used only for
-     * one INTEGER argument. A valid exit never returns. A rejected call returns
-     * HOST_EXCEPTION and the adapter must immediately return that status without
-     * further effects; the host propagates the original Goat exception, no replay.
-     */
-    uint32_t(GOAT_MODULE_CALL *request_exit)(void *state,
-                                             uint32_t count,
-                                             uint32_t type,
-                                             int64_t code);
-    /** Optional diagnostic. Report the failed nested callee once per unwind edge,
-     * innermost first. The host supplies the outer entry. Never changes status. */
-    void(GOAT_MODULE_CALL *report_frame)(void *state, uint32_t function_id);
-    /** Permanently veto replay for this invocation before starting an effect. */
-    uint32_t(GOAT_MODULE_CALL *begin_effect)(void *state);
+#define GOAT_SERVICE_MODULE
+#define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises)         \
+    result(GOAT_MODULE_CALL *field) args;
+#include "native_services.def"
+#undef GOAT_SERVICE
+#undef GOAT_SERVICE_MODULE
 } goat_module_services_v1;
 
 typedef struct goat_module_context_v1 {
@@ -101,6 +86,20 @@ typedef struct goat_module_context_v1 {
 
 #define GOAT_MODULE_SERVICES_SIZE                                                                  \
     (offsetof(goat_module_services_v1, to_lower) + sizeof(((goat_module_services_v1 *)0)->to_lower))
+
+/** Validate the mandatory prefix before any adapter runs. Never read optional slots. */
+static inline int goat_module_has_required_services(const goat_module_services_v1 *services) {
+    if (!services || services->struct_size < GOAT_MODULE_SERVICES_SIZE || services->reserved)
+        return 0;
+#define GOAT_SERVICE_MODULE
+#define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises)         \
+    if (required && !services->field)                                                              \
+        return 0;
+#include "native_services.def"
+#undef GOAT_SERVICE
+#undef GOAT_SERVICE_MODULE
+    return 1;
+}
 
 #define GOAT_MODULE_EXIT_SERVICES_SIZE                                                             \
     (offsetof(goat_module_services_v1, request_exit)                                               \

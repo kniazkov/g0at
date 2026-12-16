@@ -151,13 +151,11 @@ static void bridge(source_builder_t *builder) {
     add_static_source(builder, 1, U"return goat_module_begin_effect(state);");
     add_static_source(builder, 0, U"}");
     add_static_source(builder, 0, U"static const goat_native_services_v2_t g_v1_services = {");
-    add_static_source(builder,
-                      1,
-                      U"sizeof(goat_native_services_v2_t), g_v1_allocate, g_v1_deallocate,");
-    add_static_source(builder,
-                      1,
-                      U"g_v1_deallocate_all, g_v1_space, g_v1_upper, g_v1_lower, g_v1_exit, "
-                      U"g_v1_frame, g_v1_begin_effect");
+    add_static_source(builder, 1, U"sizeof(goat_native_services_v2_t),");
+    size_t service_count;
+    const native_service_info_t *registry = native_service_registry(&service_count);
+    for (size_t i = 0; i < service_count; ++i)
+        add_source(builder, 1, U"%s,", registry[i].bridge);
     add_static_source(builder, 0, U"};");
     add_static_source(
         builder,
@@ -178,15 +176,7 @@ static void bridge(source_builder_t *builder) {
     add_static_source(
         builder,
         1,
-        U"if (services->struct_size < GOAT_MODULE_SERVICES_SIZE || services->reserved ||");
-    add_static_source(
-        builder,
-        2,
-        U"!services->allocate || !services->deallocate || !services->deallocate_all ||");
-    add_static_source(builder,
-                      2,
-                      U"!services->is_space || !services->to_upper || !services->to_lower) return "
-                      U"GOAT_MODULE_BAD_REQUEST;");
+        U"if (!goat_module_has_required_services(services)) return GOAT_MODULE_BAD_REQUEST;");
     add_static_source(builder,
                       1,
                       U"if ((uint64_t)count * sizeof(goat_native_value_v2_t) > SIZE_MAX ||");

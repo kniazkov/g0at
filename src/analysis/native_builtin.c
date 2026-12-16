@@ -88,3 +88,25 @@ const builtin_function_t *capture_native_builtin(const function_summary_t *summa
     const builtin_function_t *builtin = capture_stable_builtin(summary, capture);
     return c_native_builtin_supported(builtin) ? builtin : NULL;
 }
+
+const native_service_info_t *native_service_registry(size_t *count) {
+#define GOAT_SPELL_IMPL(value) #value
+#define GOAT_SPELL(value) GOAT_SPELL_IMPL(value)
+    static const native_service_info_t entries[] = {
+#define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises)         \
+    {builtin,                                                                                      \
+     GOAT_SPELL(field),                                                                            \
+     GOAT_SPELL(result),                                                                           \
+     GOAT_SPELL(args),                                                                             \
+     U"" #bridge,                                                                                  \
+     BUILTIN_EFFECT_##effect,                                                                      \
+     raises,                                                                                       \
+     required},
+#include "goat/native_services.def"
+#undef GOAT_SERVICE
+    };
+#undef GOAT_SPELL
+#undef GOAT_SPELL_IMPL
+    *count = sizeof(entries) / sizeof(*entries);
+    return entries;
+}
