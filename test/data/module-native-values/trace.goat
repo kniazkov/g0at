@@ -1,0 +1,8 @@
+
+const down = func(n) {
+    if (n <= 0) return n;
+    return down(n - 1);
+};
+const middle = func(n) { return down(n); };
+external outer = func(n) { return middle(n); };
+outer(1);

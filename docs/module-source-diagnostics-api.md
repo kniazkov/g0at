@@ -42,6 +42,12 @@ Both ABI 2 service tables append an optional `report_frame` callback after
 `goat_module_report_frame` check the table size and callback before use.
 A missing callback leaves the status and outer diagnostic unchanged.
 
+Generated C checks each typed call's status before consuming its output.
+Only the failure branch reports the callee's stable function ID, releases
+the caller's guard and propagates the unchanged status. A local operation
+such as substring extraction has no separate Goat function entry. Its
+enclosing function is reported by the next caller or by the outer host.
+
 On failure each native caller reports the bytecode function ID of its failed
 callee once, before propagating the status. For a call from the VM into A,
 then B, then C, B reports C and A reports B. The host appends A once. A

@@ -273,30 +273,22 @@ static void producer(scenario_run_t *r, void *arg) {
     REQUIRE(!strstr(code, "g_f4_") && !strstr(code, "g_f5_") && !strstr(code, "g_f6_"));
 }
 
-/** A nested resource limit must reach the VM before the adapter publishes null. */
-static void null_result(scenario_run_t *r, void *arg) {
-    configuration_t *c = arg;
+/** Compare a pure native retry against the VM for both entry paths. */
+static void verify_retry(scenario_run_t *r,
+                         configuration_t *c,
+                         const char *path,
+                         const char *archive,
+                         const char *bound,
+                         const char *attempts,
+                         const char *succeeded) {
     const char *root = scenario_work_directory(scenario_run_context(r));
-    const char *path = language_join(r, root, "null.goat");
     size_t size;
-    const char *source =
-        language_read(r,
-                      language_join(r, c->fixtures, "module-dispatch-consistency/null.goat"),
-                      &size);
-    language_write(r, path, source, size);
-    const char *inspect[] = {c->goat, "--print-c", path, NULL};
-    scenario_command_result_t generated = command(r, c->goat, inspect);
-    REQUIRE(generated.exit_code == 0);
-    const char *code = text(r, generated.out, generated.out_size);
-    REQUIRE(strstr(code, "g_status = g_f1_(g_context, 0, 0);"));
-    REQUIRE(!strstr(code, "g_out") && !strstr(code, "&output"));
-    REQUIRE(!strstr(code, "g_f5_"));
     const char *reference[] = {c->goat, "--native", "off", "--optimize", "none", path, NULL};
     scenario_command_result_t vm = command(r, c->goat, reference);
     REQUIRE(vm.exit_code == 0 && vm.out_size);
     const char *compile[] = {c->goat, "--compile", "--native", "required", path, NULL};
     REQUIRE(command(r, c->goat, compile).exit_code == 0);
-    const char *binary = language_join(r, root, "null.gbin");
+    const char *binary = language_join(r, root, archive);
     for (size_t saved = 0; saved < 2; saved++) {
         const char *report = language_join(r, root, saved ? "binary.txt" : "source.txt");
         const char *args[] = {c->goat,
@@ -312,9 +304,44 @@ static void null_result(scenario_run_t *r, void *arg) {
         REQUIRE(!memcmp(native.out, vm.out, vm.out_size));
         const char *raw = language_read(r, report, &size);
         const char *stats = text(r, raw, size);
-        REQUIRE(strstr(stats, "bound=7") && strstr(stats, "attempts=6"));
-        REQUIRE(strstr(stats, "succeeded=5") && strstr(stats, "retries=1"));
+        REQUIRE(strstr(stats, bound) && strstr(stats, attempts));
+        REQUIRE(strstr(stats, succeeded) && strstr(stats, "retries=1"));
     }
+}
+
+/** A nested resource limit must reach the VM before the adapter publishes null. */
+static void null_result(scenario_run_t *r, void *arg) {
+    configuration_t *c = arg;
+    const char *path =
+        language_join(r, scenario_work_directory(scenario_run_context(r)), "null.goat");
+    size_t size;
+    const char *source =
+        language_read(r,
+                      language_join(r, c->fixtures, "module-dispatch-consistency/null.goat"),
+                      &size);
+    language_write(r, path, source, size);
+    const char *inspect[] = {c->goat, "--print-c", path, NULL};
+    scenario_command_result_t generated = command(r, c->goat, inspect);
+    REQUIRE(generated.exit_code == 0);
+    const char *code = text(r, generated.out, generated.out_size);
+    REQUIRE(strstr(code, "g_status = g_f1_(g_context, 0, 0);"));
+    REQUIRE(!strstr(code, "g_out") && !strstr(code, "&output"));
+    REQUIRE(!strstr(code, "g_f5_"));
+    verify_retry(r, c, path, "null.gbin", "bound=7", "attempts=6", "succeeded=5");
+}
+
+/** A nested string failure after allocation reaches catch and leaves the next call clean. */
+static void nested_range(scenario_run_t *r, void *arg) {
+    configuration_t *c = arg;
+    const char *path =
+        language_join(r, scenario_work_directory(scenario_run_context(r)), "range.goat");
+    size_t size;
+    const char *source =
+        language_read(r,
+                      language_join(r, c->fixtures, "module-dispatch-consistency/range.goat"),
+                      &size);
+    language_write(r, path, source, size);
+    verify_retry(r, c, path, "range.gbin", "bound=3", "attempts=2", "succeeded=1");
 }
 
 int main(int argc, char **argv) {
@@ -338,7 +365,7 @@ int main(int argc, char **argv) {
         yyjson_doc *docs[2] = {0};
         void *data[2] = {0};
         const char *names[] = {"dispatch.json", "consistency.json"};
-        size_t count = 4;
+        size_t count = 5;
         for (size_t j = 0; j < 2; j++) {
             char relative[80];
             snprintf(relative, sizeof(relative), "module-dispatch-consistency/%s", names[j]);
@@ -359,9 +386,10 @@ int main(int argc, char **argv) {
             const char *fixed[] = {"integration.module_dispatch.identity",
                                    "integration.module_consistency.api",
                                    "integration.module_consistency.producer-identities",
-                                   "integration.module_consistency.null-result"};
-            scenario_body_t bodies[] = {identity, api, producer, null_result};
-            for (size_t j = 0; j < 4; j++) {
+                                   "integration.module_consistency.null-result",
+                                   "integration.module_consistency.nested-range"};
+            scenario_body_t bodies[] = {identity, api, producer, null_result, nested_range};
+            for (size_t j = 0; j < 5; j++) {
                 c[j] = (configuration_t){hosts[0], hosts[1], hosts[2], argv[7], NULL};
                 defs[j] = (scenario_definition_t){fixed[j],
                                                   j == 2 ? 300000 : 120000,
@@ -369,7 +397,7 @@ int main(int argc, char **argv) {
                                                   &c[j],
                                                   NULL};
             }
-            size_t index = 4;
+            size_t index = 5;
             for (size_t j = 0; j < 2; j++) {
                 yyjson_val *root = yyjson_doc_get_root(docs[j]);
                 for (size_t i = 0; i < yyjson_arr_size(root); i++) {

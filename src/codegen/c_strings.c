@@ -17,7 +17,7 @@ void c_emit_string_status_check(source_builder_t *prelude) {
         prelude,
         0,
         U"if (g_status == GOAT_NATIVE_BAD_REQUEST) g_status = GOAT_NATIVE_RESOURCE_LIMIT;");
-    c_emit_status_check(prelude);
+    c_emit_status_check(prelude, 0);
 }
 
 string_value_t c_string_from_value(source_builder_t *prelude,

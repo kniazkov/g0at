@@ -7,8 +7,9 @@
 #include "c_generation.h"
 #include "goat/unicode.h"
 
-/** @brief Propagate a failed module call before its output can be used. */
-void c_emit_status_check(source_builder_t *prelude);
+/** @brief Propagate failure before reading output. Zero denotes an operation in the current frame.
+ */
+void c_emit_status_check(source_builder_t *prelude, size_t callee_id);
 const gchar_t *c_type_name(c_value_type_t type);
 c_generated_expression_t
 c_integer_literal(const node_t *node, c_generation_context_t *context, int64_t value);

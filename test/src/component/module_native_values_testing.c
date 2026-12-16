@@ -140,6 +140,37 @@ static void clear(void) {
         release(NULL, blocks->pointer);
 }
 
+static uint32_t reports[32];
+static size_t report_count;
+
+static void GOAT_MODULE_CALL collect_frame(void *state, uint32_t id) {
+    (void)state;
+    assert(report_count < 32);
+    reports[report_count++] = id;
+}
+
+/** The seven original module functions precede down, middle and outer. */
+static void nested_failure(void) {
+    services.struct_size = sizeof(services);
+    services.report_frame = collect_frame;
+    goat_module_value_v1 argument = {GOAT_MODULE_INTEGER, 0, 48};
+    const goat_module_value_v1 sentinel = {GOAT_MODULE_INTEGER, 0, 777};
+    goat_module_value_v1 result = sentinel;
+    assert(adapter("outer")(&context, GOAT_MODULE_ABI_VERSION, 1, &argument, &result)
+           == GOAT_MODULE_PURE_RETRY);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
+    assert(report_count >= 2 && reports[report_count - 1] == 9);
+    for (size_t i = 0; i + 1 < report_count; ++i)
+        assert(reports[i] == 8);
+    clear();
+    report_count = 0;
+    argument.payload = 1;
+    result = invoke("outer", argument);
+    assert(!report_count && result.tag == GOAT_MODULE_INTEGER && !result.payload);
+    clear();
+    ++calls;
+}
+
 static void string_case(const char *name,
                         const uint32_t *input,
                         size_t length,
@@ -279,6 +310,7 @@ int main(int argc, char **argv) {
     assert(!memcmp(&result, &sentinel, sizeof(result)));
     clear();
     calls += 4;
+    nested_failure();
 #ifdef _WIN32
     assert(FreeLibrary(library));
 #else

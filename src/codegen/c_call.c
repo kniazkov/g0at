@@ -200,7 +200,7 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
             if (type != C_VALUE_NULL)
                 add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
             add_source(prelude, 0, U"g_status = %s;", expression.data);
-            c_emit_status_check(prelude);
+            c_emit_status_check(prelude, callee->function_id);
         } else if (type == C_VALUE_NULL) {
             add_source(prelude, 0, U"%s;", expression.data);
         } else {
