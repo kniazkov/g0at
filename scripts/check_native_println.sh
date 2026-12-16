@@ -18,13 +18,28 @@ if [[ ${OS:-} == Windows_NT ]]; then export CC="$(cygpath -am "$compiler")"; fi
         -I"$root/include" -I"$root/test/src" calc.c "$root/test/src/native/println/driver.c" \
         -lm -o driver.exe
     ./driver.exe
-    for name in calc order returned closed mixed rebound shadow; do
+    for name in calc order returned closed mixed rebound shadow chain cycle dead; do
         "$goat" --native off --optimize none "$name.goat" >reference.out 2>reference.err
         mode=required
+        bound=
         attempts=1
         succeeded=1
         case "$name" in
             calc) diff -u <(printf '16\n48\n') <(tr -d '\r' <reference.out) ;;
+            chain|cycle|dead)
+                "$goat" --print-c "$name.goat" > generated.c
+                grep -q 'g_status = g_f2_i_(g_context,' generated.c
+                if grep -Eq 'g_f[123]_r_' generated.c; then exit 1; fi
+                if [[ "$name" == dead ]]; then
+                    bound=2
+                    if grep -q 'g_f1_i_' generated.c; then exit 1; fi
+                else
+                    bound=3
+                    grep -q 'g_status = g_f1_i_(g_context,' generated.c
+                    if [[ "$name" == cycle ]]; then
+                        grep -q 'g_status = g_f3_i_(g_context,' generated.c
+                    fi
+                fi ;;
             closed) succeeded=0; test "$(cat reference.err)" = A ;;
             rebound|shadow) mode=auto; attempts=0; succeeded=0 ;;
         esac
@@ -36,6 +51,7 @@ if [[ ${OS:-} == Windows_NT ]]; then export CC="$(cygpath -am "$compiler")"; fi
             cmp reference.out actual.out
             cmp reference.err actual.err
             tr -d '\r' <report >report.txt
+            if [[ -n "$bound" ]]; then grep -qx "bound=$bound" report.txt; fi
             grep -qx "attempts=$attempts" report.txt
             grep -qx "succeeded=$succeeded" report.txt
             grep -qx 'retries=0' report.txt

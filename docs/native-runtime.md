@@ -9,6 +9,13 @@
 встраиваемыми; состояние защиты стека локально для потока и единицы трансляции.
 Не следует разносить функции одного генерируемого модуля по разным C-файлам.
 
+Перед входом в нативный код модуль проверяет каждый достижимый прямой вызов
+по функции и типам аргументов. Если в цепочке A → B → C нет версии C для
+вещественного аргумента, модуль исключает соответствующие версии B и A.
+Проверка повторяется до стабилизации, в том числе при взаимной рекурсии.
+Целочисленная цепочка может по-прежнему вызывать `println` через общий контекст
+сервисов. Ветвь исключается только по доказательству для всей специализации.
+
 Строковые алгоритмы реализованы в `src/native/strings.c` и отдельно собираются
 в статическую библиотеку `libgoat_native.a` (цель CMake `goat_native`). Она не
 содержит VM или собственного аллокатора: память и локаль обслуживаются через
@@ -65,6 +72,13 @@ Generated C includes `native_runtime.h` and contains program specializations,
 adapters and metadata. Public headers contain the ABI, string declarations and
 small wrappers. Numeric helpers and stack guards remain inline; guard state is
 thread-local and translation-unit-local, so keep a generated module in one C file.
+
+Before native entry, the module checks each reachable direct call by function
+identity and argument types. If A → B → C lacks a real specialization of C,
+the module excludes the corresponding versions of B and A. This repeats until
+the set stabilizes, including for mutually recursive calls. The integer chain
+can still call `println` through the shared service context. Discarding a branch
+requires a proof that holds for the entire specialization.
 
 String algorithms live in `src/native/strings.c`, built separately as
 `libgoat_native.a` (CMake target `goat_native`). The library contains no VM or

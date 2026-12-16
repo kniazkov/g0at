@@ -52,6 +52,11 @@ static bool output_service(const function_summary_t *summary) {
             found = true;
         }
     }
+    /* A caller can inherit output without capturing println itself. The body
+       pass still requires the exact target at every reachable call site. */
+    for (const c_call_t *call = summary->effect_targets; call; call = call->next)
+        if (call->target && call->target->effects == FUNCTION_EFFECT_OUTPUT)
+            return true;
     return found;
 }
 

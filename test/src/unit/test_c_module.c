@@ -74,7 +74,29 @@ bool test_c_module_identity(void) {
     return true;
 }
 
+static bool missing_specialization(void) {
+    arena_t *arena = create_arena(32);
+    node_t *root =
+        analyzed(arena,
+                 STATIC_STRING(U"const a=func(n){return b(n);}; const b=func(n){return c(n);};"
+                               U"const c=func(n){return n+1;}; a(2); a(2.5);"));
+    ASSERT(root);
+    c_module_t *module = create_c_module(arena, root);
+    ASSERT(module->available_count == 6);
+    for (c_module_function_t *entry = module->head; entry; entry = entry->next) {
+        if (entry->function_id == 3 && entry->summary->parameter_types[0]->type == LATTICE_INTEGER)
+            ((function_summary_t *)entry->summary)->c_support = FUNCTION_C_UNKNOWN;
+    }
+    c_module_t *blocked = create_c_module(arena, root);
+    ASSERT(blocked->count == 5 && blocked->available_count == 3);
+    for (const c_module_function_t *entry = blocked->head; entry; entry = entry->next)
+        ASSERT(entry->available == (entry->summary->parameter_types[0]->type == LATTICE_REAL));
+    destroy_arena(arena);
+    return true;
+}
+
 bool test_c_module_dependencies(void) {
+    ASSERT(missing_specialization());
     arena_t *arena = create_arena(32);
     node_t *root =
         analyzed(arena,
