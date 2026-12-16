@@ -1128,6 +1128,11 @@ add_dependencies(unit_testing file_open_arguments_testing)
 add_test(NAME core.file_open_arguments COMMAND file_open_arguments_testing)
 set_tests_properties(core.file_open_arguments PROPERTIES LABELS "core;integration;file-system" TIMEOUT 30)
 
+add_test(NAME integration.qrcode COMMAND "${CMAKE_COMMAND}"
+  -DGOAT=$<TARGET_FILE:goat> -DEXAMPLE=${PROJECT_SOURCE_DIR}/example/qrcode
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/qrcode -P "${CMAKE_CURRENT_SOURCE_DIR}/qrcode.cmake")
+set_tests_properties(integration.qrcode PROPERTIES LABELS "integration;cli" TIMEOUT 240)
+
 add_test(NAME integration.script_arguments COMMAND "${CMAKE_COMMAND}"
   -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/script_arguments/main.goat
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/script-arguments -P "${CMAKE_CURRENT_SOURCE_DIR}/script_arguments.cmake")

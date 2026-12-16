@@ -1,0 +1,8 @@
+{
+  "formatVersion": 1,
+  "name": "qrtests",
+  "version": "1.0",
+  "main": "tests.goat",
+  "dependencies": { "qrcode": "1.0" },
+  "native": { "mode": "off" }
+}

@@ -1,0 +1,35 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+
+// Use only integer coordinates and coalesce adjacent dark modules into
+// horizontal runs. The payload is never inserted as text or markup.
+public render = func(cells, size, scale, margin) {
+    if (scale == null) scale = 8;
+    if (margin == null) margin = 4;
+    if (!scale.instanceOf(Integer) || scale < 1) throw "Scale must be a positive integer";
+    if (!margin.instanceOf(Integer) || margin < 4) throw "Margin must be at least 4 modules";
+    const side = size + 2 * margin;
+    const pixels = side * scale;
+    if (pixels > 2147483647) throw "SVG dimensions too large";
+    const out = StringBuilder -> {};
+    out << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" << pixels;
+    out << "\" height=\"" << pixels << "\" viewBox=\"0 0 " << side << " " << side;
+    out << "\" shape-rendering=\"crispEdges\">\n";
+    out << "<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n";
+    out << "<path fill=\"black\" d=\"";
+    for (var y = 0; y < size; y++) {
+        const offset = y * size;
+        var x = 0;
+        while (x < size) {
+            if (cells[offset + x] == 0) {
+                x++;
+                continue;
+            }
+            const start = x;
+            while (x < size && cells[offset + x] == 1) x++;
+            out << "M" << (start + margin) << " " << (y + margin);
+            out << "h" << (x - start) << "v1H" << (start + margin) << "z";
+        }
+    }
+    out << "\"/>\n</svg>\n";
+    return out.toString();
+};

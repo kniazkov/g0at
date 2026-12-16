@@ -1,0 +1,90 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+
+const qr = import "qrcode";
+
+const help = func() {
+    println("Usage: goat run qr.gmod -- [options] [--] TEXT");
+    println("  -o, --output FILE   Write SVG to FILE (default: - for stdout)");
+    println("  -e, --ecc LEVEL     Error correction L, M, Q or H (default: M)");
+    println("  -s, --scale N       Pixels per module (default: 8)");
+    println("  -m, --margin N      Quiet zone in modules (default and minimum: 4)");
+    println("  -h, --help          Show this help");
+    println("Quote TEXT as one argument. Use a second -- before text starting with '-'.");
+};
+
+const fail = func(message, status) {
+    const errors = stderr.encodedAs("utf-8");
+    errors.writeLine("qr: " + message).flush();
+    exit(status);
+};
+
+const parse = func(args) {
+    const config = {
+        var text = null;
+        var path = "-";
+        var ecc = "M";
+        var scale = 8;
+        var margin = 4;
+    };
+    var literal = false;
+    for (var i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (literal || !arg.startsWith("-")) {
+            if (config.text != null) throw "Expected a single text argument";
+            config.text = arg;
+            continue;
+        }
+        if (arg == "--") {
+            literal = true;
+            continue;
+        }
+        if (arg == "--help" || arg == "-h") {
+            help();
+            return null;
+        }
+        const next = func() {
+            if (++i == args.length) throw "Missing value for " + arg;
+            return args[i];
+        };
+        if (arg == "-o" || arg == "--output") {
+            config.path = next();
+            if (config.path.isEmpty()) throw "Output path cannot be empty";
+        } else if (arg == "-e" || arg == "--ecc") {
+            config.ecc = next().toUpperCase();
+        } else if (arg == "-s" || arg == "--scale") {
+            config.scale = int(next(), 0);
+        } else if (arg == "-m" || arg == "--margin") {
+            config.margin = int(next(), 0);
+        } else {
+            throw "Unknown option " + arg;
+        }
+    }
+    if (config.text == null) throw "Missing text. Use --help for usage";
+    return config;
+};
+
+const main = func(args) {
+    var options = null;
+    var document = null;
+    try {
+        options = parse(args);
+        if (options == null) return;
+        const code = qr.encode(options.text, options.ecc);
+        document = code.toSvg(options.scale, options.margin);
+    } catch (e) {
+        fail(e, 2);
+    }
+    // Do not open or truncate the output until encoding and validation succeed.
+    try {
+        if (options.path == "-") {
+            print(document);
+            return;
+        }
+        const file = open(options.path, "wct");
+        try { file.write(document.toUtf8()); }
+        finally { file.close(); }
+    } catch (e) {
+        fail("Cannot write " + options.path + " (" + e + ")", 1);
+    }
+};
+main(Process.current().arguments);

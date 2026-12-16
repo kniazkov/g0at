@@ -1,0 +1,54 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const qr = import "qrcode";
+
+const check = func(ok, what) {
+    if (!ok) throw what;
+};
+const rejects = func(action, message) {
+    try { action(); } catch (e) {
+        if (str(e).contains(message)) return;
+        throw e;
+    }
+    throw "Expected error containing " + message;
+};
+
+// Row-major fingerprints of reference matrices from ReportLab's QR encoder.
+// The reference used the segment type, version, level and mask of each case.
+// Tests only depend on Goat and exercise the public API across a module boundary.
+const verify = func(code, version, level, mask, fingerprint) {
+    check(code.version == version && code.size == 17 + 4 * version, "version");
+    check(code.level == level && code.mask == mask, "format");
+    var hash = 0;
+    for (var y = 0; y < code.size; y++) {
+        for (var x = 0; x < code.size; x++) {
+            hash = (hash * 257 + int(code.isDark(x, y))) % 2147483647;
+        }
+    }
+    check(hash == fingerprint, "matrix for version " + version + "-" + level);
+};
+
+const hello = qr.encode("HELLO WORLD", "Q");
+verify(hello, 1, "Q", 0, 1289318488);
+verify(qr.encode("01234567890123456789012345678901234567890", "L"), 1, "L", 6, 428981028);
+verify(qr.encode("Привет, Goat! 😀", "H"), 4, "H", 3, 1034708473);
+// Version 8-Q has version information and two different data block sizes.
+verify(qr.encode("a".repeat(100), "Q"), 8, "Q", 1, 673776796);
+const raw = #00ff804142;
+const symbol = qr.encode(raw);
+raw.clear();
+verify(symbol, 1, "M", 0, 1108476349);
+
+const document = hello.toSvg();
+check(document.contains("width=\"232\" height=\"232\""), "default dimensions");
+check(document.contains("viewBox=\"0 0 29 29\""), "quiet zone");
+check(hello.toSvg(3, 5).contains("width=\"93\""), "custom dimensions");
+rejects(func() { hello.isDark(-1, 0); }, "coordinates");
+rejects(func() { hello.isDark(0, 21); }, "coordinates");
+rejects(func() { hello.toSvg(0); }, "Scale");
+rejects(func() { hello.toSvg(1, 3); }, "Margin");
+rejects(func() { hello.toSvg(9223372036854775807); }, "dimensions");
+rejects(func() { qr.encode(null); }, "String or ByteArray");
+rejects(func() { qr.encode("a", "Z"); }, "level");
+rejects(func() { qr.encode(#.resize(2954), "L"); }, "too large");
+rejects(func() { qr.encode("0".repeat(7090), "L"); }, "too large");
+print("ok");

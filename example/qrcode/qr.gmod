@@ -1,0 +1,8 @@
+{
+  "formatVersion": 1,
+  "name": "qr",
+  "version": "1.0",
+  "main": "qr.goat",
+  "dependencies": { "qrcode": "1.0" },
+  "native": { "mode": "off" }
+}
