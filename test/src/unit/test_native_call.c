@@ -17,6 +17,7 @@
 #undef GOAT_NATIVE_OK
 #include "lib/memory/allocate.h"
 #include "model/context.h"
+#include "model/file_stream.h"
 #include "model/module_files.h"
 #include "model/native_library.h"
 #include "model/object.h"
@@ -532,6 +533,97 @@ static bool lifetime(const char *path, const char *marker) {
     return true;
 }
 
+typedef struct {
+    char bytes[128];
+    size_t length;
+    unsigned failure, writes, flushes;
+} output_probe_t;
+
+static int probe_write(void *payload, const uint8_t *data, size_t size, size_t *used) {
+    output_probe_t *probe = payload;
+    ++probe->writes;
+    if (size > sizeof(probe->bytes) - probe->length)
+        return 99;
+    *used = size > 2 ? 2 : size;
+    memcpy(probe->bytes + probe->length, data, *used);
+    probe->length += *used;
+    return probe->failure == 1 ? 17 : 0;
+}
+
+static int probe_flush(void *payload) {
+    output_probe_t *probe = payload;
+    ++probe->flushes;
+    return probe->failure == 2 ? 17 : 0;
+}
+
+static int probe_close(void *payload) {
+    (void)payload;
+    return 0;
+}
+
+static void probe_dispose(void *payload) {
+    (void)payload;
+}
+
+/** Compare unoptimized bytecode and a real shared-library call using the same stdout backend. */
+static bool integer_output(void) {
+    static const byte_stream_backend_t backend = {.write_text = probe_write,
+                                                  .flush = probe_flush,
+                                                  .error = file_stream_error};
+#ifdef _WIN32
+    const char *expected = "0\r\n-37\r\n-9223372036854775808\r\n9223372036854775807\r\n";
+    const char *line = "12345\r\n";
+#else
+    const char *expected = "0\n-37\n-9223372036854775808\n9223372036854775807\n";
+    const char *line = "12345\n";
+#endif
+    for (unsigned failure = 0; failure <= 2; ++failure) {
+        for (unsigned native = 0; native <= 1; ++native) {
+            bytecode_t *code = compile(
+                failure ? U"const f=func(n){println(n); return n;};var caught=0;"
+                          U"try {f(12345);}catch(e){if(e==\"File I/O error (17)\")caught=1;}"
+                        : U"const f=func(n){println(n); return n;};"
+                          U"f(0);f(-37);f(-9223372036854775808);f(9223372036854775807);");
+            ASSERT(code && (!native || bind_function(code, 0, 9)));
+            process_t *proc = create_process();
+            output_probe_t probe = {.failure = failure};
+            resource_control_t *control =
+                create_resource_control(&probe, probe_close, probe_dispose);
+            ASSERT(control && !proc->standard_streams[STANDARD_OUTPUT]);
+            proc->standard_streams[STANDARD_OUTPUT] =
+                create_native_byte_stream(proc, control, &backend, STREAM_WRITABLE, NULL);
+            ASSERT(!run(proc, code));
+            ASSERT(proc->main_thread->native_attempts == native * (failure ? 1 : 4));
+            ASSERT(!proc->main_thread->native_retries);
+            if (failure)
+                ASSERT(integer_variable(proc, U"caught", 1));
+            const char *bytes = failure == 1 ? "12" : failure == 2 ? line : expected;
+            ASSERT(probe.length == strlen(bytes) && !memcmp(probe.bytes, bytes, probe.length));
+            ASSERT(probe.flushes == (failure == 1 ? 0u : failure == 2 ? 1u : 4u));
+            ASSERT(failure != 1 || probe.writes == 1);
+            free_bytecode(code);
+            destroy_process(proc);
+        }
+    }
+    return true;
+}
+
+/** A closed stdout is a Goat exception, even though no bytes were accepted. */
+static bool closed_output(void) {
+    for (unsigned native = 0; native <= 1; ++native) {
+        bytecode_t *code =
+            compile(U"const f=func(n){println(n); return n;};var caught=0;stdout.close();"
+                    U"try {f(0);}catch(e){if(e==Exceptions.INVALID_OPERATION)caught=1;}");
+        ASSERT(code && (!native || bind_function(code, 0, 9)));
+        process_t *proc = create_process();
+        ASSERT(!run(proc, code) && integer_variable(proc, U"caught", 1));
+        ASSERT(proc->main_thread->native_attempts == native && !proc->main_thread->native_retries);
+        free_bytecode(code);
+        destroy_process(proc);
+    }
+    return true;
+}
+
 /** Even a nominally pure adapter must not replay a partially completed operation. */
 static bool effect_veto(void) {
     for (unsigned mode = 41; mode <= 43; ++mode) {
@@ -705,6 +797,8 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"native diagnostics resolve compiled logical source mapping", mapped_native_origin},
         {"noncanonical boolean results are rejected before commit", invalid_boolean_result},
         {"unmatched signature preserves bytecode throw/catch", fallback_exception},
+        {"integer output matches VM on short writes and errors", integer_output},
+        {"closed stdout raises the same exception as bytecode", closed_output},
         {"nested service effects veto replay only for their own invocation", effect_veto},
         {"service exception after effect reaches VM catch", exception_after_effect},
         {"resource retry scope restores native entry after exception unwind", retry_exception}};

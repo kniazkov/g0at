@@ -181,6 +181,20 @@ static uint32_t GOAT_NATIVE_CALL actual_payload(const goat_native_context_v2_t *
     return GOAT_NATIVE_OK;
 }
 
+/** Manually bound until Goat call lowering can prove the builtin identity. */
+static uint32_t GOAT_NATIVE_CALL print_integer(const goat_native_context_v2_t *context,
+                                               uint32_t version,
+                                               uint32_t count,
+                                               const goat_native_value_v2_t *args,
+                                               goat_native_value_v2_t *result) {
+    if (version != GOAT_NATIVE_ABI_VERSION || count != 1 || args[0].type != GOAT_NATIVE_I64)
+        return GOAT_NATIVE_BAD_REQUEST;
+    uint32_t status = goat_native_println_int(context, args[0].value.integer);
+    if (status == GOAT_NATIVE_OK)
+        *result = args[0];
+    return status;
+}
+
 static const uint32_t boolean_args[] = {GOAT_NATIVE_BOOL};
 static const uint32_t integer[] = {GOAT_NATIVE_I64};
 static const uint32_t real[] = {GOAT_NATIVE_F64};
@@ -197,7 +211,8 @@ static const goat_native_entry_v2_t entries[] = {
     {7, 90, 0, GOAT_NATIVE_I64, NULL, counter, NULL, 0},
     {8, 6, 1, GOAT_NATIVE_I64, integer, limited, NULL, GOAT_NATIVE_PURE},
     {9, 7, 1, GOAT_NATIVE_BOOL, boolean_args, malformed_boolean, NULL, GOAT_NATIVE_PURE},
-    {10, 8, 1, GOAT_NATIVE_I64, integer, actual_payload, NULL, GOAT_NATIVE_PURE}};
+    {10, 8, 1, GOAT_NATIVE_I64, integer, actual_payload, NULL, GOAT_NATIVE_PURE},
+    {11, 9, 1, GOAT_NATIVE_I64, integer, print_integer, NULL, 0}};
 static const goat_native_module_v2_t module = {GOAT_NATIVE_ABI_VERSION,
                                                sizeof(goat_native_module_v2_t),
                                                sizeof(goat_native_value_v2_t),

@@ -12,6 +12,8 @@
 #include "stream.h"
 #include "vm/gc_protocol.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -81,6 +83,60 @@ static bool write_bytes(const byte_stream_backend_t *backend,
         offset += used;
     }
     return true;
+}
+
+#ifdef _WIN32
+static const char ending[] = "\r\n";
+#else
+static const char ending[] = "\n";
+#endif
+
+/** VM and native output share text encoding selection, short writes and one flush. */
+static bool print_bytes(const byte_stream_backend_t *backend,
+                        void *payload,
+                        const byte_buffer_t *buffer,
+                        int *status) {
+    if (!write_bytes(backend, true, payload, buffer, status))
+        return false;
+    if (buffer->length)
+        set_stdout_line_start(buffer->data[buffer->length - 1] == '\n');
+    *status = backend->flush(payload);
+    return !*status;
+}
+
+static bool write_integer_line(native_output_t *output, int64_t value) {
+    char text[20 + sizeof(ending)];
+    int length = snprintf(text, sizeof(text), "%" PRId64 "%s", value, ending);
+    if (length < 0 || (size_t)length >= sizeof(text))
+        return false;
+    resource_operation_t lease = {0};
+    if (!output->control || !begin_resource_operation(output->control, &lease))
+        return false;
+    byte_buffer_t buffer = {.data = (uint8_t *)text, .length = (size_t)length};
+    bool ok = print_bytes(output->backend, lease.payload, &buffer, &output->status);
+    end_resource_operation(&lease, NULL);
+    return ok;
+}
+
+void bind_native_output(process_t *process, native_output_t *output) {
+    stream_object_t *stream = (stream_object_t *)get_standard_stream(process, STANDARD_OUTPUT);
+    output->println_int = write_integer_line;
+    if (stream) {
+        output->control = stream->control;
+        output->backend = stream->bytes;
+    }
+}
+
+void publish_native_service_error(thread_t *thread, const native_invocation_t *call) {
+    if (!call->output.failed) {
+        publish_exit_error(thread, call->exit_request.error);
+        return;
+    }
+    const native_output_t *output = &call->output;
+    clear_exception(&thread->exception);
+    thread->exception.value = output->status && output->backend->error
+                                  ? output->backend->error(thread->process, output->status)
+                                  : get_exception_invalid_operation();
 }
 
 typedef struct {
@@ -195,12 +251,7 @@ static operation_result_t native_transfer(stream_object_t *stream,
                 ok = append_encoded_ending(stream, buffer)
                      && write_bytes(backend, view_gate != NULL, lease.payload, buffer, &status);
             } else if (op == STREAM_PRINT) {
-                if (write_bytes(backend, true, lease.payload, buffer, &status)) {
-                    if (buffer->length)
-                        set_stdout_line_start(buffer->data[buffer->length - 1] == '\n');
-                    status = backend->flush(lease.payload);
-                    ok = !status;
-                }
+                ok = print_bytes(backend, lease.payload, buffer, &status);
             } else if (op == STREAM_FLUSH) {
                 status = backend->flush(lease.payload);
                 ok = !status;
@@ -271,11 +322,6 @@ operation_result_t print_standard_output(thread_t *thread, string_view_t value, 
         return operation_exception(get_exception_invalid_argument());
     buffer.capacity = buffer.length;
     if (newline) {
-#ifdef _WIN32
-        static const char ending[] = "\r\n";
-#else
-        static const char ending[] = "\n";
-#endif
         size_t size = sizeof(ending) - 1;
         if (buffer.length > byte_buffer_limit() - size
             || !byte_buffer_reserve(&buffer, buffer.length + size)) {

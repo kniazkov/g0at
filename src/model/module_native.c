@@ -14,6 +14,7 @@
 #include "native_trace.h"
 #include "object.h"
 #include "process.h"
+#include "standard_stream.h"
 #include "vm/gc_protocol.h"
 
 #include <goat/unicode.h>
@@ -92,6 +93,8 @@ static uint32_t GOAT_MODULE_CALL request_exit(void *state,
                                               uint32_t type,
                                               int64_t code) {
     call_memory_t *memory = state;
+    if (memory->call.output.failed)
+        return GOAT_MODULE_HOST_EXCEPTION;
     submit_exit_request(&memory->call.exit_request,
                         count == 1 && type == GOAT_MODULE_INTEGER,
                         code);
@@ -101,6 +104,13 @@ static uint32_t GOAT_MODULE_CALL request_exit(void *state,
 static void GOAT_MODULE_CALL report_frame(void *state, uint32_t id) {
     call_memory_t *memory = state;
     record_native_frame(&memory->call.frames, id);
+}
+
+static uint32_t GOAT_MODULE_CALL println_int(void *state, int64_t value) {
+    native_invocation_t *call = &((call_memory_t *)state)->call;
+    if (!call->output.println_int)
+        return GOAT_MODULE_BAD_REQUEST;
+    return native_println_int(call, value) ? GOAT_MODULE_SUCCESS : GOAT_MODULE_HOST_EXCEPTION;
 }
 
 static uint32_t GOAT_MODULE_CALL begin_effect(void *state) {
@@ -406,6 +416,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
     uint32_t native_status;
     uint32_t result_tag =
         goat_module_scalar_tag(yyjson_obj_get(yyjson_obj_get(selected, "signature"), "result"));
+    bind_native_output(thread->process, &memory.call.output);
     thread->native_attempts++;
     gc_participant_t *wait = gc_call_wait_begin(thread);
     size_t depth = process_execution_suspend(thread->process);
@@ -420,9 +431,8 @@ module_native_call_status_t call_module_native(module_files_t *files,
                                                          &native_status);
     process_execution_resume(thread->process, depth);
     gc_call_wait_end(wait);
-    if (memory.call.exit_request.error != EXIT_REQUEST_NONE
-        && native_status == GOAT_MODULE_HOST_EXCEPTION) {
-        publish_exit_error(thread, memory.call.exit_request.error);
+    if (native_service_failed(&memory.call) && native_status == GOAT_MODULE_HOST_EXCEPTION) {
+        publish_native_service_error(thread, &memory.call);
         /* A language exception requested through the host is not a broken ABI.
            The operation already happened, so it must never replay on the VM. */
         if (!thread->exception.trace)
@@ -434,7 +444,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
         outcome = MODULE_NATIVE_ERROR;
         goto done;
     }
-    if (memory.call.exit_request.error != EXIT_REQUEST_NONE)
+    if (native_service_failed(&memory.call))
         error = GOAT_ABI_CALL_FAILED;
     if (native_replay_allowed(&memory.call) && !thread->process->exit_requested
         && !thread->process->native_failed && error == GOAT_ABI_CALL_FAILED

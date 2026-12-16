@@ -39,4 +39,8 @@ GOAT_SERVICE(report_frame, 0, void, (void *state, uint32_t function_id),
 GOAT_SERVICE(begin_effect, 0, uint32_t, (void *state),
              begin_effect, g_v1_begin_effect, NULL, NONE, 0)
 
+/* Print one signed decimal integer and the platform line ending, then flush. */
+GOAT_SERVICE(println_int, 0, uint32_t, (void *state, int64_t value),
+             println_int, g_v1_println_int, &builtin_println, OUTPUT, 1)
+
 #undef GOAT_PAIR
