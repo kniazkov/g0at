@@ -366,6 +366,12 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
             builder,
             1,
             U"const goat_module_value_v1 *arguments, goat_module_value_v1 *result) {");
+        if (entry->summary->effects & FUNCTION_EFFECT_OUTPUT)
+            add_static_source(
+                builder,
+                1,
+                U"if (version != GOAT_MODULE_ABI_VERSION || !goat_module_has_println_int(context)) "
+                U"return GOAT_MODULE_ABI_MISMATCH;");
         add_source(builder,
                    1,
                    U"uint32_t status = g_v1_invoke(g_adapter_%zu, version, context, count, "

@@ -1,0 +1,8 @@
+const f = func(x) { println(x); return x; };
+stdout.close();
+try {
+    f(5);
+} catch(e) {
+    if (e != Exceptions.INVALID_OPERATION) throw e;
+    stderr.writeByte(65).flush();
+}

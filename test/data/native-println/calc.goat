@@ -1,0 +1,6 @@
+const calc = func(x) {
+    var y = x * x + 2 * x + 1;
+    println(y);
+    return y * 3;
+};
+println(calc(3));

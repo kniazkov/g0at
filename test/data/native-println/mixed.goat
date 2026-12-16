@@ -1,0 +1,5 @@
+const f = func(x) { println(x); return x; };
+f(3);
+f(1.5);
+f(true);
+f("abc");

@@ -24,3 +24,4 @@ cp "$repo_root/test/data/functional/native_call/program.goat" "$output_dir/progr
 cat "$repo_root/test/data/module-native-values/trace.goat" >> "$output_dir/program.goat"
 CC="$compiler_env" "$interpreter" --save-library "$output_dir/program.goat"
 GOAT_CALL_UNLOAD="$marker_env" "$tests" --native-call-tests "$output_dir/provider.$ext" "$output_dir/program.$ext" "$output_dir/unloaded.txt"
+bash "$repo_root/scripts/check_native_println.sh" "$interpreter" "$output_dir"

@@ -125,12 +125,17 @@ static inline void goat_module_report_frame(const goat_module_context_v1 *contex
     (offsetof(goat_module_services_v1, println_int)                                                \
      + sizeof(((goat_module_services_v1 *)0)->println_int))
 
+/** Check the optional tail before entering a specialization that needs it. */
+static inline int goat_module_has_println_int(const goat_module_context_v1 *context) {
+    return context && context->services
+           && context->services->struct_size >= GOAT_MODULE_PRINTLN_INT_SERVICES_SIZE
+           && context->services->println_int;
+}
+
 /** Optional output service. Propagate failure immediately, including after a partial write. */
 static inline uint32_t goat_module_println_int(const goat_module_context_v1 *context,
                                                int64_t value) {
-    if (!context || !context->services
-        || context->services->struct_size < GOAT_MODULE_PRINTLN_INT_SERVICES_SIZE
-        || !context->services->println_int)
+    if (!goat_module_has_println_int(context))
         return GOAT_MODULE_ABI_MISMATCH;
     return context->services->println_int(context->state, value);
 }

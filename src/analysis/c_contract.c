@@ -5,6 +5,7 @@
 #include "c_contract.h"
 
 #include "access.h"
+#include "builtins/registry.h"
 #include "function_call_graph.h"
 #include "graph/expression.h"
 #include "graph/variable.h"
@@ -37,6 +38,23 @@ static bool static_function_capture(const function_capture_t *capture) {
     return resolve_immutable_function(get_node_child(&capture->declarator->base, 0)) != NULL;
 }
 
+/** An output effect alone proves neither the callee identity nor its argument type.
+ * The body pass checks the representation of every reachable call separately. */
+static bool output_service(const function_summary_t *summary) {
+    if (summary->effects != FUNCTION_EFFECT_OUTPUT)
+        return false;
+    bool found = false;
+    for (const function_effect_call_t *call = summary->effect_calls; call; call = call->next) {
+        const builtin_function_t *builtin = resolve_stable_builtin(get_node_child(call->site, 0));
+        if (builtin && builtin->effects == BUILTIN_EFFECT_OUTPUT) {
+            if (builtin != &builtin_println)
+                return false;
+            found = true;
+        }
+    }
+    return found;
+}
+
 void check_function_c_contract(function_summary_t *summary) {
     uint32_t blockers = C_BLOCKER_BODY;
     bool unsupported = false;
@@ -54,7 +72,7 @@ void check_function_c_contract(function_summary_t *summary) {
     if (result == C_VALUE_UNKNOWN || result == C_VALUE_UNSUPPORTED)
         blockers |= C_BLOCKER_RETURN;
     unsupported |= result == C_VALUE_UNSUPPORTED;
-    if (!function_summary_is_pure(summary))
+    if (!function_summary_is_pure(summary) && !output_service(summary))
         blockers |= C_BLOCKER_EFFECTS;
     for (const function_capture_t *capture = summary->captures; capture; capture = capture->next) {
         if (!static_function_capture(capture) && !capture_native_builtin(summary, capture)) {

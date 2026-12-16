@@ -174,7 +174,8 @@ static int node_to_dot(const node_t *node,
         view = select_function_c_view(get_function_summaries(node));
     uint32_t display_flags = node->flags;
     if (view && !node_has_flag(node, NODE_FLAG_UNREACHABLE))
-        display_flags |= NODE_FLAG_PURE | NODE_FLAG_C_COMPATIBLE;
+        display_flags |=
+            NODE_FLAG_C_COMPATIBLE | (function_summary_is_pure(view) ? NODE_FLAG_PURE : 0);
     bool new_scope = false;
     if (node->scope->id != current_scope_id) {
         new_scope = true;

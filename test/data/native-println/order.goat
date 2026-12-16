@@ -1,0 +1,7 @@
+const log = println;
+const f = func(x) {
+    log(x, ++x);
+    println(x);
+    return x;
+};
+println(f(3));
