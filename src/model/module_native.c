@@ -9,6 +9,7 @@
 #include "lib/memory/allocate.h"
 #include "module/module_guards.h"
 #include "module/module_json_internal.h"
+#include "native_invocation.h"
 #include "native_library.h"
 #include "native_trace.h"
 #include "object.h"
@@ -38,8 +39,7 @@ typedef struct {
     const goat_module_string_v1 *strings;
     size_t count;
     module_native_entry_t entry;
-    exit_request_t exit_request;
-    native_frames_t frames;
+    native_invocation_t call;
 } call_memory_t;
 
 static void *GOAT_MODULE_CALL allocate_memory(void *state, uint64_t size) {
@@ -92,13 +92,21 @@ static uint32_t GOAT_MODULE_CALL request_exit(void *state,
                                               uint32_t type,
                                               int64_t code) {
     call_memory_t *memory = state;
-    submit_exit_request(&memory->exit_request, count == 1 && type == GOAT_MODULE_INTEGER, code);
+    submit_exit_request(&memory->call.exit_request,
+                        count == 1 && type == GOAT_MODULE_INTEGER,
+                        code);
     return GOAT_MODULE_HOST_EXCEPTION;
 }
 
 static void GOAT_MODULE_CALL report_frame(void *state, uint32_t id) {
     call_memory_t *memory = state;
-    record_native_frame(&memory->frames, id);
+    record_native_frame(&memory->call.frames, id);
+}
+
+static uint32_t GOAT_MODULE_CALL begin_effect(void *state) {
+    call_memory_t *memory = state;
+    native_begin_effect(&memory->call);
+    return GOAT_MODULE_SUCCESS;
 }
 
 static const goat_module_services_v1 services = {sizeof(goat_module_services_v1),
@@ -110,7 +118,8 @@ static const goat_module_services_v1 services = {sizeof(goat_module_services_v1)
                                                  to_upper,
                                                  to_lower,
                                                  request_exit,
-                                                 report_frame};
+                                                 report_frame,
+                                                 begin_effect};
 
 static bool contains(const void *base, size_t size, const void *pointer, size_t length) {
     uintptr_t begin = (uintptr_t)base, address = (uintptr_t)pointer;
@@ -332,7 +341,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
         CALLOC(allocation_size_multiply(storage_count, sizeof(*strings)));
     call_memory_t memory = {.strings = strings,
                             .count = storage_count,
-                            .exit_request.initializing = thread->initialization_depth != 0};
+                            .call.exit_request.initializing = thread->initialization_depth != 0};
     module_native_call_status_t outcome = MODULE_NATIVE_FALLBACK;
     for (size_t i = 0; i < actual_count; i++) {
         object_t *arg = peek_object_from_stack(thread->data_stack, actual_count - 1 - i);
@@ -348,7 +357,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
             && goat_module_guard_matches(spec, formal_count, arguments)) {
             if (selected) {
                 outcome = failure(files,
-                                  &memory.frames,
+                                  &memory.call.frames,
                                   function,
                                   "ambiguous native specialization guards",
                                   GOAT_MODULE_BAD_REQUEST,
@@ -375,7 +384,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
     if (!resolved || !memory.entry.adapter) {
         if (binding->required || memory.entry.integrity_failed) {
             outcome = failure(files,
-                              &memory.frames,
+                              &memory.call.frames,
                               function,
                               memory.entry.failure_reason
                                   ? memory.entry.failure_reason
@@ -412,9 +421,9 @@ module_native_call_status_t call_module_native(module_files_t *files,
                                                          &native_status);
     process_execution_resume(thread->process, depth);
     gc_call_wait_end(wait);
-    if (memory.exit_request.error != EXIT_REQUEST_NONE
+    if (memory.call.exit_request.error != EXIT_REQUEST_NONE
         && native_status == GOAT_MODULE_HOST_EXCEPTION) {
-        publish_exit_error(thread, memory.exit_request.error);
+        publish_exit_error(thread, memory.call.exit_request.error);
         /* A language exception requested through the host is not a broken ABI.
            The operation already happened, so it must never replay on the VM. */
         if (!thread->exception.trace)
@@ -422,13 +431,13 @@ module_native_call_status_t call_module_native(module_files_t *files,
                 thread->context,
                 (native_trace_entry_t){module_files_identity(files), file_id, body},
                 code,
-                &memory.frames);
+                &memory.call.frames);
         outcome = MODULE_NATIVE_ERROR;
         goto done;
     }
-    if (memory.exit_request.error != EXIT_REQUEST_NONE)
+    if (memory.call.exit_request.error != EXIT_REQUEST_NONE)
         error = GOAT_ABI_CALL_FAILED;
-    if (memory.exit_request.error == EXIT_REQUEST_NONE && !thread->process->exit_requested
+    if (native_replay_allowed(&memory.call) && !thread->process->exit_requested
         && !thread->process->native_failed && error == GOAT_ABI_CALL_FAILED
         && native_status == GOAT_MODULE_PURE_RETRY
         && module_function_is_pure(files, function->id, formal_count, arguments)) {
@@ -437,7 +446,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
     }
     if (error != GOAT_ABI_OK) {
         outcome = failure(files,
-                          &memory.frames,
+                          &memory.call.frames,
                           function,
                           error == GOAT_ABI_VALUE
                               ? "native result violates declared ABI type or value representation"

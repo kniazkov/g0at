@@ -145,14 +145,19 @@ static void bridge(source_builder_t *builder) {
                       U"static void GOAT_NATIVE_CALL g_v1_frame(void *state, uint32_t id) {");
     add_static_source(builder, 1, U"goat_module_report_frame(state, id);");
     add_static_source(builder, 0, U"}");
+    add_static_source(builder,
+                      0,
+                      U"static uint32_t GOAT_NATIVE_CALL g_v1_begin_effect(void *state) {");
+    add_static_source(builder, 1, U"return goat_module_begin_effect(state);");
+    add_static_source(builder, 0, U"}");
     add_static_source(builder, 0, U"static const goat_native_services_v2_t g_v1_services = {");
     add_static_source(builder,
                       1,
                       U"sizeof(goat_native_services_v2_t), g_v1_allocate, g_v1_deallocate,");
-    add_static_source(
-        builder,
-        1,
-        U"g_v1_deallocate_all, g_v1_space, g_v1_upper, g_v1_lower, g_v1_exit, g_v1_frame");
+    add_static_source(builder,
+                      1,
+                      U"g_v1_deallocate_all, g_v1_space, g_v1_upper, g_v1_lower, g_v1_exit, "
+                      U"g_v1_frame, g_v1_begin_effect");
     add_static_source(builder, 0, U"};");
     add_static_source(
         builder,

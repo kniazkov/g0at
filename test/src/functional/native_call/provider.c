@@ -111,6 +111,14 @@ static uint32_t GOAT_NATIVE_CALL counter(const goat_native_context_v2_t *allocat
     return GOAT_NATIVE_OK;
 }
 
+/** Stand in for a nested output service. The counter is visible to the test host. */
+static uint32_t nested_effect(const goat_native_context_v2_t *context) {
+    uint32_t status = goat_native_begin_effect(context);
+    if (status == GOAT_NATIVE_OK)
+        ++calls;
+    return status;
+}
+
 static uint32_t GOAT_NATIVE_CALL limited(const goat_native_context_v2_t *allocator,
                                          uint32_t version,
                                          uint32_t count,
@@ -118,9 +126,19 @@ static uint32_t GOAT_NATIVE_CALL limited(const goat_native_context_v2_t *allocat
                                          goat_native_value_v2_t *result) {
     goat_native_allocate(allocator, 91);
     (void)version;
-    (void)count;
-    (void)args;
-    (void)result;
+    if (count && args[0].value.integer >= 41) {
+        uint32_t status = nested_effect(allocator);
+        if (status != GOAT_NATIVE_OK)
+            return status;
+        if (args[0].value.integer == 256)
+            return goat_native_request_exit(allocator, 1, GOAT_NATIVE_I64, 256);
+        if (args[0].value.integer == 42)
+            return GOAT_NATIVE_EXTERNAL_ERROR;
+        if (args[0].value.integer == 43) {
+            *result = args[0];
+            return GOAT_NATIVE_OK;
+        }
+    }
     return GOAT_NATIVE_RESOURCE_LIMIT;
 }
 

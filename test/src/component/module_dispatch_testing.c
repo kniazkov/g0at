@@ -37,6 +37,28 @@ static os_condition_t *block_condition;
 static bool fail_resolution;
 static yyjson_val *actions, *specializations;
 
+static uint32_t nested_output(const goat_module_context_v1 *context) {
+    uint32_t status = goat_module_begin_effect(context);
+    if (status == GOAT_MODULE_SUCCESS)
+        fputs("partial", stdout);
+    return status;
+}
+
+static uint32_t GOAT_MODULE_CALL effect_failure(const goat_module_context_v1 *context,
+                                                uint32_t abi,
+                                                uint32_t count,
+                                                const goat_module_value_v1 *args,
+                                                goat_module_value_v1 *result) {
+    (void)result;
+    assert(abi == GOAT_MODULE_ABI_VERSION && count == 1);
+    ++calls;
+    assert(context->services->allocate(context->state, 91));
+    uint32_t status = nested_output(context);
+    if (status != GOAT_MODULE_SUCCESS)
+        return status;
+    return args[0].payload == 41 ? GOAT_MODULE_PURE_RETRY : GOAT_MODULE_EXTERNAL_ERROR;
+}
+
 static uint32_t GOAT_MODULE_CALL first(const goat_module_context_v1 *context,
                                        uint32_t abi,
                                        uint32_t count,
@@ -261,8 +283,15 @@ static void exit_service_prefixes(void) {
     assert(reported == 3);
     goat_native_report_frame(&legacy_context, 4);
     assert(reported == 4);
+    assert(goat_module_begin_effect(&module_context) == GOAT_MODULE_ABI_MISMATCH);
+    assert(goat_native_begin_effect(&legacy_context) == GOAT_NATIVE_ABI_MISMATCH);
+    module.struct_size = GOAT_MODULE_EFFECT_SERVICES_SIZE;
+    legacy.struct_size = GOAT_NATIVE_EFFECT_SERVICES_SIZE;
+    assert(goat_module_begin_effect(&module_context) == GOAT_MODULE_ABI_MISMATCH);
+    assert(goat_native_begin_effect(&legacy_context) == GOAT_NATIVE_ABI_MISMATCH);
     native_memory_t standalone = {0};
     legacy_context = init_native_context(&standalone);
+    assert(goat_native_begin_effect(&legacy_context) == GOAT_NATIVE_BAD_REQUEST);
     assert(goat_native_request_exit(&legacy_context, 1, GOAT_NATIVE_I64, 7)
            == GOAT_NATIVE_BAD_REQUEST);
 }
@@ -285,6 +314,7 @@ static goat_module_adapter_v2 lookup(const char *action) {
                    {"status-mismatch", status_mismatch},
                    {"status-resource", status_resource},
                    {"status-pure-retry", status_pure_retry},
+                   {"effect-failure", effect_failure},
                    {"status-unknown", status_unknown},
                    {"string", allocated_string},
                    {"exit", native_exit},

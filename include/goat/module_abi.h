@@ -90,6 +90,8 @@ typedef struct goat_module_services_v1 {
     /** Optional diagnostic. Report the failed nested callee once per unwind edge,
      * innermost first. The host supplies the outer entry. Never changes status. */
     void(GOAT_MODULE_CALL *report_frame)(void *state, uint32_t function_id);
+    /** Permanently veto replay for this invocation before starting an effect. */
+    uint32_t(GOAT_MODULE_CALL *begin_effect)(void *state);
 } goat_module_services_v1;
 
 typedef struct goat_module_context_v1 {
@@ -114,6 +116,19 @@ static inline void goat_module_report_frame(const goat_module_context_v1 *contex
         && context->services->struct_size >= GOAT_MODULE_FRAME_SERVICES_SIZE
         && context->services->report_frame)
         context->services->report_frame(context->state, function_id);
+}
+
+#define GOAT_MODULE_EFFECT_SERVICES_SIZE                                                           \
+    (offsetof(goat_module_services_v1, begin_effect)                                               \
+     + sizeof(((goat_module_services_v1 *)0)->begin_effect))
+
+/** Propagate any failure before performing the observable action. */
+static inline uint32_t goat_module_begin_effect(const goat_module_context_v1 *context) {
+    if (!context || !context->services
+        || context->services->struct_size < GOAT_MODULE_EFFECT_SERVICES_SIZE
+        || !context->services->begin_effect)
+        return GOAT_MODULE_ABI_MISMATCH;
+    return context->services->begin_effect(context->state);
 }
 
 /** @brief Optional host termination; reject old providers without reading past the prefix. */
