@@ -39,6 +39,8 @@ Before the first observable action, including a partial write, an effectful serv
 
 The optional `println_int` service takes a signed 64-bit integer. The host binds the process stdout before suspending VM execution. The service writes decimal digits with an optional minus sign and the platform line ending under a single stream lease, then flushes before releasing it. A short successful write continues at the first unwritten byte. On failure the adapter propagates `HOST_EXCEPTION` immediately. The host creates the Goat exception after the native chain returns, even if the stream already accepted a prefix.
 
+For a stable built-in `println` with a proven integer first argument, the generated C captures all arguments in source order, calls `println_int` once and checks its status. The result is Goat `null`. Both adapters check the service before entering the body. The specialization retains its output effect and never advertises `GOAT_NATIVE_PURE`. A shadowed or reassigned name does not authorize the service.
+
 <a id="section-23-4"></a>
 
 ## 23.4. Descriptor and identity

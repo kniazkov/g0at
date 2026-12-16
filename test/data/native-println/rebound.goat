@@ -1,0 +1,3 @@
+const f = func(x) { println(x); return x; };
+println = func(n) { print(n + 1); };
+f(3);

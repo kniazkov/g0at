@@ -117,7 +117,9 @@ static c_generation_result_t generate_function(const function_summary_t *summary
         return (c_generation_result_t){.status = C_GENERATION_INVALID_REQUEST,
                                        .failed_node = function};
     if (summary->status != FUNCTION_ANALYZED || summary->c_support != FUNCTION_C_SUPPORTED
-        || summary->c_blockers || !function_summary_is_pure(summary))
+        || summary->c_blockers
+        || (!function_summary_is_pure(summary)
+            && (!definition || summary->effects != FUNCTION_EFFECT_OUTPUT)))
         return (c_generation_result_t){.status = C_GENERATION_NOT_PROVEN, .failed_node = function};
     c_generation_context_t context = {.summary = summary,
                                       .function_name = name,

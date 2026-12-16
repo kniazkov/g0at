@@ -13,7 +13,7 @@
 
 static bool eligible(const function_summary_t *summary) {
     if (summary->status != FUNCTION_ANALYZED || summary->c_support != FUNCTION_C_SUPPORTED
-        || summary->c_blockers || !function_summary_is_pure(summary))
+        || summary->c_blockers || (summary->effects & ~FUNCTION_EFFECT_OUTPUT))
         return false;
     c_generation_context_t context = {.summary = summary};
     return c_generation_signature_supported(&context);

@@ -308,14 +308,12 @@ uint32_t function_summary_flags(const function_summary_set_t *set) {
         if (s->c_support != FUNCTION_C_SUPPORTED)
             flags &= ~NODE_FLAG_C_COMPATIBLE;
     }
-    if (!(flags & NODE_FLAG_PURE))
-        flags &= ~NODE_FLAG_C_COMPATIBLE;
     return flags;
 }
 
 const function_summary_t *select_function_c_view(const function_summary_set_t *set) {
     for (const function_summary_t *s = set->head; s; s = s->next) {
-        if (s->c_support == FUNCTION_C_SUPPORTED && function_summary_is_pure(s))
+        if (s->c_support == FUNCTION_C_SUPPORTED)
             return s;
     }
     return NULL;

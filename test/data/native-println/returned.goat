@@ -1,0 +1,2 @@
+const f=func(x){return println(x);};
+println(f(10));

@@ -55,6 +55,11 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
         builder,
         1,
         U"if (!goat_native_has_memory_services(g_context)) return GOAT_NATIVE_BAD_REQUEST;");
+    if (entry->summary->effects & FUNCTION_EFFECT_OUTPUT)
+        add_static_source(
+            builder,
+            1,
+            U"if (!goat_native_has_println_int(g_context)) return GOAT_NATIVE_ABI_MISMATCH;");
     if (count) {
         add_source(builder, 1, U"if (count < %zu) return GOAT_NATIVE_TYPE_MISMATCH;", count);
         for (size_t i = 0; i < count; i++) {
@@ -170,13 +175,14 @@ void c_emit_native_module(source_builder_t *builder,
                                             : STATIC_STRING(U"0");
             add_source(builder,
                        1,
-                       U"{%zu, %zu, %zu, %s, %s, g_adapter_%zu, 0, GOAT_NATIVE_PURE},",
+                       U"{%zu, %zu, %zu, %s, %s, g_adapter_%zu, 0, %s},",
                        entry->id,
                        entry->function_id,
                        entry->summary->parameter_count,
                        type_tag(c_generation_return_type(&context)),
                        parameters.data,
-                       entry->id);
+                       entry->id,
+                       function_summary_is_pure(entry->summary) ? U"GOAT_NATIVE_PURE" : U"0");
             FREE_STRING(parameters);
         }
         add_static_source(builder, 0, U"};");
