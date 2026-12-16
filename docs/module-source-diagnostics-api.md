@@ -37,8 +37,25 @@ It copies coordinates and retains each module identity before returning, so
 the host can immediately reuse its array. Release the immutable trace with
 `release_exception_trace`.
 
-The current adapter boundary supplies one native entry. The array belongs to
-the runtime and is never passed across the library ABI.
+Both ABI 2 service tables append an optional `report_frame` callback after
+`request_exit`. The helpers `goat_native_report_frame` and
+`goat_module_report_frame` check the table size and callback before use.
+A missing callback leaves the status and outer diagnostic unchanged.
+
+On failure each native caller reports the bytecode function ID of its failed
+callee once, before propagating the status. For a call from the VM into A,
+then B, then C, B reports C and A reports B. The host appends A once. A
+recursive edge reports its callee even when the two IDs are equal.
+The callback records only IDs, without entering the VM or allocating memory.
+Each outer call retains the first 32 nonzero IDs. Unknown IDs consume a slot
+but produce no frame. Later reports cannot displace the original failure.
+
+After native return the host resolves IDs in the active image of the owning
+module. It ignores unknown IDs and uses the outer entry alone if the image
+is unavailable. The host supplies all module identities and coordinates.
+A valid ID identifies a function but does not prove the adapter called it.
+Successful calls and pure retries discard the records. Reporting frames
+cannot turn a backend failure into a catchable exception or authorize replay.
 
 Terminal native backend failures preserve a callee-origin frame before returning
 to the caller, using the same trace and mapping. `[native entry]` explicitly marks

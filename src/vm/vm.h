@@ -26,6 +26,9 @@
  */
 int run(process_t *proc, bytecode_t *code);
 
+/** Borrow the running standalone image only for its owning module identity. */
+const bytecode_t *vm_entry_bytecode(const process_t *process, const module_t *module);
+
 /** @brief Execute one prepared module file through its once-only initialization gate.
  * The process retains the persistent scope and original failure. Included files
  * execute synchronously using fixed local links and never reopen source paths.

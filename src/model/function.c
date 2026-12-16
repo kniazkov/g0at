@@ -16,6 +16,7 @@
 #include "module_native.h"
 #include "native_library.h"
 #include "native_services.h"
+#include "native_trace.h"
 #include "object.h"
 #include "object_state.h"
 #include "process.h"
@@ -371,10 +372,13 @@ static uint32_t GOAT_NATIVE_CALL native_request_exit(void *state,
 }
 
 /** @brief Commits one native result; backend failures never execute the body a second time. */
-static bool
-invoke_native_entry(const goat_native_entry_v2_t *entry, uint16_t count, thread_t *thread) {
+static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
+                                uint16_t count,
+                                thread_t *thread,
+                                native_frames_t *frames) {
     goat_native_value_v2_t *args = count ? CALLOC(count * sizeof(*args)) : NULL;
-    native_memory_t memory = {.exit_request.initializing = thread->initialization_depth != 0,
+    native_memory_t memory = {.frames = frames,
+                              .exit_request.initializing = thread->initialization_depth != 0,
                               .exit_callback = native_request_exit};
     goat_native_context_v2_t native_context = init_native_context(&memory);
     for (uint32_t i = 0; i < count; i++) {
@@ -590,6 +594,18 @@ static bool module_body_ignores_receiver(module_files_t *module,
     return has_return;
 }
 
+static const exception_trace_t *source_trace(thread_t *thread,
+                                             const object_dynamic_function_t *function,
+                                             module_files_t *files,
+                                             const native_frames_t *frames) {
+    native_trace_entry_t outer = {function->access.module,
+                                  function->access.file_id,
+                                  function->first_instr_id};
+    const bytecode_t *code =
+        files ? module_files_bytecode(files) : vm_entry_bytecode(thread->process, outer.module);
+    return resolve_native_trace(thread->context, outer, code, frames);
+}
+
 /** @brief Chooses native execution before allocating a bytecode call context. */
 static bool dynamic_call_impl(object_t *obj,
                               uint16_t arg_count,
@@ -642,16 +658,14 @@ static bool dynamic_call_impl(object_t *obj,
             ? NULL
             : select_native_entry(dfobj, arg_count, thread->data_stack);
     if (entry) {
+        native_frames_t frames = {0};
         if (!native_stack_has_headroom()) {
             retry = true;
-        } else if (invoke_native_entry(entry, arg_count, thread)) {
+        } else if (invoke_native_entry(entry, arg_count, thread, &frames)) {
             return true;
         } else if (!thread->native_status && thread->exception.value) {
             if (!thread->exception.trace)
-                thread->exception.trace = capture_native_exception_trace(thread->context,
-                                                                         dfobj->access.module,
-                                                                         dfobj->access.file_id,
-                                                                         dfobj->first_instr_id);
+                thread->exception.trace = source_trace(thread, dfobj, module, &frames);
             return false;
         } else if (thread->native_status == GOAT_NATIVE_RESOURCE_LIMIT
                    && (entry->flags & GOAT_NATIVE_PURE)) {
@@ -662,10 +676,7 @@ static bool dynamic_call_impl(object_t *obj,
              * this terminal backend failure. It remains a backend error, not a catchable
              * Goat exception, and must never cause a second execution of the body. */
             clear_exception(&thread->exception);
-            thread->exception.trace = capture_native_exception_trace(thread->context,
-                                                                     dfobj->access.module,
-                                                                     dfobj->access.file_id,
-                                                                     dfobj->first_instr_id);
+            thread->exception.trace = source_trace(thread, dfobj, module, &frames);
             return false;
         }
     }

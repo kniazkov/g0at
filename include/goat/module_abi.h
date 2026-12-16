@@ -87,6 +87,9 @@ typedef struct goat_module_services_v1 {
                                              uint32_t count,
                                              uint32_t type,
                                              int64_t code);
+    /** Optional diagnostic. Report the failed nested callee once per unwind edge,
+     * innermost first. The host supplies the outer entry. Never changes status. */
+    void(GOAT_MODULE_CALL *report_frame)(void *state, uint32_t function_id);
 } goat_module_services_v1;
 
 typedef struct goat_module_context_v1 {
@@ -100,6 +103,18 @@ typedef struct goat_module_context_v1 {
 #define GOAT_MODULE_EXIT_SERVICES_SIZE                                                             \
     (offsetof(goat_module_services_v1, request_exit)                                               \
      + sizeof(((goat_module_services_v1 *)0)->request_exit))
+
+#define GOAT_MODULE_FRAME_SERVICES_SIZE                                                            \
+    (offsetof(goat_module_services_v1, report_frame)                                               \
+     + sizeof(((goat_module_services_v1 *)0)->report_frame))
+
+static inline void goat_module_report_frame(const goat_module_context_v1 *context,
+                                            uint32_t function_id) {
+    if (context && context->services
+        && context->services->struct_size >= GOAT_MODULE_FRAME_SERVICES_SIZE
+        && context->services->report_frame)
+        context->services->report_frame(context->state, function_id);
+}
 
 /** @brief Optional host termination; reject old providers without reading past the prefix. */
 static inline uint32_t goat_module_request_exit(const goat_module_context_v1 *context,

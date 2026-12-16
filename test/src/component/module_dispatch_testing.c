@@ -219,6 +219,10 @@ static uint32_t GOAT_MODULE_CALL native_wait(const goat_module_context_v1 *conte
     return GOAT_MODULE_SUCCESS;
 }
 
+static void GOAT_MODULE_CALL save_frame(void *state, uint32_t id) {
+    *(uint32_t *)state = id;
+}
+
 /** Exact optional-prefix boundaries; no extension access with an old provider. */
 static void exit_service_prefixes(void) {
     goat_module_services_v1 module = {0};
@@ -243,6 +247,20 @@ static void exit_service_prefixes(void) {
     legacy.struct_size = GOAT_NATIVE_EXIT_SERVICES_SIZE;
     assert(goat_native_request_exit(&legacy_context, 1, GOAT_NATIVE_I64, 7)
            == GOAT_NATIVE_ABI_MISMATCH);
+    uint32_t reported = 0;
+    module_context.state = legacy_context.state = &reported;
+    module.report_frame = legacy.report_frame = save_frame;
+    module.struct_size = GOAT_MODULE_FRAME_SERVICES_SIZE - 1;
+    legacy.struct_size = GOAT_NATIVE_FRAME_SERVICES_SIZE - 1;
+    goat_module_report_frame(&module_context, 1);
+    goat_native_report_frame(&legacy_context, 2);
+    assert(reported == 0);
+    module.struct_size++;
+    legacy.struct_size++;
+    goat_module_report_frame(&module_context, 3);
+    assert(reported == 3);
+    goat_native_report_frame(&legacy_context, 4);
+    assert(reported == 4);
     native_memory_t standalone = {0};
     legacy_context = init_native_context(&standalone);
     assert(goat_native_request_exit(&legacy_context, 1, GOAT_NATIVE_I64, 7)

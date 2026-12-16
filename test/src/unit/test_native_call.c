@@ -295,6 +295,46 @@ static bool backend_failures(void) {
     return true;
 }
 
+/** @brief Exercise the real adapter boundary with invalid IDs and excessive recursion. */
+static bool reported_frames(void) {
+    for (unsigned mode = 9; mode <= 10; ++mode) {
+        gchar_t source[256];
+        SNPRINTF(source,
+                 256,
+                 U"var f=func(n){throw 42;};var inner=func(){return 1;};"
+                 U"var middle=func(){return 2;};f(%u);",
+                 mode);
+        bytecode_t *code = compile(source);
+        ASSERT(code && code->function_count == 3 && bind_function(code, 0, 4));
+        process_t *proc = create_process();
+        ASSERT(run(proc, code) != 0);
+        thread_t *thread = proc->main_thread;
+        ASSERT(thread->native_attempts == 1 && !thread->native_retries);
+        ASSERT(thread->native_status == (mode == 9 ? GOAT_NATIVE_BAD_REQUEST : GOAT_NATIVE_OK));
+        ASSERT(thread->exception.value == (mode == 9 ? NULL : get_exception_invalid_argument()));
+        const exception_trace_t *trace = thread->exception.trace;
+        /* One unknown nonzero ID consumes a slot but produces no frame. */
+        for (size_t i = 0; i < 32; ++i) {
+            const exception_trace_frame_t *frame = exception_trace_frame(trace, i);
+            size_t ordinal = i == 0 ? 1 : i == 31 ? 0 : 2;
+            ASSERT(frame && frame->native_entry && frame->module == proc->module);
+            ASSERT(frame->instruction == code->functions[ordinal].body);
+        }
+        ASSERT(exception_trace_frame(trace, 32) && !exception_trace_frame(trace, 32)->native_entry);
+        free_bytecode(code);
+        destroy_process(proc);
+    }
+    bytecode_t *code = compile(U"var f=func(n){throw 42;};var caught=0;"
+                               U"try {f(10);} catch(e){caught=1;}");
+    ASSERT(code && bind_function(code, 0, 4));
+    process_t *proc = create_process();
+    ASSERT(!run(proc, code) && integer_variable(proc, U"caught", 1));
+    ASSERT(proc->main_thread->native_attempts == 1 && !proc->main_thread->native_retries);
+    free_bytecode(code);
+    destroy_process(proc);
+    return true;
+}
+
 /** @brief Native origins use the callee identity, never the caller's equal file index. */
 static bool foreign_native_origin(void) {
     bytecode_t *code = compile(U"var f=func(n){throw 123;};");
@@ -572,6 +612,7 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"native call preserves context, stack and numeric edges", native_without_context},
         {"backend failures stop without retry or Goat catch", backend_failures},
         {"native failure preserves foreign callee origin and caller", foreign_native_origin},
+        {"adapter reports bounded nested failure frames", reported_frames},
         {"nested native origins preserve recursion and VM caller", nested_native_origin},
         {"native diagnostics resolve compiled logical source mapping", mapped_native_origin},
         {"noncanonical boolean results are rejected before commit", invalid_boolean_result},

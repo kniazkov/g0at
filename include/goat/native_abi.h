@@ -130,6 +130,9 @@ typedef struct goat_native_services_v2_t {
                                              uint32_t count,
                                              uint32_t type,
                                              int64_t code);
+    /** Optional diagnostic. Report the failed nested callee once per unwind edge,
+     * innermost first. The host supplies the outer entry. Never changes status. */
+    void(GOAT_NATIVE_CALL *report_frame)(void *state, uint32_t function_id);
 } goat_native_services_v2_t;
 
 /** @brief Borrowed host context. State is opaque to native code and thread-confined.
@@ -156,6 +159,18 @@ typedef struct goat_native_context_v2_t {
 #    define GOAT_NATIVE_EXIT_SERVICES_SIZE                                                         \
         (offsetof(goat_native_services_v2_t, request_exit)                                         \
          + sizeof(((goat_native_services_v2_t *)0)->request_exit))
+
+#    define GOAT_NATIVE_FRAME_SERVICES_SIZE                                                        \
+        (offsetof(goat_native_services_v2_t, report_frame)                                         \
+         + sizeof(((goat_native_services_v2_t *)0)->report_frame))
+
+static inline void goat_native_report_frame(const goat_native_context_v2_t *context,
+                                            uint32_t function_id) {
+    if (context && context->services
+        && context->services->struct_size >= GOAT_NATIVE_FRAME_SERVICES_SIZE
+        && context->services->report_frame)
+        context->services->report_frame(context->state, function_id);
+}
 
 /** @brief Requests shared host termination, never a private C/OS exit. */
 static inline uint32_t goat_native_request_exit(const goat_native_context_v2_t *context,
