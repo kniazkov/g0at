@@ -8,8 +8,10 @@
 /** @brief Implements @ref object_vtbl_t::get_prototypes. */
 static object_array_t proto_get_prototypes(const object_t *obj) {
     static object_t *proto = NULL;
-    if (!proto) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         proto = get_numeric_proto();
+        finish_static_publication(&ready);
     }
     object_array_t result = {.items = &proto, .size = 1};
     return result;
@@ -18,9 +20,11 @@ static object_array_t proto_get_prototypes(const object_t *obj) {
 /** @brief Implements @ref object_vtbl_t::get_topology. */
 static object_array_t proto_get_topology(const object_t *obj) {
     static object_t *topology[2] = {0};
-    if (topology[0] == NULL) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         topology[0] = get_numeric_proto();
         topology[1] = get_root_object();
+        finish_static_publication(&ready);
     }
     object_array_t result = {.items = topology, .size = 2};
     return result;

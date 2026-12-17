@@ -1166,3 +1166,8 @@ add_test(NAME integration.file_stream_lifetime COMMAND "${CMAKE_COMMAND}"
 set_tests_properties(integration.file_stream_lifetime PROPERTIES
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/file-stream-lifetime"
   LABELS "integration;file-system;resource-boundary" TIMEOUT 30)
+
+add_executable(process_isolation_testing src/component/process_isolation_testing.c)
+target_link_libraries(process_isolation_testing PRIVATE goat_validation m)
+add_test(NAME core.process_isolation COMMAND process_isolation_testing)
+set_tests_properties(core.process_isolation PROPERTIES LABELS "integration" TIMEOUT 20)

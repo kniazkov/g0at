@@ -8,7 +8,8 @@
 /** @brief Implements @ref object_vtbl_t::get_keys. */
 static object_array_t get_keys(const object_t *obj) {
     static object_t *keys[12] = {NULL};
-    if (!keys[0]) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         keys[0] = get_exception_division_by_zero();
         keys[1] = get_exception_immutable_object();
         keys[2] = get_exception_invalid_argument();
@@ -21,6 +22,7 @@ static object_array_t get_keys(const object_t *obj) {
         keys[9] = get_exception_uninitialized_declaration();
         keys[10] = get_exception_return_outside_function();
         keys[11] = get_exception_exit_during_initialization();
+        finish_static_publication(&ready);
     }
     return (object_array_t){keys, sizeof(keys) / sizeof(*keys)};
 }

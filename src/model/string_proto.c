@@ -189,7 +189,8 @@ static object_array_t get_keys(const object_t *obj) {
                                  NULL,
                                  NULL,
                                  NULL};
-    if (keys[0] == NULL) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         keys[0] = get_string_length();
         keys[1] = get_string_trim();
         keys[2] = get_string_char_at();
@@ -208,6 +209,7 @@ static object_array_t get_keys(const object_t *obj) {
         keys[15] = get_string_format();
         keys[16] = get_to_utf8_key();
         keys[17] = get_from_utf8_key();
+        finish_static_publication(&ready);
     }
     return (object_array_t){keys, sizeof(keys) / sizeof(object_t *)};
 }

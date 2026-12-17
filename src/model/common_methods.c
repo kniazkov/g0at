@@ -71,8 +71,10 @@ string_value_t common_to_string_notation(const object_t *obj) {
 
 object_array_t common_get_prototypes(const object_t *obj) {
     static object_t *root_obj = NULL;
-    if (!root_obj) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         root_obj = get_root_object();
+        finish_static_publication(&ready);
     }
     object_array_t result = {.items = &root_obj, .size = 1};
     return result;

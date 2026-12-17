@@ -54,7 +54,8 @@ object_array_t get_root_binding_keys(void) {
     static object_static_string_t process_keys[process_key_count];
     static object_t *keys[BUILTIN_FUNCTION_COUNT + 2 + type_count + process_key_count];
     static size_t key_count = 0;
-    if (key_count == 0) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         object_array_t builtin = get_builtin_context_keys();
         for (size_t index = 0; index < builtin.size; index++) {
             keys[key_count++] = builtin.items[index];
@@ -66,6 +67,7 @@ object_array_t get_root_binding_keys(void) {
         }
         for (size_t i = 0; i < process_key_count; ++i)
             keys[key_count++] = get_static_string_object(&process_keys[i], process_names[i].data);
+        finish_static_publication(&ready);
     }
     return (object_array_t){keys, key_count};
 }

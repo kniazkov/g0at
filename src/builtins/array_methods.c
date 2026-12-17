@@ -360,9 +360,11 @@ object_array_t get_array_method_keys(void) {
 
     static object_static_string_t names[count];
     static object_t *keys[count];
-    if (!keys[0]) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         for (size_t i = 0; i < count; i++)
             keys[i] = get_static_string_object(&names[i], methods[i].name);
+        finish_static_publication(&ready);
     }
     return (object_array_t){keys, count};
 }

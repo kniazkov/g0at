@@ -64,6 +64,7 @@ typedef struct {
 typedef struct {
     object_t base;
     const builtin_function_t *descriptor;
+    static_publication_t publication;
 } builtin_function_object_t;
 
 /** @brief Initializes static storage once and returns its stable object identity. */
