@@ -6,26 +6,59 @@
 
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #ifdef _WIN32
 #    include <windows.h>
-static SRWLOCK research_lock = SRWLOCK_INIT;
-static CONDITION_VARIABLE research_condition = CONDITION_VARIABLE_INIT;
-#    define RESEARCH_LOCK() AcquireSRWLockExclusive(&research_lock)
-#    define RESEARCH_UNLOCK() ReleaseSRWLockExclusive(&research_lock)
-#    define RESEARCH_WAIT()                                                                        \
-        SleepConditionVariableSRW(&research_condition, &research_lock, INFINITE, 0)
+static atomic_int research_block;
 #else
 #    include <pthread.h>
 static pthread_mutex_t research_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t research_condition = PTHREAD_COND_INITIALIZER;
-#    define RESEARCH_LOCK() pthread_mutex_lock(&research_lock)
-#    define RESEARCH_UNLOCK() pthread_mutex_unlock(&research_lock)
-#    define RESEARCH_WAIT() pthread_cond_wait(&research_condition, &research_lock)
+static int research_block;
 #endif
 
 static atomic_int research_spin, research_sibling;
-static int research_block;
+
+static void park_research_worker(void) {
+#ifdef _WIN32
+    HANDLE gate = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!gate)
+        abort();
+    /* The event is private to this activation and never signaled. */
+    atomic_store(&research_block, 1);
+    (void)WaitForSingleObject(gate, INFINITE);
+    CloseHandle(gate);
+    abort(); /* Success and failure alike must not masquerade as an exit request. */
+#else
+    if (pthread_mutex_lock(&research_lock))
+        abort();
+    research_block = 1;
+    for (;;)
+        if (pthread_cond_wait(&research_condition, &research_lock))
+            abort();
+#endif
+}
+
+static void await_research_park(void) {
+#ifdef _WIN32
+    /* The marker proves the real event exists; no sleep-based scheduling assumption. */
+    while (!atomic_load(&research_block)) {
+        Sleep(0);
+    }
+#else
+    /* Acquiring the lock proves the worker released it in the wait. */
+    for (;;) {
+        if (pthread_mutex_lock(&research_lock))
+            abort();
+        const int ready = research_block;
+        if (pthread_mutex_unlock(&research_lock))
+            abort();
+        if (ready)
+            return;
+    }
+#endif
+}
 
 static bool research_probe(int64_t selector) {
     switch (selector) {
@@ -35,23 +68,14 @@ static bool research_probe(int64_t selector) {
             }
             break;
         case 260:
-            RESEARCH_LOCK();
-            research_block = 1;
-            for (;;)
-                RESEARCH_WAIT();
+            park_research_worker();
+            break;
         case 261:
             while (!atomic_load(&research_spin)) {
             }
             break;
         case 262:
-            /* A successful read under this lock means the worker entered its wait. */
-            for (;;) {
-                RESEARCH_LOCK();
-                int ready = research_block;
-                RESEARCH_UNLOCK();
-                if (ready)
-                    break;
-            }
+            await_research_park();
             break;
         case 263:
             atomic_store(&research_sibling, 1);
