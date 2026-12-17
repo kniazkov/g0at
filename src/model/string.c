@@ -145,8 +145,11 @@ static object_t *prototypes[1];
 
 /** @brief Implements @ref object_vtbl_t::get_prototypes. */
 static object_array_t get_prototypes(const object_t *obj) {
-    if (!prototypes[0])
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         prototypes[0] = get_string_proto();
+        finish_static_publication(&ready);
+    }
     object_array_t result = {.items = prototypes, .size = 1};
     return result;
 }
@@ -154,9 +157,11 @@ static object_array_t get_prototypes(const object_t *obj) {
 /** @brief Implements @ref object_vtbl_t::get_topology. */
 static object_array_t get_topology(const object_t *obj) {
     static object_t *topology[2] = {0};
-    if (topology[0] == NULL) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         topology[0] = get_string_proto();
         topology[1] = get_root_object();
+        finish_static_publication(&ready);
     }
     object_array_t result = {.items = topology, .size = 2};
     return result;
@@ -274,17 +279,19 @@ object_t *find_string_prototype_property(string_view_t name) {
 }
 
 object_t *get_static_string_object(object_static_string_t *storage, const gchar_t *text) {
-    if (!storage->base.vtbl) {
+    if (claim_static_publication(&storage->publication)) {
         storage->base.vtbl = &static_string_vtbl;
         storage->string = (string_view_t){text, STRLEN(text)};
+        finish_static_publication(&storage->publication);
     }
     return &storage->base;
 }
 
 /** @brief Macro to declare a static string object and provide access to it. */
-#define DECLARE_STATIC_STRING(name, string)                                                        \
-    static object_static_string_t name = {{&static_string_vtbl, NULL, NULL, NULL},                 \
-                                          {(string), sizeof(string) / sizeof(gchar_t) - 1}};       \
+#define DECLARE_STATIC_STRING(name, literal)                                                       \
+    static object_static_string_t name = {                                                         \
+        .base = {.vtbl = &static_string_vtbl},                                                     \
+        .string = {(literal), sizeof(literal) / sizeof(gchar_t) - 1}};                             \
     object_t *get_##name() {                                                                       \
         return &name.base;                                                                         \
     }

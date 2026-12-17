@@ -20,11 +20,13 @@ object_array_t get_builtin_context_keys(void) {
 
     static object_static_string_t names[count];
     static object_t *keys[count + 2];
-    if (!keys[0]) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         keys[0] = get_string_exceptions();
         keys[1] = get_string_pi();
         for (size_t i = 0; i < count; i++)
             keys[i + 2] = get_static_string_object(&names[i], functions[i]->name);
+        finish_static_publication(&ready);
     }
     return (object_array_t){keys, count + 2};
 }

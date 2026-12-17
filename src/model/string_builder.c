@@ -174,8 +174,12 @@ static object_array_t get_keys(const object_t *obj) {
 
     static object_static_string_t storage[count];
     static object_t *keys[count];
-    for (size_t i = 0; i < count; ++i)
-        keys[i] = get_static_string_object(&storage[i], methods[i].name);
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
+        for (size_t i = 0; i < count; ++i)
+            keys[i] = get_static_string_object(&storage[i], methods[i].name);
+        finish_static_publication(&ready);
+    }
     return (object_array_t){keys, count};
 }
 

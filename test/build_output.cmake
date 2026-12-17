@@ -195,6 +195,8 @@ file(WRITE "${fixture}/CMakeLists.txt" [=[
 cmake_minimum_required(VERSION 3.13)
 project(shell_failure_fixture C)
 add_executable(goat broken.c)
+# The Debug entrypoints build this runner first. Reach the compiler, not a missing target.
+add_custom_target(process_isolation_testing DEPENDS goat)
 add_custom_target(process_exit_delayed_testing DEPENDS goat)
 add_custom_target(package COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_SOURCE_DIR}/packaged-after-failure")
 ]=])

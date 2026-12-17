@@ -58,9 +58,11 @@ static object_array_t get_topology(const object_t *obj) {
 static object_array_t get_keys(const object_t *obj) {
     static object_static_string_t arguments_key, current_key;
     static object_t *keys[2];
-    if (!keys[0]) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         keys[0] = get_static_string_object(&arguments_key, U"arguments");
         keys[1] = get_static_string_object(&current_key, U"current");
+        finish_static_publication(&ready);
     }
     return (object_array_t){keys, is_prototype(obj) ? 2 : 1};
 }

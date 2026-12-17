@@ -171,8 +171,11 @@ static object_t *prototypes[1];
 
 /** @brief Implements @ref object_vtbl_t::get_prototypes. */
 static object_array_t get_prototypes(const object_t *obj) {
-    if (!prototypes[0])
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         prototypes[0] = get_character_proto();
+        finish_static_publication(&ready);
+    }
     object_array_t result = {.items = prototypes, .size = 1};
     return result;
 }
@@ -180,9 +183,11 @@ static object_array_t get_prototypes(const object_t *obj) {
 /** @brief Implements @ref object_vtbl_t::get_topology. */
 static object_array_t get_topology(const object_t *obj) {
     static object_t *topology[2] = {0};
-    if (topology[0] == NULL) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         topology[0] = get_character_proto();
         topology[1] = get_root_object();
+        finish_static_publication(&ready);
     }
     object_array_t result = {.items = topology, .size = 2};
     return result;

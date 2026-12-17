@@ -120,8 +120,11 @@ static object_t *clone(process_t *process, object_t *obj) {
 /** @brief Arrays expose length as a named property, separate from indexed elements. */
 static object_array_t get_keys(const object_t *obj) {
     static object_t *length_key;
-    if (!length_key)
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         length_key = get_string_length();
+        finish_static_publication(&ready);
+    }
     return (object_array_t){&length_key, 1};
 }
 
@@ -196,17 +199,22 @@ static bool get_boolean_value(const object_t *obj) {
 /** @brief Every array directly inherits from the singleton Array prototype. */
 static object_array_t get_prototypes(const object_t *obj) {
     static object_t *prototype;
-    if (!prototype)
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         prototype = get_array_proto();
+        finish_static_publication(&ready);
+    }
     return (object_array_t){&prototype, 1};
 }
 
 /** @brief Full lookup order is Array, then Object. */
 static object_array_t get_topology(const object_t *obj) {
     static object_t *topology[2];
-    if (!topology[0]) {
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
         topology[0] = get_array_proto();
         topology[1] = get_root_object();
+        finish_static_publication(&ready);
     }
     return (object_array_t){topology, 2};
 }

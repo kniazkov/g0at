@@ -16,6 +16,7 @@
 #include "exception.h"
 #include "goat/unicode.h"
 #include "lib/collections/value.h"
+#include "lib/threads/static_publication.h"
 #include "model_status.h"
 
 typedef struct object_t object_t;
@@ -662,6 +663,7 @@ object_t *get_character_proto(void);
 typedef struct {
     object_t base;
     string_view_t string;
+    static_publication_t publication;
 } object_static_string_t;
 
 /** @brief Initializes once; storage and text must live for the entire process. */
