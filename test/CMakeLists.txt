@@ -1171,3 +1171,10 @@ add_executable(process_isolation_testing src/component/process_isolation_testing
 target_link_libraries(process_isolation_testing PRIVATE goat_validation m)
 add_test(NAME core.process_isolation COMMAND process_isolation_testing)
 set_tests_properties(core.process_isolation PROPERTIES LABELS "integration" TIMEOUT 20)
+
+# Build with the other process component runner in both Debug entrypoints.
+add_executable(process_completion_testing src/component/process_completion_testing.c)
+target_link_libraries(process_completion_testing PRIVATE goat_common)
+add_dependencies(process_isolation_testing process_completion_testing)
+add_test(NAME core.process_completion COMMAND process_completion_testing)
+set_tests_properties(core.process_completion PROPERTIES LABELS "integration" TIMEOUT 20)
