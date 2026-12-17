@@ -35,12 +35,24 @@ void *open_native_library_handle(const char *path, char **diagnostic) {
         *diagnostic = last_error();
         return NULL;
     }
+    /* Bad DLL images can trigger a modal Windows error dialog in unattended
+       hosts. Scope suppression to this thread and preserve the host's flags. */
+    DWORD previous = GetThreadErrorMode();
+    if (!SetThreadErrorMode(previous | SEM_FAILCRITICALERRORS, NULL)) {
+        *diagnostic = last_error();
+        FREE(absolute);
+        return NULL;
+    }
     HMODULE handle =
         LoadLibraryExW(absolute,
                        NULL,
                        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (!handle)
+    DWORD error = handle ? ERROR_SUCCESS : GetLastError();
+    SetThreadErrorMode(previous, NULL);
+    if (!handle) {
+        SetLastError(error);
         *diagnostic = last_error();
+    }
     FREE(absolute);
     return handle;
 }
