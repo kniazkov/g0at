@@ -406,6 +406,7 @@ static void bind_legacy_entry(module_files_t *files, native_library_t *library) 
 typedef struct {
     process_t *process;
     module_file_t *file;
+    module_compilation_t *compilation;
 } research_sibling_t;
 
 static void *run_research_sibling(void *data) {
@@ -417,15 +418,14 @@ static void *run_research_sibling(void *data) {
 static void
 start_research_sibling(const char *path, native_library_t *library, research_sibling_t *sibling) {
     module_sources_t *sources = NULL;
-    module_compilation_t *compilation = NULL;
     module_files_t *files = NULL;
     assert(!module_sources_read(path, false, NULL, &sources, NULL));
-    assert(compile_module_sources(sources, &compilation, NULL));
+    assert(compile_module_sources(sources, &sibling->compilation, NULL));
     sibling->process = create_process();
     assert(sibling->process);
     assert(create_module_files_from_snapshot(sibling->process,
-                                             compilation->metadata,
-                                             compilation->code,
+                                             sibling->compilation->metadata,
+                                             sibling->compilation->code,
                                              &files));
     sibling->file = module_files_main(files);
     const size_t main_file = module_file_id(sibling->file);
@@ -434,7 +434,8 @@ start_research_sibling(const char *path, native_library_t *library, research_sib
                                   (uint32_t)main_file,
                                   sources->files[main_file].path));
     bind_legacy_entry(files, library);
-    free_module_compilation(compilation);
+    /* Module files borrow the bytecode. The sibling owns its compilation
+       until OS-wide exit, just as the main host does during execution. */
     free_module_sources(sources);
     os_thread_t *worker = NULL;
     assert(create_os_thread(&worker, run_research_sibling, sibling, 0) == OS_THREAD_OK);
