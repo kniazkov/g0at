@@ -58,6 +58,7 @@
 #include "test_mutual_recursion.h"
 #include "test_native_compiler.h"
 #include "test_native_conversion.h"
+#include "test_native_links.h"
 #include "test_native_options.h"
 #include "test_node_properties.h"
 #include "test_operation_result.h"
@@ -82,6 +83,7 @@ static test_description_t test_list[] = {
     {"portable filesystem", test_file_system},
     {"portable OS threads", test_os_threads},
     {"module identifiers and imports", test_module_identity},
+    {"native module links", test_native_links},
     {"native execution options", test_native_options},
     {"SHA-256 vectors", test_sha256},
     {"binary roundtrip", test_binary_roundtrip},
