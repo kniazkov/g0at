@@ -4,6 +4,94 @@
  */
 #include "goat/native_abi.h"
 
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdlib.h>
+
+#ifdef _WIN32
+#    include <windows.h>
+static atomic_int research_block;
+#else
+#    include <pthread.h>
+static pthread_mutex_t research_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t research_condition = PTHREAD_COND_INITIALIZER;
+static int research_block;
+#endif
+
+static atomic_int research_spin, research_sibling;
+
+static void park_research_worker(void) {
+#ifdef _WIN32
+    HANDLE gate = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!gate)
+        abort();
+    /* The event is private to this activation and never signaled. */
+    atomic_store(&research_block, 1);
+    (void)WaitForSingleObject(gate, INFINITE);
+    CloseHandle(gate);
+    abort(); /* Success and failure alike must not masquerade as an exit request. */
+#else
+    if (pthread_mutex_lock(&research_lock))
+        abort();
+    research_block = 1;
+    for (;;)
+        if (pthread_cond_wait(&research_condition, &research_lock))
+            abort();
+#endif
+}
+
+static void await_research_park(void) {
+#ifdef _WIN32
+    /* The marker proves the real event exists; no sleep-based scheduling assumption. */
+    while (!atomic_load(&research_block)) {
+        Sleep(0);
+    }
+#else
+    /* Acquiring the lock proves the worker released it in the wait. */
+    for (;;) {
+        if (pthread_mutex_lock(&research_lock))
+            abort();
+        const int ready = research_block;
+        if (pthread_mutex_unlock(&research_lock))
+            abort();
+        if (ready)
+            return;
+    }
+#endif
+}
+
+static bool research_probe(int64_t selector) {
+    switch (selector) {
+        case 259:
+            atomic_store(&research_spin, 1);
+            while (atomic_load(&research_spin)) {
+            }
+            break;
+        case 260:
+            park_research_worker();
+            break;
+        case 261:
+            while (!atomic_load(&research_spin)) {
+            }
+            break;
+        case 262:
+            await_research_park();
+            break;
+        case 263:
+            atomic_store(&research_sibling, 1);
+            while (atomic_load(&research_sibling)) {
+            }
+            break;
+        case 264:
+            while (!atomic_load(&research_sibling)) {
+            }
+            break;
+        default:
+            return false;
+    }
+    return true;
+}
+
 static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_context_v2_t *context,
                                         uint32_t version,
                                         uint32_t count,
@@ -16,6 +104,10 @@ static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_context_v2_t *context,
         return GOAT_NATIVE_HOST_EXCEPTION;
     if (count == 1 && args[0].value.integer == 258) {
         (void)goat_native_request_exit(context, 1, GOAT_NATIVE_I64, 256);
+        *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_I64, .value.integer = 0};
+        return GOAT_NATIVE_OK;
+    }
+    if (count == 1 && args[0].value.integer >= 259 && research_probe(args[0].value.integer)) {
         *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_I64, .value.integer = 0};
         return GOAT_NATIVE_OK;
     }

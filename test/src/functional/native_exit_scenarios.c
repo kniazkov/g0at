@@ -26,6 +26,7 @@
 typedef struct {
     const char *host, *cc, *repository, *fixtures, *cwd;
     yyjson_val *record;
+    const char *research;
 } config_t;
 
 static const char *string(scenario_run_t *r, const char *fmt, ...) {
@@ -233,6 +234,9 @@ static const char *legacy(scenario_run_t *r, config_t *c, const char *root) {
         language_join(r, c->repository, "test/src/functional/native_exit/provider.c"),
         "-o",
         library,
+#ifndef _WIN32
+        c->research ? "-pthread" : NULL,
+#endif
         NULL};
     scenario_command_result_t result = command(r, c, args, 60000);
     REQUIRE(result.exit_code == 0);
@@ -337,6 +341,67 @@ static void body(scenario_run_t *r, void *user) {
         REQUIRE(result.err_size == 0);
 }
 
+static const char *const research_cases[] = {
+    "integration.native_exit.research-loop-vm-last",
+    "integration.native_exit.research-loop-native-last",
+    "integration.native_exit.research-block-vm-last",
+    "integration.native_exit.research-block-native-last",
+    "integration.native_exit.research-loop-vm-sibling",
+    "integration.native_exit.research-loop-native-sibling",
+    "integration.native_exit.research-block-vm-sibling",
+    "integration.native_exit.research-block-native-sibling",
+};
+
+static void research_body(scenario_run_t *r, void *user) {
+    config_t *c = user;
+    const bool sibling = strstr(c->research, "-sibling") != NULL;
+    const bool blocked = strstr(c->research, "-block-") != NULL;
+    const bool native = strstr(c->research, "-native-") != NULL;
+    const char *root = scenario_work_directory(scenario_run_context(r));
+    const char *library = legacy(r, c, root);
+    const char *source = language_join(r, root, "main.goat");
+    const char *input = string(r,
+                               "const probe = func(x) { return x; }; "
+                               "%s spawn(probe, %d); probe(%d); print(\"entered\"); "
+                               "%s print(\"after\");",
+                               sibling ? "probe(264); print(\"sibling-entered;\");" : "",
+                               blocked ? 260 : 259,
+                               blocked ? 262 : 261,
+                               native ? "probe(7);" : "exit(7);");
+    write_text(r, source, input, strlen(input));
+    const char *sibling_source = language_join(r, root, "sibling.goat");
+    const char sibling_program[] = "const probe = func(x) { return x; }; probe(263);";
+    if (sibling)
+        write_text(r, sibling_source, sibling_program, sizeof(sibling_program) - 1);
+    /* Serialize the absolute path with JSON escaping on both platforms. */
+    yyjson_mut_doc *document = yyjson_mut_doc_new(NULL);
+    REQUIRE(document);
+    yyjson_mut_val *object = yyjson_mut_obj(document);
+    yyjson_mut_doc_set_root(document, object);
+    REQUIRE(yyjson_mut_obj_add_str(document, object, "legacyLibrary", library));
+    size_t config_size = 0;
+    char *config_text = yyjson_mut_write(document, 0, &config_size);
+    yyjson_mut_doc_free(document);
+    REQUIRE(config_text);
+    const char *config = language_join(r, root, "config.json");
+    write_text(r, config, config_text, config_size);
+    free(config_text);
+    scenario_command_result_t result =
+        command(r,
+                c,
+                ARGS(c->host, source, config, "required", sibling ? sibling_source : NULL),
+                15000);
+    REQUIRE(result.exit_code == 7 && result.err_size == 0);
+    const char *expected = sibling ? "sibling-entered;entered" : "entered";
+    scenario_require_bytes(r,
+                           "research native exit stdout",
+                           expected,
+                           strlen(expected),
+                           result.out,
+                           result.out_size,
+                           true);
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     if (!fs_arguments(&argc, &argv, NULL))
@@ -362,9 +427,11 @@ int main(int argc, char **argv) {
         yyjson_val *records = yyjson_doc_get_root(doc);
         size_t count = yyjson_arr_size(records);
         if (host && repository && cwd && yyjson_is_arr(records) && count == 27) {
-            config_t *configs = CALLOC((count + 1) * sizeof(*configs));
-            scenario_definition_t *definitions = CALLOC((count + 1) * sizeof(*definitions));
-            configs[0] = (config_t){host, argv[3], repository, argv[7], cwd, NULL};
+            const size_t research_count = sizeof(research_cases) / sizeof(*research_cases);
+            const size_t total = count + 1 + research_count;
+            config_t *configs = CALLOC(total * sizeof(*configs));
+            scenario_definition_t *definitions = CALLOC(total * sizeof(*definitions));
+            configs[0] = (config_t){host, argv[3], repository, argv[7], cwd, NULL, NULL};
             definitions[0] = (scenario_definition_t){"integration.native_exit.exit-prefixes",
                                                      90000,
                                                      prefix,
@@ -372,7 +439,7 @@ int main(int argc, char **argv) {
                                                      NULL};
             for (size_t i = 0; i < count; i++) {
                 yyjson_val *record = yyjson_arr_get(records, i);
-                configs[i + 1] = (config_t){host, argv[3], repository, argv[7], cwd, record};
+                configs[i + 1] = (config_t){host, argv[3], repository, argv[7], cwd, record, NULL};
                 definitions[i + 1] =
                     (scenario_definition_t){yyjson_get_str(yyjson_obj_get(record, "id")),
                                             90000,
@@ -380,13 +447,20 @@ int main(int argc, char **argv) {
                                             configs + i + 1,
                                             NULL};
             }
+            for (size_t i = 0; i < research_count; ++i) {
+                const size_t index = count + 1 + i;
+                configs[index] =
+                    (config_t){host, argv[3], repository, argv[7], cwd, NULL, research_cases[i]};
+                definitions[index] = (scenario_definition_t){research_cases[i],
+                                                             90000,
+                                                             research_body,
+                                                             configs + index,
+                                                             NULL};
+            }
             scenario_options_t options = {.build_directory = argv[5], .data_directory = argv[6]};
             const char *selection[] = {argv[1], argc == 9 ? argv[8] : NULL};
-            result = scenario_registry_main(definitions,
-                                            count + 1,
-                                            argc == 9 ? 2 : 1,
-                                            selection,
-                                            &options);
+            result =
+                scenario_registry_main(definitions, total, argc == 9 ? 2 : 1, selection, &options);
             FREE(definitions);
             FREE(configs);
         } else
