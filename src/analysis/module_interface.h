@@ -21,6 +21,7 @@ typedef struct imported_function_t {
     const char *module, *version;
     uint32_t function_id;
     yyjson_val *record;
+    yyjson_val *owner_metadata;
 } imported_function_t;
 
 /** Arena-owned scope provenance; general object joins may discard this refinement. */
@@ -45,3 +46,11 @@ const lattice_element_t *module_interface_member_at(const lattice_element_t *obj
                                                     string_view_t name,
                                                     arena_t *arena,
                                                     const struct node_t *observer);
+
+/** Return a common ABI-v2 unguarded signature id, not a loaded or selected adapter.
+ * A guarded, ambiguous, or incomplete contract cannot supply this proof. */
+bool imported_native_signature(const imported_function_t *function,
+                               const lattice_element_t *const *args,
+                               size_t count,
+                               const lattice_element_t *result,
+                               uint32_t *id);

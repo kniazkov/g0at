@@ -110,6 +110,7 @@ void add_call_graph_events(analysis_collector_t *collector, const function_call_
             event->function_summary = snapshot;
             event->caller_id = node->id;
             event->limited = edge->kind == CALL_TARGET_LIMIT;
+            event->imported = edge->imported;
             if (edge->target) {
                 event->callee_id = edge->target->id;
                 event->callee_summary =
@@ -117,6 +118,46 @@ void add_call_graph_events(analysis_collector_t *collector, const function_call_
             }
         }
     }
+}
+
+/** Render proof facts without suggesting that a binary adapter has been bound. */
+static string_value_t import_to_string(const imported_call_dependency_t *dependency) {
+    string_value_t module = decode_utf8(dependency->module);
+    string_value_t version = decode_utf8(dependency->version);
+    string_value_t prefix = format_string(U"import %s@%s#%u(",
+                                          module.data,
+                                          version.data,
+                                          (unsigned)dependency->function_id);
+    FREE_STRING(module);
+    FREE_STRING(version);
+    string_builder_t builder;
+    init_string_builder(&builder, 0);
+    append_string_value(&builder, prefix);
+    FREE_STRING(prefix);
+    for (size_t i = 0; i < dependency->argument_count; ++i) {
+        if (i)
+            append_static_string(&builder, U", ");
+        string_value_t argument = lattice_to_string(dependency->argument_types[i]);
+        append_string_value(&builder, argument);
+        FREE_STRING(argument);
+    }
+    append_static_string(&builder, U") -> ");
+    string_value_t result = lattice_to_string(dependency->result_type);
+    append_string_value(&builder, result);
+    FREE_STRING(result);
+    string_value_t suffix = format_string(U" effects-mask=%u binding=%s services=unresolved",
+                                          (unsigned)dependency->effects,
+                                          dependency->unique_binding ? U"unique" : U"alternative");
+    append_string_value(&builder, suffix);
+    FREE_STRING(suffix);
+    if (!dependency->has_native_signature)
+        return append_static_string(&builder, U" native-signature=unproven");
+    suffix = format_string(U" native-signature=#%u mandatory-service-abi=%u",
+                           (unsigned)dependency->specialization_id,
+                           (unsigned)dependency->service_abi);
+    string_value_t text = append_string_value(&builder, suffix);
+    FREE_STRING(suffix);
+    return text;
 }
 
 /** @brief Formats graph-local identities together with their type signatures. */
@@ -131,6 +172,10 @@ static string_value_t graph_event_to_string(const analysis_event_t *event) {
                              event->recursive ? U"recursive" : U"acyclic",
                              event->component_size,
                              event->complete ? U"complete" : U"partial");
+    } else if (event->imported) {
+        string_value_t imported = import_to_string(event->imported);
+        text = format_string(U"f%zu %s -> %s", event->caller_id, caller.data, imported.data);
+        FREE_STRING(imported);
     } else if (event->callee_summary) {
         string_value_t target = function_signature_to_string(event->callee_summary);
         text = format_string(U"f%zu %s -> f%zu %s",

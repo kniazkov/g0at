@@ -10,3 +10,6 @@ node_t *create_module_import_node(arena_t *arena, string_view_t identity, node_t
 
 /** Bind borrowed validated metadata before analysis; NULL leaves the value unknown. */
 void set_module_import_interface(node_t *node, const struct module_interface_t *interface);
+
+/** Borrow the validated interface without executing module initialization. */
+const struct module_interface_t *get_module_import_interface(const node_t *node);
