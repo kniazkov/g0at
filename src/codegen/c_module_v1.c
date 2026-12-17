@@ -4,6 +4,7 @@
  */
 #include "c_module_v1.h"
 
+#include "analysis/function_call_graph.h"
 #include "analysis/native_builtin.h"
 #include "builtins/registry.h"
 #include "c_lowering.h"
@@ -320,6 +321,100 @@ static void bridge(source_builder_t *builder) {
     add_static_source(builder, 0, U"}");
 }
 
+static const char *dependency_kind(const lattice_element_t *type) {
+    switch (function_summary_type(type)->type) {
+        case LATTICE_NULL:
+            return "null";
+        case LATTICE_BOOLEAN:
+            return "boolean";
+        case LATTICE_INTEGER:
+            return "integer";
+        case LATTICE_REAL:
+            return "real";
+        case LATTICE_CHAR:
+            return "character";
+        case LATTICE_STRING:
+            return "string";
+        default:
+            return NULL;
+    }
+}
+
+static yyjson_mut_val *
+dependency_arguments(yyjson_mut_doc *doc, const lattice_element_t *const *types, size_t count) {
+    yyjson_mut_val *args = yyjson_mut_arr(doc);
+    for (size_t i = 0; i < count; ++i) {
+        const char *type = dependency_kind(types[i]);
+        if (!type)
+            return NULL;
+        yyjson_mut_arr_add_str(doc, args, type);
+    }
+    return args;
+}
+
+static void
+collect_import_requirements(yyjson_mut_doc *doc, yyjson_mut_val *plans, const node_t *node) {
+    node = replacement_original(node);
+    if (node->vtbl->type == NODE_FUNCTION_OBJECT && node->bytecode_function_id) {
+        const function_summary_set_t *set = get_function_summaries(node);
+        for (const function_summary_t *summary = set ? set->head : NULL; summary;
+             summary = summary->next) {
+            if (!summary->dependency_edges)
+                continue;
+            yyjson_mut_val *arguments =
+                dependency_arguments(doc, summary->parameter_types, summary->parameter_count);
+            if (!arguments)
+                continue;
+            yyjson_mut_val *slots = yyjson_mut_arr(doc);
+            for (const function_call_edge_t *edge = summary->dependency_edges; edge;
+                 edge = edge->next) {
+                const imported_call_dependency_t *dep = edge->imported;
+                if (!dep || !dep->has_native_signature)
+                    continue;
+                yyjson_mut_val *types =
+                    dependency_arguments(doc, dep->argument_types, dep->argument_count);
+                const char *result = dependency_kind(dep->result_type);
+                if (!types || !result)
+                    continue;
+                yyjson_mut_val *slot = yyjson_mut_obj(doc), *signature = yyjson_mut_obj(doc);
+                yyjson_mut_obj_add_uint(doc, slot, "slot", yyjson_mut_arr_size(slots));
+                yyjson_mut_obj_add_strcpy(doc, slot, "module", dep->module);
+                yyjson_mut_obj_add_strcpy(doc, slot, "version", dep->version);
+                yyjson_mut_obj_add_uint(doc, slot, "functionId", dep->function_id);
+                yyjson_mut_obj_add_uint(doc, slot, "specializationId", dep->specialization_id);
+                yyjson_mut_obj_add_str(doc, signature, "id", "goat.adapter.v2");
+                yyjson_mut_obj_add_val(doc, signature, "arguments", types);
+                yyjson_mut_obj_add_str(doc, signature, "result", result);
+                yyjson_mut_obj_add_val(doc, slot, "signature", signature);
+                /* Broad IO effects do not identify individual optional services. */
+                yyjson_mut_obj_add_uint(doc, slot, "serviceAbi", dep->service_abi);
+                yyjson_mut_arr_append(slots, slot);
+            }
+            if (yyjson_mut_arr_size(slots)) {
+                yyjson_mut_val *plan = yyjson_mut_obj(doc);
+                yyjson_mut_obj_add_uint(doc, plan, "functionId", node->bytecode_function_id);
+                yyjson_mut_obj_add_val(doc, plan, "argumentTypes", arguments);
+                yyjson_mut_obj_add_val(doc, plan, "slots", slots);
+                yyjson_mut_arr_append(plans, plan);
+            }
+        }
+    }
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        collect_import_requirements(doc, plans, get_node_child(node, i));
+}
+
+static yyjson_doc *import_requirements(const node_t *const *roots, size_t count) {
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *plans = yyjson_mut_arr(doc);
+    yyjson_mut_doc_set_root(doc, plans);
+    for (size_t i = 0; i < count; ++i)
+        if (roots[i])
+            collect_import_requirements(doc, plans, roots[i]);
+    yyjson_doc *output = yyjson_mut_arr_size(plans) ? yyjson_mut_doc_imut_copy(doc, NULL) : NULL;
+    yyjson_mut_doc_free(doc);
+    return output;
+}
+
 c_module_v1_output_t
 generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
     c_module_t *module = create_c_module_roots(arena, roots, count);
@@ -386,6 +481,7 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
         add_static_source(builder, 0, U"}");
     }
     output.specializations = yyjson_mut_doc_imut_copy(doc, NULL);
+    output.import_requirements = import_requirements(roots, count);
     yyjson_mut_doc_free(doc);
     output.source = build_source(builder);
     destroy_source_builder(builder);
@@ -397,13 +493,15 @@ void destroy_c_module_v1_output(c_module_v1_output_t *output) {
         return;
     FREE_STRING(output->source);
     yyjson_doc_free(output->specializations);
+    yyjson_doc_free(output->import_requirements);
     *output = (c_module_v1_output_t){0};
 }
 
 string_value_t append_c_module_v1_descriptor(string_view_t source,
                                              const yyjson_doc *metadata,
                                              const yyjson_val *target,
-                                             const yyjson_doc *specializations) {
+                                             const yyjson_doc *specializations,
+                                             const yyjson_doc *import_requirements) {
     if (!metadata || !target || !specializations)
         return (string_value_t){0};
     yyjson_val *main = yyjson_doc_get_root((yyjson_doc *)metadata);
@@ -430,6 +528,11 @@ string_value_t append_c_module_v1_descriptor(string_view_t source,
         root,
         "specializations",
         yyjson_val_mut_copy(doc, yyjson_doc_get_root((yyjson_doc *)specializations)));
+    if (import_requirements)
+        yyjson_mut_obj_add_val(doc,
+                               root,
+                               "importRequirements",
+                               yyjson_val_mut_copy(doc, yyjson_doc_get_root(import_requirements)));
     yyjson_doc *input = yyjson_mut_doc_imut_copy(doc, NULL);
     char *json = NULL;
     size_t length = 0;

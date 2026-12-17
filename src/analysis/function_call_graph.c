@@ -309,6 +309,9 @@ function_call_graph_t *build_function_call_graph(node_t *root, arena_t *arena, s
     function_call_graph_node_t *stack = NULL;
     for (function_call_graph_node_t *node = graph->head; node; node = node->next) {
         reject_alternative_imports(node);
+        /* Keep the same ordered evidence for report and module metadata. No
+           second analysis of the optimized (possibly rewritten) tree. */
+        node->summary->dependency_edges = graph->truncated ? NULL : node->edges;
         if (!node->index)
             visit_component(node, &index, &stack);
     }

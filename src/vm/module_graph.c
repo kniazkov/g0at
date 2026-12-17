@@ -263,13 +263,72 @@ static void check_cycles(module_graph_t *graph) {
 static bool has_references(const node_t *node) {
     if (!node->view.snapshot)
         return false;
-    yyjson_obj_iter iter =
-        yyjson_obj_iter_with(yyjson_obj_get(metadata(node->view.snapshot), "externals"));
+    const yyjson_val *root = metadata(node->view.snapshot);
+    const yyjson_val *variants = yyjson_obj_get(root, "native");
+    for (size_t i = 0; i < yyjson_arr_size(variants); ++i)
+        if (yyjson_arr_size(yyjson_obj_get(yyjson_arr_get(variants, i), "importRequirements")))
+            return true;
+    yyjson_obj_iter iter = yyjson_obj_iter_with(yyjson_obj_get(root, "externals"));
     yyjson_val *key;
     while ((key = yyjson_obj_iter_next(&iter)))
         if (yyjson_obj_get(yyjson_obj_iter_get_val(key), "functionRef"))
             return true;
     return false;
+}
+
+static void
+check_import_references(module_graph_t *graph, size_t owner, const bool *seen, bool incomplete) {
+    const yyjson_val *root = metadata(graph->nodes[owner].view.snapshot);
+    const yyjson_val *variants = yyjson_obj_get(root, "native");
+    const char field[] = "importRequirements";
+    for (size_t i = 0; i < yyjson_arr_size(variants); ++i) {
+        const yyjson_val *plans = yyjson_obj_get(yyjson_arr_get(variants, i), field);
+        for (size_t j = 0; j < yyjson_arr_size(plans); ++j) {
+            const yyjson_val *slots = yyjson_obj_get(yyjson_arr_get(plans, j), "slots");
+            for (size_t k = 0; k < yyjson_arr_size(slots); ++k) {
+                const yyjson_val *slot = yyjson_arr_get(slots, k);
+                size_t target = find(graph,
+                                     yyjson_get_str(yyjson_obj_get(slot, "module")),
+                                     yyjson_get_str(yyjson_obj_get(slot, "version")));
+                if (target == SIZE_MAX || !seen[target]) {
+                    if (incomplete)
+                        graph->nodes[owner].view.references_skipped++;
+                    else
+                        issue(graph,
+                              MODULE_GRAPH_REFERENCE,
+                              owner,
+                              SIZE_MAX,
+                              SIZE_MAX,
+                              field,
+                              sizeof(field) - 1);
+                    continue;
+                }
+                /* The archive graph checks the provider function, not selection or
+                 * binding of a native adapter. A reexport can reach a transitive provider. */
+                const yyjson_val *functions =
+                    yyjson_obj_get(metadata(graph->nodes[target].view.snapshot), "functions");
+                const yyjson_val *id = yyjson_obj_get(slot, "functionId");
+                const yyjson_val *signature = yyjson_obj_get(slot, "signature");
+                size_t arity = yyjson_arr_size(yyjson_obj_get(signature, "arguments"));
+                bool found = false;
+                for (size_t f = 0; target != owner && f < yyjson_arr_size(functions); ++f) {
+                    const yyjson_val *fn = yyjson_arr_get(functions, f);
+                    if (yyjson_equals(id, yyjson_obj_get(fn, "functionId"))) {
+                        found = arity == yyjson_arr_size(yyjson_obj_get(fn, "parameters"));
+                        break;
+                    }
+                }
+                if (!found)
+                    issue(graph,
+                          MODULE_GRAPH_REFERENCE,
+                          owner,
+                          SIZE_MAX,
+                          SIZE_MAX,
+                          field,
+                          sizeof(field) - 1);
+            }
+        }
+    }
 }
 
 /* One reachability walk per owner with references, not per graph node/function.
@@ -302,6 +361,7 @@ static void check_references(module_graph_t *graph) {
                 }
             }
         }
+        check_import_references(graph, owner, seen, incomplete);
         yyjson_obj_iter iter =
             yyjson_obj_iter_with(yyjson_obj_get(metadata(node->view.snapshot), "externals"));
         yyjson_val *key;

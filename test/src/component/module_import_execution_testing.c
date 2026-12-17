@@ -10,8 +10,10 @@
 
 #include "analysis/analysis.h"
 #include "analysis/interpreter.h"
+#include "codegen/native_artifact_validation.h"
 #include "common/module_build.h"
 #include "common/module_compilation.h"
+#include "lib/files/binary_file.h"
 #include "lib/files/io.h"
 #include "lib/memory/allocate.h"
 #include "model/thread.h"
@@ -330,6 +332,24 @@ static int metadata_contract(const char *archive) {
     return result;
 }
 
+/* Exercise the exact offline validator used by native builds, without
+ * loading or invoking the library. */
+static int native_image(const char *json_path, const char *image_path) {
+    size_t size = 0;
+    char *text = read_binary_file(json_path, 16 * 1024 * 1024, &size);
+    yyjson_doc *metadata = NULL;
+    if (text)
+        goat_module_json_read(text, size, GOAT_MODULE_METADATA, &metadata);
+    FREE(text);
+    char *diagnostic = NULL;
+    bool ok = metadata && validate_native_artifact(image_path, metadata, 0, &diagnostic);
+    if (diagnostic)
+        FPRINTF(stderr, "%s\n", diagnostic);
+    FREE(diagnostic);
+    yyjson_doc_free(metadata);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     fs_error_t arguments_error = {0};
     assert(fs_arguments(&argc, &argv, &arguments_error));
@@ -348,6 +368,8 @@ int main(int argc, char **argv) {
         report_contract_counts();
     } else if (argc == 4 && !strcmp(argv[1], "compile"))
         result = compile(argv[2], argv[3], NULL);
+    else if (argc == 4 && !strcmp(argv[1], "native-image"))
+        result = native_image(argv[2], argv[3]);
     else if (argc == 7 && !strcmp(argv[1], "native-build")) {
         module_build_options_t options = {.override_mode = strcmp(argv[4], "descriptor") != 0,
                                           .mode = !strcmp(argv[4], "off")        ? NATIVE_OFF

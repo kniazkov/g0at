@@ -10,13 +10,48 @@
 
 #include <string.h>
 
+static bool import_requirements_valid(const yyjson_val *requirements, int64_t abi) {
+    if (!requirements)
+        return true;
+    if (abi != 2 || !yyjson_is_arr(requirements) || !yyjson_arr_size(requirements))
+        return false;
+    for (size_t i = 0; i < yyjson_arr_size(requirements); ++i) {
+        const yyjson_val *plan = yyjson_arr_get(requirements, i);
+        const yyjson_val *slots = yyjson_obj_get(plan, "slots");
+        const yyjson_val *function = yyjson_obj_get(plan, "functionId");
+        const yyjson_val *types = yyjson_obj_get(plan, "argumentTypes");
+        if (!yyjson_arr_size(slots))
+            return false;
+        for (size_t j = 0; j < i; ++j) {
+            const yyjson_val *other = yyjson_arr_get(requirements, j);
+            if (yyjson_equals(function, yyjson_obj_get(other, "functionId"))
+                && yyjson_equals(types, yyjson_obj_get(other, "argumentTypes")))
+                return false;
+        }
+        for (size_t j = 0; j < yyjson_arr_size(slots); ++j) {
+            const yyjson_val *slot = yyjson_arr_get(slots, j);
+            const yyjson_val *signature = yyjson_obj_get(slot, "signature");
+            const yyjson_val *id = yyjson_obj_get(signature, "id");
+            int64_t index = 0, service_abi = 0;
+            /* Slot index is part of the descriptor contract, not a sortable set. */
+            if (!goat_json_integer(yyjson_obj_get(slot, "slot"), &index) || index < 0
+                || (uint64_t)index != j
+                || !goat_json_integer(yyjson_obj_get(slot, "serviceAbi"), &service_abi)
+                || service_abi != abi || !yyjson_equals_str(id, "goat.adapter.v2"))
+                return false;
+        }
+    }
+    return true;
+}
+
 static goat_module_abi_error validate_variant(const yyjson_val *variant, bool metadata_only) {
     if (!variant)
         return GOAT_ABI_ARGUMENT;
     int64_t abi = 0;
     if (!goat_json_integer(yyjson_obj_get(variant, "goatAbiVersion"), &abi))
         return GOAT_ABI_METADATA;
-    if (!goat_module_guards_validate(yyjson_obj_get(variant, "specializations"), (uint32_t)abi))
+    if (!goat_module_guards_validate(yyjson_obj_get(variant, "specializations"), (uint32_t)abi)
+        || !import_requirements_valid(yyjson_obj_get(variant, "importRequirements"), abi))
         return GOAT_ABI_METADATA;
     /* Offline identity checks may compare old descriptors without admitting a call. */
     if (abi == GOAT_MODULE_ABI_VERSION || (metadata_only && abi == 1))

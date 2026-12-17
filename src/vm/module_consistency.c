@@ -92,10 +92,12 @@ module_consistency_status_t match_module_descriptor_metadata(const yyjson_val *m
         equal_text(yyjson_obj_get(metadata, "name"), yyjson_obj_get(descriptor, "module"))
         && equal_text(yyjson_obj_get(metadata, "version"), yyjson_obj_get(descriptor, "version"))
         && equal_text(yyjson_obj_get(metadata, "mainHash"), yyjson_obj_get(descriptor, "mainHash"));
-    const char *fields[] = {"goatAbiVersion", "target", "specializations"};
-    for (size_t i = 0; equal && i < sizeof(fields) / sizeof(*fields); i++)
-        equal =
-            equal_value(yyjson_obj_get(variant, fields[i]), yyjson_obj_get(descriptor, fields[i]));
+    const char *fields[] = {"goatAbiVersion", "target", "specializations", "importRequirements"};
+    for (size_t i = 0; equal && i < sizeof(fields) / sizeof(*fields); i++) {
+        const yyjson_val *left = yyjson_obj_get(variant, fields[i]);
+        const yyjson_val *right = yyjson_obj_get(descriptor, fields[i]);
+        equal = (!left && !right) || (left && right && equal_value(left, right));
+    }
     yyjson_doc_free(doc);
     return equal ? MODULE_CONSISTENCY_OK : MODULE_CONSISTENCY_DESCRIPTOR;
 }
