@@ -322,6 +322,23 @@ must be safe for all admissible captures, or use supported host-mediated reads
 without assuming their value. Native code is never re-executed on the VM after
 entry. ABI result-type violations are errors.
 
+An ABI 2 variant and its library descriptor may include the same
+`importRequirements` array. The compiler records observed exact imported
+signatures by caller `functionId` and scalar `argumentTypes`, even when the
+caller is not a native export. These records are planning evidence, not proof
+that all calls are covered or that a native adapter may run. Empty evidence is
+omitted; artifacts without the field still work.
+
+Each record has a nonempty `slots` array in analysis observation order. A slot
+has its zero-based index, declared dependency `module` and `version`, provider
+`functionId` and `specializationId`, exact ABI 2 `signature`, and `serviceAbi: 2`
+for the mandatory service prefix. Optional service use is not inferred from
+effects. Readers reject duplicate caller keys, bad slot order, mismatched ABI,
+missing caller IDs, wrong caller arity, and invalid references in the resolved dependency graph.
+The archive and descriptor must agree on field presence, values and array order
+before native calls. Provider resolution, native call admission, and the
+bytecode are unchanged by this field.
+
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value
 satisfying each argument's list, and overlap exists iff every argument has one.

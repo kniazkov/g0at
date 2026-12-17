@@ -100,7 +100,9 @@ typedef struct function_summary_t {
     struct c_expression_proof_t *c_expressions; /**< Arena-owned pointwise expression proofs. */
     c_call_t *c_calls;   /**< Arena-owned generic call records, separate from may-call edges. */
     uint32_t c_blockers; /**< Cached failed/pending checks from the numeric C contract. */
-    size_t iterations;   /**< Fixed-point evaluations; zero for nonrecursive analysis. */
+    /** Final may-call evidence; not used for C eligibility or applied effects. */
+    const struct function_call_edge_t *dependency_edges;
+    size_t iterations; /**< Fixed-point evaluations; zero for nonrecursive analysis. */
 } function_summary_t;
 
 /** @brief Creates an unanalysed record with TOP types and unknown effects/C support. */

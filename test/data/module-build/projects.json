@@ -52,5 +52,23 @@
     },
     "files": {},
     "descriptor": "{\"formatVersion\": 1, \"name\": \"only-dependency\", \"version\": \"1\", \"main\": \"main.goat\", \"native\": {\"mode\": \"required\"}}"
+  },
+  {
+    "name": "import-provider",
+    "source": "external f=func(x){return x+1;}; f(3); external g=func(x){return x*2;}; g(3);",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"dependency\",\"version\":\"1\",\"main\":\"main.goat\",\"native\":{\"mode\":\"required\"}}"
+  },
+  {
+    "name": "import-requirements",
+    "source": "const dep=import \"dependency@1\"; const wrap=func(x,b){if(b){return dep.g(x);}else{return dep.f(x);}}; const local=func(x){return x*x;}; println(wrap(3,true)); println(wrap(3,false)); println(local(4));",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"app\",\"version\":\"1\",\"main\":\"main.goat\",\"native\":{\"mode\":\"required\"}}"
+  },
+  {
+    "name": "import-reexport",
+    "source": "const dep=import \"dependency@1\"; external f=dep.f; external g=dep.g;",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"forwarder\",\"version\":\"1\",\"main\":\"main.goat\"}"
   }
 ]

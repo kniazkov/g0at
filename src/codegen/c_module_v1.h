@@ -9,6 +9,7 @@
 typedef struct {
     string_value_t source;
     yyjson_doc *specializations;
+    yyjson_doc *import_requirements; /**< Optional planning metadata, not callable exports. */
     size_t generated_count, omitted_count;
 } c_module_v1_output_t;
 
@@ -24,4 +25,5 @@ void destroy_c_module_v1_output(c_module_v1_output_t *output);
 string_value_t append_c_module_v1_descriptor(string_view_t source,
                                              const yyjson_doc *metadata,
                                              const yyjson_val *target,
-                                             const yyjson_doc *specializations);
+                                             const yyjson_doc *specializations,
+                                             const yyjson_doc *import_requirements);

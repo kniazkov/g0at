@@ -131,7 +131,8 @@ static bool install_variant(module_compilation_t *compilation,
                             module_build_t *build,
                             const native_toolchain_t *toolchain,
                             const yyjson_doc *target,
-                            const yyjson_doc *specializations) {
+                            const yyjson_doc *specializations,
+                            const yyjson_doc *import_requirements) {
     uint8_t digest[SHA256_SIZE];
     char hash[65];
     sha256(build->native_bytes, build->native_size, digest);
@@ -154,6 +155,11 @@ static bool install_variant(module_compilation_t *compilation,
         variant,
         "specializations",
         yyjson_val_mut_copy(doc, yyjson_doc_get_root((yyjson_doc *)specializations)));
+    if (import_requirements)
+        yyjson_mut_obj_add_val(doc,
+                               variant,
+                               "importRequirements",
+                               yyjson_val_mut_copy(doc, yyjson_doc_get_root(import_requirements)));
     yyjson_mut_val *compiler = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_val(doc, variant, "cCompiler", compiler);
     yyjson_mut_obj_add_strcpy(doc, compiler, "name", toolchain->name);
@@ -255,7 +261,8 @@ static bool build_native(const node_t *const *roots,
         string_value_t source = append_c_module_v1_descriptor(VALUE_TO_VIEW(output.source),
                                                               compilation->metadata,
                                                               yyjson_doc_get_root(target),
-                                                              output.specializations);
+                                                              output.specializations,
+                                                              output.import_requirements);
         if (!source.data) {
             fail(error, "cannot emit native module descriptor");
             goto done;
@@ -321,7 +328,8 @@ static bool build_native(const node_t *const *roots,
                                 context->result,
                                 toolchain,
                                 target,
-                                output.specializations);
+                                output.specializations,
+                                output.import_requirements);
         if (!ok)
             fail(error, "native variant metadata does not match immutable module main content");
         else {
@@ -345,6 +353,7 @@ done:
     destroy_native_toolchain_search(&search);
     FREE_STRING(output.source);
     yyjson_doc_free(output.specializations);
+    yyjson_doc_free(output.import_requirements);
     destroy_arena(arena);
     return ok;
 }

@@ -45,7 +45,7 @@ static bool module_v1_output(arena_t *arena) {
     ((node_t *)first->head->summary->function)->bytecode_function_id = 7;
     ((node_t *)second->head->summary->function)->bytecode_function_id = 91;
     c_module_v1_output_t output = generate_c_module_v1(arena, (const node_t *const *)roots, 2);
-    ASSERT(output.generated_count == 3 && output.specializations);
+    ASSERT(output.generated_count == 3 && output.specializations && !output.import_requirements);
     ASSERT(!STRSTR(output.source.data, U"goat_native_query_v2"));
     yyjson_val *specs = yyjson_doc_get_root(output.specializations);
     ASSERT(yyjson_arr_size(specs) == 3);
@@ -71,14 +71,16 @@ static bool module_v1_output(arena_t *arena) {
     string_value_t source = append_c_module_v1_descriptor(VALUE_TO_VIEW(output.source),
                                                           main,
                                                           yyjson_doc_get_root(platform),
-                                                          output.specializations);
+                                                          output.specializations,
+                                                          output.import_requirements);
     ASSERT(source.data && STRSTR(source.data, U"goat_module_descriptor_v1[]"));
     ASSERT(STRSTR(source.data, U"goat_fn_3_v2"));
     FREE_STRING(source);
     source = append_c_module_v1_descriptor(VALUE_TO_VIEW(output.source),
                                            NULL,
                                            yyjson_doc_get_root(platform),
-                                           output.specializations);
+                                           output.specializations,
+                                           output.import_requirements);
     ASSERT(!source.data);
     yyjson_doc_free(main);
     yyjson_doc_free(platform);

@@ -176,6 +176,128 @@ static void no_native(scenario_run_t *r, yyjson_val *doc) {
     REQUIRE(!native || (yyjson_is_arr(native) && !yyjson_arr_size(native)));
 }
 
+static void
+verify_import_requirements(scenario_run_t *r, configuration_t *c, module_execution_suite_t *suite) {
+    project_t provider = project(r, c, suite, "import-provider");
+    build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
+    bytes_t archive = read_bytes(r, provider.output);
+    project_t app = project(r, c, suite, "import-requirements");
+    const char *dir = language_join(r, module_execution_modules(app.project), "dependency");
+    language_directory(r, dir);
+    language_write(r, language_join(r, dir, "1.gbin"), archive.data, archive.size);
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    archive = read_bytes(r, app.output);
+    yyjson_val *meta = metadata(r, archive);
+    yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
+    yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
+    /* True branch appears first but refers to the second provider function.
+     * Sorting by provider ID instead of preserving slot order breaks this test. */
+    const char expected[] =
+        "[{\"functionId\":1,\"argumentTypes\":[\"integer\",\"boolean\"],\"slots\":["
+        "{\"slot\":0,\"module\":\"dependency\",\"version\":\"1\",\"functionId\":2,"
+        "\"specializationId\":2,"
+        "\"serviceAbi\":2,\"signature\":{\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\"],"
+        "\"result\":\"integer\"}},"
+        "{\"slot\":1,\"module\":\"dependency\",\"version\":\"1\",\"functionId\":1,"
+        "\"specializationId\":1,"
+        "\"serviceAbi\":2,\"signature\":{\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\"],"
+        "\"result\":\"integer\"}}]}]";
+    REQUIRE(yyjson_equals(plans, parse(r, (bytes_t){expected, sizeof(expected) - 1})));
+    yyjson_val *exports = yyjson_obj_get(variant, "specializations");
+    REQUIRE(yyjson_arr_size(exports) == 1);
+    REQUIRE(yyjson_get_uint(yyjson_obj_get(yyjson_arr_get(exports, 0), "functionId")) == 2);
+    binary(r, c, app.output, "6\n4\n16\n");
+
+    const char *library_name = field(r, variant, "library");
+    bytes_t library = part(r, archive, library_name), code = part(r, archive, "bytecode.bin");
+    bytes_t json = part(r, archive, "module.json");
+    const char *work = module_execution_root(app.project);
+    const char *image_path = language_join(r, work, "native-image");
+    const char *json_path = language_join(r, work, "native-metadata.json");
+    language_write(r, image_path, library.data, library.size);
+    language_write(r, json_path, json.data, json.size);
+    const char *image_args[] = {c->host, "native-image", json_path, image_path, NULL};
+    REQUIRE(language_command(r, c->host, image_args, NULL).exit_code == 0);
+
+    const char *keys[] = {"specializationId", "slot", "functionId", "serviceAbi", "module"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) {
+        yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+        yyjson_mut_val *root = yyjson_val_mut_copy(doc, meta);
+        yyjson_mut_doc_set_root(doc, root);
+        yyjson_mut_val *entry = yyjson_mut_arr_get(yyjson_mut_obj_get(root, "native"), 0);
+        yyjson_mut_val *plan =
+            yyjson_mut_arr_get(yyjson_mut_obj_get(entry, "importRequirements"), 0);
+        yyjson_mut_val *slot = yyjson_mut_arr_get(yyjson_mut_obj_get(plan, "slots"), 0);
+        yyjson_mut_val *value =
+            i == 4 ? yyjson_mut_str(doc, "wrong-dep") : yyjson_mut_uint(doc, 42);
+        yyjson_mut_obj_put(i == 2 ? plan : slot, yyjson_mut_str(doc, keys[i]), value);
+        size_t text_size = 0;
+        char *text = yyjson_mut_write(doc, 0, &text_size);
+        yyjson_mut_doc_free(doc);
+        REQUIRE(text);
+        scenario_defer(r, free_malloc, text);
+        language_write(r, json_path, text, text_size);
+        REQUIRE(language_command(r, c->host, image_args, NULL).exit_code != 0);
+
+        /* The first mutation changes a well-formed target ID; only descriptor
+         * agreement can reject it here. Corrupt local links/shape also fail VM preflight. */
+        if (i != 0) {
+            format_zip_entry_t entries[3];
+            format_zip_entry_init(entries, "module.json", text, text_size, false);
+            format_zip_entry_init(entries + 1, "bytecode.bin", code.data, code.size, false);
+            format_zip_entry_init(entries + 2, library_name, library.data, library.size, false);
+            size_t bad_size = 0;
+            char error[256];
+            unsigned char *bad =
+                format_zip_build(entries, 3, NULL, 0, false, &bad_size, error, sizeof(error));
+            REQUIRE(bad);
+            scenario_defer(r, free_malloc, bad);
+            const char *bad_path = language_join(r, work, "invalid.gbin");
+            language_write(r, bad_path, bad, bad_size);
+            const char *binary_args[] = {c->host, "binary", bad_path, NULL};
+            scenario_command_result_t result = language_command(r, c->host, binary_args, NULL);
+            REQUIRE(result.exit_code != 0 && !result.out_size);
+        }
+    }
+
+    build(r, c, app, "off", "descriptor", c->compiler, true);
+    bytes_t plain = read_bytes(r, app.output);
+    yyjson_val *plain_meta = metadata(r, plain);
+    no_native(r, plain_meta);
+    REQUIRE(!strcmp(field(r, meta, "mainHash"), field(r, plain_meta, "mainHash")));
+    equal(r, "native/off bytecode identity", code, part(r, plain, "bytecode.bin"));
+    binary(r, c, app.output, "6\n4\n16\n");
+
+    /* A reexport points to the original provider, not the immediately
+     * imported module. It must remain valid in the pinned dependency graph. */
+    project_t forwarder = project(r, c, suite, "import-reexport");
+    const char *forward_dir =
+        language_join(r, module_execution_modules(forwarder.project), "dependency");
+    language_directory(r, forward_dir);
+    bytes_t provider_archive = read_bytes(r, provider.output);
+    language_write(r,
+                   language_join(r, forward_dir, "1.gbin"),
+                   provider_archive.data,
+                   provider_archive.size);
+    build(r, c, forwarder, "off", "descriptor", c->compiler, true);
+    bytes_t forwarded = read_bytes(r, forwarder.output);
+    const char *app_forward_dir =
+        language_join(r, module_execution_modules(app.project), "forwarder");
+    language_directory(r, app_forward_dir);
+    language_write(r, language_join(r, app_forward_dir, "1.gbin"), forwarded.data, forwarded.size);
+    module_execution_put(app.project,
+                         "main.goat",
+                         "const dep=import \"forwarder@1\";"
+                         "const wrap=func(x,b){if(b){return dep.g(x);}else{return dep.f(x);}};"
+                         "const local=func(x){return x*x;};"
+                         "println(wrap(3,true)); println(wrap(3,false)); println(local(4));");
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    yyjson_val *through = metadata(r, read_bytes(r, app.output));
+    yyjson_val *through_variant = yyjson_arr_get(yyjson_obj_get(through, "native"), 0);
+    REQUIRE(yyjson_equals(plans, yyjson_obj_get(through_variant, "importRequirements")));
+    binary(r, c, app.output, "6\n4\n16\n");
+}
+
 static void run(scenario_run_t *r, void *arg) {
     configuration_t *c = arg;
     const char *which = c->kind;
@@ -271,6 +393,8 @@ static void run(scenario_run_t *r, void *arg) {
             REQUIRE(found && yyjson_get_uint(yyjson_obj_get(found, "file")) == 1);
         }
         binary(r, c, p.output, "42\n");
+    } else if (!strcmp(which, "import-requirements")) {
+        verify_import_requirements(r, c, suite);
     } else if (!strcmp(which, "only-dependency")) {
         project_t dependency = project(r, c, suite, "dependency");
         build(r, c, dependency, "descriptor", "descriptor", c->compiler, true);
@@ -343,7 +467,8 @@ int main(int argc, char **argv) {
                                    "missing-required",
                                    "unsupported-target",
                                    "foreign-target",
-                                   "only-dependency"};
+                                   "only-dependency",
+                                   "import-requirements"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])

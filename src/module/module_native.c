@@ -176,6 +176,29 @@ static bool variant_valid(const yyjson_val *variant) {
     return abi == GOAT_ABI_OK || abi == GOAT_ABI_UNSUPPORTED;
 }
 
+/* These IDs are in the archive's own function table, separately checked
+ * against the bytecode before use. Provider identities can be transitive when
+ * a dependency reexports a function; the complete graph checks those. */
+static bool caller_references(const yyjson_val *variant, const yyjson_val *functions) {
+    const yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
+    for (size_t i = 0; i < yyjson_arr_size(plans); ++i) {
+        const yyjson_val *plan = yyjson_arr_get(plans, i);
+        const yyjson_val *id = yyjson_obj_get(plan, "functionId");
+        const size_t arity = yyjson_arr_size(yyjson_obj_get(plan, "argumentTypes"));
+        bool found = false;
+        for (size_t j = 0; j < yyjson_arr_size(functions); ++j) {
+            const yyjson_val *fn = yyjson_arr_get(functions, j);
+            if (yyjson_equals(id, yyjson_obj_get(fn, "functionId"))) {
+                found = arity == yyjson_arr_size(yyjson_obj_get(fn, "parameters"));
+                break;
+            }
+        }
+        if (!found)
+            return false;
+    }
+    return true;
+}
+
 goat_native_status goat_module_native_validate_diagnostics(const goat_module_container *container,
                                                            goat_native_error *error,
                                                            goat_native_diagnostic callback,
@@ -185,11 +208,13 @@ goat_native_status goat_module_native_validate_diagnostics(const goat_module_con
             callback(GOAT_NATIVE_ARGUMENT, SIZE_MAX, context);
         return finish(error, GOAT_NATIVE_ARGUMENT, SIZE_MAX);
     }
-    yyjson_val *variants =
-        yyjson_obj_get(yyjson_doc_get_root(goat_module_container_metadata(container)), "native");
+    const yyjson_val *metadata = yyjson_doc_get_root(goat_module_container_metadata(container));
+    const yyjson_val *variants = yyjson_obj_get(metadata, "native");
+    const yyjson_val *functions = yyjson_obj_get(metadata, "functions");
     size_t first = SIZE_MAX;
     for (size_t i = 0; i < yyjson_arr_size(variants); i++) {
-        if (!variant_valid(yyjson_arr_get(variants, i))) {
+        const yyjson_val *variant = yyjson_arr_get(variants, i);
+        if (!variant_valid(variant) || !caller_references(variant, functions)) {
             if (first == SIZE_MAX)
                 first = i;
             if (callback)
