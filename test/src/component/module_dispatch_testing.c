@@ -388,6 +388,59 @@ static void cleanup(void *state) {
     ++cleanups;
 }
 
+static void bind_legacy_entry(module_files_t *files, native_library_t *library) {
+    native_function_descriptor_t *function = create_native_function_descriptor(library, 1);
+    assert(function);
+    bytecode_t *code = module_files_bytecode(files);
+    bool bound = false;
+    for (size_t i = 0; i < code->instructions_count; ++i) {
+        if (code->instructions[i].opcode == FUNC) {
+            bound = bind_bytecode_native_function(code, (instr_index_t)i, function);
+            break;
+        }
+    }
+    assert(bound);
+    release_native_function_descriptor(function);
+}
+
+typedef struct {
+    process_t *process;
+    module_file_t *file;
+} research_sibling_t;
+
+static void *run_research_sibling(void *data) {
+    research_sibling_t *sibling = data;
+    (void)run_module_file(sibling->process, sibling->file);
+    abort(); /* The research fixture parks in its own native activation. */
+}
+
+static void
+start_research_sibling(const char *path, native_library_t *library, research_sibling_t *sibling) {
+    module_sources_t *sources = NULL;
+    module_compilation_t *compilation = NULL;
+    module_files_t *files = NULL;
+    assert(!module_sources_read(path, false, NULL, &sources, NULL));
+    assert(compile_module_sources(sources, &compilation, NULL));
+    sibling->process = create_process();
+    assert(sibling->process);
+    assert(create_module_files_from_snapshot(sibling->process,
+                                             compilation->metadata,
+                                             compilation->code,
+                                             &files));
+    sibling->file = module_files_main(files);
+    const size_t main_file = module_file_id(sibling->file);
+    assert(prepare_process_launch(sibling->process,
+                                  module_files_identity(files),
+                                  (uint32_t)main_file,
+                                  sources->files[main_file].path));
+    bind_legacy_entry(files, library);
+    free_module_compilation(compilation);
+    free_module_sources(sources);
+    os_thread_t *worker = NULL;
+    assert(create_os_thread(&worker, run_research_sibling, sibling, 0) == OS_THREAD_OK);
+    /* OS-wide exit reclaims the worker; it is deliberately not joined. */
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--exit-prefixes")) {
         exit_service_prefixes();
@@ -405,7 +458,7 @@ int main(int argc, char **argv) {
     assert(create_os_condition(&block_condition) == OS_THREAD_OK);
     fs_error_t argument_error = {0};
     assert(fs_arguments(&argc, &argv, &argument_error));
-    assert(argc == 4);
+    assert(argc == 4 || argc == 5);
     module_sources_t *sources = NULL;
     module_sources_error_t source_error = {0};
     module_compilation_t *compilation = NULL;
@@ -441,17 +494,12 @@ int main(int argc, char **argv) {
     if (legacy_path) {
         legacy = load_native_library(legacy_path);
         assert(legacy.status == NATIVE_LIBRARY_OK);
-        native_function_descriptor_t *function =
-            create_native_function_descriptor(legacy.library, 1);
-        assert(function);
-        bytecode_t *code = module_files_bytecode(files);
-        for (size_t i = 0; i < code->instructions_count; ++i) {
-            if (code->instructions[i].opcode == FUNC) {
-                assert(bind_bytecode_native_function(code, (instr_index_t)i, function));
-                break;
-            }
-        }
-        release_native_function_descriptor(function);
+        bind_legacy_entry(files, legacy.library);
+    }
+    research_sibling_t sibling = {0};
+    if (argc == 5) {
+        assert(legacy_path);
+        start_research_sibling(argv[4], legacy.library, &sibling);
     }
     bool bound = !legacy_path && strcmp(argv[3], "off") && yyjson_arr_size(specializations);
     bool binding_failure = yyjson_get_bool(yyjson_obj_get(root, "bindingFailure"));

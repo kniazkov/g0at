@@ -702,6 +702,14 @@ foreach(native_exit_case IN ITEMS
   loop-native
   block-vm
   block-native
+  research-loop-vm-last
+  research-loop-vm-sibling
+  research-loop-native-last
+  research-loop-native-sibling
+  research-block-vm-last
+  research-block-vm-sibling
+  research-block-native-last
+  research-block-native-sibling
 )
   goat_scenario(integration.native_exit.${native_exit_case} "integration;native-exit-values-migration" TIMEOUT 110 COMMAND
     "$<TARGET_FILE:native_exit_scenarios>" "integration.native_exit.${native_exit_case}"
@@ -1516,7 +1524,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1937 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1945 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()
