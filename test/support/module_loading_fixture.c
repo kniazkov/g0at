@@ -311,6 +311,28 @@ const char *loading_custom(loading_fixture_t *f,
     archive_t *a = read_archive(f, original);
     yyjson_mut_val *v = variant(r, a), *specs = yyjson_mut_obj_get(v, "specializations");
     REQUIRE(yyjson_mut_is_arr(specs));
+    bool linked = !strncmp(kind, "linked-", 7);
+    if (linked) {
+        /* Ordinary scalar fixture: the application exports f and g, while the
+           first adapter alone consumes the optional table from the host. */
+        const char *result = !strcmp(kind, "linked-mismatch") ? "real" : "integer";
+        unsigned target = !strcmp(kind, "linked-missing") ? 42 : 1;
+        char requirements[512];
+        snprintf(
+            requirements,
+            sizeof(requirements),
+            "[{\"functionId\":1,\"argumentTypes\":[\"integer\"],\"slots\":[{"
+            "\"slot\":0,\"module\":\"link-provider\",\"version\":\"1\",\"functionId\":1,"
+            "\"specializationId\":%u,\"serviceAbi\":2,\"signature\":{\"id\":\"goat.adapter.v2\","
+            "\"arguments\":[\"integer\"],\"result\":\"%s\"}}]}]",
+            target,
+            result);
+        yyjson_doc *parsed = yyjson_read(requirements, strlen(requirements), 0);
+        REQUIRE(parsed);
+        yyjson_mut_val *plans = yyjson_val_mut_copy(a->doc, yyjson_doc_get_root(parsed));
+        yyjson_doc_free(parsed);
+        REQUIRE(yyjson_mut_obj_add_val(a->doc, v, "importRequirements", plans));
+    }
     if (!strcmp(kind, "continuation-function-only") || !strcmp(kind, "continuation-data-only"))
         REQUIRE(yyjson_mut_arr_clear(specs));
     if (nonmatching)
@@ -344,6 +366,12 @@ const char *loading_custom(loading_fixture_t *f,
                 && yyjson_mut_obj_add(description,
                                       yyjson_mut_str(doc, keys[i]),
                                       yyjson_mut_val_mut_copy(doc, values[i])));
+    if (linked)
+        REQUIRE(yyjson_mut_obj_add_val(
+            doc,
+            description,
+            "importRequirements",
+            yyjson_mut_val_mut_copy(doc, yyjson_mut_obj_get(v, "importRequirements"))));
     if (!strcmp(kind, "descriptor-mismatch"))
         REQUIRE(yyjson_mut_obj_put(
             description,
@@ -386,7 +414,7 @@ const char *loading_custom(loading_fixture_t *f,
         "constructor)) static void loaded(void) { mark('L'); }";
     ok = fputs(prefix, file) >= 0;
     bool nonreturning = !strcmp(kind, "nonreturning-loop") || !strcmp(kind, "nonreturning-block");
-    if (nonreturning)
+    if (nonreturning || linked || !strcmp(kind, "link-provider"))
         ok = ok
              && fputs("\n__attribute__((destructor)) static void unloaded(void) { mark('U'); }",
                       file)
@@ -443,6 +471,14 @@ const char *loading_custom(loading_fixture_t *f,
                 ? "for(;;){atomic_signal_fence(memory_order_seq_cst);}}"
             : !strcmp(kind, "nonreturning-block")
                 ? "\n#ifdef _WIN32\nSleep(INFINITE);\n#else\nfor(;;)pause();\n#endif\nreturn 0;}"
+            : linked && i == 0
+                ? "const goat_module_import_table *links=goat_module_imports(c);"
+                  "if(!links || links->count!=1 || !links->slots[0] || !links->slots[0]->adapter)"
+                  "return GOAT_MODULE_ABI_MISMATCH;"
+                  "goat_module_services_v1 services=*c->services;"
+                  "services.imports=links->slots[0];"
+                  "goat_module_context_v1 child={&services,c->state};"
+                  "return links->slots[0]->adapter(&child,abi,n,a,r);}"
             : !strcmp(kind, "bad-status") ? "return GOAT_MODULE_RESOURCE_LIMIT;}"
             : !strcmp(kind, "bad-result") ? "r->tag=GOAT_MODULE_STRING;r->payload=1;return 0;}"
                                           : "r->tag=GOAT_MODULE_INTEGER;r->reserved=0;r->payload=a["

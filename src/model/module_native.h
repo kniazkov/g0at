@@ -15,7 +15,9 @@ typedef struct module_native_entry_t {
     goat_module_adapter_v2 adapter;
     goat_module_readable readable;
     void *readable_state;
-    bool integrity_failed;      /**< Corruption is terminal even in auto mode. */
+    const goat_module_import_table *imports; /**< Snapshot-owned typed table or NULL. */
+    bool link_unavailable; /**< A single specialization is unavailable, not the whole module. */
+    bool integrity_failed; /**< Corruption is terminal even in auto mode. */
     const char *failure_reason; /**< Borrowed stable resolver diagnostic on failure. */
     bool failure_reported;      /**< Resolver already emitted its once-only failure diagnostic. */
 } module_native_entry_t;

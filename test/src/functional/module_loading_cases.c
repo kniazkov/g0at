@@ -42,7 +42,8 @@ typedef enum {
     ALL_SYMBOLS,
     PENDING,
     CONCURRENT_FAILURE,
-    CAUGHT
+    CAUGHT,
+    LINKED_IMPORTS
 } case_kind_t;
 
 typedef struct {
@@ -138,6 +139,7 @@ static const case_t cases[] = {
     {"concurrent-cleaner-fail", CONCURRENT_FAILURE, "auto", "silent"},
     {"caught-auto", CAUGHT, "auto", ""},
     {"caught-required", CAUGHT, "required", ""},
+    {"linked-imports", LINKED_IMPORTS, "auto", ""},
 };
 
 static uint64_t number(scenario_run_t *r, yyjson_val *obj, const char *key) {
@@ -259,17 +261,69 @@ static void continuation_controls(scenario_run_t *r,
     }
 }
 
+static void verify_linked_imports(scenario_run_t *r, loading_fixture_t *f, const char *runner) {
+    const char *graft = loading_graft(f, "link-provider", "external f=func(x){return x*x;};");
+    const char *provider = loading_custom(f, "provider-ordinary", graft, "link-provider", false);
+    const char *original = loading_build(
+        f,
+        "link-consumer",
+        "const dep=import \"link-provider@1\"; external f=func(x){return x*x;};"
+        "external g=func(x){return x*x;}; println(f(7)); println(f(8)); println(g(5));",
+        "required",
+        provider);
+    const char *kinds[] = {"linked-good",
+                           "linked-good",
+                           "linked-missing",
+                           "linked-missing",
+                           "linked-mismatch"};
+    const char *modes[] = {"off", "required", "auto", "required", "auto"};
+    const char *markers[] = {"", "LLCCCCCUU", "LCU", "", ""};
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i) {
+        const char *archive = loading_custom(f, "patched-linked", original, kinds[i], false);
+        archive = copy(r, archive, sibling(r, original, "linked.gbin"));
+        char name[32];
+        snprintf(name, sizeof(name), "linked-imports-%zu", i);
+        loading_owner_t *owner = loading_owner_start(r,
+                                                     runner,
+                                                     loading_fixture_root(f),
+                                                     name,
+                                                     archive,
+                                                     modes[i],
+                                                     "run",
+                                                     NULL);
+        yyjson_val *result = loading_owner_end(owner, i < 3 ? 0 : 1, true, false);
+        REQUIRE(yyjson_is_obj(result));
+        loading_owner_expect_output(owner, i < 3 ? "49\n64\n25\n" : "");
+        loading_owner_expect_calls(owner, markers[i]);
+        REQUIRE(number(r, result, "writes") == (i == 1 ? 2 : i == 2 ? 1 : 0));
+        REQUIRE(number(r, result, "native_successes") == (i == 1 ? 3 : i == 2 ? 1 : 0));
+        REQUIRE(number(r, result, "reports") == (i == 2 ? 1 : 0));
+        REQUIRE(flag(r, result, "terminal") == (i >= 3));
+        if (i == 1)
+            REQUIRE(flag(r, node(r, result, 0), "loaded") && flag(r, node(r, result, 1), "loaded"));
+        if (i >= 3)
+            no_cleaner(r, owner);
+    }
+}
+
 void loading_normal_case_run(scenario_run_t *r,
                              loading_fixture_t *f,
                              const char *runner,
                              size_t index) {
     REQUIRE(index < loading_normal_case_count());
     const case_t *c = cases + index;
+    if (c->kind == LINKED_IMPORTS) {
+        verify_linked_imports(r, f, runner);
+        return;
+    }
     const char *archive = NULL, *output = "49\n64\n", *fault = "run", *cleaner_fault = NULL,
                *owner_name = c->name;
     bool required = !strcmp(c->mode, "required");
     int code = 0;
     switch (c->kind) {
+        case LINKED_IMPORTS:
+            REQUIRE(false);
+            break;
         case OFF:
         case VALID:
             archive = valid(f);
@@ -470,6 +524,9 @@ void loading_normal_case_run(scenario_run_t *r,
     REQUIRE(yyjson_is_obj(result));
     loading_owner_expect_output(owner, output);
     switch (c->kind) {
+        case LINKED_IMPORTS:
+            REQUIRE(false);
+            break;
         case OFF:
             loading_owner_expect_calls(owner, "");
             no_directory(r, result);

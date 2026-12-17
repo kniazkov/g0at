@@ -60,7 +60,15 @@ bool test_native_links(void) {
     ASSERT(tables[2].count == 2 && tables[2].slots[0] == tables + 1
            && tables[2].slots[1] == tables + 3);
     ASSERT(calls == 0);
-    goat_module_context_v1 context = {.state = &tables};
+    goat_module_services_v1 services = {.struct_size = offsetof(goat_module_services_v1, imports)};
+    goat_module_context_v1 context = {.state = &tables, .services = &services};
+    ASSERT(!goat_module_imports(NULL) && !goat_module_imports(&context));
+    services.imports = tables;
+    ASSERT(!goat_module_imports(&context)); /* A legacy host has no readable tail. */
+    services.struct_size = sizeof(services);
+    ASSERT(goat_module_imports(&context) == tables);
+    services.imports = NULL;
+    ASSERT(!goat_module_imports(&context));
     goat_module_value_v1 input = {.tag = integer, .payload = 41}, output = {0};
     ASSERT(tables[0].adapter(&context, GOAT_MODULE_ABI_VERSION, 1, &input, &output)
            == GOAT_MODULE_SUCCESS);
