@@ -15,6 +15,21 @@
 typedef struct function_call_graph_t function_call_graph_t;
 typedef struct function_call_graph_node_t function_call_graph_node_t;
 
+/** An observed intermodule dependency, not permission to generate a direct C call. */
+typedef struct imported_call_dependency_t {
+    const char *module, *version;
+    uint32_t function_id;
+    size_t argument_count;
+    const lattice_element_t **argument_types;
+    const lattice_element_t *result_type;
+    uint32_t effects;
+    bool unique_binding;
+    bool has_native_signature; /**< Metadata evidence only; never a target or admission. */
+    uint32_t specialization_id;
+    uint32_t service_abi; /**< Mandatory service prefix defined by this ABI. Optional services
+                             unknown. */
+} imported_call_dependency_t;
+
 typedef enum {
     CALL_TARGET_USER,
     CALL_TARGET_IMPORTED,
@@ -28,6 +43,7 @@ typedef struct function_call_edge_t {
     const node_t *site;
     function_call_graph_node_t *target;
     call_target_kind_t kind;
+    imported_call_dependency_t *imported;
     uint32_t imported_effects; /**< Complete or unknown bound from applicable metadata. */
 } function_call_edge_t;
 

@@ -96,3 +96,7 @@ void set_module_import_interface(node_t *node, const module_interface_t *interfa
     if (node && node->vtbl->type == NODE_MODULE_IMPORT)
         ((import_t *)node)->interface = interface;
 }
+
+const module_interface_t *get_module_import_interface(const node_t *node) {
+    return node && node->vtbl->type == NODE_MODULE_IMPORT ? ((const import_t *)node)->interface : NULL;
+}

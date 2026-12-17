@@ -9,6 +9,7 @@
 #include "graph/declarations.h"
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
+#include "module/module_guards.h"
 #include "module/module_json_internal.h"
 
 #include <string.h>
@@ -146,7 +147,8 @@ module_interface_member(const lattice_element_t *object, string_view_t name, are
             *imported = (imported_function_t){yyjson_get_str(yyjson_obj_get(owner, "name")),
                                               yyjson_get_str(yyjson_obj_get(owner, "version")),
                                               (uint32_t)integer(id),
-                                              record};
+                                              record,
+                                              owner};
             known_function_element_t *function = alloc_zeroed_from_arena(arena, sizeof(*function));
             function->base.type = LATTICE_KNOWN_FUNCTION;
             function->imported = imported;
@@ -284,6 +286,82 @@ const lattice_element_t *interpret_imported_call(const imported_function_t *func
     if (result->type == LATTICE_BOTTOM)
         state->control_flow = FLOW_UNREACHABLE;
     return result;
+}
+
+static uint32_t scalar_tag(const lattice_element_t *value) {
+    switch (function_summary_type(value)->type) {
+        case LATTICE_NULL:
+            return GOAT_MODULE_NULL;
+        case LATTICE_INTEGER:
+            return GOAT_MODULE_INTEGER;
+        case LATTICE_REAL:
+            return GOAT_MODULE_REAL;
+        case LATTICE_STRING:
+            return GOAT_MODULE_STRING;
+        case LATTICE_BOOLEAN:
+            return GOAT_MODULE_BOOLEAN;
+        case LATTICE_CHAR:
+            return GOAT_MODULE_CHARACTER;
+        default:
+            return UINT32_MAX;
+    }
+}
+
+bool imported_native_signature(const imported_function_t *function,
+                               const lattice_element_t *const *args,
+                               size_t count,
+                               const lattice_element_t *result,
+                               uint32_t *id) {
+    const uint32_t result_tag = scalar_tag(result);
+    if (result_tag == UINT32_MAX)
+        return false;
+    bool found = false;
+    uint32_t shared_identity = 0;
+    size_t i, n;
+    yyjson_val *variant;
+    yyjson_arr_foreach(yyjson_obj_get(function->owner_metadata, "native"), i, n, variant) {
+        if (integer(yyjson_obj_get(variant, "goatAbiVersion")) != GOAT_MODULE_ABI_VERSION)
+            continue;
+        size_t j, m;
+        yyjson_val *candidate;
+        bool within_variant = false;
+        yyjson_arr_foreach(yyjson_obj_get(variant, "specializations"), j, m, candidate) {
+            if (integer(yyjson_obj_get(candidate, "functionId")) != function->function_id)
+                continue;
+            yyjson_val *signature = yyjson_obj_get(candidate, "signature");
+            yyjson_val *parameters = yyjson_obj_get(signature, "arguments");
+            yyjson_val *when = yyjson_obj_get(candidate, "when");
+            yyjson_val *guard_types = yyjson_obj_get(when, "argumentTypes");
+            if (!text_is(yyjson_obj_get(signature, "id"), "goat.adapter.v2")
+                || goat_module_scalar_tag(yyjson_obj_get(signature, "result")) != result_tag
+                || !yyjson_is_arr(parameters) || yyjson_arr_size(parameters) != count
+                || !yyjson_is_arr(guard_types) || yyjson_arr_size(guard_types) != count)
+                continue;
+            bool exact = true;
+            for (size_t arg = 0; arg < count; ++arg) {
+                uint32_t tag = scalar_tag(args[arg]);
+                exact &= tag != UINT32_MAX
+                         && goat_module_scalar_tag(yyjson_arr_get(parameters, arg)) == tag
+                         && goat_module_scalar_tag(yyjson_arr_get(guard_types, arg)) == tag;
+            }
+            if (!exact)
+                continue;
+            /* No runtime or platform guard is evaluated in analysis. */
+            if (yyjson_arr_size(yyjson_obj_get(when, "conditions")))
+                continue;
+            uint32_t specialization =
+                (uint32_t)integer(yyjson_obj_get(candidate, "specializationId"));
+            if (within_variant || (found && shared_identity != specialization))
+                return false;
+            within_variant = found = true;
+            shared_identity = specialization;
+        }
+        if (!within_variant)
+            return false;
+    }
+    if (found)
+        *id = shared_identity;
+    return found;
 }
 
 const lattice_element_t *module_interface_member_at(const lattice_element_t *object,

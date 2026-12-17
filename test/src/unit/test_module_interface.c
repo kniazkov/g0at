@@ -86,7 +86,7 @@ static bool test_contract_invalidation(void) {
         snprintf(json, sizeof(json), "{\"analysis\":{\"summaries\":[%s]}}", contracts[i]);
         yyjson_doc *doc = raw(json);
         ASSERT(doc);
-        imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc)};
+        imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc), NULL};
         abstract_state_t *state = create_abstract_state(arena);
         state->module_constants = true;
         declarator_t items = {.base = {.vtbl = &constant}};
@@ -135,7 +135,7 @@ static bool test_operator_contract_selection(void) {
             "{\"when\":{\"arguments\":[{\"type\":\"object\"}]},"
             "\"effects\":{\"may\":[],\"unknown\":true}}]}}");
     ASSERT(doc);
-    imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc)};
+    imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc), NULL};
     abstract_state_t *state = create_abstract_state(arena);
     declarator_t captured = {0};
     const lattice_element_t *domains[] = {make_integer_element(),
@@ -181,7 +181,7 @@ static bool test_nullable_contracts(void) {
                  cases[i].guard);
         yyjson_doc *doc = raw(json);
         ASSERT(doc);
-        imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc)};
+        imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc), NULL};
         abstract_state_t *state = create_abstract_state(arena);
         const lattice_element_t *arg = make_nullable_element(arena, cases[i].payload);
         uint32_t effects;
@@ -213,7 +213,7 @@ bool test_module_interface_calls() {
             "{\"when\":{\"arguments\":[{\"type\":\"real\",\"value\":\"7ff0000000000001\"}]},"
             "\"result\":{\"type\":\"boolean\",\"value\":true}}]}}");
     ASSERT(doc);
-    imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc)};
+    imported_function_t function = {"owner", "1", 1, yyjson_doc_get_root(doc), NULL};
     abstract_state_t *state = create_abstract_state(arena);
     const lattice_element_t *args[] = {make_integer_constant_element(arena, 3), make_top_element()};
     uint32_t effects;

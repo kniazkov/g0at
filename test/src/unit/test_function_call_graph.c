@@ -6,10 +6,12 @@
 
 #include "analysis/analysis.h"
 #include "analysis/function_call_graph.h"
+#include "analysis/module_interface.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
 #include "goat/unicode.h"
 #include "graph/expression.h"
+#include "graph/module_import.h"
 #include "lib/memory/allocate.h"
 #include "test_macro.h"
 
@@ -35,7 +37,83 @@ static const analysis_event_t *signature_at(const analysis_collector_t *collecto
     return NULL;
 }
 
+static bool imported_dependencies_in_report(void) {
+    arena_t *arena = create_arena(16);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"const m = \"lib@1\";\n"
+                      U"const caller = func(x){ return m.id(x); };\n"
+                      U"const dead = func(x){ if(false) return m.id(x); return x; };\n"
+                      U"const changing = func(x){ return m.replaced(x); };\n"));
+    ASSERT(root);
+    const char json[] =
+        "{\"name\":\"lib\",\"version\":\"1\",\"functions\":[{\"functionId\":7,"
+        "\"analysis\":{\"summaries\":[{\"when\":{\"arguments\":[{\"type\":\"integer\"}]},"
+        "\"result\":{\"type\":\"integer\"},\"effects\":{\"unknown\":false,\"may\":[]}}]}}],"
+        "\"externals\":{\"id\":{\"functionId\":7,\"mutable\":false},"
+        "\"replaced\":{\"functionId\":7,\"mutable\":true}},"
+        "\"native\":[{\"goatAbiVersion\":2,\"specializations\":["
+        "{\"specializationId\":12,\"functionId\":7,\"signature\":{"
+        "\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\"],\"result\":\"integer\"},"
+        "\"when\":{\"argumentTypes\":[\"integer\"]}}]}]}";
+    yyjson_doc *document = yyjson_read(json, sizeof(json) - 1, YYJSON_READ_NUMBER_AS_RAW);
+    ASSERT(document);
+    const module_interface_t interface = {yyjson_doc_get_root(document), NULL, NULL};
+    // Module compilation normally lowers 'import "lib@1"' before parsing the remaining tokens.
+    node_t *binding = get_node_child(get_node_child(root, 0), 0);
+    ASSERT(binding && binding->vtbl->type == NODE_CONSTANT_DECLARATOR);
+    node_t *literal = get_node_child(binding, 0);
+    node_t *import = create_module_import_node(arena, (string_view_t){U"lib@1", 5}, literal);
+    set_module_import_interface(import, &interface);
+    ASSERT(replace_child_node(binding, literal, import));
+    options_t *options = create_options();
+    analysis_collector_t *collector = create_analysis_collector(arena);
+    ASSERT(!analyze(root, &memory, options, collector));
+    // Seed independent caller signatures without letting a prior unknown-effect call erase them.
+    const lattice_element_t *integer_arg = make_integer_element();
+    const lattice_element_t *real_arg = make_real_element();
+    for (size_t i = 1; i < 4; ++i) {
+        node_t *declaration = get_node_child(get_node_child(root, i), 0);
+        node_t *function = get_node_child(declaration, 0);
+        ASSERT(function && function->vtbl->type == NODE_FUNCTION_OBJECT);
+        function_summary_set_t *set = get_function_summaries(function);
+        register_function_specialization(set, &integer_arg, 1);
+        if (i == 1)
+            register_function_specialization(set, &real_arg, 1);
+    }
+    add_call_graph_events(collector, build_function_call_graph(root, arena, 12));
+    const analysis_event_t *integer =
+        signature_at(collector, ANALYSIS_CALL_EDGE, 2, LATTICE_INTEGER);
+    const analysis_event_t *real = signature_at(collector, ANALYSIS_CALL_EDGE, 2, LATTICE_REAL);
+    ASSERT(integer && integer->imported && real && real->imported);
+    ASSERT(integer->imported->function_id == 7 && integer->imported->unique_binding);
+    ASSERT(integer->imported->has_native_signature && integer->imported->specialization_id == 12);
+    ASSERT(integer->imported->service_abi == 2 && !real->imported->has_native_signature);
+    ASSERT(integer->imported->argument_count == 1
+           && integer->imported->argument_types[0]->type == LATTICE_INTEGER);
+    ASSERT(integer->imported->result_type->type == LATTICE_INTEGER
+           && integer->imported->effects == FUNCTION_EFFECT_NONE);
+    ASSERT(real->imported->argument_types[0]->type == LATTICE_REAL
+           && real->imported->result_type->type == LATTICE_TOP
+           && real->imported->effects == FUNCTION_EFFECT_UNKNOWN);
+    ASSERT(!at(collector, ANALYSIS_CALL_EDGE, 3));
+    const analysis_event_t *changed = at(collector, ANALYSIS_CALL_EDGE, 4);
+    ASSERT(changed && !changed->imported);
+    string_value_t report = analysis_collector_to_text(collector);
+    ASSERT(STRSTR(report.data, U"import lib@1#7("));
+    ASSERT(
+        STRSTR(report.data, U"services=unresolved native-signature=#12 mandatory-service-abi=2"));
+    ASSERT(STRSTR(report.data, U"services=unresolved native-signature=unproven"));
+    FREE_STRING(report);
+    destroy_options(options);
+    yyjson_doc_free(document);
+    destroy_arena(arena);
+    return true;
+}
+
 bool test_call_graph_discovery() {
+    ASSERT(imported_dependencies_in_report());
     arena_t *arena = create_arena(16);
     parser_memory_t memory = {arena, arena, arena, arena};
     node_t *root = parse_analysis_test_program(
