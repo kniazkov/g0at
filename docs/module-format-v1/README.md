@@ -336,8 +336,22 @@ for the mandatory service prefix. Optional service use is not inferred from
 effects. Readers reject duplicate caller keys, bad slot order, mismatched ABI,
 missing caller IDs, wrong caller arity, and invalid references in the resolved dependency graph.
 The archive and descriptor must agree on field presence, values and array order
-before native calls. Provider resolution, native call admission, and the
-bytecode are unchanged by this field.
+before native calls. The bytecode is unchanged by this field.
+
+On the first matching call of an actual export with an import plan, the native
+loader checks the entire forward closure using only the pinned snapshot. It
+requires the provider specialization ID, function ID, scalar signature and
+unconditional type guard to match. It checks all required artifacts before
+loading any of them. Missing compatible code falls back before entry in
+`auto` (and fails in `required`); conflicting signatures or corrupted artifacts
+are errors, not an instruction to retry. Analysis-only plans do not load anything.
+
+`goat_module_services_v1` has an optional, size-gated `imports` tail; use
+`goat_module_imports(context)`, which returns null for older hosts and unlinked
+calls. Entries point to the callee and its own ordered slots. The invocation
+borrows immutable tables and libraries; neither escapes the snapshot or
+reenters the VM. Native exporters not using imports keep their previous ABI
+prefix and lazy behavior.
 
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value

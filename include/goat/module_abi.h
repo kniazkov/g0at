@@ -68,6 +68,8 @@ typedef struct goat_module_value_v1 {
  * block. Only the outer owner bulk-releases after consuming the result. State is
  * opaque and call-confined. Character services use pinned Unicode 17.0.0.
  */
+struct goat_module_import_table;
+
 typedef struct goat_module_services_v1 {
     uint32_t struct_size;
     uint32_t reserved;
@@ -77,6 +79,8 @@ typedef struct goat_module_services_v1 {
 #include "native_services.def"
 #undef GOAT_SERVICE
 #undef GOAT_SERVICE_MODULE
+    /** Optional invocation-local view; never access it without a size check. */
+    const struct goat_module_import_table *imports;
 } goat_module_services_v1;
 
 typedef struct goat_module_context_v1 {
@@ -167,6 +171,25 @@ typedef uint32_t(GOAT_MODULE_CALL *goat_module_adapter_v2)(const goat_module_con
                                                            uint32_t argument_count,
                                                            const goat_module_value_v1 *arguments,
                                                            goat_module_value_v1 *result);
+
+/** Each slot carries the callee and its own import table. Tables and images
+ * remain live for the complete outer invocation, never beyond its snapshot. */
+typedef struct goat_module_import_table {
+    goat_module_adapter_v2 adapter;
+    size_t count;
+    const struct goat_module_import_table *const *slots;
+} goat_module_import_table;
+
+#define GOAT_MODULE_IMPORT_SERVICES_SIZE                                                           \
+    (offsetof(goat_module_services_v1, imports) + sizeof(((goat_module_services_v1 *)0)->imports))
+
+static inline const goat_module_import_table *
+goat_module_imports(const goat_module_context_v1 *context) {
+    return context && context->services
+                   && context->services->struct_size >= GOAT_MODULE_IMPORT_SERVICES_SIZE
+               ? context->services->imports
+               : NULL;
+}
 
 GOAT_MODULE_ASSERT(sizeof(goat_module_value_v1) == 16, "module value size");
 GOAT_MODULE_ASSERT(offsetof(goat_module_value_v1, payload) == 8, "module payload offset");

@@ -128,6 +128,7 @@ static const goat_module_services_v1 services = {
 #include "goat/native_services.def"
 #undef GOAT_SERVICE
 #undef GOAT_SERVICE_MODULE
+    NULL,
 };
 
 static bool contains(const void *base, size_t size, const void *pointer, size_t length) {
@@ -401,7 +402,8 @@ module_native_call_status_t call_module_native(module_files_t *files,
                               GOAT_MODULE_EXTERNAL_ERROR,
                               thread);
         } else {
-            binding->unavailable = true;
+            if (!memory.entry.link_unavailable)
+                binding->unavailable = true;
             if (!memory.entry.failure_reported) {
                 diagnostic(files, function->id, "native library unavailable; using VM", thread);
                 FPRINTF(stderr, "%s\n", thread->native_diagnostic);
@@ -411,7 +413,15 @@ module_native_call_status_t call_module_native(module_files_t *files,
         }
         goto done;
     }
+    /* Services have a size-gated optional tail. Older adapters continue to see
+       the original prefix, and separate invocations never overwrite each other. */
+    goat_module_services_v1 invocation_services;
     goat_module_context_v1 context = {&services, &memory};
+    if (memory.entry.imports) {
+        invocation_services = services;
+        invocation_services.imports = memory.entry.imports;
+        context.services = &invocation_services;
+    }
     goat_module_value_v1 result;
     uint32_t native_status;
     uint32_t result_tag =

@@ -5,17 +5,26 @@
 #include "module_loading.h"
 
 #include "codegen/native_artifact.h"
+#include "codegen/native_artifact_validation.h"
 #include "lib/hash/sha256.h"
 #include "lib/memory/allocate.h"
 #include "model/module_library.h"
 #include "model/process.h"
 #include "module/module_native.h"
+#include "module_native_links.h"
 
 #include <goat/module_abi.h>
 #include <stdio.h>
 #include <string.h>
 
 typedef struct loading_run_t loading_run_t;
+
+typedef struct linked_entry_t {
+    struct linked_entry_t *next;
+    uint32_t specialization;
+    module_link_status_t status;
+    module_native_entry_t entry;
+} linked_entry_t;
 
 typedef struct {
     loading_run_t *run;
@@ -26,7 +35,8 @@ typedef struct {
     module_library_t *library;
     module_loading_statistics_t statistics;
     char *failure;
-    bool corrupt;
+    bool corrupt, linked_verified;
+    linked_entry_t *links;
 } loading_module_t;
 
 struct loading_run_t {
@@ -36,6 +46,8 @@ struct loading_run_t {
     bool owns_cleanup, cleaner_failed;
     os_mutex_t *mutex;
     loading_module_t *modules;
+    const yyjson_val **variants;
+    arena_t *link_storage;
     size_t count;
 };
 
@@ -60,6 +72,8 @@ static void destroy_run(void *state) {
         release_module_library(run->modules[i].library);
         FREE(run->modules[i].failure);
     }
+    destroy_arena(run->link_storage);
+    FREE(run->variants);
     FREE(run->modules);
     if (run->owns_cleanup)
         destroy_cleanup_service(run->cleanup);
@@ -108,6 +122,11 @@ static void fail_module(loading_module_t *module, const char *reason, bool corru
     else
         FPRINTF(stderr, "%s\n", message);
     FREE(message);
+}
+
+static void opened_library(module_library_stage_t stage, bool completed, void *state) {
+    if (stage == MODULE_LIBRARY_LOAD && completed)
+        *(bool *)state = true;
 }
 
 static void load_selected(loading_module_t *module) {
@@ -178,11 +197,19 @@ static void load_selected(loading_module_t *module) {
         goto done;
     }
     module->statistics.loader_attempts++;
-    module_library_result_t loaded = load_module_library(path, module->metadata, module->variant);
+    bool opened = false;
+    module_library_result_t loaded =
+        module->linked_verified ? load_module_library_observed(path,
+                                                               module->metadata,
+                                                               module->variant,
+                                                               opened_library,
+                                                               &opened)
+                                : load_module_library(path, module->metadata, module->variant);
     if (!loaded.valid) {
+        release_module_library(loaded.library);
         fail_module(module,
                     loaded.diagnostic ? loaded.diagnostic : "native OS loading failed",
-                    false);
+                    opened);
     } else {
         module->library = loaded.library;
         module->statistics.loaded = true;
@@ -193,9 +220,82 @@ done:
     FREE(path);
 }
 
+/* Linked targets require exact descriptor and executable-symbol evidence
+ * before OS loading. Ordinary local specializations retain their prior policy. */
+static module_link_status_t
+resolve_link_target(void *state, size_t index, const char *symbol, module_native_entry_t *out) {
+    loading_run_t *run = state;
+    loading_module_t *module = run->modules + index;
+    if (!module->linked_verified) {
+        char *error = NULL;
+        bool valid = hash_matches(module->payload, module->expected_hash)
+                     && validate_native_artifact_bytes(module->payload.data,
+                                                       module->payload.size,
+                                                       module->metadata,
+                                                       module->variant,
+                                                       &error);
+        FREE(error);
+        if (!valid)
+            return MODULE_LINK_INVALID;
+        module->linked_verified = true;
+    }
+    if (!out)
+        return MODULE_LINK_READY;
+    if (!module->statistics.loaded && !module->statistics.unavailable && !run->cleaner_failed)
+        load_selected(module);
+    if (module->library) {
+        return resolve_module_library_entry(module->library, symbol, out) ? MODULE_LINK_READY
+                                                                          : MODULE_LINK_INVALID;
+    }
+    return module->corrupt ? MODULE_LINK_INVALID : MODULE_LINK_UNAVAILABLE;
+}
+
+static module_link_status_t
+resolve_links(loading_module_t *module, uint32_t specialization, module_native_entry_t *out) {
+    for (linked_entry_t *cached = module->links; cached; cached = cached->next) {
+        if (cached->specialization == specialization) {
+            *out = cached->entry;
+            return cached->status;
+        }
+    }
+    loading_run_t *run = module->run;
+    if (!yyjson_obj_get(run->variants[module->node], "importRequirements"))
+        return MODULE_LINK_UNUSED;
+    module_link_status_t status = prepare_native_import_links(run->snapshot,
+                                                              run->variants,
+                                                              module->node,
+                                                              specialization,
+                                                              run->link_storage,
+                                                              true,
+                                                              resolve_link_target,
+                                                              run,
+                                                              out);
+    if (status != MODULE_LINK_UNUSED) {
+        if (status == MODULE_LINK_INVALID) {
+            out->integrity_failed = true;
+            out->failure_reason = "native import descriptor or signature mismatch";
+        } else if (status == MODULE_LINK_UNAVAILABLE) {
+            out->link_unavailable = true;
+            out->failure_reason = "native import is unavailable before entry";
+            out->failure_reported = true;
+            if (run->options.mode == NATIVE_AUTO) {
+                const char *message = "Native import is unavailable before entry; using VM";
+                module->statistics.warnings++;
+                if (run->options.report)
+                    run->options.report(run->options.report_state, module->node, message);
+                else
+                    module_loading_warning(NULL, module->node, message);
+            }
+        }
+        linked_entry_t *cached = alloc_from_arena(run->link_storage, sizeof(*cached));
+        *cached = (linked_entry_t){module->links, specialization, status, *out};
+        module->links = cached;
+    }
+    return status;
+}
+
 static bool
 resolve(void *state, uint32_t specialization_id, const char *symbol, module_native_entry_t *out) {
-    (void)specialization_id;
     loading_module_t *module = state;
     loading_run_t *run = module->run;
     process_t *process = module_snapshot_process(run->snapshot);
@@ -203,10 +303,14 @@ resolve(void *state, uint32_t specialization_id, const char *symbol, module_nati
        native thread may need that lock to finish or publish its result. */
     size_t depth = process_execution_suspend(process);
     lock_os_mutex(run->mutex);
-    if (!module->statistics.loaded && !module->statistics.unavailable && !run->cleaner_failed)
-        load_selected(module);
-    bool success = module->library && resolve_module_library_entry(module->library, symbol, out);
-    if (!success) {
+    module_link_status_t linked = resolve_links(module, specialization_id, out);
+    bool success = linked == MODULE_LINK_READY;
+    if (linked == MODULE_LINK_UNUSED) {
+        if (!module->statistics.loaded && !module->statistics.unavailable && !run->cleaner_failed)
+            load_selected(module);
+        success = module->library && resolve_module_library_entry(module->library, symbol, out);
+    }
+    if (!success && linked == MODULE_LINK_UNUSED) {
         out->failure_reported = true;
         out->integrity_failed = module->corrupt;
         out->failure_reason = module->failure       ? module->failure
@@ -244,6 +348,8 @@ module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapsh
     run->options.environment = NULL;
     run->count = count;
     run->modules = CALLOC(allocation_size_multiply(count, sizeof(*run->modules)));
+    run->variants = CALLOC(allocation_size_multiply(count, sizeof(*run->variants)));
+    run->link_storage = create_arena(4);
     if (create_os_mutex(&run->mutex) != OS_THREAD_OK) {
         process->native_failed = true;
         destroy_run(run);
@@ -319,6 +425,8 @@ module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapsh
                                  "main module has no own compatible native function");
                 goto failed;
             }
+        } else {
+            run->variants[i] = variant;
         }
     }
     run->cleanup = options->cleanup;

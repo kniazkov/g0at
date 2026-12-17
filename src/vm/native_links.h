@@ -32,11 +32,7 @@ typedef struct {
 } native_link_definition_t;
 
 /** A slot points to the callee's adapter AND its own import table, even in a cycle. */
-typedef struct native_link_table_t {
-    goat_module_adapter_v2 adapter;
-    size_t count;
-    const struct native_link_table_t *const *slots;
-} native_link_table_t;
+typedef goat_module_import_table native_link_table_t;
 
 /** Build one table per input definition in input order without invoking code.
  * Unavailable entries have no adapter or slots. NULL denotes empty or malformed input.
