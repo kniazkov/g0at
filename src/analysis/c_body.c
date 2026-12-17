@@ -114,7 +114,8 @@ static function_summary_t *call_target(const node_t *site,
         return NULL;
     for (function_call_graph_node_t *node = context->graph->head; node; node = node->next) {
         function_summary_t *s = node->summary;
-        if (s->function != function || count < s->parameter_count || !function_summary_is_pure(s))
+        if (s->function != function || count < s->parameter_count
+            || (s->effects & ~context->summary->effects) || (s->effects & ~FUNCTION_EFFECT_OUTPUT))
             continue;
         size_t i = 0;
         while (i < s->parameter_count && s->parameter_types[i] == function_summary_type(args[i]))
@@ -145,7 +146,7 @@ const lattice_element_t *interpret_c_call(const node_t *site,
         forget_unknown_call_values(state, site);
         return make_top_element();
     }
-    /* Purity excludes writes into the caller; return domains carry no concrete-call facts. */
+    /* Admitted calls cannot mutate caller bindings; return domains carry no concrete-call facts. */
     return target->return_type;
 }
 
@@ -200,13 +201,13 @@ make_context(function_call_graph_t *graph, function_summary_t *summary, c_bindin
     return context;
 }
 
-/** @brief Only improves previously unknown returns using independently proven pure callees. */
+/** @brief Only improves previously unknown returns using already proven call signatures. */
 static bool refine_returns(function_call_graph_t *graph, size_t max_iterations) {
     for (size_t iteration = 0; iteration < max_iterations; iteration++) {
         bool changed = false;
         for (function_call_graph_node_t *node = graph->head; node; node = node->next) {
             function_summary_t *s = node->summary;
-            if (s->return_type->type != LATTICE_TOP || !function_summary_is_pure(s))
+            if (s->return_type->type != LATTICE_TOP || (s->effects & ~FUNCTION_EFFECT_OUTPUT))
                 continue;
             c_binding_t *bindings = NULL;
             c_expression_context_t context = make_context(graph, s, &bindings);

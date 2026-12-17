@@ -114,8 +114,10 @@ static bool covers_type(lattice_type_t domain, lattice_type_t value) {
 }
 
 /** @brief Prefer an exact key; a broader existing signature is a safe fallback. */
-static function_summary_t *
-find_signature(function_summary_set_t *set, const lattice_element_t *const *args, size_t count) {
+static function_summary_t *find_signature(function_summary_set_t *set,
+                                          const lattice_element_t *const *args,
+                                          size_t count,
+                                          bool *matched_exactly) {
     function_summary_t *fallback = NULL;
     for (function_summary_t *s = set->head; s; s = s->next) {
         bool exact = true, covers = true;
@@ -126,8 +128,10 @@ find_signature(function_summary_set_t *set, const lattice_element_t *const *args
             exact &= domain == value;
             covers &= covers_type(domain, value);
         }
-        if (exact)
+        if (exact) {
+            *matched_exactly = true;
             return s;
+        }
         if (covers && !fallback)
             fallback = s;
     }
@@ -153,12 +157,23 @@ const lattice_element_t *interpret_recursive_call(const node_t *site,
              || callee->type == LATTICE_FUNCTION)
         function = resolve_immutable_function(get_node_child(site, 0));
     recursive_type_group_t *group = state->recursive_group;
+    bool exact = false;
     function_summary_t *target =
-        function ? find_signature(get_function_summaries(function), args, count) : NULL;
-    bool member = false;
+        function ? find_signature(get_function_summaries(function), args, count, &exact) : NULL;
+    bool admitted = false;
     for (size_t i = 0; i < group->count; i++)
-        member |= group->members[i]->summary == target;
-    if (!member)
+        admitted |= group->members[i]->summary == target;
+    /* A recursive component may depend on a solved leaf outside the cycle.
+       Only reuse the exact discovered edge, never a speculative external profile. */
+    if (!admitted && exact && target && target->return_type->type != LATTICE_TOP
+        && target->status == FUNCTION_ANALYZED && state->call_graph_node) {
+        for (const function_call_edge_t *edge = state->call_graph_node->edges; edge;
+             edge = edge->next)
+            if (edge->site == site && edge->kind == CALL_TARGET_USER && edge->target
+                && !edge->target->recursive && edge->target->summary == target)
+                admitted = true;
+    }
+    if (!admitted)
         target = NULL;
     if (!target || target->status == FUNCTION_INCONCLUSIVE) {
         *state->type_analysis_incomplete = true;
@@ -171,7 +186,7 @@ const lattice_element_t *interpret_recursive_call(const node_t *site,
         state->c_expressions->calls = call;
     }
     /* Another body may be a closure that can write the caller's locals. */
-    if (state->c_expressions && function_summary_is_pure(target)) {
+    if (state->c_expressions && !(target->effects & ~FUNCTION_EFFECT_OUTPUT)) {
         /* A previous complete effect proof excludes writes into this activation. */
     } else if (function == state->call_graph_node->summary->function)
         forget_captured_abstract_values(state, function);

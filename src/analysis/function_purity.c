@@ -29,7 +29,29 @@ static uint32_t own_effects(const function_summary_t *summary) {
     return effects;
 }
 
-/** @brief Every syntactic call needs coverage; a missing edge is not evidence of purity. */
+/** Only a total, constant condition in the generic signature can exclude an arm.
+ * Missing graph edges or a single observed argument are not reachability proofs. */
+static bool excluded_arm(const function_summary_t *summary, const node_t *site) {
+    if (!summary->operator_proofs_complete)
+        return false;
+    c_expression_context_t proof = {.head = summary->c_expressions};
+    for (const node_t *child = site; child && child->parent != summary->function;
+         child = child->parent) {
+        const node_t *parent = child->parent;
+        if (!parent
+            || (parent->vtbl->type != NODE_IF_ELSE && parent->vtbl->type != NODE_CONDITIONAL))
+            continue;
+        const lattice_element_t *value = c_expression_constant(&proof, get_node_child(parent, 0));
+        abstract_truth_t truth = value ? lattice_truth(value) : ABSTRACT_EITHER;
+        if ((truth == ABSTRACT_TRUE && child == get_node_child(parent, 2))
+            || (truth == ABSTRACT_FALSE && child == get_node_child(parent, 1)))
+            return true;
+    }
+    return false;
+}
+
+/** @brief Every potentially reachable call needs coverage; a missing edge is not evidence of
+ * purity. */
 static uint32_t called_effects(const function_call_graph_node_t *node) {
     uint32_t effects = FUNCTION_EFFECT_NONE;
     const function_summary_t *summary = node->summary;
@@ -37,6 +59,8 @@ static uint32_t called_effects(const function_call_graph_node_t *node) {
         effects |= FUNCTION_EFFECT_UNKNOWN;
     for (const function_effect_call_t *call = summary->effect_calls; call; call = call->next) {
         c_expression_context_t proof = {.head = summary->c_expressions};
+        if (excluded_arm(summary, call->site))
+            continue;
         const builtin_function_t *builtin = resolve_stable_builtin(get_node_child(call->site, 0));
         if (builtin && builtin->effects == BUILTIN_EFFECT_OUTPUT) {
             effects |= FUNCTION_EFFECT_OUTPUT;

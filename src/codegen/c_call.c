@@ -30,10 +30,12 @@ static bool same_name(string_view_t a, string_view_t b) {
     return a.length == b.length && !MEMCMP(a.data, b.data, a.length);
 }
 
-static bool usable(const function_summary_t *summary) {
+static bool usable(const function_summary_t *summary, const c_generation_context_t *caller) {
     if (!summary || !summary->function || summary->function->vtbl->type != NODE_FUNCTION_OBJECT
         || summary->status != FUNCTION_ANALYZED || summary->c_support != FUNCTION_C_SUPPORTED
-        || summary->c_blockers || !function_summary_is_pure(summary)
+        || summary->c_blockers || (summary->effects & ~caller->summary->effects)
+        || (!function_summary_is_pure(summary)
+            && (!caller->module_definition || summary->effects != FUNCTION_EFFECT_OUTPUT))
         || get_node_child_count(get_node_child(summary->function, 0)) != summary->parameter_count)
         return false;
     c_generation_context_t context = {.summary = summary};
@@ -42,7 +44,7 @@ static bool usable(const function_summary_t *summary) {
 
 bool c_emit_callee_prototypes(c_generation_context_t *context, source_builder_t *builder) {
     for (const c_generation_callee_t *callee = context->callees; callee; callee = callee->next) {
-        if (!usable(callee->summary))
+        if (!usable(callee->summary, context))
             return fail_c_generation(context, context->summary->function, C_GENERATION_NOT_PROVEN);
         if (!c_function_name_is_valid(callee->name))
             return fail_c_generation(context,
@@ -78,7 +80,7 @@ static const c_generation_callee_t *resolve(const node_t *node, c_generation_con
     for (const c_call_t *call = context->summary->c_calls; call; call = call->next) {
         if (call->site != node)
             continue;
-        if (!usable(call->target)
+        if (!usable(call->target, context)
             || (target
                 && (!same_signature(target, call->target)
                     || target->return_type->type != call->target->return_type->type))) {

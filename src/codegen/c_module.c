@@ -104,6 +104,12 @@ static void dependencies(c_module_t *module, arena_t *arena, c_module_function_t
     c_generation_callee_t *callee_tail = NULL;
     for (const c_call_t *call = entry->summary->c_calls; call; call = call->next) {
         const c_module_function_t *target = c_module_find(module, call->target);
+        /* A snapshot must agree with the selected definition before binding. */
+        if (target
+            && (target->summary->return_type->type != call->target->return_type->type
+                || target->summary->effects != call->target->effects
+                || (target->summary->effects & ~entry->summary->effects)))
+            target = NULL;
         bool duplicate = false;
         for (const c_module_dependency_t *old = entry->dependencies; old; old = old->next) {
             if (old->site == call->site) {

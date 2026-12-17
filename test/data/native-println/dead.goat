@@ -1,0 +1,4 @@
+const c = func(n) { print(n); return n; };
+const b = func(n) { if(false) return c(n); return n+1; };
+const a = func(n) { return b(n)+1; };
+println(a(3));
