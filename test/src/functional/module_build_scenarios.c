@@ -24,7 +24,7 @@ typedef struct {
 } bytes_t;
 
 typedef struct {
-    const char *host, *compiler, *kind;
+    const char *host, *compiler, *kind, *directory;
     yyjson_val *projects;
 } configuration_t;
 
@@ -298,6 +298,90 @@ verify_import_requirements(scenario_run_t *r, configuration_t *c, module_executi
     binary(r, c, app.output, "6\n4\n16\n");
 }
 
+static scenario_command_result_t run_goat(scenario_run_t *r,
+                                          const char *runner,
+                                          const char *input,
+                                          const char *mode,
+                                          const char *report) {
+    const char *optimize = !strcmp(mode, "off") ? "none" : "all";
+    const char *args[] = {runner,
+                          "--native",
+                          mode,
+                          "--optimize",
+                          optimize,
+                          input,
+                          report ? "--save-native" : NULL,
+                          report,
+                          NULL};
+    return language_command(r, runner, args, NULL);
+}
+
+static void
+verify_literal_forwarder(scenario_run_t *r, configuration_t *c, module_execution_suite_t *suite) {
+    project_t provider = project(r, c, suite, "forward-provider");
+    build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
+    project_t app = project(r, c, suite, "forward-consumer");
+    const char *dir = language_join(r, module_execution_modules(app.project), "provider");
+    language_directory(r, dir);
+    bytes_t archive = read_bytes(r, provider.output);
+    language_write(r, language_join(r, dir, "1.gbin"), archive.data, archive.size);
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    yyjson_val *meta = metadata(r, read_bytes(r, app.output));
+    yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(variant, "specializations")) == 1);
+    yyjson_val *plan = yyjson_arr_get(yyjson_obj_get(variant, "importRequirements"), 0);
+    yyjson_val *slot = yyjson_arr_get(yyjson_obj_get(plan, "slots"), 0);
+    REQUIRE(!strcmp(field(r, slot, "member"), "combine"));
+
+    const char *runner = language_join(r,
+                                       c->directory,
+#ifdef _WIN32
+                                       "goat.exe"
+#else
+                                       "goat"
+#endif
+    );
+    const char *report = language_join(r, module_execution_root(app.project), "native.txt");
+    const char *inputs[] = {app.descriptor, app.output};
+    const char expected[] = "INIT\n4\n7\n72\n8\n83\n";
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); ++i) {
+        scenario_command_result_t vm = run_goat(r, runner, inputs[i], "off", NULL);
+        scenario_command_result_t native = run_goat(r, runner, inputs[i], "required", report);
+        REQUIRE(!vm.exit_code && !native.exit_code);
+        scenario_require_bytes(r,
+                               "VM source/archive",
+                               expected,
+                               sizeof(expected) - 1,
+                               vm.out,
+                               vm.out_size,
+                               true);
+        scenario_require_bytes(r,
+                               "native source/archive",
+                               expected,
+                               sizeof(expected) - 1,
+                               native.out,
+                               native.out_size,
+                               true);
+        bytes_t stats = read_bytes(r, report);
+        /* Provider seed/first VM-forwarded call and second native wrapper.
+           If the first wrapper runs native, its import initializer disappears. */
+        REQUIRE(contains(stats, "attempts=3") && contains(stats, "succeeded=3")
+                && contains(stats, "retries=0"));
+    }
+
+    /* A late/shadowable alias or a type absent from the provider contract
+       may still execute in Goat, but neither supplies a forwarding export. */
+    module_execution_put(app.project,
+                         "main.goat",
+                         "const late=func(a,b){return shadow.combine(b,a);};"
+                         "var shadow=import \"provider@1\"; println(late(2,7));"
+                         "const wrong=func(a,b){return (import \"provider@1\").combine(b,a);};"
+                         "println(wrong(1.5,2.5));");
+    diagnostic(r,
+               build(r, c, app, "descriptor", "descriptor", c->compiler, false),
+               "own specialization");
+}
+
 static void run(scenario_run_t *r, void *arg) {
     configuration_t *c = arg;
     const char *which = c->kind;
@@ -393,6 +477,8 @@ static void run(scenario_run_t *r, void *arg) {
             REQUIRE(found && yyjson_get_uint(yyjson_obj_get(found, "file")) == 1);
         }
         binary(r, c, p.output, "42\n");
+    } else if (!strcmp(which, "literal-forwarder")) {
+        verify_literal_forwarder(r, c, suite);
     } else if (!strcmp(which, "import-requirements")) {
         verify_import_requirements(r, c, suite);
     } else if (!strcmp(which, "only-dependency")) {
@@ -468,7 +554,8 @@ int main(int argc, char **argv) {
                                    "unsupported-target",
                                    "foreign-target",
                                    "only-dependency",
-                                   "import-requirements"};
+                                   "import-requirements",
+                                   "literal-forwarder"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])
@@ -479,7 +566,7 @@ int main(int argc, char **argv) {
             char ids[COUNT][96];
             for (size_t i = 0; i < COUNT; i++) {
                 snprintf(ids[i], sizeof(ids[i]), "integration.module_build.%s", names[i]);
-                configs[i] = (configuration_t){host, argv[3], names[i], projects};
+                configs[i] = (configuration_t){host, argv[3], names[i], argv[4], projects};
                 definitions[i] = (scenario_definition_t){ids[i], 360000, run, configs + i, NULL};
             }
             scenario_options_t options = {.build_directory = argv[4], .data_directory = argv[5]};

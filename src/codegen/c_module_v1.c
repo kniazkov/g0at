@@ -4,11 +4,16 @@
  */
 #include "c_module_v1.h"
 
+#include "analysis/abstract_state.h"
 #include "analysis/function_call_graph.h"
+#include "analysis/module_interface.h"
 #include "analysis/native_builtin.h"
 #include "builtins/registry.h"
 #include "c_lowering.h"
+#include "graph/member_access.h"
+#include "graph/module_import.h"
 #include "graph/replacement.h"
+#include "graph/variable.h"
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 #include "lib/wire/wire.h"
@@ -352,6 +357,255 @@ dependency_arguments(yyjson_mut_doc *doc, const lattice_element_t *const *types,
     return args;
 }
 
+/* A forwarding adapter has no local side effects or captures. Its proof
+ * comes from literal syntax and an exact parameter projection, never from
+ * promoting the optimizer's observations of an import into purity facts. */
+enum {
+    MAX_FORWARD_ARGUMENTS = 32
+};
+
+typedef struct {
+    const imported_function_t *target;
+    const lattice_element_t *result;
+    const lattice_element_t *types[MAX_FORWARD_ARGUMENTS];
+    size_t indexes[MAX_FORWARD_ARGUMENTS], count;
+    string_view_t member;
+    uint32_t specialization;
+} module_forward_t;
+
+static const node_t *strip_parentheses(const node_t *node) {
+    node = replacement_original(node);
+    while (node && node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        node = replacement_original(get_node_child(node, 0));
+    return node;
+}
+
+static bool
+prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_t *out) {
+    const node_t *declarator = summary->function->parent;
+    const node_t *statement = declarator ? declarator->parent : NULL;
+    const node_t *unit = statement ? statement->parent : NULL;
+    /* A direct file-level declaration starts without object/private grants.
+       Do not generalize this proof to functions created inside other scopes. */
+    if (!declarator || declarator->vtbl->type != NODE_CONSTANT_DECLARATOR || !unit || unit->parent)
+        return false;
+    const node_t *body = get_node_child(summary->function, 1);
+    if (!summary->function->bytecode_function_id || summary->parameter_count > MAX_FORWARD_ARGUMENTS
+        || get_node_child_count(body) != 1)
+        return false;
+    const node_t *ret = replacement_original(get_node_child(body, 0));
+    if (ret->vtbl->type != NODE_RETURN || get_node_child_count(ret) != 1)
+        return false;
+    const node_t *site = strip_parentheses(get_node_child(ret, 0));
+    if (!site || site->vtbl->type != NODE_FUNCTION_CALL)
+        return false;
+    size_t count = get_node_child_count(site) - 1;
+    const node_t *member = strip_parentheses(get_node_child(site, 0));
+    if (!member || member->vtbl->type != NODE_MEMBER_ACCESS || count > MAX_FORWARD_ARGUMENTS)
+        return false;
+    const node_t *receiver = strip_parentheses(get_node_child(member, 0));
+    const module_interface_t *interface = get_module_import_interface(receiver);
+    if (!interface)
+        return false; /* A captured alias could be late, shadowed, or rebound. */
+    string_view_t name = ((const member_access_t *)member)->name;
+    if (!name.length || name.length > 255)
+        return false;
+    const lattice_element_t *scope = make_module_scope_element(arena, interface);
+    const lattice_element_t *value = module_interface_member_at(scope, name, arena, site);
+    if (value->type != LATTICE_KNOWN_FUNCTION)
+        return false;
+    const imported_function_t *target = ((const known_function_element_t *)value)->imported;
+    if (!target || target->owner_metadata != interface->metadata)
+        return false; /* Do not skip a separately initialized reexport facade. */
+    *out = (module_forward_t){.target = target, .count = count, .member = name};
+    const node_t *parameters = get_node_child(summary->function, 0);
+    for (size_t j = 0; j < summary->parameter_count; ++j) {
+        const char *type = dependency_kind(summary->parameter_types[j]);
+        if (!type || !strcmp(type, "null"))
+            return false; /* Current adapters require all projected scalar arguments. */
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const node_t *arg = strip_parentheses(get_node_child(site, i + 1));
+        if (!arg || arg->vtbl->type != NODE_VARIABLE || ((const variable_t *)arg)->dynamic_lookup)
+            return false;
+        const declarator_t *variable = ((const variable_t *)arg)->declarator;
+        if (!variable)
+            return false;
+        size_t j = 0;
+        while (j < summary->parameter_count && get_node_child(parameters, j) != &variable->base)
+            ++j;
+        if (j == summary->parameter_count)
+            return false;
+        out->indexes[i] = j;
+        out->types[i] = summary->parameter_types[j];
+    }
+    abstract_state_t *state = create_abstract_state(arena);
+    uint32_t effects = FUNCTION_EFFECT_UNKNOWN;
+    out->result =
+        function_summary_type(interpret_imported_call(target, out->types, count, state, &effects));
+    destroy_abstract_state(state);
+    return !(effects & ~(uint32_t)FUNCTION_EFFECT_OUTPUT) && dependency_kind(out->result)
+           && imported_native_signature(target,
+                                        out->types,
+                                        count,
+                                        out->result,
+                                        &out->specialization);
+}
+
+static void emit_forward(source_builder_t *builder,
+                         size_t id,
+                         const function_summary_t *summary,
+                         const module_forward_t *forward) {
+    add_source(builder, 0, U"GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_fn_%zu_v2(", id);
+    add_static_source(builder, 1, U"const goat_module_context_v1 *context, uint32_t version,");
+    add_static_source(builder, 1, U"uint32_t count, const goat_module_value_v1 *arguments,");
+    add_static_source(builder, 1, U"goat_module_value_v1 *result) {");
+    add_static_source(builder,
+                      1,
+                      U"const goat_module_import_table *links = goat_module_imports(context);");
+    add_static_source(builder,
+                      1,
+                      U"if (version != GOAT_MODULE_ABI_VERSION || !result || !links ||");
+    add_static_source(builder, 2, U"links->count != 1 || !links->slots || !links->slots[0] ||");
+    add_static_source(
+        builder,
+        2,
+        U"!links->slots[0]->adapter || !goat_module_has_required_services(context->services))");
+    add_static_source(builder, 2, U"return GOAT_MODULE_ABI_MISMATCH;");
+    if (summary->parameter_count)
+        add_source(builder,
+                   1,
+                   U"if (!arguments || count < %zu) return GOAT_MODULE_BAD_REQUEST;",
+                   summary->parameter_count);
+    else
+        add_static_source(builder, 1, U"(void)count; (void)arguments;");
+    if (forward->count) {
+        add_static_source(builder, 1, U"/* Values are projected in Goat argument order. */");
+        add_static_source(builder, 1, U"const goat_module_value_v1 projected[] = {");
+        for (size_t i = 0; i < forward->count; ++i)
+            add_source(builder, 2, U"arguments[%zu],", forward->indexes[i]);
+        add_static_source(builder, 1, U"};");
+    }
+    add_static_source(builder, 1, U"goat_module_services_v1 services = *context->services;");
+    add_static_source(builder, 1, U"services.imports = links->slots[0];");
+    add_static_source(
+        builder,
+        1,
+        U"/* A provider's module-local frame IDs cannot be decoded in this caller. */");
+    add_static_source(builder, 1, U"services.report_frame = NULL;");
+    add_static_source(builder, 1, U"goat_module_context_v1 callee = {&services, context->state};");
+    add_source(builder,
+               1,
+               U"uint32_t status = services.imports->adapter(&callee, version, %zu, %s, result);",
+               forward->count,
+               forward->count ? U"projected" : U"NULL");
+    add_static_source(
+        builder,
+        1,
+        U"/* Callee retry permission is not permission to replay the outer invocation. */");
+    add_static_source(
+        builder,
+        1,
+        U"return status == GOAT_MODULE_PURE_RETRY ? GOAT_MODULE_RESOURCE_LIMIT : status;");
+    add_static_source(builder, 0, U"}");
+}
+
+static yyjson_mut_val *
+scalar_signature(yyjson_mut_doc *doc, yyjson_mut_val *args, const lattice_element_t *result) {
+    yyjson_mut_val *signature = yyjson_mut_obj(doc);
+    yyjson_mut_obj_add_str(doc, signature, "id", "goat.adapter.v2");
+    yyjson_mut_obj_add_val(doc, signature, "arguments", args);
+    yyjson_mut_obj_add_str(doc, signature, "result", dependency_kind(result));
+    return signature;
+}
+
+static void add_forward_plans(arena_t *arena,
+                              const node_t *node,
+                              source_builder_t *builder,
+                              yyjson_mut_doc *spec_doc,
+                              yyjson_mut_val *specs,
+                              yyjson_mut_doc *plan_doc,
+                              yyjson_mut_val *plans,
+                              size_t *next_id) {
+    node = replacement_original(node);
+    if (node->vtbl->type == NODE_FUNCTION_OBJECT) {
+        const function_summary_set_t *set = get_function_summaries(node);
+        for (const function_summary_t *s = set ? set->head : NULL; s; s = s->next) {
+            module_forward_t forward;
+            if (!prove_forward(arena, s, &forward))
+                continue;
+            yyjson_mut_val *types =
+                dependency_arguments(spec_doc, s->parameter_types, s->parameter_count);
+            bool already_exported = false;
+            for (size_t i = 0; i < yyjson_mut_arr_size(specs); ++i) {
+                yyjson_mut_val *old = yyjson_mut_arr_get(specs, i);
+                yyjson_mut_val *when = yyjson_mut_obj_get(old, "when");
+                already_exported |=
+                    yyjson_mut_get_uint(yyjson_mut_obj_get(old, "functionId"))
+                        == node->bytecode_function_id
+                    && yyjson_mut_equals(yyjson_mut_obj_get(when, "argumentTypes"), types);
+            }
+            if (already_exported)
+                continue;
+            const size_t id = ++*next_id;
+            char symbol[64];
+            snprintf(symbol, sizeof(symbol), "goat_fn_%zu_v2", id);
+            yyjson_mut_val *spec = yyjson_mut_obj(spec_doc), *when = yyjson_mut_obj(spec_doc);
+            yyjson_mut_obj_add_uint(spec_doc, spec, "specializationId", id);
+            yyjson_mut_obj_add_uint(spec_doc, spec, "functionId", node->bytecode_function_id);
+            yyjson_mut_obj_add_strcpy(spec_doc, spec, "symbol", symbol);
+            yyjson_mut_obj_add_val(spec_doc,
+                                   spec,
+                                   "signature",
+                                   scalar_signature(spec_doc, types, forward.result));
+            yyjson_mut_obj_add_val(spec_doc,
+                                   when,
+                                   "argumentTypes",
+                                   yyjson_mut_val_mut_copy(spec_doc, types));
+            yyjson_mut_obj_add_val(spec_doc, spec, "when", when);
+            yyjson_mut_arr_append(specs, spec);
+            yyjson_mut_val *plan = yyjson_mut_obj(plan_doc), *slots = yyjson_mut_arr(plan_doc),
+                           *slot = yyjson_mut_obj(plan_doc);
+            yyjson_mut_obj_add_uint(plan_doc, plan, "functionId", node->bytecode_function_id);
+            yyjson_mut_obj_add_val(
+                plan_doc,
+                plan,
+                "argumentTypes",
+                dependency_arguments(plan_doc, s->parameter_types, s->parameter_count));
+            yyjson_mut_obj_add_val(plan_doc, plan, "slots", slots);
+            yyjson_mut_obj_add_uint(plan_doc, slot, "slot", 0);
+            yyjson_mut_obj_add_strcpy(plan_doc, slot, "module", forward.target->module);
+            yyjson_mut_obj_add_strcpy(plan_doc, slot, "version", forward.target->version);
+            yyjson_mut_obj_add_uint(plan_doc, slot, "functionId", forward.target->function_id);
+            yyjson_mut_obj_add_uint(plan_doc, slot, "specializationId", forward.specialization);
+            yyjson_mut_obj_add_uint(plan_doc, slot, "serviceAbi", GOAT_MODULE_ABI_VERSION);
+            yyjson_mut_obj_add_val(
+                plan_doc,
+                slot,
+                "signature",
+                scalar_signature(plan_doc,
+                                 dependency_arguments(plan_doc, forward.types, forward.count),
+                                 forward.result));
+            size_t length;
+            char *member = encode_utf8_view(forward.member, &length);
+            yyjson_mut_obj_add_strncpy(plan_doc, slot, "member", member, length);
+            FREE(member);
+            yyjson_mut_arr_append(slots, slot);
+            yyjson_mut_arr_append(plans, plan);
+            emit_forward(builder, id, s, &forward);
+        }
+    }
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        add_forward_plans(arena,
+                          get_node_child(node, i),
+                          builder,
+                          spec_doc,
+                          specs,
+                          plan_doc,
+                          plans,
+                          next_id);
+}
+
 static void
 collect_import_requirements(yyjson_mut_doc *doc, yyjson_mut_val *plans, const node_t *node) {
     node = replacement_original(node);
@@ -365,6 +619,16 @@ collect_import_requirements(yyjson_mut_doc *doc, yyjson_mut_val *plans, const no
                 dependency_arguments(doc, summary->parameter_types, summary->parameter_count);
             if (!arguments)
                 continue;
+            bool exists = false;
+            for (size_t i = 0; i < yyjson_mut_arr_size(plans); ++i) {
+                yyjson_mut_val *plan = yyjson_mut_arr_get(plans, i);
+                exists |=
+                    yyjson_mut_get_uint(yyjson_mut_obj_get(plan, "functionId"))
+                        == node->bytecode_function_id
+                    && yyjson_mut_equals(yyjson_mut_obj_get(plan, "argumentTypes"), arguments);
+            }
+            if (exists)
+                continue; /* Adapter plans take precedence over report-only observations. */
             yyjson_mut_val *slots = yyjson_mut_arr(doc);
             for (const function_call_edge_t *edge = summary->dependency_edges; edge;
                  edge = edge->next) {
@@ -401,18 +665,6 @@ collect_import_requirements(yyjson_mut_doc *doc, yyjson_mut_val *plans, const no
     }
     for (size_t i = 0; i < get_node_child_count(node); ++i)
         collect_import_requirements(doc, plans, get_node_child(node, i));
-}
-
-static yyjson_doc *import_requirements(const node_t *const *roots, size_t count) {
-    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *plans = yyjson_mut_arr(doc);
-    yyjson_mut_doc_set_root(doc, plans);
-    for (size_t i = 0; i < count; ++i)
-        if (roots[i])
-            collect_import_requirements(doc, plans, roots[i]);
-    yyjson_doc *output = yyjson_mut_arr_size(plans) ? yyjson_mut_doc_imut_copy(doc, NULL) : NULL;
-    yyjson_mut_doc_free(doc);
-    return output;
 }
 
 c_module_v1_output_t
@@ -480,8 +732,21 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
         add_static_source(builder, 1, U"return status;");
         add_static_source(builder, 0, U"}");
     }
+    yyjson_mut_doc *plan_doc = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *plans = yyjson_mut_arr(plan_doc);
+    yyjson_mut_doc_set_root(plan_doc, plans);
+    size_t next_id = module->count;
+    for (size_t i = 0; i < count; ++i)
+        if (roots[i])
+            add_forward_plans(arena, roots[i], builder, doc, specs, plan_doc, plans, &next_id);
+    output.generated_count += next_id - module->count;
+    for (size_t i = 0; i < count; ++i)
+        if (roots[i])
+            collect_import_requirements(plan_doc, plans, roots[i]);
     output.specializations = yyjson_mut_doc_imut_copy(doc, NULL);
-    output.import_requirements = import_requirements(roots, count);
+    output.import_requirements =
+        yyjson_mut_arr_size(plans) ? yyjson_mut_doc_imut_copy(plan_doc, NULL) : NULL;
+    yyjson_mut_doc_free(plan_doc);
     yyjson_mut_doc_free(doc);
     output.source = build_source(builder);
     destroy_source_builder(builder);

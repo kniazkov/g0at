@@ -10,6 +10,7 @@
 #include "test/support/module_loading_owner.h"
 #include "yyjson.h"
 
+#include <goat/module_abi.h>
 #include <string.h>
 #define REQUIRE(x) scenario_require(r, (x), #x)
 
@@ -303,6 +304,94 @@ static void verify_linked_imports(scenario_run_t *r, loading_fixture_t *f, const
             REQUIRE(flag(r, node(r, result, 0), "loaded") && flag(r, node(r, result, 1), "loaded"));
         if (i >= 3)
             no_cleaner(r, owner);
+    }
+
+    /* A valid adapter may report a normal resource failure after an output
+     * service. Generate the caller from Goat, not a bespoke test adapter. */
+    const char *base = loading_build(f,
+                                     "provider",
+                                     "external combine=func(x,y){println(x);return x*10+y;};"
+                                     "println(\"INIT\");combine(4,5);",
+                                     "required",
+                                     NULL);
+    const char *faulty =
+        loading_custom(f, "forward-provider-failure", base, "forward-output-failure", false);
+    const char *consumer =
+        loading_build(f,
+                      "forward-failure",
+                      "external f=func(a,b){return (import \"provider@1\").combine(b,a);};"
+                      "println(f(2,7));println(f(3,8));",
+                      "required",
+                      faulty);
+    loading_owner_t *owner = loading_owner_start(r,
+                                                 runner,
+                                                 loading_fixture_root(f),
+                                                 "forward-provider-failure",
+                                                 consumer,
+                                                 "auto",
+                                                 "run",
+                                                 NULL);
+    yyjson_val *failed = loading_owner_end(owner, 1, true, false);
+    REQUIRE(flag(r, failed, "terminal"));
+    REQUIRE(number(r, failed, "native_successes") == 2);
+    REQUIRE(number(r, failed, "reports") == 0 && number(r, failed, "writes") == 2);
+    REQUIRE(number(r, failed, "native_status") == GOAT_MODULE_RESOURCE_LIMIT);
+    const char *trace = yyjson_get_str(yyjson_obj_get(failed, "trace"));
+    REQUIRE(trace && strstr(trace, "forward-failure@1"));
+    const char *frame = strstr(trace, " f [native entry]");
+    REQUIRE(frame && !strstr(frame + strlen(" f [native entry]"), "[native entry]")
+            && !strstr(trace, "provider@1"));
+    loading_owner_expect_output(owner, "INIT\n4\n7\n72\n8\n");
+    loading_owner_expect_calls(owner, "LCCCU");
+
+    loading_owner_t *vm = loading_owner_start(r,
+                                              runner,
+                                              loading_fixture_root(f),
+                                              "forward-provider-vm",
+                                              consumer,
+                                              "off",
+                                              "run",
+                                              NULL);
+    yyjson_val *plain = loading_owner_end(vm, 0, true, false);
+    REQUIRE(!yyjson_obj_get(plain, "trace"));
+    loading_owner_expect_output(vm, "INIT\n4\n7\n72\n8\n83\n");
+    loading_owner_expect_calls(vm, "");
+
+    /* A real initialization exception still follows the VM path in both
+       modes. In required mode the wrapper guard must miss before entry. */
+    const char *throws = loading_build(f,
+                                       "init-provider",
+                                       "external combine=func(x,y){return x*10+y;}; combine(4,5);"
+                                       "throw \"initialization failed\";",
+                                       "required",
+                                       NULL);
+    const char *before =
+        loading_build(f,
+                      "before-init",
+                      "external f=func(a,b){return (import \"init-provider@1\").combine(b,a);};"
+                      "println(f(2,7));",
+                      "required",
+                      throws);
+    const char *modes_before[] = {"off", "required"};
+    const char *vm_trace = NULL;
+    for (size_t i = 0; i < sizeof(modes_before) / sizeof(*modes_before); ++i) {
+        loading_owner_t *run = loading_owner_start(r,
+                                                   runner,
+                                                   loading_fixture_root(f),
+                                                   modes_before[i],
+                                                   before,
+                                                   modes_before[i],
+                                                   "run",
+                                                   NULL);
+        yyjson_val *init_failed = loading_owner_end(run, 1, true, false);
+        const char *current = yyjson_get_str(yyjson_obj_get(init_failed, "trace"));
+        REQUIRE(current && strstr(current, "init-provider@1") && strstr(current, "before-init@1")
+                && !strstr(current, "[native entry]"));
+        if (vm_trace)
+            REQUIRE(!strcmp(vm_trace, current));
+        vm_trace = current;
+        REQUIRE(!flag(r, init_failed, "terminal"));
+        loading_owner_expect_output(run, "");
     }
 }
 

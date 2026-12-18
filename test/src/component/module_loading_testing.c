@@ -195,6 +195,15 @@ static int execute(int argc, char **argv) {
     } while (thread != process->main_thread);
     yyjson_mut_obj_add_uint(doc, root, "native_successes", native_successes);
     yyjson_mut_obj_add_bool(doc, root, "terminal", process->native_failed);
+    yyjson_mut_obj_add_uint(doc, root, "native_status", process->main_thread->native_status);
+    if (process->main_thread->exception.trace) {
+        string_value_t value =
+            format_exception_trace(process, process->main_thread->exception.trace);
+        char *trace = encode_utf8(value.data);
+        yyjson_mut_obj_add_strcpy(doc, root, "trace", trace);
+        FREE(trace);
+        FREE_STRING(value);
+    }
     yyjson_mut_obj_add_str(doc, root, "directory", directory ? directory : "");
     yyjson_mut_obj_add_val(doc, root, "nodes", nodes);
     for (size_t i = 0; i < module_snapshot_count(snapshot); i++) {

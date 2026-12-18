@@ -854,6 +854,18 @@ void set_function_code_identity(object_t *function, uint32_t function_id) {
         ((object_dynamic_function_t *)function)->function_id = function_id;
 }
 
+bool matches_native_module_method(const object_t *function,
+                                  module_files_t *files,
+                                  const object_t *receiver,
+                                  uint32_t function_id) {
+    if (!function || function->vtbl != &dynamic_vtbl || !files || !receiver || !function_id)
+        return false;
+    const object_dynamic_function_t *dynamic = (const object_dynamic_function_t *)function;
+    return !dynamic->native_disabled && dynamic->access.module == module_files_identity(files)
+           && dynamic->function_id == function_id && dynamic->closure == receiver
+           && module_body_ignores_receiver(files, dynamic);
+}
+
 bool function_accepts_gc_participant(const object_t *function) {
     if (function->vtbl == &dynamic_vtbl)
         return true;

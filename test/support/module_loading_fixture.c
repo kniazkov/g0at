@@ -414,7 +414,8 @@ const char *loading_custom(loading_fixture_t *f,
         "constructor)) static void loaded(void) { mark('L'); }";
     ok = fputs(prefix, file) >= 0;
     bool nonreturning = !strcmp(kind, "nonreturning-loop") || !strcmp(kind, "nonreturning-block");
-    if (nonreturning || linked || !strcmp(kind, "link-provider"))
+    if (nonreturning || linked || !strcmp(kind, "link-provider")
+        || !strcmp(kind, "forward-output-failure"))
         ok = ok
              && fputs("\n__attribute__((destructor)) static void unloaded(void) { mark('U'); }",
                       file)
@@ -479,6 +480,16 @@ const char *loading_custom(loading_fixture_t *f,
                   "services.imports=links->slots[0];"
                   "goat_module_context_v1 child={&services,c->state};"
                   "return links->slots[0]->adapter(&child,abi,n,a,r);}"
+            : !strcmp(kind, "forward-output-failure")
+                ? "if (abi != GOAT_MODULE_ABI_VERSION || n != 2 || a[0].tag != GOAT_MODULE_INTEGER "
+                  "|| a[1].tag != GOAT_MODULE_INTEGER) return GOAT_MODULE_BAD_REQUEST;"
+                  "uint32_t status = goat_module_begin_effect(c); if(status) return status;"
+                  "status = goat_module_println_int(c, (int64_t)a[0].payload); if(status) return "
+                  "status;"
+                  "if(a[0].payload == 8){goat_module_report_frame(c,1); "
+                  "return GOAT_MODULE_RESOURCE_LIMIT;}"
+                  "r->tag=GOAT_MODULE_INTEGER;r->reserved=0;"
+                  "r->payload=a[0].payload*10+a[1].payload;return GOAT_MODULE_SUCCESS;}"
             : !strcmp(kind, "bad-status") ? "return GOAT_MODULE_RESOURCE_LIMIT;}"
             : !strcmp(kind, "bad-result") ? "r->tag=GOAT_MODULE_STRING;r->payload=1;return 0;}"
                                           : "r->tag=GOAT_MODULE_INTEGER;r->reserved=0;r->payload=a["

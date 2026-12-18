@@ -26,6 +26,7 @@ struct module_native_binding_t {
     yyjson_doc *metadata;
     bool required, unavailable, gc_resolution;
     module_native_resolver_t resolve;
+    bool (*entry_guard)(void *, uint32_t);
     void *state;
     void (*cleanup)(void *);
 };
@@ -218,6 +219,17 @@ bool configure_module_native_gc_resolution(module_files_t *files, bool reviewed)
     return true;
 }
 
+bool configure_module_native_entry_guard(module_files_t *files, bool (*guard)(void *, uint32_t)) {
+    if (!files)
+        return false;
+    process_t *process = module_file_process(module_files_main(files));
+    module_native_binding_t *binding = module_files_native(files);
+    if (!binding || process->execution || process->gc_session || process->active_threads)
+        return false;
+    binding->entry_guard = guard;
+    return true;
+}
+
 void destroy_module_native_binding(module_native_binding_t *binding) {
     if (binding) {
         if (binding->cleanup)
@@ -379,9 +391,12 @@ module_native_call_status_t call_module_native(module_files_t *files,
     }
     if (!selected || !native_stack_has_headroom())
         goto done;
+    uint32_t specialization = integer_field(selected, "specializationId");
+    if (binding->entry_guard && !binding->entry_guard(binding->state, specialization))
+        goto done;
     gc_participant_t *resolution_wait = binding->gc_resolution ? gc_call_wait_begin(thread) : NULL;
     bool resolved = binding->resolve(binding->state,
-                                     integer_field(selected, "specializationId"),
+                                     specialization,
                                      yyjson_get_str(yyjson_obj_get(selected, "symbol")),
                                      &memory.entry);
     gc_call_wait_end(resolution_wait);
@@ -415,6 +430,10 @@ module_native_call_status_t call_module_native(module_files_t *files,
     }
     /* Services have a size-gated optional tail. Older adapters continue to see
        the original prefix, and separate invocations never overwrite each other. */
+    /* Resolution can suspend the execution lock. Confirm the live gate again
+       before adapter entry without retaining a model pointer in the resolver. */
+    if (binding->entry_guard && !binding->entry_guard(binding->state, specialization))
+        goto done;
     goat_module_services_v1 invocation_services;
     goat_module_context_v1 context = {&services, &memory};
     if (memory.entry.imports) {
