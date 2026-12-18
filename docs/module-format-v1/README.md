@@ -356,8 +356,11 @@ prefix and lazy behavior.
 A generated direct-import forwarding slot also carries `member`, the provider's
 own immutable public export. The first supported producer shape is a file-level
 function whose only statement returns `(import "provider@version").name(...)`
-with an exact scalar projection of its parameters. Aliases, reexports, computed
-arguments and more general bodies still use bytecode. The compiler does not
+with an exact scalar projection of its parameters. The import receiver can
+instead be bound through successive immutable local declarations immediately
+before the return, preserving resolved binding identities and initialization
+order. Captured aliases, bare function aliases (which can change the receiver),
+reexports, computed arguments and more general bodies still use bytecode. The compiler does not
 promote the original import's normal initialization effects into optimizer
 purity facts.
 

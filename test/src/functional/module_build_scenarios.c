@@ -316,11 +316,19 @@ static scenario_command_result_t run_goat(scenario_run_t *r,
     return language_command(r, runner, args, NULL);
 }
 
-static void
-verify_literal_forwarder(scenario_run_t *r, configuration_t *c, module_execution_suite_t *suite) {
+static void verify_literal_forwarder(scenario_run_t *r,
+                                     configuration_t *c,
+                                     module_execution_suite_t *suite,
+                                     bool aliases) {
     project_t provider = project(r, c, suite, "forward-provider");
     build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
     project_t app = project(r, c, suite, "forward-consumer");
+    if (aliases)
+        module_execution_put(app.project,
+                             "main.goat",
+                             "external f=func(a,b){const dep=import \"provider@1\";"
+                             "const alias=dep; return alias.combine(b,a);};"
+                             "println(f(2,7)); println(f(3,8));");
     const char *dir = language_join(r, module_execution_modules(app.project), "provider");
     language_directory(r, dir);
     bytes_t archive = read_bytes(r, provider.output);
@@ -380,6 +388,24 @@ verify_literal_forwarder(scenario_run_t *r, configuration_t *c, module_execution
     diagnostic(r,
                build(r, c, app, "descriptor", "descriptor", c->compiler, false),
                "own specialization");
+    if (!aliases)
+        return;
+    /* A matching spelling is not a binding proof, and a reachable write or
+       conditional initializer cannot be omitted by the forwarding adapter. */
+    const char *negative_sources[] = {
+        "const dep=import \"provider@1\";"
+        "const f=func(dep,a,b){return dep.combine(b,a);}; println(f(dep,2,7));",
+        "const f=func(a,b){var dep=import \"provider@1\"; return dep.combine(b,a);};"
+        "println(f(2,7));",
+        "const f=func(a,b){const dep=(a>0 ? import \"provider@1\" : null);"
+        "return dep.combine(b,a);}; println(f(2,7));",
+    };
+    for (size_t i = 0; i < sizeof(negative_sources) / sizeof(*negative_sources); ++i) {
+        module_execution_put(app.project, "main.goat", negative_sources[i]);
+        diagnostic(r,
+                   build(r, c, app, "descriptor", "descriptor", c->compiler, false),
+                   "own specialization");
+    }
 }
 
 static void run(scenario_run_t *r, void *arg) {
@@ -477,8 +503,8 @@ static void run(scenario_run_t *r, void *arg) {
             REQUIRE(found && yyjson_get_uint(yyjson_obj_get(found, "file")) == 1);
         }
         binary(r, c, p.output, "42\n");
-    } else if (!strcmp(which, "literal-forwarder")) {
-        verify_literal_forwarder(r, c, suite);
+    } else if (!strcmp(which, "literal-forwarder") || !strcmp(which, "alias-forwarder")) {
+        verify_literal_forwarder(r, c, suite, !strcmp(which, "alias-forwarder"));
     } else if (!strcmp(which, "import-requirements")) {
         verify_import_requirements(r, c, suite);
     } else if (!strcmp(which, "only-dependency")) {
@@ -555,7 +581,8 @@ int main(int argc, char **argv) {
                                    "foreign-target",
                                    "only-dependency",
                                    "import-requirements",
-                                   "literal-forwarder"};
+                                   "literal-forwarder",
+                                   "alias-forwarder"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])
