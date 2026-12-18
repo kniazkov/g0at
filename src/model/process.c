@@ -37,6 +37,7 @@ process_t *create_process() {
         FREE(process);
         return NULL;
     }
+    atomic_init(&process->stop_status, 0);
     process->id = atomic_fetch_add(&last_process_id, 1) + 1;
     process->module = create_module_identity();
     init_object_list(&process->objects);
@@ -222,4 +223,26 @@ operation_result_t request_program_exit(thread_t *thread, int64_t code) {
 void publish_exit_error(thread_t *thread, exit_request_error_t error) {
     clear_exception(&thread->exception);
     thread->exception.value = exit_exception(error);
+}
+
+bool request_process_stop(process_t *process, uint8_t code) {
+    unsigned pending = 0;
+    /* The bytecode loop can hold the execution lock indefinitely. Publish before
+       acquiring that lock; then notify under it so join cannot miss the wakeup. */
+    if (!atomic_compare_exchange_strong(&process->stop_status, &pending, (unsigned)code + 1))
+        return false;
+    process_execution_enter(process);
+    if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
+        abort();
+    process_execution_leave(process);
+    return true;
+}
+
+bool process_stop_requested(const process_t *process) {
+    return atomic_load(&process->stop_status) || process->exit_requested;
+}
+
+int process_stop_code(const process_t *process) {
+    unsigned status = atomic_load(&process->stop_status);
+    return status ? (int)status - 1 : process->exit_code;
 }
