@@ -380,6 +380,27 @@ static const node_t *strip_parentheses(const node_t *node) {
     return node;
 }
 
+/* Consume only the preceding straight-line local declarations, in reverse
+ * evaluation order. Resolved identity excludes shadows; exhausting the prefix
+ * excludes unrelated effects and reads of bindings before their initialization. */
+static const node_t *
+forward_local_initializer(const node_t *node, const node_t *body, size_t *prefix) {
+    node = strip_parentheses(node);
+    while (*prefix && node && node->vtbl->type == NODE_VARIABLE) {
+        const variable_t *use = (const variable_t *)node;
+        if (use->dynamic_lookup || !use->declarator)
+            break;
+        const node_t *statement = replacement_original(get_node_child(body, *prefix - 1));
+        if (!statement || statement->vtbl->type != NODE_CONSTANT_DECLARATION
+            || get_node_child_count(statement) != 1
+            || get_node_child(statement, 0) != &use->declarator->base)
+            break;
+        --*prefix;
+        node = strip_parentheses(get_node_child(&use->declarator->base, 0));
+    }
+    return node;
+}
+
 static bool
 prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_t *out) {
     const node_t *declarator = summary->function->parent;
@@ -391,9 +412,10 @@ prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_
         return false;
     const node_t *body = get_node_child(summary->function, 1);
     if (!summary->function->bytecode_function_id || summary->parameter_count > MAX_FORWARD_ARGUMENTS
-        || get_node_child_count(body) != 1)
+        || !get_node_child_count(body))
         return false;
-    const node_t *ret = replacement_original(get_node_child(body, 0));
+    size_t prefix = get_node_child_count(body) - 1;
+    const node_t *ret = replacement_original(get_node_child(body, prefix));
     if (ret->vtbl->type != NODE_RETURN || get_node_child_count(ret) != 1)
         return false;
     const node_t *site = strip_parentheses(get_node_child(ret, 0));
@@ -403,10 +425,10 @@ prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_
     const node_t *member = strip_parentheses(get_node_child(site, 0));
     if (!member || member->vtbl->type != NODE_MEMBER_ACCESS || count > MAX_FORWARD_ARGUMENTS)
         return false;
-    const node_t *receiver = strip_parentheses(get_node_child(member, 0));
+    const node_t *receiver = forward_local_initializer(get_node_child(member, 0), body, &prefix);
     const module_interface_t *interface = get_module_import_interface(receiver);
-    if (!interface)
-        return false; /* A captured alias could be late, shadowed, or rebound. */
+    if (!interface || prefix)
+        return false; /* Captures and unrelated statements stay in the VM. */
     string_view_t name = ((const member_access_t *)member)->name;
     if (!name.length || name.length > 255)
         return false;
