@@ -2164,7 +2164,7 @@ static void finish_resource_cleanup(runtime_t *runtime,
     if (!admitted || !participant || participant->blocked
         || !reviewed_cleanup_depth(thread, runtime->gc_extra_lock_depth)
         || (runtime->status && !thread->exception.value && !process->native_failed
-            && !process->exit_requested)
+            && !process_stop_requested(process))
         || process->gc_collecting || !gc_participant_publish(participant))
         abort();
     module_initializer_pause_t pause = {0};
@@ -2227,7 +2227,7 @@ static void execute_instructions(runtime_t *runtime, thread_t *thread, bool sche
 #endif
     (void)schedule;
     bool flag = true;
-    while (flag && !thread->process->exit_requested && !thread->process->native_failed) {
+    while (flag && !process_stop_requested(thread->process) && !thread->process->native_failed) {
         if (thread->program_worker && thread->instr_id == BAD_INSTR_INDEX)
             break;
         instruction_t instr;
@@ -2263,7 +2263,7 @@ object_t *vm_call_callback(thread_t *thread,
         || !reviewed_cleanup_depth(thread, thread->gc_call_extra_lock_depth)
         || !model_resource_cleanup_batch(p) || !callable || !is_function_object(callable)
         || (count && !arguments) || (live_count && !live) || p->native_failed
-        || p->exit_requested) {
+        || process_stop_requested(p)) {
         failure->value = get_exception_invalid_operation();
         return NULL;
     }
@@ -2319,7 +2319,7 @@ object_t *vm_call_callback(thread_t *thread,
     /* Outer builtin permission must not leak into raw operator/model calls in the pump. */
     thread->gc_call_participant = NULL;
     while (ok && thread->context != caller && !thread->exception.value && !p->native_failed
-           && !p->exit_requested) {
+           && !process_stop_requested(p)) {
         instruction_t instr;
         ok = fetch_instruction(&runtime, thread, &instr)
              && execute_runtime_instruction(&runtime, thread, instr);
@@ -2330,7 +2330,7 @@ object_t *vm_call_callback(thread_t *thread,
         abort();
     object_t *result = NULL;
     if (ok && thread->context == caller && !thread->exception.value && !p->native_failed
-        && !p->exit_requested && thread->data_stack->size == stack_size + 1)
+        && !process_stop_requested(p) && thread->data_stack->size == stack_size + 1)
         result = pop_object_from_stack(thread->data_stack);
     else {
         *failure = thread->exception;
@@ -2376,7 +2376,7 @@ static void complete_program_thread(thread_t *thread, int status) {
         /* Only the successful top result belongs to the retained completion record.
            Transfer this owned edge before dropping the working stack and contexts. */
         if (!status && !thread->native_status && !thread->exception.value
-            && !thread->process->exit_requested && !thread->process->native_failed
+            && !process_stop_requested(thread->process) && !thread->process->native_failed
             && thread->data_stack->size)
             thread->completion_value = pop_object_from_stack(thread->data_stack);
         discard_thread_work(thread);
@@ -2437,7 +2437,7 @@ static void *program_thread_entry(void *data) {
     if (runtime.gc_participant && !gc_participant_block(&participant))
         abort();
     bool started =
-        !process->exit_requested && !process->native_failed
+        !process_stop_requested(process) && !process->native_failed
         && call_with_gc_scope(&runtime, thread, function, NULL, thread->start_argument_count, true);
     DECREF(function);
     resource_cleanup_batch_t cleanup = leave_resource_release_scope(&cleanup_scope);
@@ -2453,7 +2453,7 @@ static void *program_thread_entry(void *data) {
     finish_resource_cleanup(&runtime, thread, &cleanup, cleanup_admitted);
     if (started)
         execute_instructions(&runtime, thread, false);
-    else if (!process->exit_requested) {
+    else if (!process_stop_requested(process)) {
         if (!thread->exception.value && !thread->native_status)
             thread->exception.value = get_exception_invalid_operation();
         runtime.status = 1;
@@ -2470,7 +2470,7 @@ operation_result_t spawn_program_thread(thread_t *caller,
                                         object_t *const *arguments,
                                         uint16_t count) {
     process_t *process = caller->process;
-    if (caller->initialization_depth || !process->execution || process->exit_requested
+    if (caller->initialization_depth || !process->execution || process_stop_requested(process)
         || process->native_failed)
         return operation_exception(get_exception_invalid_operation());
     if (!object_belongs_to_process(process, callable) || callable->vtbl->call == stub_call
@@ -2487,6 +2487,11 @@ operation_result_t spawn_program_thread(thread_t *caller,
             return operation_exception(get_exception_invalid_operation());
         execution->reservations_done = true;
     }
+    /* This stop check is spawn's admission point. From here until the worker is
+       counted or launch is rolled back, the caller holds the execution mutex.
+       A concurrently accepted stop cannot reap an unregistered worker. */
+    if (process_stop_requested(process))
+        return operation_exception(get_exception_invalid_operation());
     thread_t *thread = create_thread(process, create_context(process, get_root_context(), NULL));
     thread->program_worker = true;
     thread->start_function = callable;
@@ -2527,10 +2532,12 @@ operation_result_t join_program_thread(thread_t *caller, uint64_t id) {
         participant = NULL;
     caller->gc_join_ready = false;
     caller->waiting_for = target;
+    if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
+        abort();
     if (participant
         && (!gc_participant_unblock(participant) || !gc_participant_publish(participant)))
         abort();
-    while (!target->finished && !process->exit_requested && !process->native_failed)
+    while (!target->finished && !process_stop_requested(process) && !process->native_failed)
         wait_os_condition(process->threads_changed, process->execution_mutex);
     if (participant
         && (!gc_participant_withdraw(participant) || !gc_participant_block(participant)))
@@ -2538,7 +2545,7 @@ operation_result_t join_program_thread(thread_t *caller, uint64_t id) {
     caller->waiting_for = NULL;
     if (process->native_failed)
         return operation_success(get_null_object());
-    if (process->exit_requested)
+    if (process_stop_requested(process))
         return operation_success(get_null_object());
     if (target->exception.value) {
         target->failure_observed = true;
@@ -2681,7 +2688,9 @@ int run(process_t *proc, bytecode_t *code) {
             abort();
     }
     finish_string_cache(proc);
-    int result = proc->native_failed ? 1 : proc->exit_requested ? proc->exit_code : status;
+    int result = proc->native_failed            ? 1
+                 : process_stop_requested(proc) ? process_stop_code(proc)
+                                                : status;
     process_execution_leave(proc);
     return result;
 }
@@ -2689,8 +2698,8 @@ int run(process_t *proc, bytecode_t *code) {
 int run_module_file(process_t *proc, module_file_t *file) {
     if (!proc || !file || module_file_process(file) != proc || proc->native_failed)
         return 1;
-    if (proc->exit_requested)
-        return proc->exit_code;
+    if (process_stop_requested(proc))
+        return process_stop_code(proc);
     process_execution_enter(proc);
     if (proc->execution || proc->gc_session || proc->native_failed) {
         process_execution_leave(proc);
@@ -2761,8 +2770,8 @@ int run_module_file(process_t *proc, module_file_t *file) {
     finish_string_cache(proc);
     if (proc->native_failed)
         result = 1;
-    else if (proc->exit_requested)
-        result = proc->exit_code;
+    else if (process_stop_requested(proc))
+        result = process_stop_code(proc);
     process_execution_leave(proc);
     return result;
 }

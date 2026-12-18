@@ -19,6 +19,7 @@
 #include "object_list.h"
 #include "vm/gc_policy.h"
 
+#include <stdatomic.h>
 #include <stdint.h>
 
 typedef struct process_t process_t;
@@ -70,6 +71,7 @@ struct process_t {
 
     /** @brief Host-requested VM cancellation; language exit terminates the OS process. */
     bool exit_requested;
+    atomic_uint stop_status; /**< Zero until accepted, then code + 1. */
     /** @brief Terminal backend contract failure; stops all further Goat execution. */
     bool native_failed;
     /** @brief Host cancellation status; not the language exit atomic arbiter. */
@@ -189,3 +191,11 @@ operation_result_t request_program_exit(thread_t *thread, int64_t code);
 
 /** @brief Publish a rejected native exit after the VM has resumed under its lock. */
 void publish_exit_error(thread_t *thread, exit_request_error_t error);
+
+/** Ordinary cooperative stop from a host which keeps the target VM alive.
+ * Acceptance is published before waiting for its execution lock to notify joiners.
+ * This is not a native/I/O cancellation primitive.
+ */
+bool request_process_stop(process_t *process, uint8_t code);
+bool process_stop_requested(const process_t *process);
+int process_stop_code(const process_t *process);
