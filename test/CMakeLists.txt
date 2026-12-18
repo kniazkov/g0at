@@ -1178,3 +1178,10 @@ target_link_libraries(process_completion_testing PRIVATE goat_common)
 add_dependencies(process_isolation_testing process_completion_testing)
 add_test(NAME core.process_completion COMMAND process_completion_testing)
 set_tests_properties(core.process_completion PROPERTIES LABELS "integration" TIMEOUT 20)
+
+# Both Debug entrypoints already build the process isolation runner.
+add_executable(process_registry_testing src/component/process_registry_testing.c)
+target_link_libraries(process_registry_testing PRIVATE goat_validation m)
+add_dependencies(process_isolation_testing process_registry_testing)
+add_test(NAME core.process_registry COMMAND process_registry_testing)
+set_tests_properties(core.process_registry PROPERTIES LABELS "integration" TIMEOUT 20)
