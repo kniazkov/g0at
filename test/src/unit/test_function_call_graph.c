@@ -9,6 +9,7 @@
 #include "analysis/module_interface.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
+#include "codegen/c_module_v1.h"
 #include "goat/unicode.h"
 #include "graph/expression.h"
 #include "graph/module_import.h"
@@ -112,8 +113,62 @@ static bool imported_dependencies_in_report(void) {
     return true;
 }
 
+static bool literal_forwarder_emits_abi_table(void) {
+    arena_t *arena = create_arena(16);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"const forward = func(x,y){return (\"lib@1\").f(y,x);};"));
+    ASSERT(root);
+    node_t *declaration = get_node_child(get_node_child(root, 0), 0);
+    node_t *function = get_node_child(declaration, 0);
+    node_t *body = get_node_child(function, 1);
+    node_t *site = get_node_child(get_node_child(body, 0), 0);
+    node_t *member = get_node_child(site, 0), *receiver = get_node_child(member, 0);
+    node_t *parent = receiver->vtbl->type == NODE_EXPRESSION_PARENTHESIZED ? receiver : member;
+    node_t *literal = get_node_child(parent, 0);
+    const char json[] =
+        "{\"name\":\"lib\",\"version\":\"1\",\"functions\":[{\"functionId\":7,"
+        "\"analysis\":{\"summaries\":[{\"when\":{\"arguments\":[{\"type\":\"integer\"},{\"type\":"
+        "\"integer\"}]},"
+        "\"result\":{\"type\":\"integer\"},\"effects\":{\"unknown\":false,\"may\":[]}}]}}],"
+        "\"externals\":{\"f\":{\"functionId\":7,\"mutable\":false}},"
+        "\"native\":[{\"goatAbiVersion\":2,\"specializations\":["
+        "{\"specializationId\":12,\"functionId\":7,\"signature\":{"
+        "\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\",\"integer\"],\"result\":\"integer\"}"
+        ","
+        "\"when\":{\"argumentTypes\":[\"integer\",\"integer\"]}}]}]}";
+    yyjson_doc *document = yyjson_read(json, sizeof(json) - 1, YYJSON_READ_NUMBER_AS_RAW);
+    ASSERT(document);
+    const module_interface_t interface = {yyjson_doc_get_root(document), NULL, NULL};
+    node_t *import = create_module_import_node(arena, (string_view_t){U"lib@1", 5}, literal);
+    set_module_import_interface(import, &interface);
+    ASSERT(replace_child_node(parent, literal, import));
+    options_t *options = create_options();
+    ASSERT(!analyze(root, &memory, options, NULL));
+    function->bytecode_function_id = 1;
+    const lattice_element_t *types[] = {make_integer_element(), make_integer_element()};
+    register_function_specialization(get_function_summaries(function), types, 2);
+    const node_t *roots[] = {root};
+    c_module_v1_output_t result = generate_c_module_v1(arena, roots, 1);
+    ASSERT(result.generated_count == 1 && result.import_requirements);
+    ASSERT(STRSTR(result.source.data, U"goat_module_imports(context)"));
+    ASSERT(STRSTR(result.source.data, U"services.imports = links->slots[0];"));
+    const gchar_t *first = STRSTR(result.source.data, U"arguments[1],");
+    const gchar_t *second = STRSTR(result.source.data, U"arguments[0],");
+    ASSERT(first && second && first < second);
+    ASSERT(STRSTR(result.source.data, U"services.imports->adapter(&callee"));
+    ASSERT(STRSTR(result.source.data, U"status == GOAT_MODULE_PURE_RETRY"));
+    destroy_c_module_v1_output(&result);
+    destroy_options(options);
+    yyjson_doc_free(document);
+    destroy_arena(arena);
+    return true;
+}
+
 bool test_call_graph_discovery() {
     ASSERT(imported_dependencies_in_report());
+    ASSERT(literal_forwarder_emits_abi_table());
     arena_t *arena = create_arena(16);
     parser_memory_t memory = {arena, arena, arena, arena};
     node_t *root = parse_analysis_test_program(

@@ -4,6 +4,9 @@
  */
 #include "module_native_links.h"
 
+#include "lib/strings/string_ext.h"
+#include "model/access.h"
+#include "model/object.h"
 #include "module/module_guards.h"
 #include "module/module_json_internal.h"
 
@@ -76,6 +79,53 @@ static size_t target_node(const module_snapshot_t *snapshot, const yyjson_val *s
     return SIZE_MAX;
 }
 
+static bool declared_member(const module_snapshot_t *snapshot,
+                            size_t owner,
+                            size_t provider,
+                            const yyjson_val *slot) {
+    const yyjson_val *member = yyjson_obj_get(slot, "member");
+    if (!member)
+        return true; /* Old analysis-only records and checked host fixtures. */
+    const char *name = yyjson_get_str(yyjson_obj_get(slot, "module"));
+    const char *version = yyjson_get_str(yyjson_obj_get(slot, "version"));
+    if (module_snapshot_import(snapshot, owner, name, version) != provider)
+        return false;
+    const goat_module_container *container =
+        validated_module_container(module_snapshot_module(snapshot, provider));
+    const yyjson_val *root = yyjson_doc_get_root(goat_module_container_metadata(container));
+    const yyjson_val *binding = yyjson_obj_getn(yyjson_obj_get(root, "externals"),
+                                                yyjson_get_str(member),
+                                                yyjson_get_len(member));
+    return binding && !yyjson_get_bool(yyjson_obj_get(binding, "mutable"))
+           && id(binding, "functionId") == id(slot, "functionId");
+}
+
+static bool
+initialized_member(module_snapshot_t *snapshot, size_t provider, const yyjson_val *slot) {
+    const yyjson_val *member = yyjson_obj_get(slot, "member");
+    if (!member)
+        return true;
+    module_files_t *files = module_snapshot_files(snapshot, provider);
+    module_file_t *main = module_files_main(files);
+    if (module_file_state(main) != MODULE_FILE_INITIALIZED)
+        return false;
+    string_value_t name = decode_utf8_n(yyjson_get_str(member), yyjson_get_len(member));
+    object_t *key = create_string_object(module_snapshot_process(snapshot), name);
+    /* The literal fast path accepts only the provider scope's own public
+       immutable cell. No prototype traversal or access-domain allocation. */
+    object_t *scope = module_file_scope(main);
+    const field_cell_t *binding = get_own_field_cell(scope, key);
+    DECREF(key);
+    if (!binding || binding->modifier != ACCESS_EXTERNAL || !binding->is_constant
+        || binding->pending_initialization
+        || !matches_native_module_method(binding->object, files, scope, id(slot, "functionId")))
+        return false;
+    /* A provider can publish a function from an include. If that include
+       failed or is still initializing, let the VM preserve its normal exception path. */
+    return module_file_state(module_files_get(files, get_function_access(binding->object)->file_id))
+           == MODULE_FILE_INITIALIZED;
+}
+
 static native_link_signature_t signature(arena_t *scratch, size_t node, const yyjson_val *value) {
     const yyjson_val *record = yyjson_obj_get(value, "signature");
     const yyjson_val *args = yyjson_obj_get(record, "arguments");
@@ -103,7 +153,7 @@ static void add_node(link_node_t *node,
 
 /** First match all signatures/guards without touching libraries. Then resolve
  * only the forward closure under the caller's loader mutex (no VM callbacks). */
-module_link_status_t prepare_native_import_links(const module_snapshot_t *snapshot,
+module_link_status_t prepare_native_import_links(module_snapshot_t *snapshot,
                                                  const yyjson_val *const *variants,
                                                  size_t origin,
                                                  uint32_t specialization,
@@ -144,7 +194,8 @@ module_link_status_t prepare_native_import_links(const module_snapshot_t *snapsh
             const yyjson_val *slot = yyjson_arr_get(node->slots, j);
             size_t provider = target_node(snapshot, slot);
             if (provider == SIZE_MAX || provider == node->definition.signature.module
-                || id(slot, "serviceAbi") != GOAT_MODULE_ABI_VERSION) {
+                || id(slot, "serviceAbi") != GOAT_MODULE_ABI_VERSION
+                || !declared_member(snapshot, node->definition.signature.module, provider, slot)) {
                 status = MODULE_LINK_INVALID;
                 goto done;
             }
@@ -170,6 +221,22 @@ module_link_status_t prepare_native_import_links(const module_snapshot_t *snapsh
             if (index == count)
                 add_node(nodes + count++, scratch, provider, variants[provider], spec);
         }
+    }
+
+    if (!resolver) {
+        status = MODULE_LINK_READY;
+        for (size_t i = 0; i < count; ++i) {
+            const link_node_t *node = nodes + i;
+            for (size_t j = 0; j < node->definition.import_count; ++j) {
+                if (!initialized_member(snapshot,
+                                        node->definition.imports[j].module,
+                                        yyjson_arr_get(node->slots, j))) {
+                    status = MODULE_LINK_DEFERRED;
+                    goto done;
+                }
+            }
+        }
+        goto done;
     }
 
     /* Reject inconsistent linked artifacts before any constructor can run. */

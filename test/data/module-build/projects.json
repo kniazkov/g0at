@@ -70,5 +70,17 @@
     "source": "const dep=import \"dependency@1\"; external f=dep.f; external g=dep.g;",
     "files": {},
     "descriptor": "{\"formatVersion\":1,\"name\":\"forwarder\",\"version\":\"1\",\"main\":\"main.goat\"}"
+  },
+  {
+    "name": "forward-provider",
+    "source": "external combine=func(x,y){println(x); return x*10+y;}; println(\"INIT\"); combine(4,5);",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"provider\",\"version\":\"1\",\"main\":\"main.goat\",\"native\":{\"mode\":\"required\"}}"
+  },
+  {
+    "name": "forward-consumer",
+    "source": "external f=func(a,b){return (import \"provider@1\").combine(b,a);}; println(f(2,7)); println(f(3,8));",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"forward\",\"version\":\"1\",\"main\":\"main.goat\",\"native\":{\"mode\":\"required\"}}"
   }
 ]

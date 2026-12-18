@@ -768,6 +768,11 @@
         },
         "serviceAbi": {
           "const": 2
+        },
+        "member": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
         }
       },
       "required": [

@@ -353,6 +353,26 @@ borrows immutable tables and libraries; neither escapes the snapshot or
 reenters the VM. Native exporters not using imports keep their previous ABI
 prefix and lazy behavior.
 
+A generated direct-import forwarding slot also carries `member`, the provider's
+own immutable public export. The first supported producer shape is a file-level
+function whose only statement returns `(import "provider@version").name(...)`
+with an exact scalar projection of its parameters. Aliases, reexports, computed
+arguments and more general bodies still use bytecode. The compiler does not
+promote the original import's normal initialization effects into optimizer
+purity facts.
+
+Before extraction and again after any resolving wait, the VM guard checks the
+provider main and defining files, matching live function identity, and ordinary
+receiver admission. An unready provider is a call guard miss, including in
+`required`: the VM performs the original import and any initialization. Later
+calls can use the typed table without invoking the VM from C. The generated
+adapter projects arguments in source order, provides the callee's own table in
+the copied services, and shares the original host effect state. It propagates
+failure status without interpreting a callee's retry indication as permission
+to replay its caller. Provider-local unwind frame IDs cannot be interpreted in
+the caller's module, so this first path reports the outer native entry and
+status without attributing those frames to the wrong function.
+
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value
 satisfying each argument's list, and overlap exists iff every argument has one.

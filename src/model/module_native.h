@@ -51,6 +51,10 @@ bool bind_module_files_native(module_files_t *files,
  * no custom writer or unreviewed diagnostic callback is installed. */
 bool configure_module_native_gc_resolution(module_files_t *files, bool reviewed);
 
+/** Read-only, under the execution lock, before any resolving load. False is
+ * an ordinary guard miss, not a required-mode native load failure. */
+bool configure_module_native_entry_guard(module_files_t *files, bool (*guard)(void *, uint32_t));
+
 typedef struct module_native_binding_t module_native_binding_t;
 /** Internal lifetime/access hooks; ordinary clients use bind_module_files_native. */
 module_native_binding_t *module_files_native(const module_files_t *files);

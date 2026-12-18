@@ -294,6 +294,25 @@ resolve_links(loading_module_t *module, uint32_t specialization, module_native_e
     return status;
 }
 
+static bool initialized_imports(void *state, uint32_t specialization) {
+    const loading_module_t *module = state;
+    loading_run_t *run = module->run;
+    if (!yyjson_obj_get(run->variants[module->node], "importRequirements"))
+        return true;
+    /* Do not hide mismatches or missing code as a state guard miss. The
+       regular resolver reports those with its original mode-specific policy. */
+    return prepare_native_import_links(run->snapshot,
+                                       run->variants,
+                                       module->node,
+                                       specialization,
+                                       NULL,
+                                       true,
+                                       NULL,
+                                       NULL,
+                                       NULL)
+           != MODULE_LINK_DEFERRED;
+}
+
 static bool
 resolve(void *state, uint32_t specialization_id, const char *symbol, module_native_entry_t *out) {
     loading_module_t *module = state;
@@ -454,6 +473,12 @@ module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapsh
                                       NULL)) {
             process->native_failed = true;
             return result(MODULE_LOADING_BINDING, i, "native specialization binding failed");
+        }
+        if (yyjson_obj_get(variant, "importRequirements")
+            && !configure_module_native_entry_guard(module_snapshot_files(snapshot, i),
+                                                    initialized_imports)) {
+            process->native_failed = true;
+            return result(MODULE_LOADING_BINDING, i, "native import guard binding failed");
         }
         /* Snapshot/library state is unmanaged and stable for this run. Custom
            callbacks may own untraced C locals, so they retain the default veto. */
