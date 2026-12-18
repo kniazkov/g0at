@@ -9,6 +9,7 @@
 #include "lib/files/io.h"
 #include "lib/memory/allocate.h"
 #include "lib/process/cleanup_service.h"
+#include "lib/process/process_registry.h"
 #include "lib/strings/string_ext.h"
 #include "resources/messages.h"
 
@@ -43,12 +44,27 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    process_registration_t initial = {0};
+    process_registry_t *processes = create_process_registry(&initial);
+    if (!processes) {
+        destroy_options(opt);
+        free_fs_arguments(argc, argv);
+        return EXIT_FAILURE;
+    }
     int ret_val = go(opt);
+
+    /* The ordinary return path has already released the initial VM. Preserve its
+       result independently and drain any remaining process registrations. */
+    /* Keep Windows system() from mistaking a child exit code of -1 for launch failure. */
+    uint8_t code = ret_val >= 0 && ret_val <= 255 ? (uint8_t)ret_val : EXIT_FAILURE;
+    if (!retire_process_registration(&initial, code))
+        abort();
+    code = wait_process_registry(processes);
+    destroy_process_registry(processes);
 
     destroy_options(opt);
     free_fs_arguments(argc, argv);
     print_list_of_memory_blocks();
 
-    /* Avoid Windows system() confusing a child exit code of -1 with launch failure. */
-    return ret_val >= 0 && ret_val <= 255 ? ret_val : EXIT_FAILURE;
+    return code;
 }
