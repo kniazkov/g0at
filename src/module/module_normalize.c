@@ -373,14 +373,27 @@ static value *find_function(value *functions, int64_t id) {
     return NULL;
 }
 
+static bool declared_reexport_hop(value *root, value *hop) {
+    size_t i, max;
+    value *dep;
+    yyjson_mut_arr_foreach(get(root, "dependencies"), i, max, dep) {
+        if (!text_compare(get(dep, "name"), get(hop, "module"))
+            && !text_compare(get(dep, "version"), get(hop, "version")))
+            return true;
+    }
+    return false;
+}
+
 static void externals(context *ctx, value *root, value *functions) {
     yyjson_mut_obj_iter it = yyjson_mut_obj_iter_with(get(root, "externals"));
     value *key;
     while ((key = yyjson_mut_obj_iter_next(&it))) {
         value *e = yyjson_mut_obj_iter_get_val(key), *type = get(e, "type"), *v = get(e, "value");
         value *id = get(e, "functionId"), *ref = get(e, "functionRef");
+        value *hop = get(e, "reexportHop");
         if (!require(ctx, !yyjson_mut_get_bool(get(e, "mutable")) || !(type || v || id || ref))
             || !require(ctx, !(id && ref))
+            || !require(ctx, !hop || (ref && declared_reexport_hop(root, hop)))
             || !require(ctx, !(id || ref) || !type || is(type, "function")))
             return;
         if (id && !require(ctx, find_function(functions, number(id)) != NULL))
