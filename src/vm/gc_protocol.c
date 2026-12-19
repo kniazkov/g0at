@@ -104,7 +104,7 @@ gc_poll_result_t gc_session_poll(gc_session_t *s) {
     if (!s->requested)
         return GC_IDLE;
     process_t *p = s->process;
-    if (p->gc_collecting || p->draining_releases || p->destroying || p->exit_requested
+    if (p->gc_collecting || p->draining_releases || p->destroying || process_stop_requested(p)
         || p->native_failed || (p->initializing_file && !s->initializers)
         || p->initialization_count != s->initializers
         || p->initialization_waiters != s->initialization_waiters || p->finished_workers)
