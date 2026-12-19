@@ -1193,4 +1193,4 @@ add_test(NAME core.process_stop COMMAND process_stop_testing)
 set_tests_properties(core.process_stop PROPERTIES LABELS "integration" TIMEOUT 20)
 
 add_test(NAME core.process_stop_initialization COMMAND gc_module_initialization_testing stop-workers)
-set_tests_properties(core.process_stop_initialization PROPERTIES LABELS "integration;gc-acceptance" TIMEOUT 20)
+set_tests_properties(core.process_stop_initialization PROPERTIES LABELS "integration;gc-acceptance;gc-regression" TIMEOUT 20)
