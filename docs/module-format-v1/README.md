@@ -386,6 +386,14 @@ to replay its caller. Provider-local unwind frame IDs cannot be interpreted in
 the caller's module, so this first path reports the outer native entry and
 status without attributing those frames to the wrong function.
 
+Receiver independence is a separate source proof, not native admission. It
+accepts a single return built from exact scalar literals/formals and a small
+set of built-in integer operations. A formal read must resolve to this
+function's actual argument, not a name in another scope or a dynamic lookup.
+Receiver, property and external reads, calls, branches and writes are
+rejected. The proof is checked on original source nodes; it adds no ABI or
+metadata field and cannot authorize native execution by itself.
+
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value
 satisfying each argument's list, and overlap exists iff every argument has one.

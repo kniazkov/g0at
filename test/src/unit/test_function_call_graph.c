@@ -7,12 +7,14 @@
 #include "analysis/analysis.h"
 #include "analysis/function_call_graph.h"
 #include "analysis/module_interface.h"
+#include "analysis/receiver_independence.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
 #include "codegen/c_module_v1.h"
 #include "goat/unicode.h"
 #include "graph/expression.h"
 #include "graph/module_import.h"
+#include "graph/variable.h"
 #include "lib/memory/allocate.h"
 #include "test_macro.h"
 
@@ -335,6 +337,55 @@ bool test_call_graph_limits() {
     add_call_graph_events(NULL, graph);
     FREE_STRING(before);
     FREE_STRING(after);
+    destroy_options(options);
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_receiver_independence(void) {
+    arena_t *arena = create_arena(16);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"const arithmetic=func(x){return x+1;};"
+                      U"const projected=func(x){return (x);};"
+                      U"const sensitive=func(x){return this.value+x;};"
+                      U"const changed=func(x){x=x+1;return x;};"
+                      U"const branch=func(x){return x>0?x:1;};"
+                      U"const shadowed=func(x){{const x=2;return x;}};"
+                      U"const outside=4; const captured=func(x){return outside+x;};"
+                      U"const called=func(x){return arithmetic(x);};"));
+    ASSERT(root);
+    options_t *options = create_options();
+    options->optimization_level = OPTIMIZATION_NONE;
+    ASSERT(!analyze(root, &memory, options, NULL));
+    const lattice_element_t *integer[] = {make_integer_element()};
+    const lattice_element_t *real[] = {make_real_element()};
+    const lattice_element_t *unknown[] = {make_top_element()};
+    node_t *fn = get_node_child(get_node_child(get_node_child(root, 0), 0), 0);
+    ASSERT(source_receiver_independent(fn, integer, 1));
+    ASSERT(!source_receiver_independent(fn, real, 1));
+    ASSERT(!source_receiver_independent(fn, unknown, 1));
+    ASSERT(!source_receiver_independent(fn, integer, 0));
+
+    node_t *projection = get_node_child(get_node_child(get_node_child(root, 1), 0), 0);
+    ASSERT(source_receiver_independent(projection, real, 1));
+    node_t *read = get_node_child(get_node_child(get_node_child(projection, 1), 0), 0);
+    if (read->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        read = get_node_child(read, 0);
+    ASSERT(read->vtbl->type == NODE_VARIABLE);
+    /* Even an exact same-pointer lexical candidate is insufficient for a
+       read the resolver has marked dynamic. */
+    ((variable_t *)read)->dynamic_lookup = true;
+    ASSERT(!source_receiver_independent(projection, real, 1));
+
+    for (size_t i = 2; i < 9; ++i) {
+        if (i == 6)
+            continue; /* outside itself is a value, not a function. */
+        fn = get_node_child(get_node_child(get_node_child(root, i), 0), 0);
+        ASSERT(fn && fn->vtbl->type == NODE_FUNCTION_OBJECT);
+        ASSERT(!source_receiver_independent(fn, integer, 1));
+    }
     destroy_options(options);
     destroy_arena(arena);
     return true;
