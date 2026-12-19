@@ -12,6 +12,7 @@
 #include "analysis/function_return.h"
 #include "analysis/interpreter.h"
 #include "analysis/module_interface.h"
+#include "analysis/receiver_independence.h"
 #include "cli/options.h"
 #include "codegen/linker.h"
 #include "goat/module_identity.h"
@@ -438,7 +439,11 @@ static void write_value_facts(yyjson_mut_doc *doc,
 }
 
 /** Retain only completed isolated proofs, never concrete-call/capture samples. */
-static void write_analysis(yyjson_mut_doc *doc, yyjson_mut_val *record, const node_t *function) {
+static void write_analysis(yyjson_mut_doc *doc,
+                           yyjson_mut_val *record,
+                           const node_t *function,
+                           const bytecode_t *code,
+                           const bytecode_function_t *compiled) {
     const function_summary_set_t *set = get_function_summaries(function);
     yyjson_mut_val *analysis = yyjson_mut_obj(doc), *summaries = yyjson_mut_arr(doc);
     yyjson_mut_obj_add_uint(doc, analysis, "formatVersion", 1);
@@ -490,6 +495,18 @@ static void write_analysis(yyjson_mut_doc *doc, yyjson_mut_val *record, const no
                                 "unknown",
                                 (s->effects & FUNCTION_EFFECT_UNKNOWN) != 0);
         yyjson_mut_obj_add_val(doc, summary, "effects", effects);
+        lattice_type_t kinds[64];
+        if (s->parameter_count <= sizeof(kinds) / sizeof(*kinds)
+            && source_receiver_independent(function, s->parameter_types, s->parameter_count)) {
+            for (size_t i = 0; i < s->parameter_count; ++i)
+                kinds[i] = receiver_scalar_kind(s->parameter_types[i]);
+            if (bytecode_receiver_independent(code,
+                                              compiled,
+                                              kinds,
+                                              s->parameter_count,
+                                              receiver_scalar_kind(s->return_type)))
+                yyjson_mut_obj_add_bool(doc, summary, "receiverIndependent", true);
+        }
         yyjson_mut_arr_append(summaries, summary);
     }
     yyjson_mut_obj_add_val(doc, record, "analysis", analysis);
@@ -674,7 +691,7 @@ static yyjson_doc *metadata(const module_sources_t *sources,
         }
         const node_t *node = find_function(roots[f->file], f->id);
         if (node)
-            write_analysis(doc, function, node);
+            write_analysis(doc, function, node, code, f);
         yyjson_mut_arr_append(functions, function);
     }
     yyjson_mut_val *externals = yyjson_mut_obj(doc);

@@ -410,6 +410,13 @@ static void verify_receiver_proof_bytecode(scenario_run_t *r,
         }
     }
     binary(r, c, p.output, "3\n");
+    const char *args[] = {c->host, "receiver-evidence", p.output, NULL};
+    REQUIRE(language_command(r, c->host, args, NULL).exit_code == 0);
+    build(r, c, p, "off", "descriptor", c->compiler, true);
+    equal(r,
+          "repeat canonical receiver evidence",
+          part(r, archive, "module.json"),
+          part(r, read_bytes(r, p.output), "module.json"));
 }
 
 static void verify_file_alias_forwarder(scenario_run_t *r,

@@ -2,7 +2,7 @@
 /* clang-format off */
 #pragma once
 
-static const json_schema schemas[182];
+static const json_schema schemas[183];
 
 static const json_field fields_0[] = {
     {"name", &schemas[1], true},
@@ -88,33 +88,37 @@ static const json_field fields_44[] = {
     {"result", &schemas[46], false},
     {"effects", &schemas[47], false},
     {"normalReturn", &schemas[48], false},
+    {"receiverIndependent", &schemas[49], false},
 };
 static const json_literal literals_48[] = {
     {JSON_BOOL, "false"},
 };
-static const json_field fields_49[] = {
-    {"formatVersion", &schemas[50], true},
-    {"summaries", &schemas[51], true},
+static const json_literal literals_49[] = {
+    {JSON_BOOL, "true"},
 };
-static const json_literal literals_50[] = {
+static const json_field fields_50[] = {
+    {"formatVersion", &schemas[51], true},
+    {"summaries", &schemas[52], true},
+};
+static const json_literal literals_51[] = {
     {JSON_INTEGER, "1"},
 };
-static const json_field fields_53[] = {
-    {"functionId", &schemas[54], true},
-    {"file", &schemas[55], true},
-    {"instruction", &schemas[56], true},
-    {"parameters", &schemas[57], true},
-    {"analysis", &schemas[59], false},
+static const json_field fields_54[] = {
+    {"functionId", &schemas[55], true},
+    {"file", &schemas[56], true},
+    {"instruction", &schemas[57], true},
+    {"parameters", &schemas[58], true},
+    {"analysis", &schemas[60], false},
 };
-static const json_field fields_60[] = {
-    {"mutable", &schemas[61], true},
-    {"type", &schemas[62], false},
-    {"value", &schemas[63], false},
-    {"functionId", &schemas[64], false},
-    {"functionRef", &schemas[65], false},
-    {"reexportHop", &schemas[66], false},
+static const json_field fields_61[] = {
+    {"mutable", &schemas[62], true},
+    {"type", &schemas[63], false},
+    {"value", &schemas[64], false},
+    {"functionId", &schemas[65], false},
+    {"functionRef", &schemas[66], false},
+    {"reexportHop", &schemas[67], false},
 };
-static const json_literal literals_62[] = {
+static const json_literal literals_63[] = {
     {JSON_STRING, "null"},
     {JSON_STRING, "boolean"},
     {JSON_STRING, "integer"},
@@ -126,46 +130,46 @@ static const json_literal literals_62[] = {
     {JSON_STRING, "array"},
     {JSON_STRING, "object"},
 };
-static const json_field fields_69[] = {
-    {"os", &schemas[70], true},
-    {"minimumOs", &schemas[71], true},
-    {"architecture", &schemas[72], true},
-    {"bits", &schemas[73], true},
-    {"endian", &schemas[74], true},
-    {"cpuFeatures", &schemas[75], true},
-    {"runtime", &schemas[77], true},
+static const json_field fields_70[] = {
+    {"os", &schemas[71], true},
+    {"minimumOs", &schemas[72], true},
+    {"architecture", &schemas[73], true},
+    {"bits", &schemas[74], true},
+    {"endian", &schemas[75], true},
+    {"cpuFeatures", &schemas[76], true},
+    {"runtime", &schemas[78], true},
 };
-static const json_literal literals_70[] = {
+static const json_literal literals_71[] = {
     {JSON_STRING, "linux"},
     {JSON_STRING, "windows"},
 };
-static const json_literal literals_72[] = {
+static const json_literal literals_73[] = {
     {JSON_STRING, "x86"},
     {JSON_STRING, "x86_64"},
     {JSON_STRING, "aarch64"},
 };
-static const json_literal literals_73[] = {
+static const json_literal literals_74[] = {
     {JSON_INTEGER, "32"},
     {JSON_INTEGER, "64"},
 };
-static const json_literal literals_74[] = {
+static const json_literal literals_75[] = {
     {JSON_STRING, "little"},
 };
-static const json_field fields_77[] = {
-    {"family", &schemas[78], true},
-    {"minimumVersion", &schemas[79], true},
+static const json_field fields_78[] = {
+    {"family", &schemas[79], true},
+    {"minimumVersion", &schemas[80], true},
 };
-static const json_literal literals_78[] = {
+static const json_literal literals_79[] = {
     {JSON_STRING, "glibc"},
     {JSON_STRING, "musl"},
     {JSON_STRING, "msvcrt"},
     {JSON_STRING, "ucrt"},
 };
-static const json_field fields_80[] = {
-    {"type", &schemas[81], true},
-    {"value", &schemas[82], true},
+static const json_field fields_81[] = {
+    {"type", &schemas[82], true},
+    {"value", &schemas[83], true},
 };
-static const json_literal literals_81[] = {
+static const json_literal literals_82[] = {
     {JSON_STRING, "null"},
     {JSON_STRING, "boolean"},
     {JSON_STRING, "integer"},
@@ -173,12 +177,12 @@ static const json_literal literals_81[] = {
     {JSON_STRING, "character"},
     {JSON_STRING, "string"},
 };
-static const json_field fields_83[] = {
-    {"argument", &schemas[84], true},
-    {"operation", &schemas[85], true},
-    {"constant", &schemas[86], true},
+static const json_field fields_84[] = {
+    {"argument", &schemas[85], true},
+    {"operation", &schemas[86], true},
+    {"constant", &schemas[87], true},
 };
-static const json_literal literals_85[] = {
+static const json_literal literals_86[] = {
     {JSON_STRING, "equal"},
     {JSON_STRING, "notEqual"},
     {JSON_STRING, "less"},
@@ -186,11 +190,11 @@ static const json_literal literals_85[] = {
     {JSON_STRING, "greater"},
     {JSON_STRING, "greaterEqual"},
 };
-static const json_field fields_87[] = {
-    {"argumentTypes", &schemas[88], true},
-    {"conditions", &schemas[90], false},
+static const json_field fields_88[] = {
+    {"argumentTypes", &schemas[89], true},
+    {"conditions", &schemas[91], false},
 };
-static const json_literal literals_89[] = {
+static const json_literal literals_90[] = {
     {JSON_STRING, "null"},
     {JSON_STRING, "boolean"},
     {JSON_STRING, "integer"},
@@ -198,22 +202,14 @@ static const json_literal literals_89[] = {
     {JSON_STRING, "character"},
     {JSON_STRING, "string"},
 };
-static const json_field fields_92[] = {
-    {"id", &schemas[93], true},
-    {"arguments", &schemas[94], true},
-    {"result", &schemas[96], true},
+static const json_field fields_93[] = {
+    {"id", &schemas[94], true},
+    {"arguments", &schemas[95], true},
+    {"result", &schemas[97], true},
 };
-static const json_literal literals_93[] = {
+static const json_literal literals_94[] = {
     {JSON_STRING, "goat.adapter.v1"},
     {JSON_STRING, "goat.adapter.v2"},
-};
-static const json_literal literals_95[] = {
-    {JSON_STRING, "null"},
-    {JSON_STRING, "boolean"},
-    {JSON_STRING, "integer"},
-    {JSON_STRING, "real"},
-    {JSON_STRING, "character"},
-    {JSON_STRING, "string"},
 };
 static const json_literal literals_96[] = {
     {JSON_STRING, "null"},
@@ -223,42 +219,7 @@ static const json_literal literals_96[] = {
     {JSON_STRING, "character"},
     {JSON_STRING, "string"},
 };
-static const json_field fields_97[] = {
-    {"specializationId", &schemas[98], true},
-    {"functionId", &schemas[99], true},
-    {"symbol", &schemas[100], true},
-    {"signature", &schemas[101], true},
-    {"when", &schemas[102], true},
-};
-static const json_field fields_103[] = {
-    {"library", &schemas[104], true},
-    {"hash", &schemas[105], true},
-    {"goatAbiVersion", &schemas[106], true},
-    {"target", &schemas[107], true},
-    {"specializations", &schemas[108], true},
-    {"cCompiler", &schemas[110], false},
-    {"importRequirements", &schemas[111], false},
-};
-static const json_field fields_113[] = {
-    {"slot", &schemas[114], true},
-    {"module", &schemas[115], true},
-    {"version", &schemas[116], true},
-    {"functionId", &schemas[117], true},
-    {"specializationId", &schemas[118], true},
-    {"signature", &schemas[119], true},
-    {"serviceAbi", &schemas[120], true},
-    {"member", &schemas[121], false},
-    {"callerReceiver", &schemas[122], false},
-};
-static const json_literal literals_120[] = {
-    {JSON_INTEGER, "2"},
-};
-static const json_field fields_123[] = {
-    {"functionId", &schemas[124], true},
-    {"argumentTypes", &schemas[125], true},
-    {"slots", &schemas[127], true},
-};
-static const json_literal literals_126[] = {
+static const json_literal literals_97[] = {
     {JSON_STRING, "null"},
     {JSON_STRING, "boolean"},
     {JSON_STRING, "integer"},
@@ -266,68 +227,111 @@ static const json_literal literals_126[] = {
     {JSON_STRING, "character"},
     {JSON_STRING, "string"},
 };
-static const json_field fields_129[] = {
-    {"formatVersion", &schemas[130], true},
-    {"name", &schemas[131], true},
-    {"version", &schemas[132], true},
-    {"main", &schemas[133], true},
-    {"dependencies", &schemas[134], false},
-    {"native", &schemas[137], false},
-    {"description", &schemas[140], false},
-    {"license", &schemas[141], false},
-    {"homepage", &schemas[142], false},
-    {"authors", &schemas[143], false},
+static const json_field fields_98[] = {
+    {"specializationId", &schemas[99], true},
+    {"functionId", &schemas[100], true},
+    {"symbol", &schemas[101], true},
+    {"signature", &schemas[102], true},
+    {"when", &schemas[103], true},
 };
-static const json_literal literals_130[] = {
+static const json_field fields_104[] = {
+    {"library", &schemas[105], true},
+    {"hash", &schemas[106], true},
+    {"goatAbiVersion", &schemas[107], true},
+    {"target", &schemas[108], true},
+    {"specializations", &schemas[109], true},
+    {"cCompiler", &schemas[111], false},
+    {"importRequirements", &schemas[112], false},
+};
+static const json_field fields_114[] = {
+    {"slot", &schemas[115], true},
+    {"module", &schemas[116], true},
+    {"version", &schemas[117], true},
+    {"functionId", &schemas[118], true},
+    {"specializationId", &schemas[119], true},
+    {"signature", &schemas[120], true},
+    {"serviceAbi", &schemas[121], true},
+    {"member", &schemas[122], false},
+    {"callerReceiver", &schemas[123], false},
+};
+static const json_literal literals_121[] = {
+    {JSON_INTEGER, "2"},
+};
+static const json_field fields_124[] = {
+    {"functionId", &schemas[125], true},
+    {"argumentTypes", &schemas[126], true},
+    {"slots", &schemas[128], true},
+};
+static const json_literal literals_127[] = {
+    {JSON_STRING, "null"},
+    {JSON_STRING, "boolean"},
+    {JSON_STRING, "integer"},
+    {JSON_STRING, "real"},
+    {JSON_STRING, "character"},
+    {JSON_STRING, "string"},
+};
+static const json_field fields_130[] = {
+    {"formatVersion", &schemas[131], true},
+    {"name", &schemas[132], true},
+    {"version", &schemas[133], true},
+    {"main", &schemas[134], true},
+    {"dependencies", &schemas[135], false},
+    {"native", &schemas[138], false},
+    {"description", &schemas[141], false},
+    {"license", &schemas[142], false},
+    {"homepage", &schemas[143], false},
+    {"authors", &schemas[144], false},
+};
+static const json_literal literals_131[] = {
     {JSON_INTEGER, "1"},
 };
-static const json_field fields_137[] = {
-    {"mode", &schemas[138], false},
-    {"target", &schemas[139], false},
+static const json_field fields_138[] = {
+    {"mode", &schemas[139], false},
+    {"target", &schemas[140], false},
 };
-static const json_literal literals_138[] = {
+static const json_literal literals_139[] = {
     {JSON_STRING, "off"},
     {JSON_STRING, "auto"},
     {JSON_STRING, "required"},
 };
-static const json_field fields_145[] = {
-    {"formatVersion", &schemas[146], true},
-    {"bytecodeVersion", &schemas[147], true},
-    {"name", &schemas[148], true},
-    {"version", &schemas[149], true},
-    {"mainHash", &schemas[150], true},
-    {"main", &schemas[151], true},
-    {"files", &schemas[152], true},
-    {"dependencies", &schemas[154], false},
-    {"functions", &schemas[156], false},
-    {"externals", &schemas[158], false},
-    {"native", &schemas[161], false},
-    {"description", &schemas[163], false},
-    {"license", &schemas[164], false},
-    {"homepage", &schemas[165], false},
-    {"authors", &schemas[166], false},
-    {"producers", &schemas[168], false},
-};
-static const json_literal literals_146[] = {
-    {JSON_INTEGER, "1"},
+static const json_field fields_146[] = {
+    {"formatVersion", &schemas[147], true},
+    {"bytecodeVersion", &schemas[148], true},
+    {"name", &schemas[149], true},
+    {"version", &schemas[150], true},
+    {"mainHash", &schemas[151], true},
+    {"main", &schemas[152], true},
+    {"files", &schemas[153], true},
+    {"dependencies", &schemas[155], false},
+    {"functions", &schemas[157], false},
+    {"externals", &schemas[159], false},
+    {"native", &schemas[162], false},
+    {"description", &schemas[164], false},
+    {"license", &schemas[165], false},
+    {"homepage", &schemas[166], false},
+    {"authors", &schemas[167], false},
+    {"producers", &schemas[169], false},
 };
 static const json_literal literals_147[] = {
     {JSON_INTEGER, "1"},
 };
-static const json_field fields_171[] = {
-    {"formatVersion", &schemas[172], true},
-    {"module", &schemas[173], true},
-    {"version", &schemas[174], true},
-    {"mainHash", &schemas[175], true},
-    {"goatAbiVersion", &schemas[176], true},
-    {"target", &schemas[177], true},
-    {"specializations", &schemas[178], true},
-    {"importRequirements", &schemas[180], false},
-};
-static const json_literal literals_172[] = {
+static const json_literal literals_148[] = {
     {JSON_INTEGER, "1"},
 };
-static const json_schema schemas[182] = {
+static const json_field fields_172[] = {
+    {"formatVersion", &schemas[173], true},
+    {"module", &schemas[174], true},
+    {"version", &schemas[175], true},
+    {"mainHash", &schemas[176], true},
+    {"goatAbiVersion", &schemas[177], true},
+    {"target", &schemas[178], true},
+    {"specializations", &schemas[179], true},
+    {"importRequirements", &schemas[181], false},
+};
+static const json_literal literals_173[] = {
+    {JSON_INTEGER, "1"},
+};
+static const json_schema schemas[183] = {
     {.types = JSON_OBJECT, .fields = fields_0, .field_count = 2, .closed = true},
     {.types = JSON_STRING, .min_length = 1},
     {.types = JSON_STRING},
@@ -372,147 +376,148 @@ static const json_schema schemas[182] = {
     {.types = JSON_ARRAY, .items = &schemas[42], .unique = true},
     {.literals = literals_42, .literal_count = 4},
     {.types = JSON_BOOL},
-    {.types = JSON_OBJECT, .fields = fields_44, .field_count = 4, .closed = true},
+    {.types = JSON_OBJECT, .fields = fields_44, .field_count = 5, .closed = true},
     {.reference = &schemas[37]},
     {.reference = &schemas[28]},
     {.reference = &schemas[40]},
     {.literals = literals_48, .literal_count = 1},
-    {.types = JSON_OBJECT, .fields = fields_49, .field_count = 2, .closed = true},
-    {.literals = literals_50, .literal_count = 1, .format_version = true},
-    {.types = JSON_ARRAY, .items = &schemas[52]},
+    {.literals = literals_49, .literal_count = 1},
+    {.types = JSON_OBJECT, .fields = fields_50, .field_count = 2, .closed = true},
+    {.literals = literals_51, .literal_count = 1, .format_version = true},
+    {.types = JSON_ARRAY, .items = &schemas[53]},
     {.reference = &schemas[44]},
-    {.types = JSON_OBJECT, .fields = fields_53, .field_count = 5, .closed = true},
+    {.types = JSON_OBJECT, .fields = fields_54, .field_count = 5, .closed = true},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(0), .maximum = INT64_C(4294967295)},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(0), .maximum = INT64_C(4294967295)},
-    {.types = JSON_ARRAY, .items = &schemas[58]},
+    {.types = JSON_ARRAY, .items = &schemas[59]},
     {.reference = &schemas[18]},
-    {.reference = &schemas[49]},
-    {.types = JSON_OBJECT, .fields = fields_60, .field_count = 6, .closed = true},
+    {.reference = &schemas[50]},
+    {.types = JSON_OBJECT, .fields = fields_61, .field_count = 6, .closed = true},
     {.types = JSON_BOOL},
-    {.literals = literals_62, .literal_count = 10},
+    {.literals = literals_63, .literal_count = 10},
     {.types = JSON_NULL | JSON_BOOL | JSON_INTEGER | JSON_STRING},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
     {.reference = &schemas[20]},
     {.reference = &schemas[24]},
-    {.types = JSON_ARRAY, .items = &schemas[68], .min_count = 1, .max_count = 4},
+    {.types = JSON_ARRAY, .items = &schemas[69], .min_count = 1, .max_count = 4},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(0), .maximum = INT64_C(4294967295)},
-    {.types = JSON_OBJECT, .fields = fields_69, .field_count = 7, .closed = true},
-    {.literals = literals_70, .literal_count = 2},
-    {.reference = &schemas[67]},
-    {.literals = literals_72, .literal_count = 3},
-    {.literals = literals_73, .literal_count = 2},
-    {.literals = literals_74, .literal_count = 1},
-    {.types = JSON_ARRAY, .items = &schemas[76], .unique = true},
+    {.types = JSON_OBJECT, .fields = fields_70, .field_count = 7, .closed = true},
+    {.literals = literals_71, .literal_count = 2},
+    {.reference = &schemas[68]},
+    {.literals = literals_73, .literal_count = 3},
+    {.literals = literals_74, .literal_count = 2},
+    {.literals = literals_75, .literal_count = 1},
+    {.types = JSON_ARRAY, .items = &schemas[77], .unique = true},
     {.types = JSON_STRING, .min_length = 1},
-    {.types = JSON_OBJECT, .fields = fields_77, .field_count = 2, .closed = true},
-    {.literals = literals_78, .literal_count = 4},
-    {.reference = &schemas[67]},
-    {.types = JSON_OBJECT, .fields = fields_80, .field_count = 2, .closed = true},
-    {.literals = literals_81, .literal_count = 6},
+    {.types = JSON_OBJECT, .fields = fields_78, .field_count = 2, .closed = true},
+    {.literals = literals_79, .literal_count = 4},
+    {.reference = &schemas[68]},
+    {.types = JSON_OBJECT, .fields = fields_81, .field_count = 2, .closed = true},
+    {.literals = literals_82, .literal_count = 6},
     {.types = JSON_NULL | JSON_BOOL | JSON_INTEGER | JSON_STRING},
-    {.types = JSON_OBJECT, .fields = fields_83, .field_count = 3, .closed = true},
+    {.types = JSON_OBJECT, .fields = fields_84, .field_count = 3, .closed = true},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(0), .maximum = INT64_C(4294967295)},
-    {.literals = literals_85, .literal_count = 6},
-    {.reference = &schemas[80]},
-    {.types = JSON_OBJECT, .fields = fields_87, .field_count = 2, .closed = true},
-    {.types = JSON_ARRAY, .items = &schemas[89]},
-    {.literals = literals_89, .literal_count = 6},
-    {.types = JSON_ARRAY, .items = &schemas[91]},
-    {.reference = &schemas[83]},
-    {.types = JSON_OBJECT, .fields = fields_92, .field_count = 3, .closed = true},
-    {.literals = literals_93, .literal_count = 2},
-    {.types = JSON_ARRAY, .items = &schemas[95]},
-    {.literals = literals_95, .literal_count = 6},
+    {.literals = literals_86, .literal_count = 6},
+    {.reference = &schemas[81]},
+    {.types = JSON_OBJECT, .fields = fields_88, .field_count = 2, .closed = true},
+    {.types = JSON_ARRAY, .items = &schemas[90]},
+    {.literals = literals_90, .literal_count = 6},
+    {.types = JSON_ARRAY, .items = &schemas[92]},
+    {.reference = &schemas[84]},
+    {.types = JSON_OBJECT, .fields = fields_93, .field_count = 3, .closed = true},
+    {.literals = literals_94, .literal_count = 2},
+    {.types = JSON_ARRAY, .items = &schemas[96]},
     {.literals = literals_96, .literal_count = 6},
-    {.types = JSON_OBJECT, .fields = fields_97, .field_count = 5, .closed = true},
+    {.literals = literals_97, .literal_count = 6},
+    {.types = JSON_OBJECT, .fields = fields_98, .field_count = 5, .closed = true},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
     {.types = JSON_STRING, .pattern = PATTERN_SYMBOL},
-    {.reference = &schemas[92]},
-    {.reference = &schemas[87]},
-    {.types = JSON_OBJECT, .fields = fields_103, .field_count = 7, .closed = true},
+    {.reference = &schemas[93]},
+    {.reference = &schemas[88]},
+    {.types = JSON_OBJECT, .fields = fields_104, .field_count = 7, .closed = true},
     {.types = JSON_STRING, .pattern = PATTERN_LIBRARY},
     {.types = JSON_STRING, .pattern = PATTERN_HASH},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
-    {.reference = &schemas[69]},
-    {.types = JSON_ARRAY, .items = &schemas[109]},
-    {.reference = &schemas[97]},
+    {.reference = &schemas[70]},
+    {.types = JSON_ARRAY, .items = &schemas[110]},
+    {.reference = &schemas[98]},
     {.reference = &schemas[7]},
-    {.types = JSON_ARRAY, .items = &schemas[112]},
-    {.reference = &schemas[123]},
-    {.types = JSON_OBJECT, .fields = fields_113, .field_count = 9, .closed = true},
+    {.types = JSON_ARRAY, .items = &schemas[113]},
+    {.reference = &schemas[124]},
+    {.types = JSON_OBJECT, .fields = fields_114, .field_count = 9, .closed = true},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(0), .maximum = INT64_C(4294967295)},
     {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .max_length = 250, .pattern = PATTERN_NAME},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
-    {.reference = &schemas[92]},
-    {.literals = literals_120, .literal_count = 1},
+    {.reference = &schemas[93]},
+    {.literals = literals_121, .literal_count = 1},
     {.types = JSON_STRING, .min_length = 1, .max_length = 255},
     {.types = JSON_STRING, .min_length = 1, .max_length = 255},
-    {.types = JSON_OBJECT, .fields = fields_123, .field_count = 3, .closed = true},
+    {.types = JSON_OBJECT, .fields = fields_124, .field_count = 3, .closed = true},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
-    {.types = JSON_ARRAY, .items = &schemas[126]},
-    {.literals = literals_126, .literal_count = 6},
-    {.types = JSON_ARRAY, .items = &schemas[128]},
-    {.reference = &schemas[113]},
-    {.types = JSON_OBJECT, .fields = fields_129, .field_count = 10, .closed = true},
-    {.literals = literals_130, .literal_count = 1, .format_version = true},
+    {.types = JSON_ARRAY, .items = &schemas[127]},
+    {.literals = literals_127, .literal_count = 6},
+    {.types = JSON_ARRAY, .items = &schemas[129]},
+    {.reference = &schemas[114]},
+    {.types = JSON_OBJECT, .fields = fields_130, .field_count = 10, .closed = true},
+    {.literals = literals_131, .literal_count = 1, .format_version = true},
     {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .max_length = 250, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .min_length = 1},
-    {.types = JSON_OBJECT, .keys = &schemas[135], .extra = &schemas[136]},
+    {.types = JSON_OBJECT, .keys = &schemas[136], .extra = &schemas[137]},
     {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .max_length = 250, .pattern = PATTERN_NAME},
-    {.types = JSON_OBJECT, .fields = fields_137, .field_count = 2, .closed = true},
-    {.literals = literals_138, .literal_count = 3},
+    {.types = JSON_OBJECT, .fields = fields_138, .field_count = 2, .closed = true},
+    {.literals = literals_139, .literal_count = 3},
     {.types = JSON_STRING, .pattern = PATTERN_TARGET},
     {.types = JSON_STRING},
     {.types = JSON_STRING},
     {.types = JSON_STRING},
-    {.types = JSON_ARRAY, .items = &schemas[144]},
+    {.types = JSON_ARRAY, .items = &schemas[145]},
     {.reference = &schemas[0]},
-    {.types = JSON_OBJECT, .fields = fields_145, .field_count = 16, .closed = true},
-    {.literals = literals_146, .literal_count = 1, .format_version = true},
+    {.types = JSON_OBJECT, .fields = fields_146, .field_count = 16, .closed = true},
     {.literals = literals_147, .literal_count = 1, .format_version = true},
+    {.literals = literals_148, .literal_count = 1, .format_version = true},
     {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .max_length = 250, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .pattern = PATTERN_HASH},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(0), .maximum = INT64_C(4294967295)},
-    {.types = JSON_ARRAY, .items = &schemas[153], .min_count = 1},
+    {.types = JSON_ARRAY, .items = &schemas[154], .min_count = 1},
     {.reference = &schemas[14]},
-    {.types = JSON_ARRAY, .items = &schemas[155]},
+    {.types = JSON_ARRAY, .items = &schemas[156]},
     {.reference = &schemas[10]},
-    {.types = JSON_ARRAY, .items = &schemas[157]},
-    {.reference = &schemas[53]},
-    {.types = JSON_OBJECT, .keys = &schemas[159], .extra = &schemas[160]},
+    {.types = JSON_ARRAY, .items = &schemas[158]},
+    {.reference = &schemas[54]},
+    {.types = JSON_OBJECT, .keys = &schemas[160], .extra = &schemas[161]},
     {.types = JSON_STRING, .min_length = 1},
-    {.reference = &schemas[60]},
-    {.types = JSON_ARRAY, .items = &schemas[162]},
-    {.reference = &schemas[103]},
+    {.reference = &schemas[61]},
+    {.types = JSON_ARRAY, .items = &schemas[163]},
+    {.reference = &schemas[104]},
     {.types = JSON_STRING},
     {.types = JSON_STRING},
     {.types = JSON_STRING},
-    {.types = JSON_ARRAY, .items = &schemas[167]},
+    {.types = JSON_ARRAY, .items = &schemas[168]},
     {.reference = &schemas[0]},
-    {.types = JSON_ARRAY, .items = &schemas[169]},
+    {.types = JSON_ARRAY, .items = &schemas[170]},
     {.reference = &schemas[3]},
-    {.reference = &schemas[69]},
-    {.types = JSON_OBJECT, .fields = fields_171, .field_count = 8, .closed = true},
-    {.literals = literals_172, .literal_count = 1, .format_version = true},
+    {.reference = &schemas[70]},
+    {.types = JSON_OBJECT, .fields = fields_172, .field_count = 8, .closed = true},
+    {.literals = literals_173, .literal_count = 1, .format_version = true},
     {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .max_length = 250, .pattern = PATTERN_NAME},
     {.types = JSON_STRING, .pattern = PATTERN_HASH},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
-    {.reference = &schemas[69]},
-    {.types = JSON_ARRAY, .items = &schemas[179]},
-    {.reference = &schemas[97]},
-    {.types = JSON_ARRAY, .items = &schemas[181]},
-    {.reference = &schemas[123]},
+    {.reference = &schemas[70]},
+    {.types = JSON_ARRAY, .items = &schemas[180]},
+    {.reference = &schemas[98]},
+    {.types = JSON_ARRAY, .items = &schemas[182]},
+    {.reference = &schemas[124]},
 };
 
-#define GMOD_SCHEMA (&schemas[129])
-#define METADATA_SCHEMA (&schemas[145])
-#define TARGET_SCHEMA (&schemas[170])
-#define NATIVE_SCHEMA (&schemas[171])
+#define GMOD_SCHEMA (&schemas[130])
+#define METADATA_SCHEMA (&schemas[146])
+#define TARGET_SCHEMA (&schemas[171])
+#define NATIVE_SCHEMA (&schemas[172])

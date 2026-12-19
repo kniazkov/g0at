@@ -10,6 +10,7 @@
 
 #include "analysis/analysis.h"
 #include "analysis/interpreter.h"
+#include "analysis/receiver_independence.h"
 #include "codegen/native_artifact_validation.h"
 #include "common/module_build.h"
 #include "common/module_compilation.h"
@@ -17,6 +18,7 @@
 #include "lib/files/io.h"
 #include "lib/memory/allocate.h"
 #include "model/thread.h"
+#include "module/module_json_internal.h"
 #include "vm/gc.h"
 #include "vm/module_graph_diagnostics.h"
 #include "vm/module_snapshot.h"
@@ -332,6 +334,82 @@ static int metadata_contract(const char *archive) {
     return result;
 }
 
+static uint32_t receiver_evidence_id(const yyjson_val *record) {
+    int64_t id;
+    return goat_json_integer(yyjson_obj_get(record, "functionId"), &id) && id > 0
+                   && id <= UINT32_MAX
+               ? (uint32_t)id
+               : 0;
+}
+
+static const yyjson_val *exported_function(const yyjson_val *root, const char *name) {
+    const yyjson_val *external = yyjson_obj_get(yyjson_obj_get(root, "externals"), name);
+    uint32_t id = receiver_evidence_id(external);
+    size_t i, max;
+    yyjson_val *function;
+    yyjson_arr_foreach(yyjson_obj_get(root, "functions"),
+                       i,
+                       max,
+                       function) if (id && receiver_evidence_id(function) == id) return function;
+    return NULL;
+}
+
+static bool
+with_summary(const bytecode_t *code, const yyjson_val *function, const yyjson_val *analysis) {
+    yyjson_mut_doc *copy = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root = yyjson_val_mut_copy(copy, function);
+    yyjson_mut_doc_set_root(copy, root);
+    yyjson_mut_obj_remove_key(root, "analysis");
+    if (analysis)
+        yyjson_mut_obj_add_val(copy, root, "analysis", yyjson_val_mut_copy(copy, analysis));
+    yyjson_doc *record = yyjson_mut_doc_imut_copy(copy, NULL);
+    const lattice_type_t types[] = {LATTICE_INTEGER};
+    bool accepted = corroborate_receiver_independence(code,
+                                                      yyjson_doc_get_root(record),
+                                                      receiver_evidence_id(function),
+                                                      types,
+                                                      1,
+                                                      LATTICE_INTEGER);
+    yyjson_doc_free(record);
+    yyjson_mut_doc_free(copy);
+    return accepted;
+}
+
+static int receiver_evidence(const char *archive) {
+    module_search_t *search = NULL;
+    module_search_error_t error = {0};
+    module_graph_t *graph = NULL;
+    assert(!prepare_module_search_from_environment(archive, NULL, &search, &error));
+    assert(!validate_module_graph(archive, search, NULL, &graph));
+    const validated_module_t *module = module_graph_node(graph, 0)->snapshot;
+    const bytecode_t *code = validated_module_bytecode(module);
+    const yyjson_val *root =
+        yyjson_doc_get_root(goat_module_container_metadata(validated_module_container(module)));
+    const yyjson_val *add = exported_function(root, "addOne");
+    const yyjson_val *project = exported_function(root, "projectReal");
+    assert(add && project);
+    uint32_t add_id = receiver_evidence_id(add);
+    uint32_t project_id = receiver_evidence_id(project);
+    const lattice_type_t integer[] = {LATTICE_INTEGER}, real[] = {LATTICE_REAL};
+    assert(corroborate_receiver_independence(code, add, add_id, integer, 1, LATTICE_INTEGER));
+    assert(corroborate_receiver_independence(code, project, project_id, real, 1, LATTICE_REAL));
+    assert(!corroborate_receiver_independence(code, add, project_id, integer, 1, LATTICE_INTEGER));
+    assert(!corroborate_receiver_independence(code, add, add_id, real, 1, LATTICE_INTEGER));
+    assert(!corroborate_receiver_independence(code, add, add_id, integer, 1, LATTICE_REAL));
+    assert(!with_summary(code, add, NULL)); /* A legacy record has no evidence. */
+    assert(!with_summary(code, add, yyjson_obj_get(project, "analysis")));
+    const char *negative[] = {"sensitive", "changed", "branching", "called", "captured"};
+    for (size_t i = 0; i < sizeof(negative) / sizeof(*negative); ++i) {
+        const yyjson_val *function = exported_function(root, negative[i]);
+        assert(function);
+        assert(!with_summary(code, function, yyjson_obj_get(add, "analysis")));
+    }
+    free_module_graph(graph);
+    free_module_search(search);
+    clear_module_search_error(&error);
+    return 0;
+}
+
 /* Exercise the exact offline validator used by native builds, without
  * loading or invoking the library. */
 static int native_image(const char *json_path, const char *image_path) {
@@ -360,6 +438,8 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && !strcmp(argv[1], "metadata-contract"))
         result = metadata_contract(argv[2]);
+    else if (argc == 3 && !strcmp(argv[1], "receiver-evidence"))
+        result = receiver_evidence(argv[2]);
     else if (argc == 4 && !strcmp(argv[1], "compile-contract")) {
         result = compile(argv[2], argv[3], NULL);
         report_contract_counts();
