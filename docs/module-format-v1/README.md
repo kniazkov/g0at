@@ -359,7 +359,12 @@ function whose only statement returns `(import "provider@version").name(...)`
 with an exact scalar projection of its parameters. The import receiver can
 instead be bound through successive immutable local declarations immediately
 before the return, preserving resolved binding identities and initialization
-order. Captured aliases, bare function aliases (which can change the receiver),
+order. A direct immutable file-scope alias in the wrapper's own declaring
+file has a `callerReceiver` name in the slot. Before C entry, the loader
+finds the file by the selected caller's function ID; the file must be
+initialized and its own immutable, non-pending cell must hold exactly the
+initialized provider scope. A matching name in another file never suffices.
+Bare function aliases (which can change the receiver),
 reexports, computed arguments and more general bodies still use bytecode. The compiler does not
 promote the original import's normal initialization effects into optimizer
 purity facts.

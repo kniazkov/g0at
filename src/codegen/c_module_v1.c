@@ -357,9 +357,9 @@ dependency_arguments(yyjson_mut_doc *doc, const lattice_element_t *const *types,
     return args;
 }
 
-/* A forwarding adapter has no local side effects or captures. Its proof
- * comes from literal syntax and an exact parameter projection, never from
- * promoting the optimizer's observations of an import into purity facts. */
+/* A forwarding adapter has no local side effects. Its proof comes from
+ * resolved syntax plus runtime guards, never from promoting the optimizer's
+ * observations of an import into purity facts. */
 enum {
     MAX_FORWARD_ARGUMENTS = 32
 };
@@ -369,7 +369,7 @@ typedef struct {
     const lattice_element_t *result;
     const lattice_element_t *types[MAX_FORWARD_ARGUMENTS];
     size_t indexes[MAX_FORWARD_ARGUMENTS], count;
-    string_view_t member;
+    string_view_t member, caller_receiver;
     uint32_t specialization;
 } module_forward_t;
 
@@ -401,6 +401,26 @@ forward_local_initializer(const node_t *node, const node_t *body, size_t *prefix
     return node;
 }
 
+/* File aliases may be reserved but uninitialized when a hoisted caller
+ * runs. Recover identity only; the loader must verify the live cell. */
+static const node_t *
+forward_file_initializer(const node_t *node, const node_t *unit, string_view_t *receiver) {
+    if (!node || node->vtbl->type != NODE_VARIABLE)
+        return NULL;
+    const variable_t *use = (const variable_t *)node;
+    const declarator_t *binding = use->declarator;
+    if (use->dynamic_lookup || !binding || binding == get_builtin_declarator()
+        || binding->base.vtbl->type != NODE_CONSTANT_DECLARATOR || !binding->base.parent
+        || binding->base.parent->parent != unit || !binding->name.length
+        || binding->name.length > 255)
+        return NULL;
+    const node_t *initializer = strip_parentheses(get_node_child(&binding->base, 0));
+    if (!get_module_import_interface(initializer))
+        return NULL;
+    *receiver = binding->name;
+    return initializer;
+}
+
 static bool
 prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_t *out) {
     const node_t *declarator = summary->function->parent;
@@ -426,9 +446,12 @@ prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_
     if (!member || member->vtbl->type != NODE_MEMBER_ACCESS || count > MAX_FORWARD_ARGUMENTS)
         return false;
     const node_t *receiver = forward_local_initializer(get_node_child(member, 0), body, &prefix);
+    string_view_t caller_receiver = {0};
+    if (!prefix && receiver && receiver->vtbl->type == NODE_VARIABLE)
+        receiver = forward_file_initializer(receiver, unit, &caller_receiver);
     const module_interface_t *interface = get_module_import_interface(receiver);
     if (!interface || prefix)
-        return false; /* Captures and unrelated statements stay in the VM. */
+        return false; /* Unproved captures and unrelated statements stay in the VM. */
     string_view_t name = ((const member_access_t *)member)->name;
     if (!name.length || name.length > 255)
         return false;
@@ -439,7 +462,10 @@ prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_
     const imported_function_t *target = ((const known_function_element_t *)value)->imported;
     if (!target || target->owner_metadata != interface->metadata)
         return false; /* Do not skip a separately initialized reexport facade. */
-    *out = (module_forward_t){.target = target, .count = count, .member = name};
+    *out = (module_forward_t){.target = target,
+                              .count = count,
+                              .member = name,
+                              .caller_receiver = caller_receiver};
     const node_t *parameters = get_node_child(summary->function, 0);
     for (size_t j = 0; j < summary->parameter_count; ++j) {
         const char *type = dependency_kind(summary->parameter_types[j]);
@@ -612,6 +638,11 @@ static void add_forward_plans(arena_t *arena,
             char *member = encode_utf8_view(forward.member, &length);
             yyjson_mut_obj_add_strncpy(plan_doc, slot, "member", member, length);
             FREE(member);
+            if (forward.caller_receiver.length) {
+                char *receiver = encode_utf8_view(forward.caller_receiver, &length);
+                yyjson_mut_obj_add_strncpy(plan_doc, slot, "callerReceiver", receiver, length);
+                FREE(receiver);
+            }
             yyjson_mut_arr_append(slots, slot);
             yyjson_mut_arr_append(plans, plan);
             emit_forward(builder, id, s, &forward);
