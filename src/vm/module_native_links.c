@@ -4,6 +4,7 @@
  */
 #include "module_native_links.h"
 
+#include "bytecode.h"
 #include "lib/strings/string_ext.h"
 #include "model/access.h"
 #include "model/object.h"
@@ -85,7 +86,7 @@ static bool declared_member(const module_snapshot_t *snapshot,
                             const yyjson_val *slot) {
     const yyjson_val *member = yyjson_obj_get(slot, "member");
     if (!member)
-        return true; /* Old analysis-only records and checked host fixtures. */
+        return !yyjson_obj_get(slot, "callerReceiver"); /* Legacy analysis or host fixture. */
     const char *name = yyjson_get_str(yyjson_obj_get(slot, "module"));
     const char *version = yyjson_get_str(yyjson_obj_get(slot, "version"));
     if (module_snapshot_import(snapshot, owner, name, version) != provider)
@@ -124,6 +125,39 @@ initialized_member(module_snapshot_t *snapshot, size_t provider, const yyjson_va
        failed or is still initializing, let the VM preserve its normal exception path. */
     return module_file_state(module_files_get(files, get_function_access(binding->object)->file_id))
            == MODULE_FILE_INITIALIZED;
+}
+
+/* Look up the declaring file from the selected caller's function record,
+ * not from the caller's current frame or an alias-provided file number. */
+static bool initialized_caller_receiver(module_snapshot_t *snapshot,
+                                        size_t owner,
+                                        uint32_t caller_id,
+                                        size_t provider,
+                                        const yyjson_val *slot) {
+    const yyjson_val *alias = yyjson_obj_get(slot, "callerReceiver");
+    if (!alias)
+        return true;
+    if (!yyjson_obj_get(slot, "member"))
+        return false;
+    module_files_t *files = module_snapshot_files(snapshot, owner);
+    const bytecode_t *code = module_files_bytecode(files);
+    const bytecode_function_t *function = NULL;
+    for (size_t i = 0; i < code->function_count; ++i) {
+        if (code->functions[i].id == caller_id) {
+            function = code->functions + i;
+            break;
+        }
+    }
+    module_file_t *file = function ? module_files_get(files, function->file) : NULL;
+    if (module_file_state(file) != MODULE_FILE_INITIALIZED)
+        return false;
+    string_value_t name = decode_utf8_n(yyjson_get_str(alias), yyjson_get_len(alias));
+    object_t *key = create_string_object(module_snapshot_process(snapshot), name);
+    const field_cell_t *cell = get_own_field_cell(module_file_scope(file), key);
+    DECREF(key);
+    module_files_t *provider_files = module_snapshot_files(snapshot, provider);
+    return cell && cell->is_constant && !cell->pending_initialization
+           && cell->object == module_file_scope(module_files_main(provider_files));
 }
 
 static native_link_signature_t signature(arena_t *scratch, size_t node, const yyjson_val *value) {
@@ -228,9 +262,14 @@ module_link_status_t prepare_native_import_links(module_snapshot_t *snapshot,
         for (size_t i = 0; i < count; ++i) {
             const link_node_t *node = nodes + i;
             for (size_t j = 0; j < node->definition.import_count; ++j) {
-                if (!initialized_member(snapshot,
-                                        node->definition.imports[j].module,
-                                        yyjson_arr_get(node->slots, j))) {
+                size_t provider = node->definition.imports[j].module;
+                const yyjson_val *slot = yyjson_arr_get(node->slots, j);
+                if (!initialized_caller_receiver(snapshot,
+                                                 node->definition.signature.module,
+                                                 id(node->spec, "functionId"),
+                                                 provider,
+                                                 slot)
+                    || !initialized_member(snapshot, provider, slot)) {
                     status = MODULE_LINK_DEFERRED;
                     goto done;
                 }
