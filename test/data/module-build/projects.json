@@ -94,5 +94,11 @@
     "source": "const facade=import \"forwarder@1\"; external renamed=facade.f; external var movable=facade.f; external uncertain=(true ? facade.f : facade.g); println(renamed(3));",
     "files": {},
     "descriptor": "{\"formatVersion\":1,\"name\":\"second\",\"version\":\"1\",\"main\":\"main.goat\"}"
+  },
+  {
+    "name": "receiver-proof",
+    "source": "external addOne=func(x){return x+1;}; external sensitive=func(x){return this.value+x;}; external changed=func(x){x=x+1;return x;}; external branching=func(x){return x>0?x:1;}; external called=func(x){return addOne(x);}; println(addOne(2));",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"receiver-proof\",\"version\":\"1\",\"main\":\"main.goat\"}"
   }
 ]

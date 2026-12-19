@@ -4,11 +4,13 @@
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/wire/wire.h"
 #include "test/support/format_binary.h"
 #include "test/support/format_zip.h"
 #include "test/support/language_execution.h"
 #include "test/support/module_execution.h"
 #include "test/support/registry.h"
+#include "vm/bytecode.h"
 #include "yyjson.h"
 
 #include <stdlib.h>
@@ -360,6 +362,56 @@ install_test_module(scenario_run_t *r, project_t project, const char *name, byte
     language_write(r, language_join(r, dir, "1.gbin"), archive.data, archive.size);
 }
 
+static void verify_receiver_proof_bytecode(scenario_run_t *r,
+                                           configuration_t *c,
+                                           module_execution_suite_t *suite) {
+    project_t p = project(r, c, suite, "receiver-proof");
+    build(r, c, p, "off", "descriptor", c->compiler, true);
+    bytes_t archive = read_bytes(r, p.output);
+    bytes_t image = part(r, archive, "bytecode.bin");
+    const uint8_t *wire = image.data;
+    REQUIRE(image.size >= sizeof(goat_binary_header_t));
+    size_t instructions = read_le32(wire + offsetof(goat_binary_header_t, instructions_offset));
+    size_t instruction_count = read_le32(wire + offsetof(goat_binary_header_t, instruction_count));
+    size_t functions = read_le32(wire + offsetof(goat_binary_header_t, functions_offset));
+    size_t count = read_le32(wire + offsetof(goat_binary_header_t, function_count));
+    REQUIRE(instructions <= image.size && functions <= image.size);
+    REQUIRE(instruction_count <= (image.size - instructions) / sizeof(instruction_t));
+    REQUIRE(count <= (image.size - functions) / sizeof(bytecode_function_t));
+    const yyjson_val *external = yyjson_obj_get(metadata(r, archive), "externals");
+    const char *names[] = {"addOne", "sensitive", "changed", "branching", "called"};
+    const uint16_t expected[] = {ADD, GETPROP, STORE, JIF, CALL};
+    for (size_t j = 0; j < sizeof(expected) / sizeof(*expected); ++j) {
+        uint32_t id =
+            yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(external, names[j]), "functionId"));
+        REQUIRE(id);
+        size_t start = instruction_count;
+        for (size_t i = 0; i < count; ++i) {
+            const uint8_t *record = wire + functions + i * sizeof(bytecode_function_t);
+            if (read_le32(record + offsetof(bytecode_function_t, id)) == id)
+                start = read_le32(record + offsetof(bytecode_function_t, body));
+        }
+        REQUIRE(start < instruction_count);
+        bool found = false;
+        size_t pc = start;
+        while (pc < instruction_count) {
+            uint16_t opcode = wire[instructions + pc * sizeof(instruction_t)];
+            if (opcode == RET)
+                break;
+            found |= opcode == expected[j];
+            ++pc;
+        }
+        REQUIRE(found && pc < instruction_count);
+        if (!j) {
+            const uint16_t closed[] = {VLOAD, ILOAD32, ADD, RET};
+            REQUIRE(pc - start + 1 == sizeof(closed) / sizeof(*closed));
+            for (size_t k = 0; k < sizeof(closed) / sizeof(*closed); ++k)
+                REQUIRE(wire[instructions + (start + k) * sizeof(instruction_t)] == closed[k]);
+        }
+    }
+    binary(r, c, p.output, "3\n");
+}
+
 static void verify_file_alias_forwarder(scenario_run_t *r,
                                         configuration_t *c,
                                         module_execution_suite_t *suite) {
@@ -622,6 +674,8 @@ static void run(scenario_run_t *r, void *arg) {
             REQUIRE(found && yyjson_get_uint(yyjson_obj_get(found, "file")) == 1);
         }
         binary(r, c, p.output, "42\n");
+    } else if (!strcmp(which, "receiver-proof")) {
+        verify_receiver_proof_bytecode(r, c, suite);
     } else if (!strcmp(which, "file-alias-forwarder")) {
         verify_file_alias_forwarder(r, c, suite);
     } else if (!strcmp(which, "literal-forwarder") || !strcmp(which, "alias-forwarder")) {
@@ -704,7 +758,8 @@ int main(int argc, char **argv) {
                                    "import-requirements",
                                    "literal-forwarder",
                                    "alias-forwarder",
-                                   "file-alias-forwarder"};
+                                   "file-alias-forwarder",
+                                   "receiver-proof"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])

@@ -9,3 +9,4 @@ bool test_call_graph_discovery();
 bool test_call_graph_recursion();
 bool test_call_graph_bindings();
 bool test_call_graph_limits();
+bool test_receiver_independence(void);

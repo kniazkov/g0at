@@ -149,6 +149,7 @@ static test_description_t test_list[] = {
     {"call graph recursion", test_call_graph_recursion},
     {"call graph bindings", test_call_graph_bindings},
     {"call graph limits", test_call_graph_limits},
+    {"closed scalar receiver independence", test_receiver_independence},
     {"function return isolation", test_function_return_isolation},
     {"function signature types", test_function_signature_types},
     {"function signature arguments", test_function_signature_arguments},
