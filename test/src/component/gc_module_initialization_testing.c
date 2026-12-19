@@ -158,9 +158,38 @@ static module_files_t *test_files;
 static object_t *descendant;
 static size_t observations;
 static uint64_t initial_collections;
-static bool copying, copying_flat, copying_remove;
+static bool copying, copying_flat, copying_remove, stopping;
 static size_t copying_calls;
 static object_t *copy_source;
+
+static void check_independent_vm(void) {
+    char text[] = "external answer=42;";
+    module_source_t input = {.path = "sibling.goat",
+                             .name = "sibling.goat",
+                             .source = text,
+                             .length = sizeof(text) - 1};
+    module_sources_t sources = {.files = &input, .count = 1};
+    module_compilation_error_t error = {0};
+    module_compilation_t *compiled = NULL;
+    assert(compile_module_sources(&sources, &compiled, &error));
+    process_t *sibling = create_process();
+    assert(sibling);
+    module_files_t *files = NULL;
+    assert(create_module_files_from_snapshot(sibling, compiled->metadata, compiled->code, &files));
+    module_file_t *entry = module_files_main(files);
+    assert(prepare_process_launch(sibling,
+                                  module_files_identity(files),
+                                  module_file_id(entry),
+                                  "/gc/sibling.goat"));
+    assert(!process_stop_requested(sibling) && run_module_file(sibling, entry) == 0);
+    object_static_string_t key = {0};
+    object_t *answer =
+        get_object_property(module_file_scope(entry), get_static_string_object(&key, U"answer"));
+    assert(answer && get_object_integer_value(answer).value == 42);
+    destroy_process(sibling);
+    free_module_compilation(compiled);
+    clear_module_compilation_error(&error);
+}
 
 static operation_result_t await_gate(object_t **args, uint16_t count, thread_t *thread) {
     (void)args;
@@ -180,6 +209,16 @@ static operation_result_t await_gate(object_t **args, uint16_t count, thread_t *
             published += t->published;
         /* One waiter on the initialization gate; main may still be reaching join. */
         assert(published >= 1);
+        if (stopping) {
+            /* The ordinary include operator has published its waiter and GC
+               participation before we request shutdown from the owning VM. */
+            assert(request_process_stop(p, 43));
+            assert(gc_session_request(s));
+            assert(gc_session_poll(s) == GC_DEFERRED);
+            check_independent_vm();
+            ++observations;
+            return operation_success(get_null_object());
+        }
         assert(!inherited || local_seen);
         if (origin_method || origin_operator || origin_callable) {
             /* Selection is already complete. Remove the receiver's last edge
@@ -464,6 +503,7 @@ static operation_result_t probe(object_t **args, uint16_t count, thread_t *threa
 
 int main(int argc, char **argv) {
     assert(argc == 2);
+    stopping = !strcmp(argv[1], "stop-workers");
     for (size_t i = 0; i < sizeof(operator_cases) / sizeof(*operator_cases); ++i) {
         char name[80];
         snprintf(name,
@@ -773,6 +813,13 @@ int main(int argc, char **argv) {
         FREE(text);
         FREE_STRING(message);
     }
+    if (stopping) {
+        assert(status == 43);
+        assert(module_file_state(module_files_get(files, 1)) == MODULE_FILE_FAILED);
+        assert(!p->initializer_park_waiters && !p->initializer_pause);
+        assert(!os_mutex_depth(p->initialization_mutex) && !os_mutex_depth(p->execution_mutex));
+        goto verify_cleanup;
+    }
     assert((status != 0) == (entry && failed));
     if (recursive)
         process_execution_leave(p);
@@ -827,6 +874,7 @@ int main(int argc, char **argv) {
     }
     assert(module_file_state(module_files_get(files, 1))
            == (failed ? MODULE_FILE_FAILED : MODULE_FILE_INITIALIZED));
+verify_cleanup:;
     assert(!p->initializing_file && !p->initialization_count && !p->initialization_waiters);
     assert(!p->gc_session && !p->gc_roots_size);
     thread_t *t = p->main_thread;

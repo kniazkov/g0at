@@ -87,7 +87,7 @@ void gc_policy_collected(process_t *process, size_t before, size_t live) {
 bool request_gc_pressure(process_t *process) {
     if (!process || !os_mutex_depth(process->execution_mutex) || !process->gc_policy.enabled
         || process->gc_collecting || process->draining_releases || process->destroying
-        || process->exit_requested || process->native_failed)
+        || process_stop_requested(process) || process->native_failed)
         return false;
     process->gc_pressure.pending = true;
     return true;

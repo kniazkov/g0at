@@ -332,26 +332,38 @@ process_t *module_file_process(const module_file_t *file) {
     return file ? file->owner->process : NULL;
 }
 
-/* A mutex acquisition alone is not publication while an owner has parked it.
- * Keep the existing waiter/observer interval around both kinds of waiting. */
-static void acquire_initializer_gate(process_t *process) {
-    for (;;) {
-        size_t depth = process_execution_suspend(process);
-        if (lock_os_mutex(process->initialization_mutex) != OS_THREAD_OK)
-            abort();
-        process_execution_resume(process, depth);
-        if (!process->initializer_pause)
-            return;
-        if (unlock_os_mutex(process->initialization_mutex) != OS_THREAD_OK)
-            abort();
-        ++process->initializer_park_waiters;
-        broadcast_os_condition(process->threads_changed);
-        while (process->initializer_pause)
-            if (wait_os_condition(process->threads_changed, process->execution_mutex)
-                != OS_THREAD_OK)
+/* The execution mutex couples the gate predicate with stop notification.
+ * A blocking initializer-mutex acquisition could not be interrupted by stop. */
+static bool acquire_initializer_gate(process_t *process) {
+    bool parked = false;
+    bool acquired = false;
+    while (!process_stop_requested(process)) {
+        if (!process->initializer_pause) {
+            os_thread_status_t status = try_lock_os_mutex(process->initialization_mutex);
+            if (status == OS_THREAD_OK) {
+                acquired = true;
+                break;
+            }
+            if (status != OS_THREAD_BUSY)
                 abort();
-        --process->initializer_park_waiters;
+        } else if (!parked) {
+            parked = true;
+            ++process->initializer_park_waiters;
+            if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
+                abort();
+        }
+        if (wait_os_condition(process->threads_changed, process->execution_mutex) != OS_THREAD_OK)
+            abort();
     }
+    if (parked)
+        --process->initializer_park_waiters;
+    return acquired;
+}
+
+static void release_initializer_gate(process_t *process) {
+    if (unlock_os_mutex(process->initialization_mutex) != OS_THREAD_OK
+        || broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
+        abort();
 }
 
 bool pause_module_initializer(process_t *process, module_initializer_pause_t *token) {
@@ -404,13 +416,12 @@ await_file_publication(const module_file_t *file, module_file_wait_observer_t wa
     broadcast_os_condition(process->threads_changed);
     if (wait)
         wait(data, true);
-    acquire_initializer_gate(process);
+    bool acquired = acquire_initializer_gate(process);
     if (wait)
         wait(data, false);
     --process->initialization_waiters;
-    os_thread_status_t status = unlock_os_mutex(process->initialization_mutex);
-    assert(status == OS_THREAD_OK);
-    (void)status;
+    if (acquired)
+        release_initializer_gate(process);
 }
 
 object_t *module_file_failure(const module_file_t *file) {
@@ -492,14 +503,17 @@ static module_initialize_status_t initialize_file(module_file_t *file,
             broadcast_os_condition(process->threads_changed);
             if (wait)
                 wait(data, true);
-            acquire_initializer_gate(process);
+            locked = acquire_initializer_gate(process);
             if (wait)
                 wait(data, false);
             --process->initialization_waiters;
-            locked = true;
         }
     }
     module_initialize_status_t result = MODULE_INITIALIZE_OK;
+    if (process_stop_requested(process)) {
+        result = MODULE_INITIALIZE_FAILED;
+        goto done;
+    }
     if (file->state == MODULE_FILE_FAILED) {
         *failure = retain_exception(file->failure);
         result = MODULE_INITIALIZE_FAILED;
@@ -536,7 +550,7 @@ static module_initialize_status_t initialize_file(module_file_t *file,
     }
     current_initializing_file = file->initialization_parent;
     file->initialization_parent = NULL;
-    success = success && !failure->value;
+    success = success && !failure->value && !process_stop_requested(process);
     if (!success) {
         if (!failure->value) {
             failure->value = get_exception_invalid_operation();
@@ -550,11 +564,8 @@ static module_initialize_status_t initialize_file(module_file_t *file,
     /* Value/trace/readiness become observable together under execution_mutex. */
     file->state = success ? MODULE_FILE_INITIALIZED : MODULE_FILE_FAILED;
 done:
-    if (locked) {
-        os_thread_status_t status = unlock_os_mutex(process->initialization_mutex);
-        assert(status == OS_THREAD_OK);
-        (void)status;
-    }
+    if (locked)
+        release_initializer_gate(process);
     process_execution_leave(process);
     return result;
 }
