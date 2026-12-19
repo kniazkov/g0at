@@ -296,6 +296,43 @@ verify_import_requirements(scenario_run_t *r, configuration_t *c, module_executi
     yyjson_val *through_variant = yyjson_arr_get(yyjson_obj_get(through, "native"), 0);
     REQUIRE(yyjson_equals(plans, yyjson_obj_get(through_variant, "importRequirements")));
     binary(r, c, app.output, "6\n4\n16\n");
+    yyjson_val *first = yyjson_obj_get(yyjson_obj_get(metadata(r, forwarded), "externals"), "f");
+    yyjson_val *first_hop = yyjson_obj_get(first, "reexportHop");
+    REQUIRE(!strcmp(field(r, first_hop, "module"), "dependency"));
+    REQUIRE(!strcmp(field(r, first_hop, "version"), "1"));
+    REQUIRE(!strcmp(field(r, first_hop, "member"), "f"));
+    yyjson_val *literal = yyjson_obj_get(yyjson_obj_get(metadata(r, forwarded), "externals"), "g");
+    REQUIRE(!strcmp(field(r, yyjson_obj_get(literal, "reexportHop"), "member"), "g"));
+
+    project_t second = project(r, c, suite, "second-reexport");
+    const char *second_modules = module_execution_modules(second.project);
+    const char *dep_dir = language_join(r, second_modules, "dependency");
+    const char *facade_dir = language_join(r, second_modules, "forwarder");
+    language_directory(r, dep_dir);
+    language_directory(r, facade_dir);
+    language_write(r,
+                   language_join(r, dep_dir, "1.gbin"),
+                   provider_archive.data,
+                   provider_archive.size);
+    language_write(r, language_join(r, facade_dir, "1.gbin"), forwarded.data, forwarded.size);
+    build(r, c, second, "off", "descriptor", c->compiler, true);
+    bytes_t second_archive = read_bytes(r, second.output);
+    yyjson_val *externals = yyjson_obj_get(metadata(r, second_archive), "externals");
+    yyjson_val *renamed = yyjson_obj_get(externals, "renamed");
+    yyjson_val *second_hop = yyjson_obj_get(renamed, "reexportHop");
+    REQUIRE(!strcmp(field(r, second_hop, "module"), "forwarder"));
+    REQUIRE(!strcmp(field(r, second_hop, "version"), "1"));
+    REQUIRE(!strcmp(field(r, second_hop, "member"), "f"));
+    REQUIRE(yyjson_equals(yyjson_obj_get(first, "functionRef"),
+                          yyjson_obj_get(renamed, "functionRef")));
+    REQUIRE(!yyjson_obj_get(yyjson_obj_get(externals, "movable"), "reexportHop"));
+    REQUIRE(!yyjson_obj_get(yyjson_obj_get(externals, "uncertain"), "reexportHop"));
+    binary(r, c, second.output, "4\n");
+    build(r, c, second, "off", "descriptor", c->compiler, true);
+    equal(r,
+          "repeat canonical direct-hop metadata",
+          part(r, second_archive, "module.json"),
+          part(r, read_bytes(r, second.output), "module.json"));
 }
 
 static scenario_command_result_t run_goat(scenario_run_t *r,
