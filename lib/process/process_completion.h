@@ -34,6 +34,7 @@ typedef struct {
 
 typedef struct {
     process_completion_t *record;
+    bool cancelled; /**< Guarded by the completion record mutex. */
 } process_waiter_t;
 
 /** Own one reference. NULL means synchronization primitives could not be created.
@@ -76,3 +77,7 @@ bool read_process_completion(process_completion_t *record, process_outcome_t *ou
 process_waiter_t register_process_waiter(process_completion_t *record);
 process_outcome_t wait_process_completion(process_waiter_t *waiter);
 void unregister_process_waiter(process_waiter_t *waiter);
+
+/** Does not consume the ticket; the coordinator unlinks its stop hook first. */
+bool wait_interruptible_process_completion(process_waiter_t *waiter, process_outcome_t *outcome);
+void cancel_process_completion_wait(process_waiter_t *waiter);

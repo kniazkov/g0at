@@ -14,6 +14,7 @@
 
 #include "exit_request.h"
 #include "lib/files/file_backend.h"
+#include "lib/process/process_completion.h"
 #include "lib/resources/resource_cleanup.h"
 #include "lib/threads/os_thread.h"
 #include "object_list.h"
@@ -24,6 +25,7 @@
 
 typedef struct process_t process_t;
 typedef struct thread_t thread_t;
+struct process_stop_wait_t;
 typedef struct module_t module_t;
 typedef struct gc_root_slot_t gc_root_slot_t;
 struct gc_stats_t;
@@ -71,7 +73,8 @@ struct process_t {
 
     /** @brief Host-requested VM cancellation; language exit terminates the OS process. */
     bool exit_requested;
-    atomic_uint stop_status; /**< Zero until accepted, then code + 1. */
+    struct process_stop_wait_t *stop_waits; /**< Scoped native stop notification hooks. */
+    atomic_uint stop_status;                /**< Zero until accepted, then code + 1. */
     /** @brief Terminal backend contract failure; stops all further Goat execution. */
     bool native_failed;
     /** @brief Host cancellation status; not the language exit atomic arbiter. */
@@ -199,3 +202,8 @@ void publish_exit_error(thread_t *thread, exit_request_error_t error);
 bool request_process_stop(process_t *process, uint8_t code);
 bool process_stop_requested(const process_t *process);
 int process_stop_code(const process_t *process);
+
+/** Reviewed call boundary only, with the waiting VM execution lock held. */
+bool wait_for_other_process(thread_t *thread,
+                            process_completion_t *target,
+                            process_outcome_t *outcome);

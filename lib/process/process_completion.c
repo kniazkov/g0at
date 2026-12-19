@@ -159,7 +159,7 @@ bool read_process_completion(process_completion_t *record, process_outcome_t *ou
 }
 
 process_waiter_t register_process_waiter(process_completion_t *record) {
-    return (process_waiter_t){retain_process_completion(record)};
+    return (process_waiter_t){.record = retain_process_completion(record)};
 }
 
 void unregister_process_waiter(process_waiter_t *waiter) {
@@ -168,14 +168,34 @@ void unregister_process_waiter(process_waiter_t *waiter) {
     release_process_completion(record);
 }
 
-process_outcome_t wait_process_completion(process_waiter_t *waiter) {
+bool wait_interruptible_process_completion(process_waiter_t *waiter, process_outcome_t *outcome) {
     process_completion_t *record = waiter->record;
     require_ok(lock_os_mutex(record->mutex));
-    /* A waiter may arrive after publication or wake spuriously. */
-    while (record->state != PROCESS_FINISHED)
+    while (!waiter->cancelled && record->state != PROCESS_FINISHED)
         require_ok(wait_os_condition(record->published, record->mutex));
-    process_outcome_t outcome = record->outcome;
+    bool completed = !waiter->cancelled;
+    if (completed)
+        *outcome = record->outcome;
     require_ok(unlock_os_mutex(record->mutex));
+    return completed;
+}
+
+void cancel_process_completion_wait(process_waiter_t *waiter) {
+    process_completion_t *record = waiter->record;
+    require_ok(lock_os_mutex(record->mutex));
+    /* Result publication and cancellation compete under the same mutex.
+       Cancellation is private to this ticket, not an outcome of the target. */
+    if (record->state != PROCESS_FINISHED) {
+        waiter->cancelled = true;
+        require_ok(broadcast_os_condition(record->published));
+    }
+    require_ok(unlock_os_mutex(record->mutex));
+}
+
+process_outcome_t wait_process_completion(process_waiter_t *waiter) {
+    process_outcome_t outcome;
+    if (!wait_interruptible_process_completion(waiter, &outcome))
+        abort();
     unregister_process_waiter(waiter);
     return outcome;
 }

@@ -14,6 +14,7 @@
 #include "object_list.h"
 #include "thread.h"
 #include "vm/gc.h"
+#include "vm/gc_protocol.h"
 #include "vm/gc_stats.h"
 
 #include <assert.h>
@@ -117,7 +118,7 @@ size_t trim_process_object_pools(process_t *process) {
 void destroy_process(process_t *process) {
     /* All execution, including worker joins, must finish before teardown. */
     if (process->execution || process->gc_session || process->finished_workers
-        || os_mutex_depth(process->execution_mutex)
+        || process->stop_waits || os_mutex_depth(process->execution_mutex)
         || os_mutex_depth(process->initialization_mutex))
         abort();
     assert(!process->destroying && !process->draining_releases && !process->pending_releases
@@ -225,6 +226,45 @@ void publish_exit_error(thread_t *thread, exit_request_error_t error) {
     thread->exception.value = exit_exception(error);
 }
 
+typedef struct process_stop_wait_t {
+    struct process_stop_wait_t *next;
+    void (*cancel)(void *data);
+    void *data;
+} process_stop_wait_t;
+
+static void cancel_completion(void *data) {
+    cancel_process_completion_wait(data);
+}
+
+bool wait_for_other_process(thread_t *thread,
+                            process_completion_t *target,
+                            process_outcome_t *outcome) {
+    process_t *process = thread->process;
+    size_t depth = os_mutex_depth(process->execution_mutex);
+    if (!target || !outcome || !depth || process_stop_requested(process))
+        return false;
+    gc_participant_t *publication = gc_call_wait_begin(thread);
+    if (!publication && (process->gc_session || depth != 1 || thread->initialization_depth))
+        return false;
+    process_waiter_t ticket = register_process_waiter(target);
+    process_stop_wait_t hook = {process->stop_waits, cancel_completion, &ticket};
+    process->stop_waits = &hook;
+    if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
+        abort();
+    /* Stop takes VM then record. The wait releases record before reacquiring
+       VM; the hook and its retained record remain valid until unlinked. */
+    process_execution_suspend(process);
+    bool completed = wait_interruptible_process_completion(&ticket, outcome);
+    process_execution_resume(process, depth);
+    process_stop_wait_t **link = &process->stop_waits;
+    while (*link != &hook)
+        link = &(*link)->next;
+    *link = hook.next;
+    unregister_process_waiter(&ticket);
+    gc_call_wait_end(publication);
+    return completed;
+}
+
 bool request_process_stop(process_t *process, uint8_t code) {
     unsigned pending = 0;
     /* The bytecode loop can hold the execution lock indefinitely. Publish before
@@ -232,6 +272,8 @@ bool request_process_stop(process_t *process, uint8_t code) {
     if (!atomic_compare_exchange_strong(&process->stop_status, &pending, (unsigned)code + 1))
         return false;
     process_execution_enter(process);
+    for (process_stop_wait_t *wait = process->stop_waits; wait; wait = wait->next)
+        wait->cancel(wait->data);
     if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
         abort();
     process_execution_leave(process);
