@@ -391,8 +391,17 @@ accepts a single return built from exact scalar literals/formals and a small
 set of built-in integer operations. A formal read must resolve to this
 function's actual argument, not a name in another scope or a dynamic lookup.
 Receiver, property and external reads, calls, branches and writes are
-rejected. The proof is checked on original source nodes; it adds no ABI or
-metadata field and cannot authorize native execution by itself.
+rejected. The proof is checked on original source nodes. A v1 analysis summary can store
+optional true-only `receiverIndependent` evidence for exact scalar argument
+and result types. The producer also checks the emitted body; consumers must
+independently corroborate function identity, typed summary and validated bytecode
+before using the evidence. Only straight-line scalar operations and reads of
+unique formal frame cells are recognized; an absent or inconsistent claim
+proves nothing. ABI and current native admission are unchanged. Legacy
+artifacts without the field remain valid; older strict readers may reject
+new metadata containing it. A rebuild with new evidence can produce a new
+portable main hash even when bytecode is unchanged. Existing exact pins still
+refer to the old artifacts and must not be silently repointed.
 
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value
