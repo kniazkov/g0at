@@ -67,7 +67,7 @@
   },
   {
     "name": "import-reexport",
-    "source": "const dep=import \"dependency@1\"; external f=dep.f; external g=dep.g;",
+    "source": "const dep=import \"dependency@1\"; external f=dep.f; external g=(import \"dependency@1\").g;",
     "files": {},
     "descriptor": "{\"formatVersion\":1,\"name\":\"forwarder\",\"version\":\"1\",\"main\":\"main.goat\"}"
   },
@@ -88,5 +88,11 @@
     "source": "const app=import \"forward@1\"; const f=app.helper.f; println(f(5,9)); for(var i=0;i<16384;i=i+1){const temporary={ external value=i; };} println(f(6,9)); const base={ external x=10; external current=func(){return this.x;}; }; const obj=base->{external x=20;}; const bare=obj.current; println(obj.current()); println(bare());",
     "files": {},
     "descriptor": "{\"formatVersion\":1,\"name\":\"file-alias-driver\",\"version\":\"1\",\"main\":\"main.goat\"}"
+  },
+  {
+    "name": "second-reexport",
+    "source": "const facade=import \"forwarder@1\"; external renamed=facade.f; external var movable=facade.f; external uncertain=(true ? facade.f : facade.g); println(renamed(3));",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"second\",\"version\":\"1\",\"main\":\"main.goat\"}"
   }
 ]

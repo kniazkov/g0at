@@ -18,8 +18,11 @@
 #include "graph/declarations.h"
 #include "graph/expression.h"
 #include "graph/function_call.h"
+#include "graph/member_access.h"
 #include "graph/module_import.h"
 #include "graph/module_include.h"
+#include "graph/replacement.h"
+#include "graph/variable.h"
 #include "lib/memory/allocate.h"
 #include "lib/memory/arena.h"
 #include "lib/strings/string_ext.h"
@@ -503,6 +506,57 @@ static const node_t *find_function(const node_t *node, uint32_t id) {
     return NULL;
 }
 
+static const node_t *reexport_expression(const node_t *node) {
+    node = replacement_original(node);
+    while (node && node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        node = replacement_original(get_node_child(node, 0));
+    return node;
+}
+
+/* Record one source-proven edge. The existing functionRef remains flattened;
+ * this extra metadata does not prove initialization or permit native entry. */
+static void write_reexport_hop(yyjson_mut_doc *doc,
+                               yyjson_mut_val *out,
+                               const node_t *initial,
+                               const scope_t *scope) {
+    const node_t *member = reexport_expression(initial);
+    if (!member || member->vtbl->type != NODE_MEMBER_ACCESS)
+        return;
+    const node_t *receiver = reexport_expression(get_node_child(member, 0));
+    if (receiver && receiver->vtbl->type == NODE_VARIABLE) {
+        const variable_t *use = (const variable_t *)receiver;
+        const declarator_t *binding = use->declarator;
+        if (use->dynamic_lookup || !binding || binding == get_builtin_declarator()
+            || binding->base.scope != scope || binding->base.vtbl->type != NODE_CONSTANT_DECLARATOR
+            || get_node_child_count(&binding->base) != 1)
+            return;
+        receiver = reexport_expression(get_node_child(&binding->base, 0));
+    }
+    const module_interface_t *source = get_module_import_interface(receiver);
+    const string_view_t name = ((const member_access_t *)member)->name;
+    if (!source || !name.length || name.length > 255)
+        return;
+    size_t length;
+    char *utf8 = encode_utf8_view(name, &length);
+    const yyjson_val *next =
+        yyjson_obj_getn(yyjson_obj_get(source->metadata, "externals"), utf8, length);
+    if (next && !yyjson_get_bool(yyjson_obj_get(next, "mutable"))
+        && (yyjson_obj_get(next, "functionId") || yyjson_obj_get(next, "functionRef"))) {
+        yyjson_mut_val *hop = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add_strcpy(doc,
+                                  hop,
+                                  "module",
+                                  yyjson_get_str(yyjson_obj_get(source->metadata, "name")));
+        yyjson_mut_obj_add_strcpy(doc,
+                                  hop,
+                                  "version",
+                                  yyjson_get_str(yyjson_obj_get(source->metadata, "version")));
+        yyjson_mut_obj_add_strncpy(doc, hop, "member", utf8, length);
+        yyjson_mut_obj_add_val(doc, out, "reexportHop", hop);
+    }
+    FREE(utf8);
+}
+
 /** Only the entry file's own top-level external declarations form the interface. */
 static void write_externals(yyjson_mut_doc *doc,
                             yyjson_mut_val *out,
@@ -532,6 +586,7 @@ static void write_externals(yyjson_mut_doc *doc,
                     yyjson_mut_obj_add_str(doc, ref, "version", known->imported->version);
                     yyjson_mut_obj_add_uint(doc, ref, "functionId", known->imported->function_id);
                     yyjson_mut_obj_add_val(doc, record, "functionRef", ref);
+                    write_reexport_hop(doc, record, initial, scope);
                 } else if (known->node && known->node->bytecode_function_id)
                     yyjson_mut_obj_add_uint(doc,
                                             record,

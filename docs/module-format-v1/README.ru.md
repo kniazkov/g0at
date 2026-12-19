@@ -55,6 +55,7 @@ JSON — строгий UTF-8 без BOM, повторных декодиров�
 | external | mutable:boolean | type, value, functionId ИЛИ functionRef; отсутствие — неизвестно |
 | dependency | name, version, hash | hash фиксирует mainHash зависимости |
 | functionRef | module, version, functionId | хеша нет; разрешение через закреплённый граф |
+| reexportHop | module, version, member | необязательное поле неизменяемого экспорта с functionRef; прямая зависимость |
 | analysis | formatVersion=1, summaries | нет |
 | summary | when | result, effects, normalReturn:false |
 | when | нет | arguments; при наличии длина равна числу формальных параметров |
@@ -85,6 +86,11 @@ main/file должны существовать; точки входа и FUNC �
 эта проверка принадлежит графу, не автономному валидатору архива для merge.
 Интерфейс externals сверяется с объявлениями входного файла. Неизвестные факты
 не удаляют сам экспорт и его mutable.
+Для доказанного обращения к члену литерального импорта или его неизменяемого
+алиаса в том же файле `reexportHop` указывает следующий модуль и имя члена.
+В отличие от `functionRef`, это только один шаг. В старых артефактах поле
+может отсутствовать. Эти метаданные не доказывают инициализацию фасада
+и не дают допуска к нативному вызову.
 
 Типы ValueFacts: null, boolean, integer, real, numeric, character, string,
 function, array, object; object означает пользовательский объект. value требует

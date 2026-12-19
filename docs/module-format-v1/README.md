@@ -59,6 +59,7 @@ canonicalizes to `0`. No JSON floating-point numbers occur in v1.
 | external | mutable:boolean | type, value, functionId OR functionRef absent = unknown |
 | dependency | name, version, hash | none; hash pins the dependency's mainHash |
 | functionRef | module, version, functionId | no hash; resolve in the reachable pinned graph |
+| reexportHop | module, version, member | optional on immutable functionRef exports; an immediate declared dependency |
 | analysis | formatVersion=1, summaries | none |
 | summary | when | result, effects, normalReturn:false absent = no corresponding claim |
 | when | none | arguments absent = unconstrained; if present, exactly formal arity |
@@ -90,7 +91,11 @@ external writes may replace the value. Fixed function bindings require type
 dependency and existing function; this check belongs to graph validation, not
 the autonomous archive validator used by merge. Own declarations and the entry
 file's external interface must agree with externals. Unknown facts retain the
-export record and its mutable flag.
+export record and its mutable flag. For a proven member read through a literal
+import or its same-file immutable alias, `reexportHop` names the next module
+and exported member. Unlike the flattened `functionRef`, this records one
+step only. Legacy records may omit it. Neither field proves that a facade
+has initialized or authorizes a native call.
 
 ValueFacts types are null, boolean, integer, real, numeric, character, string,
 function, array, object. `object` means a user-defined object. `value` requires

@@ -144,6 +144,28 @@
       ],
       "additionalProperties": false
     },
+    "reexportHop": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+          "maxLength": 255
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+          "maxLength": 250
+        },
+        "member": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": ["module", "version", "member"],
+      "additionalProperties": false
+    },
     "facts": {
       "type": "object",
       "properties": {
@@ -351,6 +373,9 @@
         },
         "functionRef": {
           "$ref": "#/$defs/functionRef"
+        },
+        "reexportHop": {
+          "$ref": "#/$defs/reexportHop"
         }
       },
       "required": [
