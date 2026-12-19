@@ -1194,3 +1194,9 @@ set_tests_properties(core.process_stop PROPERTIES LABELS "integration" TIMEOUT 2
 
 add_test(NAME core.process_stop_initialization COMMAND gc_module_initialization_testing stop-workers)
 set_tests_properties(core.process_stop_initialization PROPERTIES LABELS "integration;gc-acceptance;gc-regression" TIMEOUT 20)
+
+add_executable(process_wait_testing src/component/process_wait_testing.c)
+target_link_libraries(process_wait_testing PRIVATE goat_validation m)
+add_dependencies(process_isolation_testing process_wait_testing)
+add_test(NAME core.process_wait COMMAND process_wait_testing)
+set_tests_properties(core.process_wait PROPERTIES LABELS "integration" TIMEOUT 20)
