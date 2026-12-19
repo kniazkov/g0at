@@ -82,5 +82,11 @@
     "source": "external f=func(a,b){return (import \"provider@1\").combine(b,a);}; println(f(2,7)); println(f(3,8));",
     "files": {},
     "descriptor": "{\"formatVersion\":1,\"name\":\"forward\",\"version\":\"1\",\"main\":\"main.goat\",\"native\":{\"mode\":\"required\"}}"
+  },
+  {
+    "name": "file-alias-driver",
+    "source": "const app=import \"forward@1\"; const f=app.helper.f; println(f(5,9)); for(var i=0;i<16384;i=i+1){const temporary={ external value=i; };} println(f(6,9)); const base={ external x=10; external current=func(){return this.x;}; }; const obj=base->{external x=20;}; const bare=obj.current; println(obj.current()); println(bare());",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"file-alias-driver\",\"version\":\"1\",\"main\":\"main.goat\"}"
   }
 ]

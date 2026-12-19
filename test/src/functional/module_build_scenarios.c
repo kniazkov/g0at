@@ -316,6 +316,88 @@ static scenario_command_result_t run_goat(scenario_run_t *r,
     return language_command(r, runner, args, NULL);
 }
 
+static void
+install_test_module(scenario_run_t *r, project_t project, const char *name, bytes_t archive) {
+    const char *dir = language_join(r, module_execution_modules(project.project), name);
+    language_directory(r, dir);
+    language_write(r, language_join(r, dir, "1.gbin"), archive.data, archive.size);
+}
+
+static void verify_file_alias_forwarder(scenario_run_t *r,
+                                        configuration_t *c,
+                                        module_execution_suite_t *suite) {
+    project_t provider = project(r, c, suite, "forward-provider");
+    build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
+    bytes_t provider_bytes = read_bytes(r, provider.output);
+    project_t app = project(r, c, suite, "forward-consumer");
+    install_test_module(r, app, "provider", provider_bytes);
+    /* An equally named cell in main must not replace the included function's
+       binding. The provider is already initialized when the early call runs. */
+    module_execution_put(app.project,
+                         "main.goat",
+                         "const dep=null; external helper=include \"helper.goat\";");
+    module_execution_put(app.project,
+                         "helper.goat",
+                         "const force=import \"provider@1\";"
+                         "external f=func(a,b){return dep.combine(b,a);};"
+                         "try{println(f(2,7));}catch(e){println(\"EARLY\");}"
+                         "const dep=import \"provider@1\";"
+                         "println(f(3,8));");
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    bytes_t app_bytes = read_bytes(r, app.output);
+    yyjson_val *meta = metadata(r, app_bytes);
+    yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
+    yyjson_val *plan = yyjson_arr_get(yyjson_obj_get(variant, "importRequirements"), 0);
+    yyjson_val *slot = yyjson_arr_get(yyjson_obj_get(plan, "slots"), 0);
+    REQUIRE(!strcmp(field(r, slot, "callerReceiver"), "dep"));
+    REQUIRE(!strcmp(field(r, slot, "member"), "combine"));
+
+    project_t driver = project(r, c, suite, "file-alias-driver");
+    install_test_module(r, driver, "provider", provider_bytes);
+    install_test_module(r, driver, "forward", app_bytes);
+    build(r, c, driver, "off", "descriptor", c->compiler, true);
+    const char *runner = language_join(r,
+                                       c->directory,
+#ifdef _WIN32
+                                       "goat.exe"
+#else
+                                       "goat"
+#endif
+    );
+    const char *report = language_join(r, module_execution_root(driver.project), "native.txt");
+    const char *inputs[] = {driver.descriptor, driver.output};
+    const char expected[] = "INIT\n4\nEARLY\n8\n83\n9\n95\n9\n96\n20\n10\n";
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); ++i) {
+        scenario_command_result_t vm = run_goat(r, runner, inputs[i], "off", NULL);
+        scenario_command_result_t native = run_goat(r, runner, inputs[i], "auto", report);
+        REQUIRE(!vm.exit_code && !native.exit_code);
+        scenario_require_bytes(r,
+                               "file alias VM",
+                               expected,
+                               sizeof(expected) - 1,
+                               vm.out,
+                               vm.out_size,
+                               true);
+        scenario_require_bytes(r,
+                               "file alias native",
+                               expected,
+                               sizeof(expected) - 1,
+                               native.out,
+                               native.out_size,
+                               true);
+        bytes_t stats = read_bytes(r, report);
+        REQUIRE(contains(stats, "attempts=4") && contains(stats, "succeeded=4")
+                && contains(stats, "retries=0"));
+    }
+    module_execution_put(app.project,
+                         "main.goat",
+                         "const dep=import \"provider@1\"; const bare=dep.combine;"
+                         "external f=func(a,b){return bare(b,a);}; println(f(2,7));");
+    diagnostic(r,
+               build(r, c, app, "descriptor", "descriptor", c->compiler, false),
+               "own specialization");
+}
+
 static void verify_literal_forwarder(scenario_run_t *r,
                                      configuration_t *c,
                                      module_execution_suite_t *suite,
@@ -503,6 +585,8 @@ static void run(scenario_run_t *r, void *arg) {
             REQUIRE(found && yyjson_get_uint(yyjson_obj_get(found, "file")) == 1);
         }
         binary(r, c, p.output, "42\n");
+    } else if (!strcmp(which, "file-alias-forwarder")) {
+        verify_file_alias_forwarder(r, c, suite);
     } else if (!strcmp(which, "literal-forwarder") || !strcmp(which, "alias-forwarder")) {
         verify_literal_forwarder(r, c, suite, !strcmp(which, "alias-forwarder"));
     } else if (!strcmp(which, "import-requirements")) {
@@ -582,7 +666,8 @@ int main(int argc, char **argv) {
                                    "only-dependency",
                                    "import-requirements",
                                    "literal-forwarder",
-                                   "alias-forwarder"};
+                                   "alias-forwarder",
+                                   "file-alias-forwarder"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])
