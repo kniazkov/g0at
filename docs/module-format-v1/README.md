@@ -413,6 +413,16 @@ resolver wait. Missing proof, a cold facade or a different live binding stays
 in the VM. There is no intermediate facade adapter or table; terminal status,
 once-only effects and the provider-frame caveat are unchanged.
 
+The ordinary C-body planner is separate from the advisory import graph and
+does not grant native admission. It keys each direct import by its exact
+source node in one typed caller, so repeated calls to one specialization
+reserve distinct positions. It visits statements in order and visits the
+then branch before the else branch; actual execution still follows the
+original branch. The initial proof is limited to literal imports of own
+immutable exports, exact scalar formal projections and straight-line calls
+or branches on a boolean formal. A rejected path discards the whole plan.
+No new plan data is written to GBIN at this stage.
+
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value
 satisfying each argument's list, and overlap exists iff every argument has one.
