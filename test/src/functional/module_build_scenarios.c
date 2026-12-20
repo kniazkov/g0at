@@ -335,6 +335,28 @@ verify_import_requirements(scenario_run_t *r, configuration_t *c, module_executi
           "repeat canonical direct-hop metadata",
           part(r, second_archive, "module.json"),
           part(r, read_bytes(r, second.output), "module.json"));
+    /* The standalone executable-site planner must not admit an ordinary
+       branch yet. Exercise actual source builds and both saved VM modes. */
+    module_execution_put(app.project,
+                         "main.goat",
+                         "const wrap=func(x,b){"
+                         "if(b)return (import \"dependency@1\").f(x);"
+                         "return (import \"dependency@1\").f(x);};"
+                         "const local=func(x){return x*x;};"
+                         "println(wrap(3,true)); println(wrap(8,false)); println(local(4));");
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    bytes_t candidate = read_bytes(r, app.output);
+    yyjson_val *candidate_variant =
+        yyjson_arr_get(yyjson_obj_get(metadata(r, candidate), "native"), 0);
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(candidate_variant, "specializations")) == 1);
+    binary(r, c, app.output, "4\n9\n16\n");
+    build(r, c, app, "off", "descriptor", c->compiler, true);
+    bytes_t off = read_bytes(r, app.output);
+    equal(r,
+          "unchanged branch bytecode",
+          part(r, candidate, "bytecode.bin"),
+          part(r, off, "bytecode.bin"));
+    binary(r, c, app.output, "4\n9\n16\n");
 }
 
 static scenario_command_result_t run_goat(scenario_run_t *r,

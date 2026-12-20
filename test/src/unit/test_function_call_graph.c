@@ -6,6 +6,7 @@
 
 #include "analysis/analysis.h"
 #include "analysis/function_call_graph.h"
+#include "analysis/import_call_plan.h"
 #include "analysis/module_interface.h"
 #include "analysis/receiver_independence.h"
 #include "analysis_test_support.h"
@@ -387,6 +388,88 @@ bool test_receiver_independence(void) {
         ASSERT(!source_receiver_independent(fn, integer, 1));
     }
     destroy_options(options);
+    destroy_arena(arena);
+    return true;
+}
+
+static bool attach_planned_imports(node_t *n, arena_t *arena, const module_interface_t *interface) {
+    for (size_t i = 0; i < get_node_child_count(n); ++i) {
+        node_t *child = get_node_child(n, i);
+        if (child->vtbl->type == NODE_STATIC_STRING) {
+            node_t *import = create_module_import_node(arena, (string_view_t){U"lib@1", 5}, child);
+            set_module_import_interface(import, interface);
+            if (!replace_child_node(n, child, import))
+                return false;
+        } else if (!attach_planned_imports(child, arena, interface))
+            return false;
+    }
+    return true;
+}
+
+bool test_import_call_plan(void) {
+    arena_t *arena = create_arena(16);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"const branch=func(x,y,b){"
+                      U"if(b)return (\"lib@1\").f(y,x); return (\"lib@1\").f(x,y);};"
+                      U"const effects=func(x,y,b){"
+                      U"(\"lib@1\").f(x,y); return (\"lib@1\").f(x,y);};"
+                      U"const partial=func(x,y,b){"
+                      U"if(b)return (\"lib@1\").f(x,y); return (\"lib@1\").missing(x,y);};"
+                      U"const holder=\"lib@1\";"
+                      U"const captured=func(x,y,b){return holder.f(x,y);};"
+                      U"const recursive=func(x,y,b){return recursive(x,y,b);};"));
+    ASSERT(root);
+    const char json[] =
+        "{\"name\":\"lib\",\"version\":\"1\",\"functions\":[{\"functionId\":7,"
+        "\"analysis\":{\"summaries\":[{\"when\":{\"arguments\":[{\"type\":\"integer\"},{\"type\":"
+        "\"integer\"}]},"
+        "\"result\":{\"type\":\"integer\"},\"effects\":{\"unknown\":false,\"may\":[]}}]}}],"
+        "\"externals\":{\"f\":{\"functionId\":7,\"mutable\":false}},"
+        "\"native\":[{\"goatAbiVersion\":2,\"specializations\":["
+        "{\"specializationId\":12,\"functionId\":7,\"signature\":{"
+        "\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\",\"integer\"],\"result\":\"integer\"}"
+        ","
+        "\"when\":{\"argumentTypes\":[\"integer\",\"integer\"]}}]}]}";
+    yyjson_doc *document = yyjson_read(json, sizeof(json) - 1, YYJSON_READ_NUMBER_AS_RAW);
+    ASSERT(document);
+    const module_interface_t interface = {yyjson_doc_get_root(document), NULL, NULL};
+    ASSERT(attach_planned_imports(root, arena, &interface));
+    options_t *options = create_options();
+    options->optimization_level = OPTIMIZATION_NONE;
+    ASSERT(!analyze(root, &memory, options, NULL));
+    const lattice_element_t *types[] = {make_integer_element(),
+                                        make_integer_element(),
+                                        make_boolean_element()};
+    function_summary_t signature = {.return_type = make_integer_element(),
+                                    .parameter_count = 3,
+                                    .parameter_types = types};
+    for (size_t i = 0; i < 2; ++i) {
+        signature.function = get_node_child(get_node_child(get_node_child(root, i), 0), 0);
+        const import_call_plan_t *plan = plan_direct_import_calls(arena, &signature);
+        const import_call_plan_t *again = plan_direct_import_calls(arena, &signature);
+        ASSERT(plan && again && plan->count == 2 && again->count == 2);
+        ASSERT(plan->sites[0].site != plan->sites[1].site);
+        for (size_t j = 0; j < plan->count; ++j) {
+            const import_call_site_t *site = plan->sites + j;
+            ASSERT(site->site == again->sites[j].site && site->target->function_id == 7
+                   && site->specialization == 12 && site->count == 2);
+            ASSERT(site->indexes[0] == (!i && !j ? 1 : 0));
+            ASSERT(site->indexes[1] == (!i && !j ? 0 : 1));
+        }
+    }
+    for (size_t i = 2; i < 6; ++i) {
+        if (i == 3)
+            continue; /* Module value, not a function. */
+        signature.function = get_node_child(get_node_child(get_node_child(root, i), 0), 0);
+        ASSERT(!plan_direct_import_calls(arena, &signature)); /* Partial, captured or recursive. */
+    }
+    signature.function = get_node_child(get_node_child(get_node_child(root, 0), 0), 0);
+    types[0] = make_real_element();
+    ASSERT(!plan_direct_import_calls(arena, &signature)); /* No compatible native contract. */
+    destroy_options(options);
+    yyjson_doc_free(document);
     destroy_arena(arena);
     return true;
 }
