@@ -393,6 +393,7 @@ foreach(module_build_case
   alias-forwarder
   file-alias-forwarder
   receiver-proof
+  facade-forwarder
 )
   goat_scenario(integration.module_build.${module_build_case} "integration;module-build-library-migration" TIMEOUT 390 COMMAND
     "$<TARGET_FILE:module_build_scenarios>" "integration.module_build.${module_build_case}"
@@ -1530,7 +1531,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1951 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1952 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

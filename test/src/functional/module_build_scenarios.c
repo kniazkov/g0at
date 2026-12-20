@@ -362,6 +362,162 @@ install_test_module(scenario_run_t *r, project_t project, const char *name, byte
     language_write(r, language_join(r, dir, "1.gbin"), archive.data, archive.size);
 }
 
+static void
+verify_facade_forwarder(scenario_run_t *r, configuration_t *c, module_execution_suite_t *suite) {
+    project_t provider = project(r, c, suite, "forward-provider");
+    module_execution_put(
+        provider.project,
+        "main.goat",
+        "external combine=func(x,y){return x*10+y;}; println(\"INIT\"); combine(4,5);");
+    build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
+    bytes_t provider_bytes = read_bytes(r, provider.output);
+    project_t first = project(r, c, suite, "native-facade-one");
+    install_test_module(r, first, "provider", provider_bytes);
+    build(r, c, first, "off", "descriptor", c->compiler, true);
+    bytes_t first_bytes = read_bytes(r, first.output);
+    project_t second = project(r, c, suite, "native-facade-two");
+    install_test_module(r, second, "provider", provider_bytes);
+    install_test_module(r, second, "facade-one", first_bytes);
+    build(r, c, second, "off", "descriptor", c->compiler, true);
+    bytes_t second_bytes = read_bytes(r, second.output);
+    project_t app = project(r, c, suite, "forward-consumer");
+    install_test_module(r, app, "provider", provider_bytes);
+    install_test_module(r, app, "facade-one", first_bytes);
+    install_test_module(r, app, "facade-two", second_bytes);
+
+    const char *runner = language_join(r,
+                                       c->directory,
+#ifdef _WIN32
+                                       "goat.exe"
+#else
+                                       "goat"
+#endif
+    );
+    const char *report = language_join(r, module_execution_root(app.project), "native.txt");
+    const char *sources[] = {
+        "const warm=import \"provider@1\";"
+        "external f=func(a,b){return (import \"facade-one@1\").combine(b,a);};"
+        "println(f(2,7)); println(f(3,8));",
+        "const warm=import \"provider@1\";"
+        "external f=func(a,b){return (import \"facade-two@1\").combine(b,a);};"
+        "println(f(2,7)); println(f(3,8));",
+    };
+    const char *results[] = {"INIT\nHOP1\n72\n83\n", "INIT\nHOP1\nHOP2\n72\n83\n"};
+    const char *facades[] = {"facade-one", "facade-two"};
+    for (size_t j = 0; j < sizeof(sources) / sizeof(*sources); ++j) {
+        module_execution_put(app.project, "main.goat", sources[j]);
+        build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+        const yyjson_val *meta = metadata(r, read_bytes(r, app.output));
+        const yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
+        const yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
+        const yyjson_val *slots = yyjson_obj_get(yyjson_arr_get(plans, 0), "slots");
+        REQUIRE(yyjson_arr_size(plans) == 1 && yyjson_arr_size(slots) == 1);
+        const yyjson_val *slot = yyjson_arr_get(slots, 0);
+        REQUIRE(!strcmp(field(r, slot, "module"), "provider"));
+        REQUIRE(!strcmp(field(r, yyjson_obj_get(slot, "facade"), "module"), facades[j]));
+        const char *inputs[] = {app.descriptor, app.output};
+        for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); ++i) {
+            scenario_command_result_t vm = run_goat(r, runner, inputs[i], "off", NULL);
+            scenario_command_result_t native = run_goat(r, runner, inputs[i], "required", report);
+            REQUIRE(!vm.exit_code && !native.exit_code);
+            scenario_require_bytes(r,
+                                   "facade VM",
+                                   results[j],
+                                   strlen(results[j]),
+                                   vm.out,
+                                   vm.out_size,
+                                   true);
+            scenario_require_bytes(r,
+                                   "facade native",
+                                   results[j],
+                                   strlen(results[j]),
+                                   native.out,
+                                   native.out_size,
+                                   true);
+            bytes_t stats = read_bytes(r, report);
+            REQUIRE(contains(stats, "attempts=2") && contains(stats, "succeeded=2")
+                    && contains(stats, "retries=0"));
+        }
+    }
+    /* An ordinary mutable export can select a different implementation. The
+       wrapper stays in the VM while unrelated module code can still be native. */
+    module_execution_put(first.project,
+                         "main.goat",
+                         "const dep=import \"provider@1\"; println(\"MUTABLE\");"
+                         "external var combine=dep.combine;"
+                         "combine=func(x,y){return x+y;};");
+    build(r, c, first, "off", "descriptor", c->compiler, true);
+    bytes_t updated = read_bytes(r, first.output);
+    const char *first_path =
+        language_join(r, module_execution_modules(app.project), "facade-one/1.gbin");
+    language_write(r, first_path, updated.data, updated.size);
+    module_execution_put(app.project,
+                         "main.goat",
+                         "const warm=import \"provider@1\";"
+                         "external f=func(a,b){return (import \"facade-one@1\").combine(b,a);};"
+                         "const local=func(x){return x+1;}; println(local(1));"
+                         "println(f(2,7)); println(f(3,8));");
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    const yyjson_val *meta = metadata(r, read_bytes(r, app.output));
+    const yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
+    REQUIRE(!yyjson_arr_size(yyjson_obj_get(variant, "importRequirements")));
+    scenario_command_result_t vm = run_goat(r, runner, app.output, "off", NULL);
+    scenario_command_result_t native = run_goat(r, runner, app.output, "required", report);
+    const char mutable_expected[] = "INIT\n2\nMUTABLE\n9\n11\n";
+    REQUIRE(!vm.exit_code && !native.exit_code);
+    scenario_require_bytes(r,
+                           "mutable facade VM",
+                           mutable_expected,
+                           sizeof(mutable_expected) - 1,
+                           vm.out,
+                           vm.out_size,
+                           true);
+    scenario_require_bytes(r,
+                           "mutable facade native",
+                           mutable_expected,
+                           sizeof(mutable_expected) - 1,
+                           native.out,
+                           native.out_size,
+                           true);
+
+    /* Compiling a provider that observes this must not grant facade evidence. */
+    module_execution_put(provider.project,
+                         "main.goat",
+                         "external value=10; external combine=func(x,y){return this.value+x+y;};"
+                         "println(\"SENSITIVE\");");
+    build(r, c, provider, "off", "descriptor", c->compiler, true);
+    provider_bytes = read_bytes(r, provider.output);
+    language_write(r,
+                   language_join(r, module_execution_modules(first.project), "provider/1.gbin"),
+                   provider_bytes.data,
+                   provider_bytes.size);
+    language_write(r,
+                   language_join(r, module_execution_modules(app.project), "provider/1.gbin"),
+                   provider_bytes.data,
+                   provider_bytes.size);
+    module_execution_put(first.project,
+                         "main.goat",
+                         "const dep=import \"provider@1\";"
+                         "external value=100; external combine=dep.combine;");
+    build(r, c, first, "off", "descriptor", c->compiler, true);
+    updated = read_bytes(r, first.output);
+    language_write(r, first_path, updated.data, updated.size);
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    meta = metadata(r, read_bytes(r, app.output));
+    variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
+    REQUIRE(!yyjson_arr_size(yyjson_obj_get(variant, "importRequirements")));
+    vm = run_goat(r, runner, app.output, "off", NULL);
+    native = run_goat(r, runner, app.output, "auto", report);
+    REQUIRE(!vm.exit_code && !native.exit_code);
+    scenario_require_bytes(r,
+                           "receiver-sensitive facade stays VM",
+                           vm.out,
+                           vm.out_size,
+                           native.out,
+                           native.out_size,
+                           true);
+}
+
 static void verify_receiver_proof_bytecode(scenario_run_t *r,
                                            configuration_t *c,
                                            module_execution_suite_t *suite) {
@@ -681,6 +837,8 @@ static void run(scenario_run_t *r, void *arg) {
             REQUIRE(found && yyjson_get_uint(yyjson_obj_get(found, "file")) == 1);
         }
         binary(r, c, p.output, "42\n");
+    } else if (!strcmp(which, "facade-forwarder")) {
+        verify_facade_forwarder(r, c, suite);
     } else if (!strcmp(which, "receiver-proof")) {
         verify_receiver_proof_bytecode(r, c, suite);
     } else if (!strcmp(which, "file-alias-forwarder")) {
@@ -766,7 +924,8 @@ int main(int argc, char **argv) {
                                    "literal-forwarder",
                                    "alias-forwarder",
                                    "file-alias-forwarder",
-                                   "receiver-proof"};
+                                   "receiver-proof",
+                                   "facade-forwarder"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])
