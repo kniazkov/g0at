@@ -16,7 +16,9 @@ typedef enum {
 } io_kind_t;
 
 io_queue_t *create_io_queue(void);
-/** Requires all tickets, workers and waiters to have been released. */
+/** Retain one supervisor reference while holding an existing reference. */
+void retain_io_queue(io_queue_t *queue);
+/** Release one supervisor reference. Final release requires all tickets gone. */
 void destroy_io_queue(io_queue_t *queue);
 
 /** Copy initial bytes, or zero-initialize a buffer when bytes is NULL.

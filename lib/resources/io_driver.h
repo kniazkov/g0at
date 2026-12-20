@@ -21,3 +21,13 @@ os_thread_status_t start_io_driver(os_thread_t **out,
                                    resource_control_t *control,
                                    io_driver_operation_t operation,
                                    int failure_status);
+
+/** A self-owned worker retains the queue and resource until its result and
+ * cleanup have settled. Optional native notification runs after cleanup.
+ * On launch failure it is not called and the ticket gets failure_status. */
+os_thread_status_t start_detached_io_driver(io_queue_t *queue,
+                                            resource_control_t *control,
+                                            io_driver_operation_t operation,
+                                            int failure_status,
+                                            void (*settled)(void *),
+                                            void *settled_data);

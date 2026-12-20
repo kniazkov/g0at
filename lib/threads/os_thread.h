@@ -20,12 +20,16 @@ typedef enum {
 
 /** @brief Starts immediately; zero uses the OS default (at least 8 MiB on Linux), otherwise
  * reserves bytes. Sets *out to NULL on failure. The callback must return normally; no
- * cancellation/detach API.
+ * cancellation or conversion of a joinable handle to detached mode.
  */
 os_thread_status_t create_os_thread(os_thread_t **out,
                                     os_thread_function_t function,
                                     void *argument,
                                     size_t stack_size);
+/** Start a native callback without a join handle. The callback owns its argument
+ * after success; launcher still owns it after failure. No cancellation. */
+os_thread_status_t start_detached_os_thread(os_thread_function_t function, void *argument);
+
 /** @brief Joins once and optionally returns the callback result. Self-join reports DEADLOCK.
  * Calls on the same thread handle must be serialized by the caller.
  */
