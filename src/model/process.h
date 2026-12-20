@@ -207,3 +207,7 @@ int process_stop_code(const process_t *process);
 bool wait_for_other_process(thread_t *thread,
                             process_completion_t *target,
                             process_outcome_t *outcome);
+
+struct io_ticket_t;
+/** The caller owns the ticket through this reviewed wait. False leaves status unchanged. */
+bool wait_for_process_io(thread_t *thread, struct io_ticket_t *ticket, int *status);
