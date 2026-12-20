@@ -41,3 +41,6 @@ bool wait_queued_io_observed(io_ticket_t *ticket,
                              void *data);
 /** Irrevocably cancel this queue, without the driver/resource mutex. */
 bool cancel_io_queue(io_queue_t *queue);
+
+/** Cancel only this ticket; its caller must still own a reference. */
+bool cancel_io_ticket(io_ticket_t *ticket);
