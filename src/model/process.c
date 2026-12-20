@@ -10,6 +10,7 @@
 #include "context.h"
 #include "lib/memory/allocate.h"
 #include "lib/process/process_exit.h"
+#include "lib/resources/io_queue.h"
 #include "module_files.h"
 #include "object_list.h"
 #include "thread.h"
@@ -236,33 +237,61 @@ static void cancel_completion(void *data) {
     cancel_process_completion_wait(data);
 }
 
-bool wait_for_other_process(thread_t *thread,
-                            process_completion_t *target,
-                            process_outcome_t *outcome) {
+static bool wait_at_stop_boundary(thread_t *thread,
+                                  void (*cancel)(void *),
+                                  bool (*wait)(void *, void *),
+                                  void *data,
+                                  void *result) {
     process_t *process = thread->process;
     size_t depth = os_mutex_depth(process->execution_mutex);
-    if (!target || !outcome || !depth || process_stop_requested(process))
+    if (!depth || process_stop_requested(process))
         return false;
     gc_participant_t *publication = gc_call_wait_begin(thread);
     if (!publication && (process->gc_session || depth != 1 || thread->initialization_depth))
         return false;
-    process_waiter_t ticket = register_process_waiter(target);
-    process_stop_wait_t hook = {process->stop_waits, cancel_completion, &ticket};
+    process_stop_wait_t hook = {process->stop_waits, cancel, data};
     process->stop_waits = &hook;
     if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
         abort();
-    /* Stop takes VM then record. The wait releases record before reacquiring
-       VM; the hook and its retained record remain valid until unlinked. */
+    /* Stop takes VM then native ticket mutex; wait returns without that mutex
+       before reacquiring VM. The caller retains its ticket until after unlink. */
     process_execution_suspend(process);
-    bool completed = wait_interruptible_process_completion(&ticket, outcome);
+    bool completed = wait(data, result);
     process_execution_resume(process, depth);
     process_stop_wait_t **link = &process->stop_waits;
     while (*link != &hook)
         link = &(*link)->next;
     *link = hook.next;
-    unregister_process_waiter(&ticket);
     gc_call_wait_end(publication);
     return completed;
+}
+
+static bool wait_completion(void *ticket, void *outcome) {
+    return wait_interruptible_process_completion(ticket, outcome);
+}
+
+bool wait_for_other_process(thread_t *thread,
+                            process_completion_t *target,
+                            process_outcome_t *outcome) {
+    if (!target || !outcome)
+        return false;
+    process_waiter_t ticket = register_process_waiter(target);
+    bool completed =
+        wait_at_stop_boundary(thread, cancel_completion, wait_completion, &ticket, outcome);
+    unregister_process_waiter(&ticket);
+    return completed;
+}
+
+static void cancel_io_wait(void *ticket) {
+    (void)cancel_io_ticket(ticket);
+}
+
+static bool wait_io(void *ticket, void *status) {
+    return wait_queued_io(ticket, status);
+}
+
+bool wait_for_process_io(thread_t *thread, io_ticket_t *ticket, int *status) {
+    return ticket && wait_at_stop_boundary(thread, cancel_io_wait, wait_io, ticket, status);
 }
 
 bool request_process_stop(process_t *process, uint8_t code) {

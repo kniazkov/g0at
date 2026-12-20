@@ -186,3 +186,31 @@ bool cancel_io_queue(io_queue_t *queue) {
     }
     return true;
 }
+
+bool cancel_io_ticket(io_ticket_t *ticket) {
+    io_queue_t *queue = ticket->queue;
+    require_ok(lock_os_mutex(queue->mutex));
+    bool queued = ticket->state == IO_PENDING;
+    bool accepted = queued || ticket->state == IO_ACTIVE;
+    if (queued) {
+        io_ticket_t *previous = NULL;
+        io_ticket_t **link = &queue->head;
+        while (*link != ticket) {
+            previous = *link;
+            link = &previous->next;
+        }
+        *link = ticket->next;
+        if (queue->tail == ticket)
+            queue->tail = previous;
+        ticket->next = NULL;
+    }
+    if (accepted) {
+        ticket->state = IO_CANCELLED;
+        require_ok(broadcast_os_condition(queue->changed));
+    }
+    require_ok(unlock_os_mutex(queue->mutex));
+    /* An active ticket still belongs to its driver until that driver returns. */
+    if (queued)
+        release_io_ticket(ticket);
+    return accepted;
+}
