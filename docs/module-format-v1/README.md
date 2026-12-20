@@ -403,6 +403,16 @@ new metadata containing it. A rebuild with new evidence can produce a new
 portable main hash even when bytecode is unchanged. Existing exact pins still
 refer to the old artifacts and must not be silently repointed.
 
+A reexport adapter has one terminal provider slot, with an optional `facade`
+record naming its first direct module and member. The loader follows at most
+16 declared `reexportHop` edges in the pinned snapshot. It checks each
+initialized facade's own public immutable cell holds the same terminal
+function, then corroborates that provider's receiver-independence evidence for
+the exact scalar signature. Both pre-entry checks apply, including after a
+resolver wait. Missing proof, a cold facade or a different live binding stays
+in the VM. There is no intermediate facade adapter or table; terminal status,
+once-only effects and the provider-frame caveat are unchanged.
+
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value
 satisfying each argument's list, and overlap exists iff every argument has one.

@@ -100,5 +100,17 @@
     "source": "external addOne=func(x){return x+1;}; external sensitive=func(x){return this.value+x;}; external changed=func(x){x=x+1;return x;}; external branching=func(x){return x>0?x:1;}; external called=func(x){return addOne(x);}; var source=2; external captured=func(x){return source+x;}; external projectReal=func(x){return x;}; projectReal(1.5); println(addOne(2));",
     "files": {},
     "descriptor": "{\"formatVersion\":1,\"name\":\"receiver-proof\",\"version\":\"1\",\"main\":\"main.goat\"}"
+  },
+  {
+    "name": "native-facade-one",
+    "source": "const dep=import \"provider@1\"; println(\"HOP1\"); external combine=dep.combine;",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"facade-one\",\"version\":\"1\",\"main\":\"main.goat\"}"
+  },
+  {
+    "name": "native-facade-two",
+    "source": "const dep=import \"facade-one@1\"; println(\"HOP2\"); external combine=dep.combine;",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"facade-two\",\"version\":\"1\",\"main\":\"main.goat\"}"
   }
 ]
