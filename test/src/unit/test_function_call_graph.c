@@ -466,6 +466,16 @@ bool test_import_call_plan(void) {
         ASSERT(!plan_direct_import_calls(arena, &signature)); /* Partial, captured or recursive. */
     }
     signature.function = get_node_child(get_node_child(get_node_child(root, 0), 0), 0);
+    ((node_t *)signature.function)->bytecode_function_id = 1;
+    register_function_specialization(get_function_summaries(signature.function), types, 3);
+    const node_t *roots[] = {root};
+    c_module_v1_output_t c = generate_c_module_v1(arena, roots, 1);
+    ASSERT(c.generated_count == 1 && c.import_requirements);
+    ASSERT(STRSTR(c.source.data, U"if (arguments[2].payload)"));
+    ASSERT(STRSTR(c.source.data, U"services.imports = links->slots[0];"));
+    ASSERT(STRSTR(c.source.data, U"services.imports = links->slots[1];"));
+    ASSERT(STRSTR(c.source.data, U"return GOAT_MODULE_RESOURCE_LIMIT;"));
+    destroy_c_module_v1_output(&c);
     types[0] = make_real_element();
     ASSERT(!plan_direct_import_calls(arena, &signature)); /* No compatible native contract. */
     destroy_options(options);

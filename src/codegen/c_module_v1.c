@@ -6,8 +6,10 @@
 
 #include "analysis/abstract_state.h"
 #include "analysis/function_call_graph.h"
+#include "analysis/import_call_plan.h"
 #include "analysis/module_interface.h"
 #include "analysis/native_builtin.h"
+#include "analysis/receiver_independence.h"
 #include "builtins/registry.h"
 #include "c_lowering.h"
 #include "graph/member_access.h"
@@ -612,6 +614,196 @@ scalar_signature(yyjson_mut_doc *doc, yyjson_mut_val *args, const lattice_elemen
     return signature;
 }
 
+static const gchar_t *abi_tag(const lattice_element_t *value) {
+    switch (receiver_scalar_kind(value)) {
+        case LATTICE_INTEGER:
+            return U"GOAT_MODULE_INTEGER";
+        case LATTICE_REAL:
+            return U"GOAT_MODULE_REAL";
+        case LATTICE_BOOLEAN:
+            return U"GOAT_MODULE_BOOLEAN";
+        case LATTICE_CHAR:
+            return U"GOAT_MODULE_CHARACTER";
+        default:
+            abort(); /* The planner rejects unsupported kinds. */
+    }
+}
+
+static void emit_import_site(source_builder_t *builder,
+                             size_t indent,
+                             const import_call_site_t *site,
+                             size_t index,
+                             bool returns) {
+    add_static_source(builder, indent, U"{");
+    ++indent;
+    if (site->count) {
+        add_static_source(builder, indent, U"const goat_module_value_v1 projected[] = {");
+        for (size_t i = 0; i < site->count; ++i)
+            add_source(builder, indent + 1, U"arguments[%zu],", site->indexes[i]);
+        add_static_source(builder, indent, U"};");
+    }
+    add_static_source(builder, indent, U"goat_module_services_v1 services = *context->services;");
+    add_source(builder, indent, U"services.imports = links->slots[%zu];", index);
+    add_static_source(builder,
+                      indent,
+                      U"/* The provider's local frame numbers do not belong to this caller. */");
+    add_static_source(builder, indent, U"services.report_frame = NULL;");
+    add_static_source(builder,
+                      indent,
+                      U"goat_module_context_v1 callee = {&services, context->state};");
+    add_static_source(builder, indent, U"goat_module_value_v1 value = {0};");
+    add_source(builder,
+               indent,
+               U"uint32_t status = services.imports->adapter(&callee, version, %zu, %s, &value);",
+               site->count,
+               site->count ? U"projected" : U"NULL");
+    add_static_source(builder,
+                      indent,
+                      U"/* A nested retry never grants permission to replay the caller. */");
+    add_static_source(builder,
+                      indent,
+                      U"if (status == GOAT_MODULE_PURE_RETRY) return GOAT_MODULE_RESOURCE_LIMIT;");
+    add_static_source(builder, indent, U"if (status != GOAT_MODULE_SUCCESS) return status;");
+    add_source(builder,
+               indent,
+               U"if (value.tag != %s || value.reserved) return GOAT_MODULE_ABI_MISMATCH;",
+               abi_tag(site->result));
+    if (receiver_scalar_kind(site->result) == LATTICE_BOOLEAN)
+        add_static_source(builder,
+                          indent,
+                          U"if (value.payload > 1) return GOAT_MODULE_ABI_MISMATCH;");
+    if (receiver_scalar_kind(site->result) == LATTICE_CHAR)
+        add_static_source(builder,
+                          indent,
+                          U"if (value.payload > 0x10ffff || (value.payload >= 0xd800 && "
+                          U"value.payload <= 0xdfff)) return GOAT_MODULE_ABI_MISMATCH;");
+    if (returns) {
+        add_static_source(builder, indent, U"*result = value;");
+        add_static_source(builder, indent, U"return GOAT_MODULE_SUCCESS;");
+    }
+    add_static_source(builder, indent - 1, U"}");
+}
+
+static void emit_planned_body(source_builder_t *builder,
+                              size_t indent,
+                              const node_t *node,
+                              const import_call_plan_t *plan,
+                              size_t *cursor) {
+    node = replacement_original(node);
+    switch (node->vtbl->type) {
+        case NODE_FUNCTION_BODY:
+        case NODE_STATEMENT_LIST:
+            for (size_t i = 0; i < get_node_child_count(node); ++i)
+                emit_planned_body(builder, indent, get_node_child(node, i), plan, cursor);
+            return;
+        case NODE_IF_ELSE: {
+            const node_t *parameters = get_node_child(plan->caller->function, 0);
+            const node_t *cond = strip_parentheses(get_node_child(node, 0));
+            const declarator_t *binding = ((const variable_t *)cond)->declarator;
+            size_t index = 0;
+            while (get_node_child(parameters, index) != &binding->base)
+                ++index; /* Exact formal identity was established by the planner. */
+            add_source(builder, indent, U"if (arguments[%zu].payload) {", index);
+            emit_planned_body(builder, indent + 1, get_node_child(node, 1), plan, cursor);
+            if (get_node_child_count(node) == 3) {
+                add_static_source(builder, indent, U"} else {");
+                emit_planned_body(builder, indent + 1, get_node_child(node, 2), plan, cursor);
+            }
+            add_static_source(builder, indent, U"}");
+            return;
+        }
+        case NODE_RETURN:
+        case NODE_STATEMENT_EXPRESSION: {
+            const node_t *child = strip_parentheses(get_node_child(node, 0));
+            if (child->vtbl->type == NODE_STATEMENT_LIST) {
+                emit_planned_body(builder, indent, child, plan, cursor);
+                return;
+            }
+            if (*cursor >= plan->count || plan->sites[*cursor].site != child)
+                abort(); /* Emitter traversal must agree with the proof's slot order. */
+            emit_import_site(builder,
+                             indent,
+                             plan->sites + *cursor,
+                             *cursor,
+                             node->vtbl->type == NODE_RETURN);
+            ++*cursor;
+            return;
+        }
+        default:
+            abort();
+    }
+}
+
+static void
+emit_ordinary_import_adapter(source_builder_t *builder, size_t id, const import_call_plan_t *plan) {
+    add_source(builder, 0, U"GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_fn_%zu_v2(", id);
+    add_static_source(builder, 1, U"const goat_module_context_v1 *context, uint32_t version,");
+    add_static_source(builder, 1, U"uint32_t count, const goat_module_value_v1 *arguments,");
+    add_static_source(builder, 1, U"goat_module_value_v1 *result) {");
+    add_static_source(builder,
+                      1,
+                      U"const goat_module_import_table *links = goat_module_imports(context);");
+    add_source(
+        builder,
+        1,
+        U"if (version != GOAT_MODULE_ABI_VERSION || !result || !links || links->count != %zu ||",
+        plan->count);
+    add_static_source(builder,
+                      2,
+                      U"!links->slots || !goat_module_has_required_services(context->services))");
+    add_static_source(builder, 2, U"return GOAT_MODULE_ABI_MISMATCH;");
+    /* Validate every planned slot before effects even when its branch is not taken. */
+    add_source(builder, 1, U"for (size_t i = 0; i < %zu; ++i)", plan->count);
+    add_static_source(
+        builder,
+        2,
+        U"if (!links->slots[i] || !links->slots[i]->adapter) return GOAT_MODULE_ABI_MISMATCH;");
+    if (!plan->caller->parameter_count)
+        add_static_source(builder, 1, U"(void)count; (void)arguments;");
+    else
+        add_source(builder,
+                   1,
+                   U"if (!arguments || count < %zu) return GOAT_MODULE_BAD_REQUEST;",
+                   plan->caller->parameter_count);
+    for (size_t i = 0; i < plan->caller->parameter_count; ++i)
+        add_source(builder,
+                   1,
+                   U"if (arguments[%zu].tag != %s) return GOAT_MODULE_BAD_REQUEST;",
+                   i,
+                   abi_tag(plan->caller->parameter_types[i]));
+    size_t cursor = 0;
+    emit_planned_body(builder, 1, get_node_child(plan->caller->function, 1), plan, &cursor);
+    if (cursor != plan->count)
+        abort();
+    add_static_source(builder, 0, U"}");
+}
+
+static void append_plan_slot(yyjson_mut_doc *doc,
+                             yyjson_mut_val *slots,
+                             const imported_function_t *target,
+                             uint32_t specialization,
+                             const lattice_element_t *const *types,
+                             size_t count,
+                             const lattice_element_t *result,
+                             string_view_t member) {
+    yyjson_mut_val *slot = yyjson_mut_obj(doc);
+    yyjson_mut_obj_add_uint(doc, slot, "slot", yyjson_mut_arr_size(slots));
+    yyjson_mut_obj_add_strcpy(doc, slot, "module", target->module);
+    yyjson_mut_obj_add_strcpy(doc, slot, "version", target->version);
+    yyjson_mut_obj_add_uint(doc, slot, "functionId", target->function_id);
+    yyjson_mut_obj_add_uint(doc, slot, "specializationId", specialization);
+    yyjson_mut_obj_add_uint(doc, slot, "serviceAbi", GOAT_MODULE_ABI_VERSION);
+    yyjson_mut_obj_add_val(doc,
+                           slot,
+                           "signature",
+                           scalar_signature(doc, dependency_arguments(doc, types, count), result));
+    size_t length;
+    char *utf8 = encode_utf8_view(member, &length);
+    yyjson_mut_obj_add_strncpy(doc, slot, "member", utf8, length);
+    FREE(utf8);
+    yyjson_mut_arr_append(slots, slot);
+}
+
 static void add_forward_plans(arena_t *arena,
                               const node_t *node,
                               source_builder_t *builder,
@@ -625,8 +817,14 @@ static void add_forward_plans(arena_t *arena,
         const function_summary_set_t *set = get_function_summaries(node);
         for (const function_summary_t *s = set ? set->head : NULL; s; s = s->next) {
             module_forward_t forward;
-            if (!prove_forward(arena, s, &forward))
-                continue;
+            const import_call_plan_t *ordinary = NULL;
+            if (!prove_forward(arena, s, &forward)) {
+                if (!node->bytecode_function_id)
+                    continue;
+                ordinary = plan_direct_import_calls(arena, s);
+                if (!ordinary)
+                    continue;
+            }
             yyjson_mut_val *types =
                 dependency_arguments(spec_doc, s->parameter_types, s->parameter_count);
             bool already_exported = false;
@@ -647,10 +845,11 @@ static void add_forward_plans(arena_t *arena,
             yyjson_mut_obj_add_uint(spec_doc, spec, "specializationId", id);
             yyjson_mut_obj_add_uint(spec_doc, spec, "functionId", node->bytecode_function_id);
             yyjson_mut_obj_add_strcpy(spec_doc, spec, "symbol", symbol);
-            yyjson_mut_obj_add_val(spec_doc,
-                                   spec,
-                                   "signature",
-                                   scalar_signature(spec_doc, types, forward.result));
+            yyjson_mut_obj_add_val(
+                spec_doc,
+                spec,
+                "signature",
+                scalar_signature(spec_doc, types, ordinary ? ordinary->result : forward.result));
             yyjson_mut_obj_add_val(spec_doc,
                                    when,
                                    "argumentTypes",
@@ -666,6 +865,22 @@ static void add_forward_plans(arena_t *arena,
                 "argumentTypes",
                 dependency_arguments(plan_doc, s->parameter_types, s->parameter_count));
             yyjson_mut_obj_add_val(plan_doc, plan, "slots", slots);
+            if (ordinary) {
+                for (size_t i = 0; i < ordinary->count; ++i) {
+                    const import_call_site_t *site = ordinary->sites + i;
+                    append_plan_slot(plan_doc,
+                                     slots,
+                                     site->target,
+                                     site->specialization,
+                                     site->types,
+                                     site->count,
+                                     site->result,
+                                     site->member);
+                }
+                yyjson_mut_arr_append(plans, plan);
+                emit_ordinary_import_adapter(builder, id, ordinary);
+                continue;
+            }
             yyjson_mut_obj_add_uint(plan_doc, slot, "slot", 0);
             yyjson_mut_obj_add_strcpy(plan_doc, slot, "module", forward.target->module);
             yyjson_mut_obj_add_strcpy(plan_doc, slot, "version", forward.target->version);
