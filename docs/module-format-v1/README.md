@@ -421,7 +421,12 @@ then branch before the else branch; actual execution still follows the
 original branch. The initial proof is limited to literal imports of own
 immutable exports, exact scalar formal projections and straight-line calls
 or branches on a boolean formal. A rejected path discards the whole plan.
-No new plan data is written to GBIN at this stage.
+Approved ordinary module adapters store the slots in the existing GBIN
+import requirements. The host checks the whole plan before C entry, including
+untaken paths; the emitted C branches before calling a provider and passes
+that provider its own context and import table. Each successful statement
+continues in C; failures terminate the outer call without replay or VM
+reentry. Local helper propagation is separate.
 
 For v1's independent scalar predicates, intersection is decidable per argument:
 different exact types are disjoint; conjoin both predicate lists, find a value

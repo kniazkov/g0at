@@ -28,6 +28,7 @@ typedef struct {
 typedef struct {
     const function_summary_t *caller;
     size_t count;
+    const lattice_element_t *result; /**< Exact kind agreed by every terminal path. */
     import_call_site_t sites[IMPORT_PLAN_MAX_SITES]; /**< Lexical evaluation order, branch-local. */
 } import_call_plan_t;
 

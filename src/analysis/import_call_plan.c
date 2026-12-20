@@ -77,17 +77,19 @@ static bool collect_site(arena_t *arena,
     slot->result = function_summary_type(
         interpret_imported_call(target, slot->types, count, state, &slot->effects));
     destroy_abstract_state(state);
-    if ((slot->effects & ~(uint32_t)FUNCTION_EFFECT_OUTPUT)
-        || receiver_scalar_kind(slot->result) == LATTICE_TOP
-        || (returns
-            && receiver_scalar_kind(slot->result)
-                   != receiver_scalar_kind(plan->caller->return_type))
+    lattice_type_t kind = receiver_scalar_kind(slot->result);
+    const lattice_type_t summary_kind = receiver_scalar_kind(plan->caller->return_type);
+    if ((slot->effects & ~(uint32_t)FUNCTION_EFFECT_OUTPUT) || kind == LATTICE_TOP
+        || (returns && summary_kind != LATTICE_TOP && kind != summary_kind)
+        || (returns && plan->result && kind != receiver_scalar_kind(plan->result))
         || !imported_native_signature(target,
                                       slot->types,
                                       count,
                                       slot->result,
                                       &slot->specialization))
         return false;
+    if (returns && !plan->result)
+        plan->result = slot->result;
     ++plan->count; /* Repeated identity/signature at a different source site is a different slot. */
     return true;
 }
@@ -137,8 +139,14 @@ static bool collect_body(arena_t *arena,
             *falls_through = false;
             return get_node_child_count(node) == 1
                    && collect_site(arena, plan, formals, get_node_child(node, 0), true);
-        case NODE_STATEMENT_EXPRESSION:
-            return collect_site(arena, plan, formals, get_node_child(node, 0), false);
+        case NODE_STATEMENT_EXPRESSION: {
+            const node_t *child = original(get_node_child(node, 0));
+            /* The parser wraps a braced statement in an expression. This proof
+               permits no declarations or escapes that could observe that scope. */
+            if (child && child->vtbl->type == NODE_STATEMENT_LIST)
+                return collect_body(arena, plan, formals, child, depth + 1, falls_through);
+            return collect_site(arena, plan, formals, child, false);
+        }
         default:
             return false;
     }
@@ -157,8 +165,7 @@ const import_call_plan_t *plan_direct_import_calls(arena_t *arena,
     const node_t *formals = get_node_child(function, 0);
     if (get_node_child_count(formals) != caller->parameter_count
         || (caller->parameter_count && !caller->parameter_types)
-        || caller->parameter_count > IMPORT_PLAN_MAX_ARGUMENTS
-        || receiver_scalar_kind(caller->return_type) == LATTICE_TOP)
+        || caller->parameter_count > IMPORT_PLAN_MAX_ARGUMENTS)
         return NULL;
     for (size_t i = 0; i < caller->parameter_count; ++i)
         if (receiver_scalar_kind(caller->parameter_types[i]) == LATTICE_TOP)
@@ -168,7 +175,7 @@ const import_call_plan_t *plan_direct_import_calls(arena_t *arena,
     bool falls_through;
     /* Do not publish partial plans when another branch rejected evidence. */
     if (!collect_body(arena, plan, formals, get_node_child(function, 1), 0, &falls_through)
-        || falls_through || !plan->count)
+        || falls_through || !plan->count || !plan->result)
         return NULL;
     return plan;
 }

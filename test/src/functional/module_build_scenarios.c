@@ -335,8 +335,7 @@ verify_import_requirements(scenario_run_t *r, configuration_t *c, module_executi
           "repeat canonical direct-hop metadata",
           part(r, second_archive, "module.json"),
           part(r, read_bytes(r, second.output), "module.json"));
-    /* The standalone executable-site planner must not admit an ordinary
-       branch yet. Exercise actual source builds and both saved VM modes. */
+    /* Branch lowering still uses the same portable body as a VM-only build. */
     module_execution_put(app.project,
                          "main.goat",
                          "const wrap=func(x,b){"
@@ -348,7 +347,7 @@ verify_import_requirements(scenario_run_t *r, configuration_t *c, module_executi
     bytes_t candidate = read_bytes(r, app.output);
     yyjson_val *candidate_variant =
         yyjson_arr_get(yyjson_obj_get(metadata(r, candidate), "native"), 0);
-    REQUIRE(yyjson_arr_size(yyjson_obj_get(candidate_variant, "specializations")) == 1);
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(candidate_variant, "specializations")) == 2);
     binary(r, c, app.output, "4\n9\n16\n");
     build(r, c, app, "off", "descriptor", c->compiler, true);
     bytes_t off = read_bytes(r, app.output);
@@ -382,6 +381,70 @@ install_test_module(scenario_run_t *r, project_t project, const char *name, byte
     const char *dir = language_join(r, module_execution_modules(project.project), name);
     language_directory(r, dir);
     language_write(r, language_join(r, dir, "1.gbin"), archive.data, archive.size);
+}
+
+static void verify_ordinary_import_body(scenario_run_t *r,
+                                        configuration_t *c,
+                                        module_execution_suite_t *suite) {
+    project_t provider = project(r, c, suite, "forward-provider");
+    build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
+    project_t app = project(r, c, suite, "forward-consumer");
+    install_test_module(r, app, "provider", read_bytes(r, provider.output));
+    module_execution_put(app.project,
+                         "main.goat",
+                         "external f=func(a,b,cond){"
+                         "if(cond){(import \"provider@1\").combine(b,a);"
+                         "return (import \"provider@1\").combine(a,b);}"
+                         "return (import \"provider@1\").combine(b,a);};"
+                         "println(f(2,7,true)); println(f(3,8,true)); println(f(5,9,false));"
+                         "println(f(1.5,9,true));");
+    build(r, c, app, "descriptor", "descriptor", c->compiler, true);
+    const yyjson_val *meta = metadata(r, read_bytes(r, app.output));
+    const yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
+    const yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
+    const yyjson_val *slots = yyjson_obj_get(yyjson_arr_get(plans, 0), "slots");
+    REQUIRE(yyjson_arr_size(plans) == 1 && yyjson_arr_size(slots) == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        const yyjson_val *slot = yyjson_arr_get(slots, i);
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(slot, "slot")) == i);
+        REQUIRE(!strcmp(field(r, slot, "module"), "provider"));
+        REQUIRE(!strcmp(field(r, slot, "member"), "combine"));
+    }
+    const char *runner = language_join(r,
+                                       c->directory,
+#ifdef _WIN32
+                                       "goat.exe"
+#else
+                                       "goat"
+#endif
+    );
+    const char *report = language_join(r, module_execution_root(app.project), "native.txt");
+    const char *paths[] = {app.descriptor, app.output};
+    const char expected[] = "INIT\n4\n7\n2\n27\n8\n3\n38\n9\n95\n9\n1.5\n24.0\n";
+    for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
+        scenario_command_result_t vm = run_goat(r, runner, paths[i], "off", NULL);
+        scenario_command_result_t native = run_goat(r, runner, paths[i], "required", report);
+        REQUIRE(!vm.exit_code && !native.exit_code);
+        scenario_require_bytes(r,
+                               "ordinary import body VM",
+                               expected,
+                               sizeof(expected) - 1,
+                               vm.out,
+                               vm.out_size,
+                               true);
+        scenario_require_bytes(r,
+                               "ordinary import body native",
+                               expected,
+                               sizeof(expected) - 1,
+                               native.out,
+                               native.out_size,
+                               true);
+        /* The real/integer caller has no compatible provider specialization:
+           it and its two imported calls must leave native counts unchanged. */
+        bytes_t stats = read_bytes(r, report);
+        REQUIRE(contains(stats, "attempts=5") && contains(stats, "succeeded=5")
+                && contains(stats, "retries=0"));
+    }
 }
 
 static void
@@ -859,6 +922,8 @@ static void run(scenario_run_t *r, void *arg) {
             REQUIRE(found && yyjson_get_uint(yyjson_obj_get(found, "file")) == 1);
         }
         binary(r, c, p.output, "42\n");
+    } else if (!strcmp(which, "ordinary-import-body")) {
+        verify_ordinary_import_body(r, c, suite);
     } else if (!strcmp(which, "facade-forwarder")) {
         verify_facade_forwarder(r, c, suite);
     } else if (!strcmp(which, "receiver-proof")) {
@@ -947,7 +1012,8 @@ int main(int argc, char **argv) {
                                    "alias-forwarder",
                                    "file-alias-forwarder",
                                    "receiver-proof",
-                                   "facade-forwarder"};
+                                   "facade-forwarder",
+                                   "ordinary-import-body"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])
