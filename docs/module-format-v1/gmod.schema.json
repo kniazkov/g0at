@@ -355,6 +355,9 @@
         },
         "normalReturn": {
           "const": false
+        },
+        "receiverIndependent": {
+          "const": true
         }
       },
       "required": [

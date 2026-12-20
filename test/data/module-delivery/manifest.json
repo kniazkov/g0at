@@ -2,7 +2,7 @@
   "original": "scripts/check_module_delivery.py",
   "base": "3c6f1d95b94a5343c6a1db2e26a20be1ced3b918",
   "originalSha256": "649f50cbbd4aaef2b3d6e12ec7cc67c33d7d66a1b2e96fe514e54501c4590186",
-  "mainHash": "3ac1d62b391ff5e5dbad755c224b84ff1a615484bb600fa9cdbecef0267de40f",
+  "mainHash": "59bb99cc5e4d7c5ffa26b79b685cb7d98c778da0ed01a99ac7ba06ec8d5ba40a",
   "bytecodeSha256": "f797ece3896908d80566cf08c7ab39bd3d5f20509c6e71b14307d359d0a1293a",
   "files": {
     "alternate.goat": "70272f6ebf050eb65077b5bd38829b591fbe5ebf092f5ea0b9d762654697becc",

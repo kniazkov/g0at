@@ -310,6 +310,24 @@ static void consistent_summaries(context *ctx, value *function, value *summaries
     }
 }
 
+static bool receiver_scalar_fact(value *facts) {
+    value *type = get(facts, "type");
+    return yyjson_mut_obj_size(facts) == 1
+           && (is(type, "integer") || is(type, "real") || is(type, "boolean")
+               || is(type, "character"));
+}
+
+static bool receiver_summary_shape(value *function, value *summary, value *args, value *result) {
+    size_t count = yyjson_mut_arr_size(get(function, "parameters"));
+    if (!receiver_scalar_fact(result) || get(summary, "normalReturn")
+        || yyjson_mut_arr_size(args) != count)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        if (!receiver_scalar_fact(yyjson_mut_arr_get(args, i)))
+            return false;
+    return true;
+}
+
 static void analysis(context *ctx, value *function) {
     value *a = get(function, "analysis");
     if (!a)
@@ -320,7 +338,10 @@ static void analysis(context *ctx, value *function) {
     yyjson_mut_arr_foreach(summaries, i, max, s) {
         value *when = get(s, "when"), *args = get(when, "arguments");
         value *result = get(s, "result"), *effects = get(s, "effects");
-        if (!require(ctx, !result || !get(s, "normalReturn")))
+        if (!require(ctx, !result || !get(s, "normalReturn"))
+            || !require(ctx,
+                        !get(s, "receiverIndependent")
+                            || receiver_summary_shape(function, s, args, result)))
             return;
         if (args) {
             if (!require(ctx,

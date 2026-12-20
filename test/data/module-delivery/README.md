@@ -17,11 +17,18 @@ The producer checks explicitly use `--optimize none`, matching the original
 module compiler. Unified source compilation now defaults to optimization; its
 optimized bytecode is not expected to match these unoptimized frozen hashes:
 
-- Portable main hash: `3ac1d62b391ff5e5dbad755c224b84ff1a615484bb600fa9cdbecef0267de40f`.
+- Portable main hash: `59bb99cc5e4d7c5ffa26b79b685cb7d98c778da0ed01a99ac7ba06ec8d5ba40a`.
 - Bytecode SHA-256: `f797ece3896908d80566cf08c7ab39bd3d5f20509c6e71b14307d359d0a1293a`.
 
+Issue #1084 adds optional typed analysis evidence to newly built modules;
+portable metadata (including dependency pins) changes, but bytecode, the
+original sources, stdout, and the independent verification stay unchanged.
+The prior producer main hash was
+`3ac1d62b391ff5e5dbad755c224b84ff1a615484bb600fa9cdbecef0267de40f`
+and remains the identity of the corresponding earlier artifact.
+
 Issue #501 changes call generation to evaluate and save the callee before its
-arguments, using the existing `ROTATE` instruction. The producer goldens above
+arguments, using the existing `ROTATE` instruction. The producer goldens at that point
 were refreshed with the public `goat build --optimize none` command from the
 unchanged source and descriptor fixtures. Required/off/auto builds retain equal
 portable bytes and identity. The dependency hashes also change because the leaf
