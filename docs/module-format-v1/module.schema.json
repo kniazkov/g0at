@@ -806,6 +806,9 @@
           "minLength": 1,
           "maxLength": 255
         },
+        "facade": {
+          "$ref": "#/$defs/reexportHop"
+        },
         "callerReceiver": {
           "type": "string",
           "minLength": 1,

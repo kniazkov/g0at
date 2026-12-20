@@ -366,6 +366,7 @@ enum {
 
 typedef struct {
     const imported_function_t *target;
+    const yyjson_val *facade;
     const lattice_element_t *result;
     const lattice_element_t *types[MAX_FORWARD_ARGUMENTS];
     size_t indexes[MAX_FORWARD_ARGUMENTS], count;
@@ -421,6 +422,37 @@ forward_file_initializer(const node_t *node, const node_t *unit, string_view_t *
     return initializer;
 }
 
+/* A matching summary permits generation of a guarded candidate only.
+ * The loaded provider body and all live facade cells are checked at entry. */
+static bool facade_candidate(const module_forward_t *forward) {
+    const char *result = dependency_kind(forward->result);
+    if (!result)
+        return false;
+    size_t i, max;
+    yyjson_val *summary;
+    yyjson_arr_foreach(
+        yyjson_obj_get(yyjson_obj_get(forward->target->record, "analysis"), "summaries"),
+        i,
+        max,
+        summary) {
+        if (!yyjson_is_true(yyjson_obj_get(summary, "receiverIndependent"))
+            || !yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(summary, "result"), "type"),
+                                  result))
+            continue;
+        const yyjson_val *arguments = yyjson_obj_get(yyjson_obj_get(summary, "when"), "arguments");
+        if (yyjson_arr_size(arguments) != forward->count)
+            continue;
+        size_t j = 0;
+        while (j < forward->count
+               && yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(arguments, j), "type"),
+                                    dependency_kind(forward->types[j])))
+            ++j;
+        if (j == forward->count)
+            return true;
+    }
+    return false;
+}
+
 static bool
 prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_t *out) {
     const node_t *declarator = summary->function->parent;
@@ -460,9 +492,21 @@ prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_
     if (value->type != LATTICE_KNOWN_FUNCTION)
         return false;
     const imported_function_t *target = ((const known_function_element_t *)value)->imported;
-    if (!target || target->owner_metadata != interface->metadata)
-        return false; /* Do not skip a separately initialized reexport facade. */
+    if (!target)
+        return false;
+    const yyjson_val *facade = NULL;
+    if (target->owner_metadata != interface->metadata) {
+        size_t length;
+        char *utf8 = encode_utf8_view(name, &length);
+        const yyjson_val *export =
+            yyjson_obj_getn(yyjson_obj_get(interface->metadata, "externals"), utf8, length);
+        FREE(utf8);
+        if (!yyjson_obj_get(export, "reexportHop"))
+            return false;
+        facade = interface->metadata;
+    }
     *out = (module_forward_t){.target = target,
+                              .facade = facade,
                               .count = count,
                               .member = name,
                               .caller_receiver = caller_receiver};
@@ -493,6 +537,7 @@ prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_
         function_summary_type(interpret_imported_call(target, out->types, count, state, &effects));
     destroy_abstract_state(state);
     return !(effects & ~(uint32_t)FUNCTION_EFFECT_OUTPUT) && dependency_kind(out->result)
+           && (!out->facade || facade_candidate(out))
            && imported_native_signature(target,
                                         out->types,
                                         count,
@@ -637,6 +682,20 @@ static void add_forward_plans(arena_t *arena,
             size_t length;
             char *member = encode_utf8_view(forward.member, &length);
             yyjson_mut_obj_add_strncpy(plan_doc, slot, "member", member, length);
+            if (forward.facade) {
+                yyjson_mut_val *facade = yyjson_mut_obj(plan_doc);
+                yyjson_mut_obj_add_strcpy(plan_doc,
+                                          facade,
+                                          "module",
+                                          yyjson_get_str(yyjson_obj_get(forward.facade, "name")));
+                yyjson_mut_obj_add_strcpy(
+                    plan_doc,
+                    facade,
+                    "version",
+                    yyjson_get_str(yyjson_obj_get(forward.facade, "version")));
+                yyjson_mut_obj_add_strncpy(plan_doc, facade, "member", member, length);
+                yyjson_mut_obj_add_val(plan_doc, slot, "facade", facade);
+            }
             FREE(member);
             if (forward.caller_receiver.length) {
                 char *receiver = encode_utf8_view(forward.caller_receiver, &length);

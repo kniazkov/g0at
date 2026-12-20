@@ -4,6 +4,7 @@
  */
 #include "module_native_links.h"
 
+#include "analysis/receiver_independence.h"
 #include "bytecode.h"
 #include "lib/strings/string_ext.h"
 #include "model/access.h"
@@ -85,6 +86,9 @@ static bool declared_member(const module_snapshot_t *snapshot,
                             size_t provider,
                             const yyjson_val *slot) {
     const yyjson_val *member = yyjson_obj_get(slot, "member");
+    if (yyjson_obj_get(slot, "facade"))
+        return member
+               && yyjson_equals(member, yyjson_obj_get(yyjson_obj_get(slot, "facade"), "member"));
     if (!member)
         return !yyjson_obj_get(slot, "callerReceiver"); /* Legacy analysis or host fixture. */
     const char *name = yyjson_get_str(yyjson_obj_get(slot, "module"));
@@ -158,6 +162,128 @@ static bool initialized_caller_receiver(module_snapshot_t *snapshot,
     module_files_t *provider_files = module_snapshot_files(snapshot, provider);
     return cell && cell->is_constant && !cell->pending_initialization
            && cell->object == module_file_scope(module_files_main(provider_files));
+}
+
+enum {
+    MAX_REEXPORT_HOPS = 16,
+    MAX_RECEIVER_ARGUMENTS = 64
+};
+
+static const yyjson_val *module_metadata(const module_snapshot_t *snapshot, size_t module) {
+    return yyjson_doc_get_root(goat_module_container_metadata(
+        validated_module_container(module_snapshot_module(snapshot, module))));
+}
+
+static size_t import_hop(const module_snapshot_t *snapshot, size_t owner, const yyjson_val *hop) {
+    return module_snapshot_import(snapshot,
+                                  owner,
+                                  yyjson_get_str(yyjson_obj_get(hop, "module")),
+                                  yyjson_get_str(yyjson_obj_get(hop, "version")));
+}
+
+static lattice_type_t proof_kind(const yyjson_val *type) {
+    switch (goat_module_scalar_tag(type)) {
+        case GOAT_MODULE_INTEGER:
+            return LATTICE_INTEGER;
+        case GOAT_MODULE_REAL:
+            return LATTICE_REAL;
+        case GOAT_MODULE_BOOLEAN:
+            return LATTICE_BOOLEAN;
+        case GOAT_MODULE_CHARACTER:
+            return LATTICE_CHAR;
+        default:
+            return LATTICE_TOP;
+    }
+}
+
+static bool checked_receiver_evidence(const module_snapshot_t *snapshot,
+                                      size_t provider,
+                                      const yyjson_val *slot) {
+    const yyjson_val *contract = yyjson_obj_get(slot, "signature");
+    const yyjson_val *params = yyjson_obj_get(contract, "arguments");
+    size_t count = yyjson_arr_size(params);
+    lattice_type_t arguments[MAX_RECEIVER_ARGUMENTS];
+    if (count > MAX_RECEIVER_ARGUMENTS)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        arguments[i] = proof_kind(yyjson_arr_get(params, i));
+    const validated_module_t *module = module_snapshot_module(snapshot, provider);
+    const bytecode_t *code = validated_module_bytecode(module);
+    uint32_t function = id(slot, "functionId");
+    size_t i, max;
+    yyjson_val *record;
+    yyjson_arr_foreach(yyjson_obj_get(module_metadata(snapshot, provider), "functions"),
+                       i,
+                       max,
+                       record) {
+        if (id(record, "functionId") == function)
+            return corroborate_receiver_independence(
+                code,
+                record,
+                function,
+                arguments,
+                count,
+                proof_kind(yyjson_obj_get(contract, "result")));
+    }
+    return false;
+}
+
+/* Every ready facade must expose the exact same immutable provider value.
+ * The receiver differs from the provider closure, so only an independently
+ * corroborated receiver-insensitive scalar specialization may use this path. */
+static bool initialized_facade(module_snapshot_t *snapshot,
+                               size_t owner,
+                               uint32_t caller,
+                               size_t provider,
+                               const yyjson_val *slot) {
+    const yyjson_val *hop = yyjson_obj_get(slot, "facade");
+    size_t next = import_hop(snapshot, owner, hop);
+    if (next >= module_snapshot_count(snapshot)
+        || !initialized_caller_receiver(snapshot, owner, caller, next, slot))
+        return false;
+    const object_t *expected = NULL;
+    const uint32_t function = id(slot, "functionId");
+    for (size_t depth = 0; depth <= MAX_REEXPORT_HOPS; ++depth) {
+        if (next >= module_snapshot_count(snapshot))
+            return false;
+        const yyjson_val *member = yyjson_obj_get(hop, "member");
+        const yyjson_val *metadata = module_metadata(snapshot, next);
+        const yyjson_val *decl = yyjson_obj_getn(yyjson_obj_get(metadata, "externals"),
+                                                 yyjson_get_str(member),
+                                                 yyjson_get_len(member));
+        if (!decl || yyjson_get_bool(yyjson_obj_get(decl, "mutable")))
+            return false;
+        module_files_t *files = module_snapshot_files(snapshot, next);
+        module_file_t *main = module_files_main(files);
+        if (module_file_state(main) != MODULE_FILE_INITIALIZED)
+            return false;
+        object_t *scope = module_file_scope(main);
+        string_value_t name = decode_utf8_n(yyjson_get_str(member), yyjson_get_len(member));
+        object_t *key = create_string_object(module_snapshot_process(snapshot), name);
+        const field_cell_t *cell = get_own_field_cell(scope, key);
+        DECREF(key);
+        if (!cell || !cell->object || cell->modifier != ACCESS_EXTERNAL || !cell->is_constant
+            || cell->pending_initialization || (expected && cell->object != expected))
+            return false;
+        if (next == provider)
+            return depth > 0 && id(decl, "functionId") == function
+                   && matches_native_module_method(cell->object, files, scope, function)
+                   && module_file_state(
+                          module_files_get(files, get_function_access(cell->object)->file_id))
+                          == MODULE_FILE_INITIALIZED
+                   && checked_receiver_evidence(snapshot, provider, slot);
+        expected = cell->object;
+        const yyjson_val *ref = yyjson_obj_get(decl, "functionRef");
+        if (id(ref, "functionId") != function
+            || !yyjson_equals(yyjson_obj_get(ref, "module"), yyjson_obj_get(slot, "module"))
+            || !yyjson_equals(yyjson_obj_get(ref, "version"), yyjson_obj_get(slot, "version")))
+            return false;
+        hop = yyjson_obj_get(decl, "reexportHop");
+        if (!hop)
+            return false;
+        next = import_hop(snapshot, next, hop);
+    }
+    return false;
 }
 
 static native_link_signature_t signature(arena_t *scratch, size_t node, const yyjson_val *value) {
@@ -264,12 +390,14 @@ module_link_status_t prepare_native_import_links(module_snapshot_t *snapshot,
             for (size_t j = 0; j < node->definition.import_count; ++j) {
                 size_t provider = node->definition.imports[j].module;
                 const yyjson_val *slot = yyjson_arr_get(node->slots, j);
-                if (!initialized_caller_receiver(snapshot,
-                                                 node->definition.signature.module,
-                                                 id(node->spec, "functionId"),
-                                                 provider,
-                                                 slot)
-                    || !initialized_member(snapshot, provider, slot)) {
+                size_t owner = node->definition.signature.module;
+                uint32_t caller = id(node->spec, "functionId");
+                bool ready =
+                    yyjson_obj_get(slot, "facade")
+                        ? initialized_facade(snapshot, owner, caller, provider, slot)
+                        : initialized_caller_receiver(snapshot, owner, caller, provider, slot)
+                              && initialized_member(snapshot, provider, slot);
+                if (!ready) {
                     status = MODULE_LINK_DEFERRED;
                     goto done;
                 }
