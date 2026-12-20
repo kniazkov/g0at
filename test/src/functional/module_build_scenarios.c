@@ -397,13 +397,19 @@ static void verify_ordinary_import_body(scenario_run_t *r,
                          "return (import \"provider@1\").combine(a,b);}"
                          "return (import \"provider@1\").combine(b,a);};"
                          "println(f(2,7,true)); println(f(3,8,true)); println(f(5,9,false));"
-                         "println(f(1.5,9,true));");
+                         "println(f(1.5,9,true));"
+                         "external viaHelper=func(a,b,cond){return f(b,a,cond);};"
+                         "println(viaHelper(9,1.5,true)); println(viaHelper(8,4,false));");
     build(r, c, app, "descriptor", "descriptor", c->compiler, true);
     const yyjson_val *meta = metadata(r, read_bytes(r, app.output));
     const yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
     const yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
     const yyjson_val *slots = yyjson_obj_get(yyjson_arr_get(plans, 0), "slots");
     REQUIRE(yyjson_arr_size(plans) == 1 && yyjson_arr_size(slots) == 3);
+    /* The proof-only helper analysis must not add a second persisted plan. */
+    const yyjson_val *exported_f = yyjson_obj_get(yyjson_obj_get(meta, "externals"), "f");
+    REQUIRE(yyjson_get_uint(yyjson_obj_get(yyjson_arr_get(plans, 0), "functionId"))
+            == yyjson_get_uint(yyjson_obj_get(exported_f, "functionId")));
     for (size_t i = 0; i < 3; ++i) {
         const yyjson_val *slot = yyjson_arr_get(slots, i);
         REQUIRE(yyjson_get_uint(yyjson_obj_get(slot, "slot")) == i);
@@ -420,7 +426,8 @@ static void verify_ordinary_import_body(scenario_run_t *r,
     );
     const char *report = language_join(r, module_execution_root(app.project), "native.txt");
     const char *paths[] = {app.descriptor, app.output};
-    const char expected[] = "INIT\n4\n7\n2\n27\n8\n3\n38\n9\n95\n9\n1.5\n24.0\n";
+    const char expected[] =
+        "INIT\n4\n7\n2\n27\n8\n3\n38\n9\n95\n9\n1.5\n24.0\n9\n1.5\n24.0\n8\n84\n";
     for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
         scenario_command_result_t vm = run_goat(r, runner, paths[i], "off", NULL);
         scenario_command_result_t native = run_goat(r, runner, paths[i], "required", report);
@@ -439,10 +446,10 @@ static void verify_ordinary_import_body(scenario_run_t *r,
                                native.out,
                                native.out_size,
                                true);
-        /* The real/integer caller has no compatible provider specialization:
-           it and its two imported calls must leave native counts unchanged. */
+        /* In the typed wrapper, only the original direct body adds an attempt.
+           The incompatible real/integer paths add none. */
         bytes_t stats = read_bytes(r, report);
-        REQUIRE(contains(stats, "attempts=5") && contains(stats, "succeeded=5")
+        REQUIRE(contains(stats, "attempts=6") && contains(stats, "succeeded=6")
                 && contains(stats, "retries=0"));
     }
 }

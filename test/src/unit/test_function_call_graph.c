@@ -419,7 +419,21 @@ bool test_import_call_plan(void) {
                       U"if(b)return (\"lib@1\").f(x,y); return (\"lib@1\").missing(x,y);};"
                       U"const holder=\"lib@1\";"
                       U"const captured=func(x,y,b){return holder.f(x,y);};"
-                      U"const recursive=func(x,y,b){return recursive(x,y,b);};"));
+                      U"const recursive=func(x,y,b){return recursive(x,y,b);};"
+                      U"const wrapper=func(x,y,b){effects(y,x,b); return branch(y,x,b);};"
+                      U"const nested=func(x,y,b){return wrapper(y,x,b);};"
+                      U"const mutual_a=func(x,y,b){return mutual_b(x,y,b);};"
+                      U"const mutual_b=func(x,y,b){"
+                      U"if(b)return mutual_a(x,y,b); return branch(x,y,b);};"
+                      U"var changing=branch;"
+                      U"const mutable=func(x,y,b){return changing(x,y,b);};"
+                      U"const shadowed=func(branch,y,b){return branch(y,y,b);};"
+                      U"const partial_wrapper=func(x,y,b){return partial(x,y,b);};"
+                      U"const wrong_arity=func(x,y,b){return branch(x,y);};"
+                      U"const over_budget=func(x,y,b){"
+                      U"effects(x,y,b); effects(x,y,b); effects(x,y,b); effects(x,y,b);"
+                      U"effects(x,y,b); effects(x,y,b); effects(x,y,b); effects(x,y,b);"
+                      U"return branch(x,y,b);};"));
     ASSERT(root);
     const char json[] =
         "{\"name\":\"lib\",\"version\":\"1\",\"functions\":[{\"functionId\":7,"
@@ -464,6 +478,35 @@ bool test_import_call_plan(void) {
             continue; /* Module value, not a function. */
         signature.function = get_node_child(get_node_child(get_node_child(root, i), 0), 0);
         ASSERT(!plan_direct_import_calls(arena, &signature)); /* Partial, captured or recursive. */
+    }
+    signature.function = get_node_child(get_node_child(get_node_child(root, 7), 0), 0);
+    const import_call_plan_t *graph = plan_import_helper_graph(arena, &signature);
+    const import_call_plan_t *repeat = plan_import_helper_graph(arena, &signature);
+    ASSERT(graph && repeat && graph->helper_count == 3 && graph->count == 4);
+    ASSERT(!plan_direct_import_calls(arena, &signature)); /* Analysis is not admission. */
+    for (size_t i = 0; i < graph->helper_count; ++i) {
+        const import_helper_call_t *edge = graph->helpers + i;
+        ASSERT(edge->site == repeat->helpers[i].site
+               && edge->declaration == edge->function->parent);
+        ASSERT(edge->parent == (i ? 0 : SIZE_MAX));
+        ASSERT(edge->first_import == (i == 2 ? 2 : 0));
+        ASSERT(edge->import_count == (i ? 2 : 4));
+        ASSERT(edge->indexes[0] == (i ? 0 : 1) && edge->indexes[1] == (i ? 1 : 0));
+    }
+    for (size_t i = 0; i < graph->count; ++i) {
+        ASSERT(graph->sites[i].site == repeat->sites[i].site);
+        ASSERT(graph->sites[i].indexes[0] == (i == 2 ? 1 : 0));
+        ASSERT(graph->sites[i].indexes[1] == (i == 2 ? 0 : 1));
+    }
+    ASSERT(receiver_scalar_kind(graph->result) == LATTICE_INTEGER);
+    types[2] = make_integer_element();
+    ASSERT(!plan_import_helper_graph(arena, &signature)); /* Nested branch needs a bool. */
+    types[2] = make_boolean_element();
+    for (size_t i = 8; i < 16; ++i) {
+        if (i == 10)
+            continue; /* Not a function declaration. */
+        signature.function = get_node_child(get_node_child(get_node_child(root, i), 0), 0);
+        ASSERT(!plan_import_helper_graph(arena, &signature));
     }
     signature.function = get_node_child(get_node_child(get_node_child(root, 0), 0), 0);
     ((node_t *)signature.function)->bytecode_function_id = 1;

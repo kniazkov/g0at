@@ -10,7 +10,9 @@
 
 enum {
     IMPORT_PLAN_MAX_SITES = 16,
-    IMPORT_PLAN_MAX_ARGUMENTS = 32
+    IMPORT_PLAN_MAX_ARGUMENTS = 32,
+    IMPORT_PLAN_MAX_HELPER_CALLS = 16,
+    IMPORT_PLAN_MAX_HELPER_DEPTH = 8
 };
 
 typedef struct {
@@ -26,10 +28,24 @@ typedef struct {
 } import_call_site_t;
 
 typedef struct {
+    const node_t *site;        /**< Original call site. */
+    const node_t *declaration; /**< Exact constant binding, not just the spelling. */
+    const node_t *function;
+    size_t parent; /**< Enclosing activation, or SIZE_MAX for the root. */
+    size_t count;
+    size_t indexes[IMPORT_PLAN_MAX_ARGUMENTS]; /**< Map helper formals to root formals. */
+    size_t first_import;
+    size_t import_count; /**< Imports reached by this activation and descendants. */
+    const lattice_element_t *result;
+} import_helper_call_t;
+
+typedef struct {
     const function_summary_t *caller;
+    size_t helper_count;
     size_t count;
     const lattice_element_t *result; /**< Exact kind agreed by every terminal path. */
     import_call_site_t sites[IMPORT_PLAN_MAX_SITES]; /**< Lexical evaluation order, branch-local. */
+    import_helper_call_t *helpers;                   /**< NULL for the existing direct plan. */
 } import_call_plan_t;
 
 /** Describe a closed candidate for this exact caller signature, or return NULL.
@@ -37,6 +53,12 @@ typedef struct {
  * it does not imply C support, dependency readiness, or receiver validity at run time.
  */
 const import_call_plan_t *plan_direct_import_calls(arena_t *arena,
+                                                   const function_summary_t *caller);
+
+/** Analyze the closure of exact same-file helpers. Does not modify admission or archives.
+ * A helper body may recur in different call activations, each with its own slot range.
+ */
+const import_call_plan_t *plan_import_helper_graph(arena_t *arena,
                                                    const function_summary_t *caller);
 
 #endif

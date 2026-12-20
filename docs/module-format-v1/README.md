@@ -445,6 +445,14 @@ native module. The minimal archive and two-dependency metadata/bytecode vectors
 are cross-part-consistent, and the dependency hashes resolve to the supplied
 math-1/math-2 metadata with the minimal bytecode image.
 
+The internal helper planner can separately prove a bounded, acyclic closure of exact
+same-file constant functions. It composes argument projections across each
+activation and records distinct import slots in lexical order, with branch paths
+remaining in the original structured bodies. The proof neither initializes a binding
+nor emits metadata or C for the helper path; native admission still uses the
+existing direct plan. A missing, dynamic or mutable binding, recursion, or an
+unsupported body rejects the entire helper plan.
+
 ## Native descriptor and calling ABI
 
 Export the data symbol `goat_module_descriptor_v1`, not a query function. It is a
