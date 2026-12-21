@@ -476,6 +476,9 @@ discarded results and effect order. Failures retain local helper frame IDs and
 do not replay execution. As with direct imports, provider-local frames are
 not mixed into the caller's trace.
 
+Lazy callable bindings and lazy import aliases are not candidates for this
+eager proof. The guard reads fields without forcing their first evaluation.
+
 ## Native descriptor and calling ABI
 
 Export the data symbol `goat_module_descriptor_v1`, not a query function. It is a

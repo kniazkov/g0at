@@ -391,7 +391,7 @@ forward_local_initializer(const node_t *node, const node_t *body, size_t *prefix
     node = strip_parentheses(node);
     while (*prefix && node && node->vtbl->type == NODE_VARIABLE) {
         const variable_t *use = (const variable_t *)node;
-        if (use->dynamic_lookup || !use->declarator)
+        if (use->dynamic_lookup || !use->declarator || use->declarator->lazy)
             break;
         const node_t *statement = replacement_original(get_node_child(body, *prefix - 1));
         if (!statement || statement->vtbl->type != NODE_CONSTANT_DECLARATION
@@ -412,7 +412,7 @@ forward_file_initializer(const node_t *node, const node_t *unit, string_view_t *
         return NULL;
     const variable_t *use = (const variable_t *)node;
     const declarator_t *binding = use->declarator;
-    if (use->dynamic_lookup || !binding || binding == get_builtin_declarator()
+    if (use->dynamic_lookup || !binding || binding == get_builtin_declarator() || binding->lazy
         || binding->base.vtbl->type != NODE_CONSTANT_DECLARATOR || !binding->base.parent
         || binding->base.parent->parent != unit || !binding->name.length
         || binding->name.length > 255)
@@ -462,7 +462,8 @@ prove_forward(arena_t *arena, const function_summary_t *summary, module_forward_
     const node_t *unit = statement ? statement->parent : NULL;
     /* A direct file-level declaration starts without object/private grants.
        Do not generalize this proof to functions created inside other scopes. */
-    if (!declarator || declarator->vtbl->type != NODE_CONSTANT_DECLARATOR || !unit || unit->parent)
+    if (!declarator || declarator->vtbl->type != NODE_CONSTANT_DECLARATOR
+        || ((const declarator_t *)declarator)->lazy || !unit || unit->parent)
         return false;
     const node_t *body = get_node_child(summary->function, 1);
     if (!summary->function->bytecode_function_id || summary->parameter_count > MAX_FORWARD_ARGUMENTS
