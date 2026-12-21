@@ -684,30 +684,84 @@ static void emit_import_site(source_builder_t *builder,
     add_static_source(builder, indent - 1, U"}");
 }
 
+static void emit_local_helper_site(source_builder_t *builder,
+                                   size_t indent,
+                                   size_t id,
+                                   size_t activation,
+                                   uint32_t function_id,
+                                   bool returns) {
+    add_static_source(builder, indent++, U"{");
+    add_static_source(builder, indent, U"goat_module_value_v1 local = {0};");
+    add_source(
+        builder,
+        indent,
+        U"uint32_t status = goat_fn_%zu_local_%zu(context, version, arguments, links, &local);",
+        id,
+        activation);
+    add_static_source(builder, indent, U"if (status != GOAT_MODULE_SUCCESS) {");
+    add_source(builder,
+               indent + 1,
+               U"goat_module_report_frame(context, UINT32_C(%u));",
+               function_id);
+    add_static_source(builder, indent + 1, U"return status;");
+    add_static_source(builder, indent, U"}");
+    if (returns) {
+        add_static_source(builder, indent, U"*result = local;");
+        add_static_source(builder, indent, U"return GOAT_MODULE_SUCCESS;");
+    }
+    add_static_source(builder, indent - 1, U"}");
+}
+
 static void emit_planned_body(source_builder_t *builder,
                               size_t indent,
                               const node_t *node,
                               const import_call_plan_t *plan,
+                              size_t id,
+                              size_t activation,
                               size_t *cursor) {
     node = replacement_original(node);
     switch (node->vtbl->type) {
         case NODE_FUNCTION_BODY:
         case NODE_STATEMENT_LIST:
             for (size_t i = 0; i < get_node_child_count(node); ++i)
-                emit_planned_body(builder, indent, get_node_child(node, i), plan, cursor);
+                emit_planned_body(builder,
+                                  indent,
+                                  get_node_child(node, i),
+                                  plan,
+                                  id,
+                                  activation,
+                                  cursor);
             return;
         case NODE_IF_ELSE: {
-            const node_t *parameters = get_node_child(plan->caller->function, 0);
+            const import_helper_call_t *helper =
+                activation == SIZE_MAX ? NULL : plan->helpers + activation;
+            const node_t *parameters =
+                get_node_child(helper ? helper->function : plan->caller->function, 0);
             const node_t *cond = strip_parentheses(get_node_child(node, 0));
             const declarator_t *binding = ((const variable_t *)cond)->declarator;
             size_t index = 0;
             while (get_node_child(parameters, index) != &binding->base)
                 ++index; /* Exact formal identity was established by the planner. */
-            add_source(builder, indent, U"if (arguments[%zu].payload) {", index);
-            emit_planned_body(builder, indent + 1, get_node_child(node, 1), plan, cursor);
+            add_source(builder,
+                       indent,
+                       U"if (arguments[%zu].payload) {",
+                       helper ? helper->indexes[index] : index);
+            emit_planned_body(builder,
+                              indent + 1,
+                              get_node_child(node, 1),
+                              plan,
+                              id,
+                              activation,
+                              cursor);
             if (get_node_child_count(node) == 3) {
                 add_static_source(builder, indent, U"} else {");
-                emit_planned_body(builder, indent + 1, get_node_child(node, 2), plan, cursor);
+                emit_planned_body(builder,
+                                  indent + 1,
+                                  get_node_child(node, 2),
+                                  plan,
+                                  id,
+                                  activation,
+                                  cursor);
             }
             add_static_source(builder, indent, U"}");
             return;
@@ -716,7 +770,22 @@ static void emit_planned_body(source_builder_t *builder,
         case NODE_STATEMENT_EXPRESSION: {
             const node_t *child = strip_parentheses(get_node_child(node, 0));
             if (child->vtbl->type == NODE_STATEMENT_LIST) {
-                emit_planned_body(builder, indent, child, plan, cursor);
+                emit_planned_body(builder, indent, child, plan, id, activation, cursor);
+                return;
+            }
+            for (size_t i = 0; i < plan->helper_count; ++i) {
+                const import_helper_call_t *helper = plan->helpers + i;
+                if (helper->parent != activation || helper->site != child)
+                    continue;
+                if (helper->first_import != *cursor)
+                    abort(); /* The helper owns exactly the slots collected for its body. */
+                emit_local_helper_site(builder,
+                                       indent,
+                                       id,
+                                       i,
+                                       helper->function->bytecode_function_id,
+                                       node->vtbl->type == NODE_RETURN);
+                *cursor += helper->import_count;
                 return;
             }
             if (*cursor >= plan->count || plan->sites[*cursor].site != child)
@@ -734,8 +803,37 @@ static void emit_planned_body(source_builder_t *builder,
     }
 }
 
+static void emit_local_helper_definitions(source_builder_t *builder,
+                                          size_t id,
+                                          const import_call_plan_t *plan) {
+    /* Parent activations precede their children in the plan. Emit in reverse
+       order so all calls remain static C calls rather than new ABI exports. */
+    for (size_t n = plan->helper_count; n; --n) {
+        size_t activation = n - 1;
+        const import_helper_call_t *helper = plan->helpers + activation;
+        add_source(builder, 0, U"static uint32_t goat_fn_%zu_local_%zu(", id, activation);
+        add_static_source(builder, 1, U"const goat_module_context_v1 *context, uint32_t version,");
+        add_static_source(builder, 1, U"const goat_module_value_v1 *arguments,");
+        add_static_source(builder, 1, U"const goat_module_import_table *links,");
+        add_static_source(builder, 1, U"goat_module_value_v1 *result) {");
+        add_static_source(builder, 1, U"(void)arguments;");
+        size_t cursor = helper->first_import;
+        emit_planned_body(builder,
+                          1,
+                          get_node_child(helper->function, 1),
+                          plan,
+                          id,
+                          activation,
+                          &cursor);
+        if (cursor != helper->first_import + helper->import_count)
+            abort();
+        add_static_source(builder, 0, U"}");
+    }
+}
+
 static void
 emit_ordinary_import_adapter(source_builder_t *builder, size_t id, const import_call_plan_t *plan) {
+    emit_local_helper_definitions(builder, id, plan);
     add_source(builder, 0, U"GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_fn_%zu_v2(", id);
     add_static_source(builder, 1, U"const goat_module_context_v1 *context, uint32_t version,");
     add_static_source(builder, 1, U"uint32_t count, const goat_module_value_v1 *arguments,");
@@ -772,7 +870,13 @@ emit_ordinary_import_adapter(source_builder_t *builder, size_t id, const import_
                    i,
                    abi_tag(plan->caller->parameter_types[i]));
     size_t cursor = 0;
-    emit_planned_body(builder, 1, get_node_child(plan->caller->function, 1), plan, &cursor);
+    emit_planned_body(builder,
+                      1,
+                      get_node_child(plan->caller->function, 1),
+                      plan,
+                      id,
+                      SIZE_MAX,
+                      &cursor);
     if (cursor != plan->count)
         abort();
     add_static_source(builder, 0, U"}");
@@ -804,6 +908,18 @@ static void append_plan_slot(yyjson_mut_doc *doc,
     yyjson_mut_arr_append(slots, slot);
 }
 
+static bool has_resolved_import(const node_t *node) {
+    if (!node || !node->vtbl)
+        return false;
+    node = replacement_original(node);
+    if (get_module_import_interface(node))
+        return true;
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        if (has_resolved_import(get_node_child(node, i)))
+            return true;
+    return false;
+}
+
 static void add_forward_plans(arena_t *arena,
                               const node_t *node,
                               source_builder_t *builder,
@@ -811,7 +927,8 @@ static void add_forward_plans(arena_t *arena,
                               yyjson_mut_val *specs,
                               yyjson_mut_doc *plan_doc,
                               yyjson_mut_val *plans,
-                              size_t *next_id) {
+                              size_t *next_id,
+                              bool allow_helpers) {
     node = replacement_original(node);
     if (node->vtbl->type == NODE_FUNCTION_OBJECT) {
         const function_summary_set_t *set = get_function_summaries(node);
@@ -822,7 +939,14 @@ static void add_forward_plans(arena_t *arena,
                 if (!node->bytecode_function_id)
                     continue;
                 ordinary = plan_direct_import_calls(arena, s);
+                if (!ordinary && allow_helpers)
+                    ordinary = plan_import_helper_graph(arena, s);
                 if (!ordinary)
+                    continue;
+                bool compiled = true;
+                for (size_t i = 0; i < ordinary->helper_count; ++i)
+                    compiled &= ordinary->helpers[i].function->bytecode_function_id != 0;
+                if (!compiled)
                     continue;
             }
             yyjson_mut_val *types =
@@ -866,6 +990,8 @@ static void add_forward_plans(arena_t *arena,
                 dependency_arguments(plan_doc, s->parameter_types, s->parameter_count));
             yyjson_mut_obj_add_val(plan_doc, plan, "slots", slots);
             if (ordinary) {
+                if (ordinary->helper_count)
+                    yyjson_mut_obj_add_bool(plan_doc, plan, "requiresLocalHelpers", true);
                 for (size_t i = 0; i < ordinary->count; ++i) {
                     const import_call_site_t *site = ordinary->sites + i;
                     append_plan_slot(plan_doc,
@@ -930,7 +1056,8 @@ static void add_forward_plans(arena_t *arena,
                           specs,
                           plan_doc,
                           plans,
-                          next_id);
+                          next_id,
+                          allow_helpers);
 }
 
 static void
@@ -1065,7 +1192,15 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
     size_t next_id = module->count;
     for (size_t i = 0; i < count; ++i)
         if (roots[i])
-            add_forward_plans(arena, roots[i], builder, doc, specs, plan_doc, plans, &next_id);
+            add_forward_plans(arena,
+                              roots[i],
+                              builder,
+                              doc,
+                              specs,
+                              plan_doc,
+                              plans,
+                              &next_id,
+                              has_resolved_import(roots[i]));
     output.generated_count += next_id - module->count;
     for (size_t i = 0; i < count; ++i)
         if (roots[i])

@@ -461,6 +461,21 @@ caller and cannot be the caller itself. Missing metadata in old archives is
 valid. The metadata does not prove that the cell has been initialized, does not
 grant native admission, and does not change the ABI.
 
+A generated helper path marks its import requirement with
+`requiresLocalHelpers: true`. Before native entry the exact argument signature
+must match stored evidence. Each helper must still be the original dynamic
+function in the caller's initialized file, with its own immutable, ready cell
+and exact lexical scope. An initialization miss keeps execution in the VM.
+Direct import plans do not require helper metadata.
+
+For example, `const helper=func(x){return (import "library@1").f(x);};` and
+`external outer=func(x){return helper(x);};` may use a checked C chain after the
+module initializes. Generated helpers are internal C functions sharing the
+original import table; they are not ABI exports. Calls preserve branches,
+discarded results and effect order. Failures retain local helper frame IDs and
+do not replay execution. As with direct imports, provider-local frames are
+not mixed into the caller's trace.
+
 ## Native descriptor and calling ABI
 
 Export the data symbol `goat_module_descriptor_v1`, not a query function. It is a

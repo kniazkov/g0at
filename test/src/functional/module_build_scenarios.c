@@ -398,34 +398,43 @@ static void verify_ordinary_import_body(scenario_run_t *r,
     build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
     project_t app = project(r, c, suite, "forward-consumer");
     install_test_module(r, app, "provider", read_bytes(r, provider.output));
-    module_execution_put(app.project,
-                         "main.goat",
-                         "external f=func(a,b,cond){"
-                         "if(cond){(import \"provider@1\").combine(b,a);"
-                         "return (import \"provider@1\").combine(a,b);}"
-                         "return (import \"provider@1\").combine(b,a);};"
-                         "println(f(2,7,true)); println(f(3,8,true)); println(f(5,9,false));"
-                         "println(f(1.5,9,true));"
-                         "external viaHelper=func(a,b,cond){return f(b,a,cond);};"
-                         "println(viaHelper(9,1.5,true)); println(viaHelper(8,4,false));");
+    module_execution_put(
+        app.project,
+        "main.goat",
+        "external f=func(a,b,cond){"
+        "if(cond){(import \"provider@1\").combine(b,a);"
+        "return (import \"provider@1\").combine(a,b);}"
+        "return (import \"provider@1\").combine(b,a);};"
+        "println(f(2,7,true)); println(f(3,8,true)); println(f(5,9,false));"
+        "println(f(1.5,9,true));"
+        "external viaHelper=func(a,b,cond){f(b,a,cond); return f(b,a,cond);};"
+        "println(viaHelper(9,1.5,true)); println(viaHelper(8,4,false));"
+        "external walk=func(a,b,n){if(n==0)return (import \"provider@1\").combine(a,b);"
+        "return relay(a,b,n-1);};"
+        "const relay=func(a,b,n){return walk(a,b,n);};"
+        "println(walk(6,1,2));");
     build(r, c, app, "descriptor", "descriptor", c->compiler, true);
     const yyjson_val *meta = metadata(r, read_bytes(r, app.output));
     const yyjson_val *variant = yyjson_arr_get(yyjson_obj_get(meta, "native"), 0);
     const yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
-    const yyjson_val *slots = yyjson_obj_get(yyjson_arr_get(plans, 0), "slots");
-    REQUIRE(yyjson_arr_size(plans) == 1 && yyjson_arr_size(slots) == 3);
+    REQUIRE(yyjson_arr_size(plans) == 2);
     const yyjson_val *externals = yyjson_obj_get(meta, "externals");
     uint64_t wrapper_id =
         yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(externals, "viaHelper"), "functionId"));
     uint64_t helper_id =
         yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(externals, "f"), "functionId"));
     const yyjson_val *functions = yyjson_obj_get(meta, "functions");
-    REQUIRE(wrapper_id != 0 && helper_id != 0 && wrapper_id != helper_id);
+    uint64_t walk_id =
+        yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(externals, "walk"), "functionId"));
+    REQUIRE(walk_id != 0 && wrapper_id != 0 && helper_id != 0 && wrapper_id != helper_id);
     size_t fi, fn;
     const yyjson_val *function;
     size_t evidenced = 0;
     yyjson_arr_foreach(functions, fi, fn, function) {
-        if (yyjson_get_uint(yyjson_obj_get(function, "functionId")) != wrapper_id)
+        uint64_t function_id = yyjson_get_uint(yyjson_obj_get(function, "functionId"));
+        if (function_id == walk_id)
+            REQUIRE(!yyjson_obj_get(function, "localHelperRequirements"));
+        if (function_id != wrapper_id)
             continue;
         const yyjson_val *summaries = yyjson_obj_get(function, "localHelperRequirements");
         size_t si, sn;
@@ -441,16 +450,25 @@ static void verify_ordinary_import_body(scenario_run_t *r,
         }
     }
     REQUIRE(evidenced == 1); /* The mixed real/integer signature is not proven. */
-    /* The proof-only helper analysis must not add a second persisted plan. */
-    const yyjson_val *exported_f = yyjson_obj_get(yyjson_obj_get(meta, "externals"), "f");
-    REQUIRE(yyjson_get_uint(yyjson_obj_get(yyjson_arr_get(plans, 0), "functionId"))
-            == yyjson_get_uint(yyjson_obj_get(exported_f, "functionId")));
-    for (size_t i = 0; i < 3; ++i) {
-        const yyjson_val *slot = yyjson_arr_get(slots, i);
-        REQUIRE(yyjson_get_uint(yyjson_obj_get(slot, "slot")) == i);
-        REQUIRE(!strcmp(field(r, slot, "module"), "provider"));
-        REQUIRE(!strcmp(field(r, slot, "member"), "combine"));
+    size_t pi, pn;
+    const yyjson_val *plan;
+    size_t guarded = 0;
+    yyjson_arr_foreach(plans, pi, pn, plan) {
+        uint64_t function_id = yyjson_get_uint(yyjson_obj_get(plan, "functionId"));
+        bool requires_helpers = yyjson_is_true(yyjson_obj_get(plan, "requiresLocalHelpers"));
+        REQUIRE(function_id == (requires_helpers ? wrapper_id : helper_id));
+        guarded += requires_helpers;
+        const yyjson_val *slots = yyjson_obj_get(plan, "slots");
+        size_t count = requires_helpers ? 6 : 3;
+        REQUIRE(yyjson_arr_size(slots) == count);
+        for (size_t i = 0; i < count; ++i) {
+            const yyjson_val *slot = yyjson_arr_get(slots, i);
+            REQUIRE(yyjson_get_uint(yyjson_obj_get(slot, "slot")) == i);
+            REQUIRE(!strcmp(field(r, slot, "module"), "provider"));
+            REQUIRE(!strcmp(field(r, slot, "member"), "combine"));
+        }
     }
+    REQUIRE(guarded == 1);
     const char *runner = language_join(r,
                                        c->directory,
 #ifdef _WIN32
@@ -462,7 +480,7 @@ static void verify_ordinary_import_body(scenario_run_t *r,
     const char *report = language_join(r, module_execution_root(app.project), "native.txt");
     const char *paths[] = {app.descriptor, app.output};
     const char expected[] =
-        "INIT\n4\n7\n2\n27\n8\n3\n38\n9\n95\n9\n1.5\n24.0\n9\n1.5\n24.0\n8\n84\n";
+        "INIT\n4\n7\n2\n27\n8\n3\n38\n9\n95\n9\n1.5\n24.0\n9\n1.5\n9\n1.5\n24.0\n8\n8\n84\n6\n61\n";
     for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
         scenario_command_result_t vm = run_goat(r, runner, paths[i], "off", NULL);
         scenario_command_result_t native = run_goat(r, runner, paths[i], "required", report);
@@ -481,10 +499,43 @@ static void verify_ordinary_import_body(scenario_run_t *r,
                                native.out,
                                native.out_size,
                                true);
-        /* In the typed wrapper, only the original direct body adds an attempt.
+        /* In the typed wrapper, the two original direct helper calls add two attempts.
            The incompatible real/integer paths add none. */
         bytes_t stats = read_bytes(r, report);
-        REQUIRE(contains(stats, "attempts=6") && contains(stats, "succeeded=6")
+        REQUIRE(contains(stats, "attempts=8") && contains(stats, "succeeded=8")
+                && contains(stats, "retries=0"));
+    }
+    /* The driver starts after the forward module's own initializer. The very
+       same wrapper that stayed VM above can now enter its guarded C body. */
+    project_t driver = project(r, c, suite, "forward-driver");
+    install_test_module(r, driver, "provider", read_bytes(r, provider.output));
+    install_test_module(r, driver, "forward", read_bytes(r, app.output));
+    build(r, c, driver, "off", "descriptor", c->compiler, true);
+    const char *driver_paths[] = {driver.descriptor, driver.output};
+    const char warm[] =
+        "INIT\n4\n7\n2\n27\n8\n3\n38\n9\n95\n9\n1.5\n24.0\n9\n1.5\n9\n1.5\n24.0\n8\n8\n84\n6\n61\n"
+        "7\n4\n7\n4\n47\n8\n8\n83\n";
+    for (size_t i = 0; i < sizeof(driver_paths) / sizeof(*driver_paths); ++i) {
+        scenario_command_result_t vm = run_goat(r, runner, driver_paths[i], "off", NULL);
+        scenario_command_result_t native = run_goat(r, runner, driver_paths[i], "auto", report);
+        REQUIRE(!vm.exit_code && !native.exit_code);
+        scenario_require_bytes(r,
+                               "warm helper VM",
+                               warm,
+                               sizeof(warm) - 1,
+                               vm.out,
+                               vm.out_size,
+                               true);
+        scenario_require_bytes(r,
+                               "warm helper native",
+                               warm,
+                               sizeof(warm) - 1,
+                               native.out,
+                               native.out_size,
+                               true);
+        bytes_t stats = read_bytes(r, report);
+        /* A fallback would dispatch the two helper calls separately (12 attempts). */
+        REQUIRE(contains(stats, "attempts=10") && contains(stats, "succeeded=10")
                 && contains(stats, "retries=0"));
     }
 }
