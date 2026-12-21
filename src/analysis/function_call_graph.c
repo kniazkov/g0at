@@ -25,7 +25,7 @@ node_t *resolve_immutable_function(const node_t *expression) {
             expression = get_node_child(expression, 0);
         } else if (expression->vtbl->type == NODE_VARIABLE) {
             const declarator_t *binding = ((const variable_t *)expression)->declarator;
-            if (!binding || binding == get_builtin_declarator())
+            if (!binding || binding == get_builtin_declarator() || binding->lazy)
                 return NULL;
             const node_t *decl = &binding->base;
             if (decl->vtbl->type != NODE_CONSTANT_DECLARATOR)

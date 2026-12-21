@@ -1,0 +1,25 @@
+var calls = 0;
+const build = func(x) { calls += 1; return [x]; };
+const make = func(base) {
+    return {
+        private const delta = base;
+        public lazy const table = build(delta);
+        public const at = func() { return table[0]; };
+        public const reader = func(offset) {
+            lazy const saved = build(this.table[0] + arguments[0] + offset);
+            offset = 1;
+            return func() { return saved; };
+        };
+    };
+};
+const a = make(10), b = make(20);
+const read = a.reader(3);
+println(calls);
+println(a["table"][0]);
+println(a.at());
+println(b.at());
+println(b.table[0]);
+println(calls);
+println(read()[0]);
+println(read() == read());
+println(calls);

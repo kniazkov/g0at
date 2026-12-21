@@ -1835,6 +1835,9 @@ foreach(frame_case
   init-gc-reentrant
   no-replay
   nested-closure
+  lazy
+  lazy-error
+  lazy-thread
   host-cancel
   cancel-backend
 )

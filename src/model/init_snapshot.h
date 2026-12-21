@@ -1,6 +1,6 @@
 /** @file init_snapshot.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Internal, fully validated constructor selection; never invokes user code.
+ * @brief Internal constructor selection. Collection never invokes user code.
  */
 #pragma once
 
@@ -16,7 +16,8 @@ typedef struct {
 
 /** @brief Collects own init functions on real ancestors, in reverse lookup order.
  * Borrows receiver. The receiver itself and lexical enclosing scopes are excluded.
- * Missing fields are skipped; any present non-function produces InvalidOperation.
+ * Missing fields are skipped. Deferred fields remain rooted until the VM validates
+ * their results before the first constructor. Other non-functions fail immediately.
  * Access modifiers are ignored during selection, without granting invocation rights.
  * No calls or GC safepoints occur during collection. Use under the process model lock.
  * Success retains and roots receiver and selected functions until destroy_init_snapshot;
@@ -26,7 +27,8 @@ init_snapshot_result_t collect_init_snapshot(process_t *process, object_t *recei
 
 /** @brief Borrows the retained receiver. */
 object_t *get_init_snapshot_receiver(const init_snapshot_t *snapshot);
-/** @brief Borrows immutable selected function pointers, valid until snapshot destruction. */
+/** @brief Borrows immutable selected function or lazy binding pointers, valid until snapshot
+ * destruction. */
 object_array_t get_init_snapshot_functions(const init_snapshot_t *snapshot);
 /** @brief Unregisters the GC root and releases all references. NULL is allowed. */
 void destroy_init_snapshot(init_snapshot_t *snapshot);

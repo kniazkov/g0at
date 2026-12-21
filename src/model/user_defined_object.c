@@ -9,6 +9,7 @@
 #include "common_methods.h"
 #include "context.h"
 #include "gc_refcount.h"
+#include "lazy.h"
 #include "lib/collections/avl_tree.h"
 #include "lib/collections/vector.h"
 #include "lib/memory/allocate.h"
@@ -532,8 +533,9 @@ exception_t object_observation_exception_observed(object_t *source,
                     continue;
                 if (!contains_storage(visited, cell->key))
                     append_to_vector(visited, cell->key);
-                if (!contains_storage(visited, cell->object))
-                    append_to_vector(visited, cell->object);
+                object_t *value = published_value(cell->object);
+                if (!contains_storage(visited, value))
+                    append_to_vector(visited, value);
             }
         }
     }
@@ -613,7 +615,7 @@ static void child_pair_to_string(void *data, void *key, value_t value) {
     property_value_t *ref = (property_value_t *)value.ptr;
     render_object_value_notation(renderer, key_obj);
     append_char(renderer->builder, ':');
-    render_object_value_notation(renderer, ref->object);
+    render_object_value_notation(renderer, published_value(ref->object));
 }
 
 /** @brief Renders a user-defined object in Goat notation, detecting reference cycles. */

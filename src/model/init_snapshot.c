@@ -8,6 +8,7 @@
 #include "array.h"
 #include "common_methods.h"
 #include "exception.h"
+#include "lazy.h"
 #include "lib/collections/avl_tree.h"
 #include "lib/memory/allocate.h"
 #include "vm/gc.h"
@@ -59,7 +60,7 @@ init_snapshot_result_t collect_init_snapshot(process_t *process, object_t *recei
         object_t *function = cell ? cell->object : get_object_property(ancestor, key);
         if (!function)
             continue;
-        if (!is_function_object(function)) {
+        if (!is_function_object(function) && !get_lazy_binding(function)) {
             result.exception.value = get_exception_invalid_operation();
             INCREF(result.exception.value);
             break;

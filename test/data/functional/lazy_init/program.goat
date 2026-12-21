@@ -1,0 +1,16 @@
+var calls = 0;
+const factory = func() {
+    calls += 1;
+    return func() { this.x = 42; };
+};
+const proto = { lazy const init = factory(); };
+println(calls);
+const a = proto->{}, b = proto->{};
+println(a.x + b.x);
+println(calls);
+const invalid = { lazy const init = 42; };
+try { var c = invalid->{}; } catch (e) { println(e); }
+const object = { lazy const field = 17; };
+println(object);
+println(object.field);
+println(object);

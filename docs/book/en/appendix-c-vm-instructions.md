@@ -39,6 +39,7 @@ The v1 loader checks operand fields, legal targets, stack heights at reachable c
 | `0x42–0x44` | [Finally and pending transfers](#cleanup) |
 | `0x45–0x4C` | [Lexical bindings and module files](#modules) |
 | `0x4D–0x51` | [Write checks and byte literals](#writes) |
+| `0x52` | [Lazy constants](#lazy) |
 
 <a id="flow"></a>
 
@@ -763,6 +764,23 @@ Copy the raw bytes of the `DATA_BYTES` descriptor at `arg1` into a fresh `ByteAr
 
 ```text
 data[5]=AA BB CC   BYTELOAD 5    [] → [#AABBCC]
+```
+
+<a id="lazy"></a>
+
+### Lazy constants
+
+#### `0x52` · `LAZY`
+
+Capture the declaring scope, push a deferred binding and jump to the `CONST` or `DCONST` at `arg1`. The initializer occupies the following instructions up to the `RET` immediately before that target. It starts with an empty operand stack in a separate frame on the first read. The return slot roots the binding until the VM publishes the result or the escaping exception. The bytecode stays immutable.
+
+```text
+10  LAZY 13         [] → [lazy]    pc = 13
+11  ILOAD32 42      [] → [42]
+12  RET             [42] → []
+13  CONST "x"       [lazy] → []
+14  VLOAD "x"       [] → [42]      pc = 11 → 12 → 15
+15  VLOAD "x"       [42] → [42, 42]
 ```
 
 <a id="section-c-3"></a>

@@ -21,6 +21,7 @@
 #include "lib/numbers/split64.h"
 #include "model/common_methods.h"
 #include "model/context.h"
+#include "model/lazy.h"
 #include "model/module_file_declarations.h"
 #include "model/module_files.h"
 #include "model/operator.h"
@@ -417,6 +418,75 @@ await_vm_call_origin(runtime_t *runtime, thread_t *thread, object_t *function, o
         abort();
 }
 
+/** @brief Detect cycles involving both join and a pending lazy initializer. */
+static bool would_deadlock(thread_t *caller, thread_t *target) {
+    for (thread_t *cursor = target; cursor;) {
+        if (cursor == caller)
+            return true;
+        /* Publication breaks the dependency even before a waiter wakes up. */
+        cursor = cursor->waiting_lazy ? cursor->waiting_lazy->owner : cursor->waiting_for;
+    }
+    return false;
+}
+
+/** @brief A stack slot or a constructor snapshot roots the binding throughout this wait. */
+static bool wait_for_lazy(runtime_t *runtime, thread_t *thread, lazy_binding_t *binding) {
+    process_t *process = thread->process;
+    if (would_deadlock(thread, binding->owner))
+        return false;
+    gc_participant_t *token = can_await_vm_scope(runtime, thread) ? runtime->gc_participant : NULL;
+    thread->waiting_lazy = binding;
+    if (token && (!gc_participant_unblock(token) || !gc_participant_publish(token)))
+        abort();
+    while (binding->owner && !binding->owner->finished && !process_stop_requested(process)
+           && !process->native_failed)
+        if (wait_os_condition(process->threads_changed, process->execution_mutex) != OS_THREAD_OK)
+            abort();
+    if (token && (!gc_participant_withdraw(token) || !gc_participant_block(token)))
+        abort();
+    thread->waiting_lazy = NULL;
+    return binding->result.value != NULL;
+}
+
+/** @brief Takes one owned result after the ordinary lookup and visibility checks. */
+static bool push_read_result(runtime_t *runtime, thread_t *thread, object_t *value) {
+    lazy_binding_t *binding = get_lazy_binding(value);
+    if (binding) {
+        if (binding->owner) {
+            push_object_onto_stack(thread->data_stack, value);
+            bool ready = wait_for_lazy(runtime, thread, binding);
+            value = pop_object_from_stack(thread->data_stack);
+            if (!ready) {
+                DECREF(value);
+                return dispatch_exception(
+                    runtime,
+                    thread,
+                    (exception_t){.value = get_exception_invalid_operation()});
+            }
+        }
+        if (!binding->result.value) {
+            enter_lazy_initializer(thread, value);
+            return true;
+        }
+        bool failed = binding->failed;
+        exception_t result = retain_exception(binding->result);
+        DECREF(value);
+        if (failed)
+            return dispatch_exception(runtime, thread, result);
+        value = result.value;
+    }
+    push_object_onto_stack(thread->data_stack, value);
+    thread->instr_id++;
+    return true;
+}
+
+/** @brief Executes @ref LAZY. The expression starts immediately after this instruction. */
+static bool exec_LAZY(runtime_t *runtime, instruction_t instr, thread_t *thread) {
+    push_object_onto_stack(thread->data_stack, create_lazy_binding(thread, thread->instr_id + 1));
+    thread->instr_id = instr.arg1;
+    return true;
+}
+
 /** @brief Executes @ref VLOAD. */
 static bool exec_VLOAD(runtime_t *runtime, instruction_t instr, thread_t *thread) {
     uint32_t string_id = instr.arg1;
@@ -456,9 +526,7 @@ static bool exec_VLOAD(runtime_t *runtime, instruction_t instr, thread_t *thread
             runtime,
             thread,
             (exception_t){result.value, retain_exception_trace(result.trace)});
-    push_object_onto_stack(thread->data_stack, result.value);
-    thread->instr_id++;
-    return true;
+    return push_read_result(runtime, thread, result.value);
 }
 
 /** @brief Executes @ref VAR. */
@@ -566,9 +634,7 @@ static bool exec_GETPROP(runtime_t *runtime, instruction_t instr, thread_t *thre
             runtime,
             thread,
             (exception_t){result.value, retain_exception_trace(result.trace)});
-    push_object_onto_stack(thread->data_stack, result.value);
-    thread->instr_id++;
-    return true;
+    return push_read_result(runtime, thread, result.value);
 }
 
 /** @brief Only explicit writes to this use own storage; lexical STORE is unchanged. */
@@ -731,9 +797,7 @@ static bool execute_index(runtime_t *runtime, instruction_t instr, thread_t *thr
             runtime,
             thread,
             (exception_t){result.value, retain_exception_trace(result.trace)});
-    push_object_onto_stack(stack, result.value);
-    thread->instr_id++;
-    return true;
+    return push_read_result(runtime, thread, result.value);
 }
 
 /** @brief Creates an array from the last arg1 stack values, preserving source order. */
@@ -1443,6 +1507,8 @@ static bool return_value(runtime_t *runtime, thread_t *thread, object_t *ret_val
         next = next->previous;
     }
     assert(ctx->ret_value_index != BAD_STACK_INDEX);
+    if (target->lazy_initializer)
+        finish_lazy_initializer(thread, target, (exception_t){.value = ret_value}, false);
     replace_object_on_stack(thread->data_stack, ret_value, ctx->ret_value_index);
     DECREF(ret_value);
     while (ctx && ctx->control_flow != FLOW_RETURN) {
@@ -1493,7 +1559,40 @@ static bool advance_init_snapshot(runtime_t *runtime, thread_t *thread) {
         context->init_origin = BAD_INSTR_INDEX;
         return true;
     }
-    object_t *function = functions.items[context->init_index++];
+    /* Resolve every deferred init before running any constructor. A suspended
+     * expression returns to INHERIT, with its published value still rooted by
+     * the snapshot. No prototype lookup or initializer is replayed. */
+    if (!context->init_index) {
+        for (size_t i = 0; i < functions.size; ++i) {
+            object_t *candidate = functions.items[i];
+            lazy_binding_t *binding = get_lazy_binding(candidate);
+            if (!binding)
+                continue;
+            if (binding->owner && !wait_for_lazy(runtime, thread, binding))
+                return dispatch_exception(
+                    runtime,
+                    thread,
+                    (exception_t){.value = get_exception_invalid_operation()});
+            if (!binding->result.value) {
+                INCREF(candidate);
+                enter_lazy_initializer(thread, candidate);
+                context_t *frame = thread->context;
+                frame->jump_address[0] = context->init_origin;
+                frame->operator_call = true;
+                frame->operator_policy = OPERATOR_RESULT_DISCARD;
+                frame->operator_origin = context->init_origin;
+                return true;
+            }
+            if (binding->failed)
+                return dispatch_exception(runtime, thread, retain_exception(binding->result));
+            if (!is_function_object(binding->result.value))
+                return dispatch_exception(
+                    runtime,
+                    thread,
+                    (exception_t){.value = get_exception_invalid_operation()});
+        }
+    }
+    object_t *function = published_value(functions.items[context->init_index++]);
     bool result = call_vm_operator(runtime,
                                    thread,
                                    function,
@@ -1704,8 +1803,13 @@ static bool dispatch_exception(runtime_t *runtime, thread_t *thread, exception_t
     context_t *root = get_root_context();
     context_t *handler = thread->context;
     while (handler != root && !handler->file_initialization_boundary && !handler->callback_boundary
-           && handler->control_flow != FLOW_THROW && handler->control_flow != FLOW_FINALLY)
+           && handler->control_flow != FLOW_THROW && handler->control_flow != FLOW_FINALLY) {
+        /* Only a throw escaping the initializer is cached. An inner catch or
+         * finally gets the chance to handle or replace it first. */
+        if (handler->lazy_initializer)
+            finish_lazy_initializer(thread, handler, exception, true);
         handler = handler->previous;
+    }
     if (handler->control_flow == FLOW_FINALLY) {
         handler->pending_trace = exception.trace;
         return start_cleanup(thread, handler, FLOW_THROW, exception.value, BAD_INSTR_INDEX);
@@ -1873,7 +1977,7 @@ static bool exec_binding(runtime_t *runtime, instruction_t instr, thread_t *thre
                               : NULL});
     if (!write) {
         INCREF(found.value);
-        push_object_onto_stack(thread->data_stack, found.value);
+        return push_read_result(runtime, thread, found.value);
     }
     thread->instr_id++;
     return true;
@@ -2110,6 +2214,7 @@ static const instr_executor_t executors[] = {
     [CHECKVAR] = exec_write_check,
     [CHECKBOUND] = exec_binding,
     [BYTELOAD] = exec_BYTELOAD,
+    [LAZY] = exec_LAZY,
 };
 
 /** @brief Resolve the current frame after a call, return or exception unwind. */
@@ -2400,7 +2505,7 @@ static void complete_program_thread(thread_t *thread, int status) {
 #ifdef GOAT_TEST_GC_DISPATCH
     gc_test_assert_unparked(thread);
 #endif
-    assert(!thread->waiting_for);
+    assert(!thread->waiting_for && !thread->waiting_lazy);
     thread->execution_status = status;
     thread->finished = true;
     assert(thread->process->active_threads);
@@ -2524,9 +2629,8 @@ operation_result_t join_program_thread(thread_t *caller, uint64_t id) {
     } while (target != process->main_thread);
     if (target->id != id)
         return operation_exception(get_exception_invalid_argument());
-    for (thread_t *cursor = target; cursor; cursor = cursor->waiting_for)
-        if (cursor == caller)
-            return operation_exception(get_exception_invalid_operation());
+    if (would_deadlock(caller, target))
+        return operation_exception(get_exception_invalid_operation());
     gc_participant_t *participant = caller->gc_join_ready ? caller->gc_call_participant : NULL;
     if (participant && participant->thread != caller)
         participant = NULL;

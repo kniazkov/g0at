@@ -1,0 +1,9 @@
+0
+42
+42
+1
+null
+null
+PROPERTY_IS_CONSTANT
+2
+43

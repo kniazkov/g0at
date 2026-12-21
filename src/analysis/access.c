@@ -32,21 +32,23 @@ static bool same_source_tree(const node_t *left, const node_t *right) {
     return left == right;
 }
 
-/** @brief Cross-tree bindings require runtime provenance even without explicit modifiers. */
-static bool has_foreign_binding(const node_t *node) {
+/** @brief Cross-tree binding resolution and lazy reads have observable runtime effects. */
+static bool has_runtime_binding(const node_t *node) {
+    if (node->vtbl->type == NODE_CONSTANT_DECLARATOR && ((const declarator_t *)node)->lazy)
+        return true;
     if (node->vtbl->type == NODE_VARIABLE) {
         const declarator_t *decl = ((const variable_t *)node)->declarator;
         if (decl && decl != get_builtin_declarator() && !same_source_tree(node, &decl->base))
             return true;
     }
     for (size_t i = 0; i < get_node_child_count(node); i++)
-        if (has_foreign_binding(get_node_child(node, i)))
+        if (has_runtime_binding(get_node_child(node, i)))
             return true;
     return false;
 }
 
 bool requires_access_safe_optimization(const node_t *root) {
-    return has_access_modifiers(root) || has_foreign_binding(root);
+    return has_access_modifiers(root) || has_runtime_binding(root);
 }
 
 /** @brief Captured constants can become mutable cells in flat; never resolve across functions. */
@@ -57,7 +59,7 @@ static const node_t *resolve(const node_t *node, const node_t *observer) {
         } else if (node->vtbl->type == NODE_VARIABLE) {
             const variable_t *var = (const variable_t *)node;
             const declarator_t *decl = var->declarator;
-            if (var->dynamic_lookup || !decl || decl == get_builtin_declarator()
+            if (var->dynamic_lookup || !decl || decl == get_builtin_declarator() || decl->lazy
                 || decl->base.vtbl->type != NODE_CONSTANT_DECLARATOR
                 || enclosing_function(&decl->base) != enclosing_function(observer))
                 return NULL;
@@ -224,6 +226,8 @@ static bool
 needs_checks(const node_t *node, const node_t *function, const c_expression_context_t *context) {
     if (node != function && node->vtbl->type == NODE_FUNCTION_OBJECT)
         return false;
+    if (node->vtbl->type == NODE_CONSTANT_DECLARATOR && ((const declarator_t *)node)->lazy)
+        return true;
     if (arguments_literal_index(node) != SIZE_MAX)
         return false;
     bool primitive_receiver = false;
@@ -251,6 +255,8 @@ needs_checks(const node_t *node, const node_t *function, const c_expression_cont
         return true;
     if (node->vtbl->type == NODE_VARIABLE) {
         const declarator_t *decl = ((const variable_t *)node)->declarator;
+        if (decl && decl != get_builtin_declarator() && decl->lazy)
+            return true;
         if (decl && decl != get_builtin_declarator() && decl->modifier != ACCESS_FILE
             && !within(decl->base.scope, function->scope))
             return true;

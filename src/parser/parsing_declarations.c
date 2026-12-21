@@ -16,6 +16,25 @@
 
 #define AVERAGE_NUMBER_OF_VARIABLES_PER_STATEMENT 3
 
+/** @brief Leave lazy usable as an identifier outside an explicit declaration prefix. */
+compilation_error_t *
+parsing_lazy_modifier(token_t *token, parser_memory_t *memory, token_groups_t *groups) {
+    token_t *next = token->right;
+    if (!next || token->text.length != 4 || MEMCMP(token->text.data, U"lazy", 4))
+        return NULL;
+    if (next->type == TOKEN_VAR)
+        return create_error_from_token(memory->errors,
+                                       token,
+                                       CRITICAL,
+                                       get_messages()->lazy_requires_const);
+    if (next->type == TOKEN_CONST) {
+        next->lazy = true;
+        next->position->begin = token->position->begin;
+        remove_token(token);
+    }
+    return NULL;
+}
+
 /** @brief Normalizes a single visibility prefix to a var/const declaration keyword. */
 compilation_error_t *
 parsing_access_modifier(token_t *token, parser_memory_t *memory, token_groups_t *groups) {
@@ -31,6 +50,7 @@ parsing_access_modifier(token_t *token, parser_memory_t *memory, token_groups_t 
                              : token->type == TOKEN_PROTECTED ? ACCESS_PROTECTED
                                                               : ACCESS_PRIVATE;
     remove_token_from_group(token);
+    token->lazy = next->type == TOKEN_CONST && next->lazy;
     token->type = next->type == TOKEN_VAR ? TOKEN_VAR : TOKEN_CONST;
     if (next->type == TOKEN_VAR || next->type == TOKEN_CONST)
         remove_token(next);
@@ -136,7 +156,8 @@ compilation_error_t *
 parsing_constant_declarations(token_t *keyword, parser_memory_t *memory, token_groups_t *groups) {
     assert(keyword->type == TOKEN_CONST);
     /* Leave the declaration-free binding for the for-in header reducer. */
-    if (keyword->right && keyword->right->right && keyword->right->right->type == TOKEN_IN)
+    if (!keyword->lazy && keyword->right && keyword->right->right
+        && keyword->right->right->type == TOKEN_IN)
         return NULL;
     compilation_error_t *error = NULL;
     vector_t *vector = NULL;
@@ -192,6 +213,9 @@ parsing_constant_declarations(token_t *keyword, parser_memory_t *memory, token_g
                                                            (declarator_spec_t **)vector->data,
                                                            vector->size);
     set_declaration_modifier(declaration, keyword->access_modifier);
+    if (keyword->lazy)
+        for (size_t i = 0; i < vector->size; ++i)
+            ((declarator_t *)get_node_child(declaration, i))->lazy = true;
     collapse_tokens_to_token(memory, keyword, last_token, TOKEN_STATEMENT, declaration);
     goto cleanup;
 

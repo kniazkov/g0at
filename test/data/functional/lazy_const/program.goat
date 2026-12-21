@@ -1,0 +1,16 @@
+var calls = 0;
+const lazy = func(x) { calls += 1; return x; };
+var source = 1;
+lazy const unused = lazy(0), value = lazy(source), missing = lazy(null);
+source = 42;
+println(calls);
+println(value);
+source = 100;
+println(value);
+println(calls);
+println(missing);
+println(missing);
+try { unused = 3; } catch (e) { println(e); }
+println(calls);
+lazy const add = func(n) { return value + n; };
+println(add(1));

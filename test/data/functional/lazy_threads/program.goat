@@ -1,0 +1,28 @@
+var calls = 0;
+var entered = false, release = false;
+const build = func() {
+    calls += 1;
+    entered = true;
+    while (!release) {}
+    return [42];
+};
+lazy const shared = build();
+const read = func() { return shared; };
+const first = spawn(read);
+while (!entered) {}
+const second = spawn(read), third = spawn(read), fourth = spawn(read);
+release = true;
+const value = join(first);
+println(value == join(second));
+println(value == join(third));
+println(value == join(fourth));
+println(value == shared);
+println(calls);
+
+var attempts = 0;
+const reject = func() { attempts += 1; throw [17]; };
+lazy const broken = reject();
+const observe = func() { try { return broken; } catch (e) { return e; } };
+const one = spawn(observe), two = spawn(observe);
+println(join(one) == join(two));
+println(attempts);

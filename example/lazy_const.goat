@@ -1,0 +1,20 @@
+const buildWidths = func(name) {
+    println("Loading " + name);
+    return [6, 8, 7];
+};
+const makeFont = func(name) {
+    lazy const widths = buildWidths(name);
+    return func(code) { return widths[code]; };
+};
+
+const regular = makeFont("Regular");
+const bold = makeFont("Bold");
+println("Ready");
+println(regular(1));
+println(regular(2));
+
+// Both readers share Bold's initializer. It prints "Loading Bold" once.
+const first = spawn(bold, 0);
+const second = spawn(bold, 2);
+println(join(first));
+println(join(second));

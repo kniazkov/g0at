@@ -183,7 +183,28 @@ int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     runtime_gc = argc == 3;
     const char *scenario = argv[1];
-    if (!strcmp(scenario, "temporaries")) {
+    if (!strcmp(scenario, "lazy")) {
+        program(U"const make=func(x){lazy const saved={mark();var item=arguments[0];};"
+                U"return func(){return saved;};};"
+                U"var read=make([42]);mark();var a=read();mark();"
+                U"if(a!=read() || a.item[0]!=42)throw 1;",
+                3,
+                false);
+    } else if (!strcmp(scenario, "lazy-thread")) {
+        program(U"var ready=false;var release=false;"
+                U"const build=func(){ready=true;while(!release){}return [42];};"
+                U"lazy const x=build();const read=func(){return x;};"
+                U"var a=spawn(read);while(!ready){}var b=spawn(read);release=true;"
+                U"if(join(a)!=join(b) || x[0]!=42)throw 1;",
+                0,
+                false);
+    } else if (!strcmp(scenario, "lazy-error")) {
+        language_failure = true;
+        program(U"const fail=func(){mark();throw 73;};lazy const x=fail();"
+                U"try{x;}catch(e){if(e!=73)throw 1;}mark();x;",
+                2,
+                true);
+    } else if (!strcmp(scenario, "temporaries")) {
         /* Both elements and the terminal array result have no source-level owner yet. */
         program(U"var caller=func(){return [{var tag=73;},{var tag=91;}];};"
                 U"var a=caller();if(a.length!=2 || a[0].tag!=73 || a[1].tag!=91)throw 1;",

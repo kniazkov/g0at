@@ -32,7 +32,7 @@ c_value_type_t classify_c_value_type(lattice_type_t type) {
 /** @brief A static function identity needs no captured data slot. */
 static bool static_function_capture(const function_capture_t *capture) {
     if (capture->access != FUNCTION_CAPTURE_READ || !capture->declarator
-        || capture->declarator == get_builtin_declarator()
+        || capture->declarator == get_builtin_declarator() || capture->declarator->lazy
         || capture->declarator->base.vtbl->type != NODE_CONSTANT_DECLARATOR)
         return false;
     return resolve_immutable_function(get_node_child(&capture->declarator->base, 0)) != NULL;

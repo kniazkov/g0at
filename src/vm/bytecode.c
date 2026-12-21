@@ -108,6 +108,7 @@ static const instruction_descriptor_t descriptors[] = {
     [CHECKVAR] = {.code = U"CHECKVAR", .arg_1_is_string = true},
     [CHECKBOUND] = {.code = U"CHECKBOUND", .arg_1_is_unsigned_integer = true},
     [BYTELOAD] = {.code = U"BYTELOAD", .arg_1_is_unsigned_integer = true},
+    [LAZY] = {.code = U"LAZY", .arg_1_is_unsigned_integer = true},
 };
 
 /** @brief Defines the column width for instruction numbers in the bytecode text representation. */
