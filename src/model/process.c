@@ -241,7 +241,8 @@ static bool wait_at_stop_boundary(thread_t *thread,
                                   void (*cancel)(void *),
                                   bool (*wait)(void *, void *),
                                   void *data,
-                                  void *result) {
+                                  void *result,
+                                  bool (*prepare)(void *)) {
     process_t *process = thread->process;
     size_t depth = os_mutex_depth(process->execution_mutex);
     if (!depth || process_stop_requested(process))
@@ -249,6 +250,11 @@ static bool wait_at_stop_boundary(thread_t *thread,
     gc_participant_t *publication = gc_call_wait_begin(thread);
     if (!publication && (process->gc_session || depth != 1 || thread->initialization_depth))
         return false;
+    /* Start native work only after the VM has accepted the GC/stop boundary. */
+    if (prepare && !prepare(data)) {
+        gc_call_wait_end(publication);
+        return false;
+    }
     process_stop_wait_t hook = {process->stop_waits, cancel, data};
     process->stop_waits = &hook;
     if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
@@ -277,7 +283,7 @@ bool wait_for_other_process(thread_t *thread,
         return false;
     process_waiter_t ticket = register_process_waiter(target);
     bool completed =
-        wait_at_stop_boundary(thread, cancel_completion, wait_completion, &ticket, outcome);
+        wait_at_stop_boundary(thread, cancel_completion, wait_completion, &ticket, outcome, NULL);
     unregister_process_waiter(&ticket);
     return completed;
 }
@@ -291,7 +297,45 @@ static bool wait_io(void *ticket, void *status) {
 }
 
 bool wait_for_process_io(thread_t *thread, io_ticket_t *ticket, int *status) {
-    return ticket && wait_at_stop_boundary(thread, cancel_io_wait, wait_io, ticket, status);
+    return ticket && wait_at_stop_boundary(thread, cancel_io_wait, wait_io, ticket, status, NULL);
+}
+
+typedef struct {
+    io_ticket_t *(*submit)(void *);
+    void *data;
+    io_ticket_t *ticket;
+} process_io_submission_t;
+
+static bool prepare_io_submission(void *opaque) {
+    process_io_submission_t *submission = opaque;
+    submission->ticket = submission->submit(submission->data);
+    return submission->ticket != NULL;
+}
+
+static void cancel_io_submission(void *opaque) {
+    process_io_submission_t *submission = opaque;
+    cancel_io_wait(submission->ticket);
+}
+
+static bool wait_io_submission(void *opaque, void *status) {
+    process_io_submission_t *submission = opaque;
+    return wait_io(submission->ticket, status);
+}
+
+bool submit_process_io(thread_t *thread,
+                       io_ticket_t *(*submit)(void *),
+                       void *data,
+                       io_ticket_t **ticket,
+                       int *status) {
+    process_io_submission_t submission = {.submit = submit, .data = data};
+    bool completed = wait_at_stop_boundary(thread,
+                                           cancel_io_submission,
+                                           wait_io_submission,
+                                           &submission,
+                                           status,
+                                           prepare_io_submission);
+    *ticket = submission.ticket;
+    return completed;
 }
 
 bool request_process_stop(process_t *process, uint8_t code) {

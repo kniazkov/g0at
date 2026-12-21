@@ -59,3 +59,35 @@ This primitive does not yet route VM streams or change their explicit close API.
 только одну активную заявку. Тред удерживает ресурс до системного возврата;
 супервизоры разных ресурсов работают независимо. Подключение стримов VM и
 изменение их явного закрытия в этот слой не входят.
+
+### VM byte operations / Байтовые операции VM
+
+Before admitting a native byte request, the VM publishes an interruptible wait
+boundary. A request takes its own write snapshot or read buffer and holds no model
+object. After stop the model discards the result; the driver retains the request
+until the syscall returns. One ticket covers the entire public operation, including
+short writes and chunked read-all. Memory views, text views, positioning and native
+printing do not use this byte route.
+
+До приёма байтовой заявки VM проверяет и публикует прерываемую границу ожидания.
+Снимок записи или буфер чтения принадлежит нативной заявке; объектов VM в ней
+нет. При остановке поздний результат отбрасывается, но драйвер удерживает буфер
+до системного возврата. Одна заявка охватывает всю операцию, включая короткие
+записи и порции read-all. Память, текст, позиционирование и нативная печать не
+используют этот байтовый путь.
+
+Closing admission while a syscall is active leaves the resource with its worker.
+If no ticket is active, release instead hands the resource back to ordinary model
+cleanup immediately, even if an idle worker still has a supervisor reference.
+
+Если системная операция ещё активна, ресурс остаётся у её треда. Если активной
+заявки нет, ресурс сразу передаётся обычной очистке модели, даже если завершивший
+работу тред ещё удерживает ссылку на супервизор.
+
+After ordinary completion the VM lets an idle supervisor retire before exposing
+the result. This barrier is only for native housekeeping: it is not taken when
+a ticket is queued, an OS call is active, or stop discarded the result.
+
+При обычном завершении перед выдачей результата VM даёт простаивающему
+супервизору завершить служебную работу. Эта граница не ждёт поставленную
+заявку или активный системный вызов и пропускается после остановки VM.

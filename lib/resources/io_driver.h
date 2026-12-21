@@ -40,8 +40,26 @@ io_supervisor_t *create_io_supervisor(resource_control_t *control,
                                       int failure_status);
 /** Close admission and cancel queued results without waiting for native I/O. */
 void close_io_supervisor(io_supervisor_t *supervisor);
+/** Close admission and relinquish an idle supervisor's resource ownership.
+ * The caller must independently own control until this function returns. */
+void close_io_supervisor_with_resource_owner(io_supervisor_t *supervisor,
+                                             resource_control_t *control);
+/** A native owner may join cleanup after closing admission. Requires that no
+ * other caller retains ownership. Never use on a VM stop or collection path. */
+void wait_io_supervisor_idle(io_supervisor_t *supervisor);
+/** Complete detached housekeeping only if no ticket is active or pending.
+ * The caller must prevent new submissions for the duration of this call. */
+void settle_completed_io_supervisor(io_supervisor_t *supervisor);
+
 /** Each caller keeps its supervisor reference until its ticket is released. */
 void retain_io_supervisor(io_supervisor_t *supervisor);
 void release_io_supervisor(io_supervisor_t *supervisor);
 io_ticket_t *
 submit_supervised_io(io_supervisor_t *supervisor, io_kind_t kind, const void *buffer, size_t size);
+
+/** As submit_supervised_io, with ticket-scoped ownership of its native bytes. */
+io_ticket_t *submit_owned_supervised_io(io_supervisor_t *supervisor,
+                                        io_kind_t kind,
+                                        const void *buffer,
+                                        size_t size,
+                                        void (*dispose)(void *));

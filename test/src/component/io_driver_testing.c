@@ -203,6 +203,36 @@ static void check_supervised_fifo(void) {
     close_process_channel(peer_a);
 }
 
+static void check_idle_owner_handoff(void) {
+    uintptr_t channel[2];
+    assert(create_process_channel(channel));
+    payload_t data = {.endpoint = channel[0]};
+    assert(create_os_mutex(&data.gate) == OS_THREAD_OK);
+    assert(create_os_condition(&data.entered) == OS_THREAD_OK);
+    resource_control_t *control = create_resource_control(&data, close_source, dispose_source);
+    io_supervisor_t *supervisor = create_io_supervisor(control, read_channel, -1);
+    assert(supervisor);
+    io_ticket_t *ticket = submit_supervised_io(supervisor, IO_READ, NULL, 1);
+    wait_calls(&data, 1);
+    provide(channel[1], "I", 1);
+    check_result(ticket, 'I');
+
+    /* Keep an extra native owner alive as if a completed worker were still
+       retiring. Ordinary stream release must still close synchronously. */
+    retain_io_supervisor(supervisor);
+    close_io_supervisor_with_resource_owner(supervisor, control);
+    resource_cleanup_batch_t batch = {0};
+    release_resource_control(control, &batch);
+    drain_resource_cleanup_batch(&batch);
+    assert(data.disposals == 1 && data.closes == 1);
+    assert(!submit_supervised_io(supervisor, IO_READ, NULL, 1));
+    release_io_supervisor(supervisor);
+    wait_io_supervisor_idle(supervisor);
+    release_io_supervisor(supervisor);
+    await_disposal(&data, 1);
+    close_process_channel(channel[1]);
+}
+
 int main(void) {
     size_t before = get_allocated_memory_size();
     check(false, false);
@@ -210,4 +240,5 @@ int main(void) {
     check(true, true);
     assert(get_allocated_memory_size() == before);
     check_supervised_fifo();
+    check_idle_owner_handoff();
 }
