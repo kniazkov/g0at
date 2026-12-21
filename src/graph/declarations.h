@@ -41,6 +41,7 @@ typedef struct declarator_t {
 
     /** @brief Joined abstract value assigned by analysis; NULL until computed. */
     const lattice_element_t *abstract_value;
+    bool lazy;                  /**< Evaluate the initializer on first read of this binding. */
     access_modifier_t modifier; /**< Declaration visibility, independent of constness. */
 } declarator_t;
 

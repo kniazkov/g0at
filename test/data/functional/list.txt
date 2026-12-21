@@ -22,7 +22,14 @@ var_decl_w_initial
 var_decl_complex_case 
 bad_var_decl 
 bad_decl_after_comma 
-bad_const_decl 
+bad_const_decl
+lazy_const
+lazy_context
+lazy_exception
+lazy_threads
+lazy_cycle
+lazy_init
+lazy_var
 const_decl 
 empty_object 
 object_with_3_properties 

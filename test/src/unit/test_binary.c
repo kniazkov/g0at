@@ -368,7 +368,52 @@ static bool instruction_rejection(void) {
     return true;
 }
 
+/** @brief Deferred bodies have their own entry height and cannot be jumped into or out of. */
+static bool lazy_rejection(void) {
+    code_builder_t *builder = create_code_builder();
+    data_builder_t *data = create_data_builder();
+    uint32_t name = add_string_to_data_segment(data, U"value");
+    add_instruction(builder, (instruction_t){.opcode = NOP});
+    add_instruction(builder, (instruction_t){.opcode = LAZY, .arg1 = 5});
+    add_instruction(builder, (instruction_t){.opcode = NOP});
+    add_instruction(builder, (instruction_t){.opcode = NIL});
+    add_instruction(builder, (instruction_t){.opcode = RET});
+    add_instruction(builder, (instruction_t){.opcode = CONST, .arg1 = name});
+    add_instruction(builder, (instruction_t){.opcode = END});
+    bytecode_t *code = link_code_and_data(builder, data);
+    destroy_code_builder(builder);
+    destroy_data_builder(data);
+    ASSERT(code && validate_bytecode_image(code));
+    instruction_t *instructions = (instruction_t *)code->instructions;
+
+    const struct {
+        unsigned index;
+        instruction_t replacement;
+    } changes[] = {
+        {1, {.opcode = LAZY, .arg1 = UINT32_MAX}},
+        {1, {.opcode = LAZY, .arg1 = 2}},
+        {4, {.opcode = NOP}},
+        {5, {.opcode = VAR, .arg1 = name}},
+        {0, {.opcode = JUMP, .arg1 = 2}},
+        {2, {.opcode = JUMP, .arg1 = 6}},
+        {3, {.opcode = POP}},
+        {2, {.opcode = END}},
+    };
+
+    for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
+        instruction_t *slot = &instructions[changes[i].index];
+        instruction_t original = *slot;
+        *slot = changes[i].replacement;
+        ASSERT(rejected(code->buffer, code->buffer_size));
+        *slot = original;
+    }
+    ASSERT(validate_bytecode_image(code));
+    free_bytecode(code);
+    return true;
+}
+
 bool test_binary_rejection(void) {
+    ASSERT(lazy_rejection());
     ASSERT(declaration_rejection());
     ASSERT(instruction_rejection());
     bytecode_t *code = sample();

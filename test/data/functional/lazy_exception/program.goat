@@ -1,0 +1,18 @@
+var attempts = 0;
+const fail = func(error) {
+    attempts += 1;
+    try { throw "original"; } finally { throw error; }
+};
+lazy const broken = fail([17]), empty = fail(null);
+var first = null;
+try { println(broken); } catch (e) { first = e; }
+try { println(broken); } catch (e) { println(e == first); }
+try { println(empty); } catch (e) { println(e); }
+try { println(empty); } catch (e) { println(e); }
+println(attempts);
+lazy const self = self;
+try { println(self); } catch (e) { println(e); }
+try { println(self); } catch (e) { println(e); }
+lazy const left = right, right = left;
+try { println(left); } catch (e) { println(e); }
+try { println(right); } catch (e) { println(e); }

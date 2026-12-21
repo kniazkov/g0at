@@ -60,18 +60,26 @@ static const bytecode_location_t *location_at(const bytecode_t *c, uint32_t inst
     return NULL;
 }
 
-/* Check the producer's saved logical-selection protocol independently of runtime
- * values. The completion consumes receiver, selected function and RHS. Jumping
- * into that region would manufacture or consume another expression's selection.
- * This is validation only: executable bytes and v1 opcode numbers stay unchanged. */
-static bool validate_logical_regions(const bytecode_t *c, uint32_t *region) {
+/* Short-circuit selections and deferred expressions both delimit regions.
+ * BOOL closes a selection, RET closes an initializer. The latter has a fresh
+ * frame, so an ordinary branch may neither enter it nor unwind through it. */
+static bool validate_expression_regions(const bytecode_t *c, uint32_t *region) {
     uint32_t *ends = ALLOC(c->instructions_count * sizeof(*ends));
     size_t depth = 0;
     bool valid = true;
     for (size_t i = 0; valid && i < c->instructions_count; ++i) {
         instruction_t in = c->instructions[i];
         region[i] = depth ? ends[depth - 1] : 0;
-        if (in.opcode == LAND || in.opcode == LOR) {
+        if (in.opcode == LAZY) {
+            /* The target and its preceding RET have already been checked. */
+            valid = !depth || in.arg1 < ends[depth - 1];
+            if (valid)
+                ends[depth++] = in.arg1;
+        } else if (in.opcode == RET && depth && ends[depth - 1] == i + 1) {
+            --depth;
+        } else if (in.opcode == END && depth) {
+            valid = false;
+        } else if (in.opcode == LAND || in.opcode == LOR) {
             uint32_t end = in.arg1;
             valid = end > i + 1 && end < c->instructions_count
                     && c->instructions[end - 1].opcode == BOOL && c->instructions[end - 1].arg0 == 1
@@ -88,6 +96,7 @@ static bool validate_logical_regions(const bytecode_t *c, uint32_t *region) {
     for (size_t i = 0; valid && i < c->instructions_count; ++i) {
         instruction_t in = c->instructions[i];
         switch (in.opcode) {
+            case LAZY:
             case JUMP:
             case JIF:
             case ITER_NEXT:
@@ -102,8 +111,11 @@ static bool validate_logical_regions(const bytecode_t *c, uint32_t *region) {
             case FINALLY_ENTER:
             case FINALLY_LEAVE: {
                 uint32_t ancestor = region[i];
-                while (ancestor && ancestor != region[in.arg1])
+                while (ancestor && ancestor != region[in.arg1]) {
+                    if (c->instructions[ancestor - 1].opcode == RET)
+                        break;
                     ancestor = region[ancestor];
+                }
                 valid = ancestor == region[in.arg1];
                 break;
             }
@@ -181,6 +193,7 @@ static bool validate_operand_stack(const bytecode_t *c, const uint32_t *region) 
             case ILOAD64:
             case RLOAD:
             case BYTELOAD:
+            case LAZY:
             case SLOAD:
             case CLOAD:
             case VLOAD:
@@ -331,6 +344,13 @@ static bool validate_operand_stack(const bytecode_t *c, const uint32_t *region) 
             case FINALLY_END:
                 valid = scope && (scope & CLEANUP_SCOPE);
                 fallthrough = false;
+                break;
+            case LAZY:
+                /* The first read starts a new return frame with no operands. Only
+                 * the deferred binding reaches the declaring frame's CONST. */
+                valid = merge_stack(i + 1, 0, 0, states, queue, &tail);
+                fallthrough = false;
+                has_branch = true;
                 break;
             case JUMP:
                 fallthrough = false;
@@ -515,7 +535,7 @@ bool validate_bytecode_image(bytecode_t *c) {
         bool arg0 = in.opcode == FUNC || in.opcode == CALL || in.opcode == CALLM
                     || in.opcode == INHERIT || in.opcode == BOOL;
         bool arg1 = false;
-        if (in.opcode > BYTELOAD || in.flags || (!arg0 && in.arg0)) {
+        if (in.opcode > LAZY || in.flags || (!arg0 && in.arg0)) {
             valid = false;
             break;
         }
@@ -563,6 +583,13 @@ bool validate_bytecode_image(bytecode_t *c) {
                         && read_le32(c->data + c->data_descriptors[in.arg1].offset + 8) == file_id;
                     declared[in.arg1] = 1;
                 }
+                break;
+            case LAZY:
+                arg1 = true;
+                valid = in.arg1 > i + 2 && target(c, in.arg1, file)
+                        && c->instructions[in.arg1 - 1].opcode == RET
+                        && (c->instructions[in.arg1].opcode == CONST
+                            || c->instructions[in.arg1].opcode == DCONST);
                 break;
             case FINALLY_ENTER:
             case FINALLY_LEAVE:
@@ -693,6 +720,13 @@ bool validate_bytecode_image(bytecode_t *c) {
         instruction_t instruction = c->instructions[i];
         uint32_t destination;
         switch (instruction.opcode) {
+            case LAZY: {
+                const bytecode_location_t *body = location_at(c, i + 1);
+                if (!body || body->function != c->locations[location_id].function)
+                    return false;
+                destination = instruction.arg1;
+                break;
+            }
             case ARG:
                 destination = (uint32_t)i + 1;
                 break;
@@ -715,7 +749,7 @@ bool validate_bytecode_image(bytecode_t *c) {
             return false;
     }
     uint32_t *regions = CALLOC(c->instructions_count * sizeof(*regions));
-    bool checked = validate_logical_regions(c, regions) && validate_operand_stack(c, regions);
+    bool checked = validate_expression_regions(c, regions) && validate_operand_stack(c, regions);
     FREE(regions);
     return checked;
 }

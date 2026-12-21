@@ -10,6 +10,15 @@ Updated for the implemented module system (#220); source baseline: [5b98271](htt
 
 Values are `null`, booleans `true`/`false`, 64-bit integers, real `double` values, strings, functions, and user-defined objects. `var x;` creates a variable holding `null`; `var x = e;` uses an expression result. `const x = e;` requires an initializer. Chapter 7 covers implicit declarations and shadowing; `-w` enables warnings.
 
+In `lazy const x = e;`, the initializer is required. Each execution of the declaration creates an independent binding. In `public lazy const x = f(), y = g();`, reading `x` alone never calls `g`. The word `lazy` remains usable as an identifier elsewhere. The compiler rejects `lazy var`.
+
+- Reading a name, a property or an indexed field starts evaluation after lookup and access checks succeed. A rejected assignment leaves the initializer untouched. Formatting a container displays pending fields as `<lazy>` without evaluating them.
+- Every reader receives the same value, including object identity and `null`. If an exception escapes evaluation, later reads throw the same value with the original trace. This also applies to `throw null`.
+- Recursive reads and cycles of waiting threads involving lazy bindings or `join` raise `INVALID_OPERATION` at the operation that closes the cycle. An exception handled inside the initializer can still lead to a successful result.
+- During inheritance, the VM resolves deferred `init` fields in the constructor snapshot before calling the first constructor. The cached function runs for each new receiver.
+
+See the [font example](02-implemented-language.md#section-2-2) and the [LAZY instruction](appendix-c-vm-instructions.md#lazy).
+
 A function is written `func(a, b) { ... }`, a call `f(a, b)`, and a return `return e;` or `return;`. Without an explicit return, the result is `null`. A condition is `if (e) statement` with optional `else`. Exceptions use `throw e;` and `try statement catch (name) { ... }`. A block `{ ... }` is an expression returning its context object. Semicolons make boundaries explicit; a newline is not itself a statement-termination rule.
 
 > [!CAUTION]

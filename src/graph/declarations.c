@@ -49,6 +49,20 @@ bool has_access_modifiers(const node_t *node) {
 
 static const gchar_t *declaration_keyword(const node_t *node, bool constant) {
     const declarator_t *decl = (const declarator_t *)replacement_original(get_node_child(node, 0));
+    if (decl->lazy) {
+        switch (decl->modifier) {
+            case ACCESS_EXTERNAL:
+                return U"external lazy const ";
+            case ACCESS_PUBLIC:
+                return U"public lazy const ";
+            case ACCESS_PROTECTED:
+                return U"protected lazy const ";
+            case ACCESS_PRIVATE:
+                return U"private lazy const ";
+            default:
+                return U"lazy const ";
+        }
+    }
     switch (decl->modifier) {
         case ACCESS_EXTERNAL:
             return constant ? U"external const " : U"external var ";
@@ -71,7 +85,7 @@ static bool can_generate_c_code(const node_t *node,
         return false;
     if (!is_declarator(node->vtbl->type))
         return c_body_children(node, value, context);
-    return get_node_child_count(node) == 1
+    return !((const declarator_t *)node)->lazy && get_node_child_count(node) == 1
            && c_local_binding(context,
                               (const declarator_t *)node,
                               c_expression_type(context, get_node_child(node, 0)));
@@ -214,16 +228,13 @@ vdeclr_generate_bytecode(node_t *node, code_builder_t *code, data_builder_t *dat
 /** @brief Implements node_vtbl_t::analyze_reachability. */
 static const lattice_element_t *
 declarator_reachability(node_t *node, abstract_state_t **state, analysis_collector_t *collector) {
-    const lattice_element_t *value =
-        get_node_child_count(node) ? visit_reachable_node(get_node_child(node, 0), state, collector)
-                                   : make_null_element();
-    if ((*state)->control_flow == FLOW_NORMAL) {
-        write_expression_binding(*state,
-                                 (declarator_t *)node,
-                                 value,
-                                 get_node_child_count(node) ? get_node_child(node, 0) : NULL,
-                                 node);
-    }
+    declarator_t *decl = (declarator_t *)node;
+    node_t *initial = !decl->lazy && get_node_child_count(node) ? get_node_child(node, 0) : NULL;
+    const lattice_element_t *value = decl->lazy ? make_top_element()
+                                     : initial  ? visit_reachable_node(initial, state, collector)
+                                                : make_null_element();
+    if ((*state)->control_flow == FLOW_NORMAL)
+        write_expression_binding(*state, decl, value, initial, node);
     return value;
 }
 
@@ -611,8 +622,7 @@ create_variable_declaration_node(arena_t *arena, declarator_spec_t **decl_list, 
 /**
  * @brief A constant declaration in the abstract syntax tree.
  *
- * Unlike variables, constants must be initialized at declaration time and cannot be modified
- * afterward.
+ * Every constant has an initializer. Lazy bindings defer evaluation until their first read.
  */
 typedef struct {
     /** @brief Base declarator structure. */
@@ -621,8 +631,7 @@ typedef struct {
     /**
      * @brief Initializer expression for the constant.
      *
-     * Must be non-NULL as constants require initialization. The expression is evaluated once at
-     * declaration time and its result becomes the immutable value of the constant.
+     * Required for both eager and lazy constants.
      */
     expression_t *initial;
 } constant_declarator_t;
@@ -692,7 +701,15 @@ cdeclr_generate_indented_goat_code(const node_t *node, source_builder_t *builder
 static instr_index_t
 cdeclr_generate_bytecode(node_t *node, code_builder_t *code, data_builder_t *data) {
     const constant_declarator_t *decl = (const constant_declarator_t *)node;
-    instr_index_t first = generate_bytecode_from_expression(decl->initial, code, data);
+    instr_index_t first;
+    if (decl->base.lazy) {
+        first = add_instruction(code, (instruction_t){.opcode = LAZY});
+        generate_bytecode_from_expression(decl->initial, code, data);
+        add_instruction(code, (instruction_t){.opcode = RET});
+        get_instruction(code, first)->arg1 = get_next_instruction_index(code);
+    } else {
+        first = generate_bytecode_from_expression(decl->initial, code, data);
+    }
     uint32_t index = add_string_to_data_segment_ex(data, decl->base.name);
     if (decl->base.modifier != ACCESS_FILE)
         add_instruction(
@@ -751,7 +768,7 @@ static constant_declarator_t *create_constant_declarator_node(arena_t *arena,
 /**
  * @brief A constant declaration statement in the abstract syntax tree.
  *
- * Unlike variables, all constants must be initialized at declaration time.
+ * Each declarator owns its initializer, including in comma-separated declarations.
  */
 typedef struct {
     /** @brief Base statement structure. */
@@ -785,10 +802,15 @@ static abstract_state_t *cdecln_execute(node_t *node, abstract_state_t *state, a
     for (size_t index = 0; index < decl->decl_count; index++) {
         constant_declarator_t *cdr =
             (constant_declarator_t *)replacement_original(decl->decl_list[index]);
-        const lattice_element_t *element = calculate_expression(cdr->initial, state, arena);
+        const lattice_element_t *element =
+            cdr->base.lazy ? make_top_element() : calculate_expression(cdr->initial, state, arena);
         if (state->control_flow != FLOW_NORMAL)
             break;
-        write_expression_binding(state, &cdr->base, element, &cdr->initial->base, &cdr->base.base);
+        write_expression_binding(state,
+                                 &cdr->base,
+                                 element,
+                                 cdr->base.lazy ? NULL : &cdr->initial->base,
+                                 &cdr->base.base);
     }
     return state;
 }

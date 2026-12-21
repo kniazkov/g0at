@@ -79,6 +79,38 @@ A scope (a region of the program in which a name is available) allows local vari
 
 This implementation also permits implicit declarations: a standalone assignment to an unknown name adds a constant, while reading an unknown name yields `null`. A misspelled name therefore does not necessarily cause a compilation error. The book's examples use explicit declarations to make each variable's origin visible. This mechanism is implemented in [name binding](https://github.com/kniazkov/g0at/blob/64c80b96ce695db13867266653f3fc6c0416dc26/src/analysis/analysis.c).
 
+### Lazy constants
+
+With `lazy const`, the first read evaluates the initializer. This example creates two fonts and asks only one of them for character widths.
+
+```goat
+const buildWidths = func(name) {
+    println("Loading " + name);
+    return [6, 8, 7];
+};
+const makeFont = func(name) {
+    lazy const widths = buildWidths(name);
+    return func(code) { return widths[code]; };
+};
+
+const regular = makeFont("Regular");
+const bold = makeFont("Bold");
+println("Ready");
+println(regular(1));
+println(regular(2));
+```
+
+```text
+Ready
+Loading Regular
+8
+7
+```
+
+Each call to `makeFont` creates a separate constant. The first call to `regular` builds the table. The second call uses the same array. The program never builds the table for `bold`.
+
+The initializer retains access to the declaring scope, including the original `this` and `arguments`. It observes the current values of captured variables when it runs. If several threads read the same constant at once, one evaluates it and the others wait for the same result. [Appendix B](appendix-b-language.md#section-b-1) covers failures and recursion.
+
 <a id="section-2-3"></a>
 
 ## 2.3. Numbers: Familiar Operations, Specific Rules

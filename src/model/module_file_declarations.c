@@ -50,6 +50,10 @@ static void scan(declaration_walk_t *walk, size_t entry) {
                 if (!walk->syntactic || address + 1 == walk->first + walk->count)
                     continue;
                 break;
+            case LAZY:
+                /* A deferred expression belongs to a separate execution frame. */
+                enqueue(walk, instr.arg1, scope);
+                continue;
             case JUMP:
                 enqueue(walk, instr.arg1, scope);
                 if (!walk->syntactic || address + 1 == walk->first + walk->count)

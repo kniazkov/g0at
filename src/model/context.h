@@ -36,6 +36,7 @@ struct context_t {
     object_t *call_receiver;
     /** @brief Post-return contract; discarded, not executed, during exception unwinding. */
     bool operator_call;
+    bool lazy_initializer; /**< The return slot roots the binding until publication. */
     /** @brief Owned constructor chain while INHERIT waits for method returns. */
     init_snapshot_t *init_snapshot;
     size_t init_index;         /**< Next function, advanced before invocation to prevent replay. */
@@ -103,6 +104,9 @@ object_t *get_this_key();
 context_t *get_root_context();
 /** All builtin names visible to the compiler, including standard streams and Process. */
 object_array_t get_root_binding_keys(void);
+
+/** @brief Move the saved environment into a new control frame without introducing a scope. */
+context_t *adopt_initializer_context(context_t *caller, object_t *data, function_access_t access);
 
 /** @brief Creates a context linked to caller; NULL proto uses the caller data as prototype. */
 context_t *create_context(process_t *process, context_t *caller, object_t *proto);

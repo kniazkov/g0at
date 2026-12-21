@@ -10,6 +10,7 @@
 #include "common_methods.h"
 #include "context.h"
 #include "gc_refcount.h"
+#include "lazy.h"
 #include "lib/memory/allocate.h"
 #include "lib/wire/wire.h"
 #include "module_files.h"
@@ -207,6 +208,7 @@ typedef struct {
 
     /** @brief The lexical closure environment of the function. */
     object_t *closure;
+    lazy_binding_t *lazy; /**< Only internal, non-callable initializer closures have state. */
     /** @brief Declaring module, domain identities and stable explicit field captures. */
     function_access_t access;
 
@@ -230,10 +232,20 @@ static void clear(object_dynamic_function_t *dfobj, bool deep_cleaning) {
         for (size_t index = 0; index < dfobj->arg_count; index++) {
             DECREF(dfobj->arg_names[index]);
         }
-        DECREF(dfobj->closure);
+        DECREFIF(dfobj->closure);
+        if (dfobj->lazy) {
+            DECREFIF(dfobj->lazy->arguments);
+            DECREFIF(dfobj->lazy->receiver);
+            DECREFIF(dfobj->lazy->result.value);
+        }
+    }
+    if (dfobj->lazy) {
+        release_exception_trace(dfobj->lazy->result.trace);
+        FREE(dfobj->lazy);
     }
     release_native_function_descriptor(dfobj->native_function);
-    clear_function_access(&dfobj->access, deep_cleaning);
+    if (dfobj->closure)
+        clear_function_access(&dfobj->access, deep_cleaning);
     FREE(dfobj->arg_names);
     FREE(dfobj);
 }
@@ -279,8 +291,18 @@ static object_t **gc_link(object_t *obj) {
 /** @brief Lists immediate tracing edges and records weak self edges separately. */
 static void visit_edges(object_t *obj, gc_edge_visitor_t visit, void *data) {
     object_dynamic_function_t *function = (object_dynamic_function_t *)obj;
-    visit(function->closure, true, data);
-    visit_function_access_gc_edges(&function->access, visit, data);
+    if (function->closure) {
+        visit(function->closure, true, data);
+        visit_function_access_gc_edges(&function->access, visit, data);
+    }
+    if (function->lazy) {
+        if (function->lazy->arguments)
+            visit(function->lazy->arguments, true, data);
+        if (function->lazy->receiver)
+            visit(function->lazy->receiver, true, data);
+        if (function->lazy->result.value)
+            visit(function->lazy->result.value, true, data);
+    }
     for (size_t i = 0; i < function->arg_count; ++i)
         visit(function->arg_names[i], true, data);
 }
@@ -318,7 +340,7 @@ static void release(object_t *obj) {
 
 /** @brief Implements @ref object_vtbl_t::to_string. */
 static string_value_t dynamic_to_string(const object_t *obj) {
-    return STATIC_STRING(U"func");
+    return get_lazy_binding(obj) ? STATIC_STRING(U"<lazy>") : STATIC_STRING(U"func");
 }
 
 /** @brief Implements @ref object_vtbl_t::to_string_notation. */
@@ -631,6 +653,11 @@ static bool dynamic_call_impl(object_t *obj,
         return false;
     require_object_stack_size(thread->data_stack, arg_count);
     object_dynamic_function_t *dfobj = (object_dynamic_function_t *)obj;
+    if (dfobj->lazy) {
+        clear_exception(&thread->exception);
+        thread->exception.value = get_exception_invalid_operation();
+        return false;
+    }
     object_t *failure =
         module_files_failure(thread->process, dfobj->access.module, dfobj->access.file_id);
     if (failure) {
@@ -753,9 +780,13 @@ static size_t gc_payload_of_vector(const vector_t *vector) {
 /** @brief Direct dynamically owned payload in this part of the managed heap. */
 static size_t gc_owned_payload(const object_t *obj) {
     const object_dynamic_function_t *function = (const object_dynamic_function_t *)obj;
+    size_t bytes = sizeof(*function) + allocation_payload_size(function->arg_names)
+                   + allocation_payload_size(function->lazy);
+    if (!function->closure)
+        return bytes;
     const function_access_t *access = &function->access;
-    return sizeof(*function) + allocation_payload_size(function->arg_names)
-           + gc_payload_of_vector(access->domains) + gc_payload_of_vector(access->protected_domains)
+    return bytes + gc_payload_of_vector(access->domains)
+           + gc_payload_of_vector(access->protected_domains)
            + gc_payload_of_vector(access->captures) + gc_payload_of_vector(access->lexical_scopes)
            + access->captures->size * sizeof(field_capture_t);
 }
@@ -849,6 +880,68 @@ object_t *create_function_object(process_t *process,
     return &obj->base;
 }
 
+object_t *create_lazy_binding(thread_t *thread, instr_index_t entry) {
+    context_t *scope = thread->context;
+    object_t *object =
+        create_function_object(thread->process, NULL, 0, entry, scope->data, NULL, true);
+    object_dynamic_function_t *function = (object_dynamic_function_t *)object;
+    inherit_function_access(&function->access, &scope->access);
+    lazy_binding_t *binding = function->lazy = CALLOC(sizeof(*binding));
+    binding->receiver = scope->call_receiver;
+    binding->arguments = get_context_arguments(scope);
+    if (binding->receiver)
+        INCREF(binding->receiver);
+    if (binding->arguments)
+        INCREF(binding->arguments);
+    return object;
+}
+
+lazy_binding_t *get_lazy_binding(const object_t *object) {
+    return object && object->vtbl == &dynamic_vtbl
+               ? ((const object_dynamic_function_t *)object)->lazy
+               : NULL;
+}
+
+object_t *published_value(object_t *object) {
+    lazy_binding_t *binding = get_lazy_binding(object);
+    return binding && !binding->failed && binding->result.value ? binding->result.value : object;
+}
+
+void enter_lazy_initializer(thread_t *thread, object_t *object) {
+    object_dynamic_function_t *function = (object_dynamic_function_t *)object;
+    lazy_binding_t *binding = function->lazy;
+    assert(binding && !binding->owner && !binding->result.value);
+    binding->owner = thread;
+    /* Only the evaluating frame needs the captured environment. Once a result
+     * is published it must not keep an otherwise dead factory invocation alive. */
+    context_t *frame =
+        adopt_initializer_context(thread->context, function->closure, function->access);
+    function->closure = NULL;
+    function->access = (function_access_t){0};
+    /* No implicit this or new arguments array. The expression sees its declaring call. */
+    frame->call_receiver = binding->receiver;
+    frame->arguments = binding->arguments;
+    binding->receiver = binding->arguments = NULL;
+    frame->native_receiver_scope = true;
+    frame->control_flow = FLOW_RETURN;
+    frame->jump_address[0] = thread->instr_id + 1;
+    frame->ret_value_index = push_object_onto_stack(thread->data_stack, object);
+    frame->unwinding_index = frame->ret_value_index;
+    thread->context = frame;
+    thread->instr_id = function->first_instr_id;
+}
+
+void finish_lazy_initializer(thread_t *thread, context_t *frame, exception_t outcome, bool failed) {
+    object_t *object = thread->data_stack->objects[frame->ret_value_index];
+    lazy_binding_t *binding = get_lazy_binding(object);
+    assert(binding && binding->owner == thread && outcome.value);
+    binding->result = retain_exception(outcome);
+    binding->failed = failed;
+    binding->owner = NULL;
+    if (broadcast_os_condition(thread->process->threads_changed) != OS_THREAD_OK)
+        abort();
+}
+
 void set_function_code_identity(object_t *function, uint32_t function_id) {
     if (function && function->vtbl == &dynamic_vtbl)
         ((object_dynamic_function_t *)function)->function_id = function_id;
@@ -888,8 +981,9 @@ bool function_accepts_gc_participant(const object_t *function) {
 }
 
 function_access_t *get_function_access(object_t *function) {
-    return function->vtbl == &dynamic_vtbl ? &((object_dynamic_function_t *)function)->access
-                                           : NULL;
+    return function->vtbl == &dynamic_vtbl && !get_lazy_binding(function)
+               ? &((object_dynamic_function_t *)function)->access
+               : NULL;
 }
 
 object_t *create_transferred_function(process_t *process, object_t *source) {
@@ -927,7 +1021,9 @@ void link_transferred_function(object_t *destination, object_t *source, transfer
 }
 
 bool is_function_object(const object_t *object) {
-    return object && (object->vtbl == &static_vtbl || object->vtbl == &dynamic_vtbl);
+    return object
+           && (object->vtbl == &static_vtbl
+               || (object->vtbl == &dynamic_vtbl && !get_lazy_binding(object)));
 }
 
 bool call_function_with_operator_receiver(object_t *function,

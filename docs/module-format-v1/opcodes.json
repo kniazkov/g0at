@@ -80,5 +80,6 @@
   "CHECKINDEX": 78,
   "CHECKVAR": 79,
   "CHECKBOUND": 80,
-  "BYTELOAD": 81
+  "BYTELOAD": 81,
+  "LAZY": 82
 }

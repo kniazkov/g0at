@@ -70,6 +70,7 @@ typedef struct {
     const gchar_t const *expected_expr_after_comma;
     const gchar_t const *expected_var_declaration;
     const gchar_t const *invalid_access_modifier;
+    const gchar_t const *lazy_requires_const;
     const gchar_t const *expected_const_declaration;
     const gchar_t const *expected_var_after_comma;
     const gchar_t const *expected_const_after_comma;

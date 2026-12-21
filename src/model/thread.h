@@ -76,6 +76,7 @@ struct thread_t {
     int execution_status;
     /** @brief Waiting relationship, protected by the process execution mutex. */
     thread_t *waiting_for;
+    struct lazy_binding_t *waiting_lazy; /**< Borrowed from a live stack slot while parked. */
 
     /** @brief The data stack used by the thread. */
     object_stack_t *data_stack;

@@ -1,0 +1,16 @@
+var startedLeft = false, startedRight = false;
+const makeLeft = func() {
+    startedLeft = true;
+    while (!startedRight) {}
+    return right;
+};
+const makeRight = func() {
+    startedRight = true;
+    while (!startedLeft) {}
+    return left;
+};
+lazy const left = makeLeft(), right = makeRight();
+const a = spawn(func() { return left; });
+const b = spawn(func() { return right; });
+try { println(join(a)); } catch (e) { println(e); }
+try { println(join(b)); } catch (e) { println(e); }

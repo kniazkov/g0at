@@ -90,4 +90,5 @@ typedef enum {
     CHECKVAR = 79,       /**< Checks a named lexical write and preserves the stack. */
     CHECKBOUND = 80,     /**< Checks a write to the binding at arg1 and preserves the stack. */
     BYTELOAD = 81,       /**< Copies the raw byte constant at arg1 into a fresh ByteArray. */
+    LAZY = 82,           /**< Defers the following expression and jumps to CONST/DCONST at arg1. */
 } opcode_t;

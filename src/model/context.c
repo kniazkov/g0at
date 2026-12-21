@@ -43,24 +43,14 @@ context_t *create_context_with_protos_in_module(process_t *process,
     return create_context_with_protos_in_file(process, caller, protos, module, 0);
 }
 
-context_t *create_context_with_protos_in_file(process_t *process,
-                                              context_t *caller,
-                                              object_array_t protos,
-                                              module_t *module,
-                                              uint32_t file_id) {
-    if (!process || !caller || !protos.size || !objects_belong_to_process(process, protos)
-        || !object_belongs_to_process(process, caller->data))
-        return NULL;
+/** @brief Initialize control flow independently of lexical storage ownership. */
+static context_t *create_frame(context_t *caller, module_t *module) {
     context_t *ctx = (context_t *)ALLOC(sizeof(context_t));
     ctx->module = retain_module_identity(module);
-    ctx->data = create_user_defined_object_in_file(process, protos, ctx->module, file_id);
-    set_inheritance_prototype_count(ctx->data, 0);
-    init_function_access_in_file(&ctx->access, module, file_id);
-    ctx->access.process = process;
-    add_function_access_domain(&ctx->access, get_object_access_domain(ctx->data));
     ctx->arguments = NULL;
     ctx->call_receiver = NULL;
     ctx->operator_call = false;
+    ctx->lazy_initializer = false;
     ctx->init_snapshot = NULL;
     ctx->init_index = 0;
     ctx->init_origin = BAD_INSTR_INDEX;
@@ -82,6 +72,31 @@ context_t *create_context_with_protos_in_file(process_t *process,
     ctx->jump_address[1] = BAD_INSTR_INDEX;
     ctx->ret_value_index = caller->ret_value_index;
     ctx->unwinding_index = BAD_STACK_INDEX;
+    return ctx;
+}
+
+context_t *adopt_initializer_context(context_t *caller, object_t *data, function_access_t access) {
+    context_t *ctx = create_frame(caller, access.module);
+    ctx->data = data;
+    ctx->access = access;
+    ctx->lazy_initializer = true;
+    return ctx;
+}
+
+context_t *create_context_with_protos_in_file(process_t *process,
+                                              context_t *caller,
+                                              object_array_t protos,
+                                              module_t *module,
+                                              uint32_t file_id) {
+    if (!process || !caller || !protos.size || !objects_belong_to_process(process, protos)
+        || !object_belongs_to_process(process, caller->data))
+        return NULL;
+    context_t *ctx = create_frame(caller, module);
+    ctx->data = create_user_defined_object_in_file(process, protos, ctx->module, file_id);
+    set_inheritance_prototype_count(ctx->data, 0);
+    init_function_access_in_file(&ctx->access, module, file_id);
+    ctx->access.process = process;
+    add_function_access_domain(&ctx->access, get_object_access_domain(ctx->data));
     return ctx;
 }
 

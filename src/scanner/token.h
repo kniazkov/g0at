@@ -10,6 +10,7 @@
 #include "goat/unicode.h"
 #include "lib/collections/value.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 typedef struct token_t token_t;
@@ -113,6 +114,7 @@ struct token_t {
      * Links to the token that appears immediately after this token in the source code.
      */
     token_t *right;
+    bool lazy;               /**< Contextual prefix on a constant declaration. */
     uint8_t access_modifier; /**< Modifier carried by a normalized declaration keyword. */
 
     /** @brief Pointer to the `token_list_t` representing the group list. */
