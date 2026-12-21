@@ -10,6 +10,7 @@
 #include "analysis/function_call_graph.h"
 #include "analysis/function_effects.h"
 #include "analysis/function_return.h"
+#include "analysis/import_call_plan.h"
 #include "analysis/interpreter.h"
 #include "analysis/module_interface.h"
 #include "analysis/receiver_independence.h"
@@ -439,6 +440,91 @@ static void write_value_facts(yyjson_mut_doc *doc,
 }
 
 /** Retain only completed isolated proofs, never concrete-call/capture samples. */
+static yyjson_mut_val *local_helpers(yyjson_mut_doc *doc,
+                                     const import_call_plan_t *plan,
+                                     const bytecode_t *code,
+                                     const bytecode_function_t *caller) {
+    if (!plan)
+        return NULL;
+    yyjson_mut_val *array = yyjson_mut_arr(doc);
+    for (size_t i = 0; i < plan->helper_count; ++i) {
+        const import_helper_call_t *helper = plan->helpers + i;
+        uint32_t id = helper->function->bytecode_function_id;
+        bool duplicate = false, same_file = false;
+        for (size_t j = 0; j < i; ++j)
+            duplicate |= plan->helpers[j].declaration == helper->declaration;
+        if (duplicate)
+            continue;
+        /* Match compiled identity independently of the source-unit proof. */
+        for (size_t j = 0; j < code->function_count; ++j)
+            same_file |= code->functions[j].id == id && code->functions[j].file == caller->file;
+        if (!id || id == caller->id || !same_file)
+            return NULL;
+        const declarator_t *binding = (const declarator_t *)helper->declaration;
+        size_t length;
+        char *name = encode_utf8_view(binding->name, &length);
+        yyjson_mut_val *entry = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add_strncpy(doc, entry, "name", name, length);
+        yyjson_mut_obj_add_uint(doc, entry, "functionId", id);
+        FREE(name);
+        yyjson_mut_arr_append(array, entry);
+    }
+    return array;
+}
+
+static void write_helper_requirements(yyjson_mut_doc *doc,
+                                      yyjson_mut_val *record,
+                                      const node_t *function,
+                                      const bytecode_t *code,
+                                      const bytecode_function_t *compiled) {
+    yyjson_mut_val *requirements = yyjson_mut_arr(doc);
+    const function_summary_set_t *set = get_function_summaries(function);
+    for (const function_summary_t *s = set->head; s; s = s->next) {
+        arena_t *scratch = create_arena(32);
+        const import_call_plan_t *plan = plan_import_helper_graph(scratch, s);
+        yyjson_mut_val *helpers = local_helpers(doc, plan, code, compiled);
+        destroy_arena(scratch);
+        if (!helpers)
+            continue;
+        yyjson_mut_val *args = yyjson_mut_arr(doc), *entry = yyjson_mut_obj(doc);
+        for (size_t i = 0; i < s->parameter_count; ++i) {
+            switch (receiver_scalar_kind(s->parameter_types[i])) {
+                case LATTICE_INTEGER:
+                    yyjson_mut_arr_add_str(doc, args, "integer");
+                    break;
+                case LATTICE_REAL:
+                    yyjson_mut_arr_add_str(doc, args, "real");
+                    break;
+                case LATTICE_BOOLEAN:
+                    yyjson_mut_arr_add_str(doc, args, "boolean");
+                    break;
+                case LATTICE_CHAR:
+                    yyjson_mut_arr_add_str(doc, args, "character");
+                    break;
+                default:
+                    return; /* No evidence is published for an incomplete signature. */
+            }
+        }
+        size_t i, n;
+        yyjson_mut_val *prior;
+        bool duplicate = false;
+        yyjson_mut_arr_foreach(requirements, i, n, prior) {
+            if (!yyjson_mut_equals(args, yyjson_mut_obj_get(prior, "argumentTypes")))
+                continue;
+            if (!yyjson_mut_equals(helpers, yyjson_mut_obj_get(prior, "localHelpers")))
+                return;
+            duplicate = true;
+        }
+        if (duplicate)
+            continue;
+        yyjson_mut_obj_add_val(doc, entry, "argumentTypes", args);
+        yyjson_mut_obj_add_val(doc, entry, "localHelpers", helpers);
+        yyjson_mut_arr_append(requirements, entry);
+    }
+    if (yyjson_mut_arr_size(requirements))
+        yyjson_mut_obj_add_val(doc, record, "localHelperRequirements", requirements);
+}
+
 static void write_analysis(yyjson_mut_doc *doc,
                            yyjson_mut_val *record,
                            const node_t *function,
@@ -690,8 +776,10 @@ static yyjson_doc *metadata(const module_sources_t *sources,
             yyjson_mut_arr_append(parameters, parameter);
         }
         const node_t *node = find_function(roots[f->file], f->id);
-        if (node)
+        if (node) {
             write_analysis(doc, function, node, code, f);
+            write_helper_requirements(doc, function, node, code, f);
+        }
         yyjson_mut_arr_append(functions, function);
     }
     yyjson_mut_val *externals = yyjson_mut_obj(doc);

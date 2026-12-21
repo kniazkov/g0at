@@ -12,10 +12,14 @@
 #include "graph/variable.h"
 
 static const node_t *original(const node_t *n) {
-    n = replacement_original(n);
-    while (n && n->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
-        n = replacement_original(get_node_child(n, 0));
-    return n;
+    /* Implicit builtin declarations can report an initializer position with no AST node. */
+    while (n && n->vtbl) {
+        n = replacement_original(n);
+        if (n->vtbl->type != NODE_EXPRESSION_PARENTHESIZED)
+            return n;
+        n = get_node_child(n, 0);
+    }
+    return NULL;
 }
 
 static size_t formal_index(const node_t *n, const node_t *formals) {
@@ -146,7 +150,8 @@ static bool collect_call(arena_t *arena,
     if (!variable->declarator || variable->dynamic_lookup)
         return false;
     const node_t *decl = &variable->declarator->base;
-    if (decl->vtbl->type != NODE_CONSTANT_DECLARATOR || get_node_child_count(decl) != 1)
+    if (!decl->vtbl || decl->vtbl->type != NODE_CONSTANT_DECLARATOR
+        || get_node_child_count(decl) != 1)
         return false;
     const node_t *function = original(get_node_child(decl, 0));
     if (!function || function->vtbl->type != NODE_FUNCTION_OBJECT || function->parent != decl

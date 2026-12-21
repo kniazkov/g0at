@@ -298,6 +298,50 @@ static void merge_api_checks(void) {
 }
 
 /* Programmatically constructed values must not bypass canonical validation. */
+static void local_helper_metadata_checks(void) {
+    const char *shape =
+        "{\"formatVersion\":1,\"bytecodeVersion\":1,\"name\":\"helpers\",\"version\":\"1\","
+        "\"main\":0,\"mainHash\":"
+        "\"72d3cefa18d306a696a64a3a825101ffa99277b90147763acfb8b8eea1fe641f\","
+        "\"files\":[{\"name\":\"main.goat\",\"entry\":0,\"external\":false},"
+        "{\"name\":\"include.goat\",\"entry\":3,\"external\":false}],"
+        "\"functions\":[{\"functionId\":1,\"file\":0,\"instruction\":1,\"parameters\":[]%s},"
+        "{\"functionId\":2,\"file\":0,\"instruction\":2,\"parameters\":[]},"
+        "{\"functionId\":3,\"file\":1,\"instruction\":4,\"parameters\":[]},"
+        "{\"functionId\":4,\"file\":0,\"instruction\":5,\"parameters\":[]}]}";
+    const char *fields[] = {
+        "", /* Old evidence-free metadata still reads. */
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":[{\"name\":"
+        "\"helper\",\"functionId\":2}]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":[{\"name\":\"self\","
+        "\"functionId\":1}]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":[{\"name\":"
+        "\"differentFile\",\"functionId\":3}]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":[{\"name\":"
+        "\"missing\",\"functionId\":9}]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":[{\"name\":"
+        "\"helper\",\"functionId\":2},{\"name\":\"helper\","
+        "\"functionId\":4}]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":[{\"name\":"
+        "\"helper\",\"functionId\":2},{\"name\":\"again\","
+        "\"functionId\":2}]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":[]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[\"integer\"],\"localHelpers\":["
+        "{\"name\":\"helper\",\"functionId\":2}]}]",
+        ",\"localHelperRequirements\":[{\"argumentTypes\":[],\"localHelpers\":["
+        "{\"name\":\"helper\",\"functionId\":2}]},{\"argumentTypes\":[],\"localHelpers\":["
+        "{\"name\":\"other\",\"functionId\":4}]}]",
+    };
+    for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
+        char json[2048];
+        int length = snprintf(json, sizeof(json), shape, fields[i]);
+        assert(length > 0 && (size_t)length < sizeof(json));
+        check(json,
+              GOAT_MODULE_METADATA,
+              i < 2 ? GOAT_MODULE_JSON_OK : GOAT_MODULE_JSON_INVALID_FIELD);
+    }
+}
+
 static void canonical_api_checks(void) {
     char *out = (char *)(uintptr_t)1;
     size_t length = 123;
@@ -456,6 +500,7 @@ int main(int argc, char **argv) {
     yyjson_doc_free(bad_info);
     merge_api_checks();
     canonical_api_checks();
+    local_helper_metadata_checks();
     diagnostic_checks();
     puts("Starting module JSON testing...");
     yyjson_doc *invalid_doc = (yyjson_doc *)(uintptr_t)1;

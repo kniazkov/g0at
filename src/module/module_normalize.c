@@ -310,11 +310,13 @@ static void consistent_summaries(context *ctx, value *function, value *summaries
     }
 }
 
-static bool receiver_scalar_fact(value *facts) {
+static bool scalar_fact_kind(value *facts) {
     value *type = get(facts, "type");
-    return yyjson_mut_obj_size(facts) == 1
-           && (is(type, "integer") || is(type, "real") || is(type, "boolean")
-               || is(type, "character"));
+    return is(type, "integer") || is(type, "real") || is(type, "boolean") || is(type, "character");
+}
+
+static bool receiver_scalar_fact(value *facts) {
+    return yyjson_mut_obj_size(facts) == 1 && scalar_fact_kind(facts);
 }
 
 static bool receiver_summary_shape(value *function, value *summary, value *args, value *result) {
@@ -325,6 +327,40 @@ static bool receiver_summary_shape(value *function, value *summary, value *args,
     for (size_t i = 0; i < count; ++i)
         if (!receiver_scalar_fact(yyjson_mut_arr_get(args, i)))
             return false;
+    return true;
+}
+
+static value *find_function(value *functions, int64_t id);
+
+static bool local_helper_bindings(value *functions, value *caller, value *helpers) {
+    for (size_t i = 0; i < yyjson_mut_arr_size(helpers); ++i) {
+        value *entry = yyjson_mut_arr_get(helpers, i);
+        value *target = find_function(functions, number(get(entry, "functionId")));
+        if (!target || target == caller
+            || number(get(target, "file")) != number(get(caller, "file")))
+            return false;
+        for (size_t j = 0; j < i; ++j) {
+            value *prior = yyjson_mut_arr_get(helpers, j);
+            if (number(get(prior, "functionId")) == number(get(entry, "functionId"))
+                || !text_compare(get(prior, "name"), get(entry, "name")))
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool helper_requirements(value *functions, value *caller) {
+    value *plans = get(caller, "localHelperRequirements");
+    for (size_t i = 0; i < yyjson_mut_arr_size(plans); ++i) {
+        value *plan = yyjson_mut_arr_get(plans, i);
+        value *args = get(plan, "argumentTypes");
+        if (yyjson_mut_arr_size(args) != yyjson_mut_arr_size(get(caller, "parameters"))
+            || !local_helper_bindings(functions, caller, get(plan, "localHelpers")))
+            return false;
+        for (size_t j = 0; j < i; ++j)
+            if (yyjson_mut_equals(args, get(yyjson_mut_arr_get(plans, j), "argumentTypes")))
+                return false;
+    }
     return true;
 }
 
@@ -523,7 +559,11 @@ goat_module_json_error goat_module_json_normalize(yyjson_mut_doc *doc, goat_modu
     sort(&ctx, functions, SORT_FUNCTION, true);
     size_t i, max;
     value *f;
-    yyjson_mut_arr_foreach(functions, i, max, f) analysis(&ctx, f);
+    yyjson_mut_arr_foreach(functions, i, max, f) {
+        if (!require(&ctx, helper_requirements(functions, f)))
+            return ctx.error;
+        analysis(&ctx, f);
+    }
     if (ctx.error)
         return ctx.error;
     externals(&ctx, root, functions);
