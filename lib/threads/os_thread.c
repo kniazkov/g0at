@@ -13,6 +13,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #ifdef _WIN32
 #    include <limits.h>
 #    include <process.h>
@@ -25,7 +26,8 @@
 struct os_thread_t {
     os_thread_function_t function;
     void *argument, *result;
-    bool joined;
+    bool joined, detached;
+    atomic_uint refs;
 #ifdef _WIN32
     HANDLE handle;
     unsigned id;
@@ -61,13 +63,27 @@ static _Thread_local unsigned char identity;
 static uintptr_t current_owner(void) {
     return (uintptr_t)&identity;
 }
+
+static void release_thread_record(os_thread_t *thread) {
+    if (atomic_fetch_sub(&thread->refs, 1) == 1)
+        FREE(thread);
+}
+
 #ifdef _WIN32
 static unsigned __stdcall thread_entry(void *data) {
 #else
 static void *thread_entry(void *data) {
 #endif
     os_thread_t *thread = data;
-    thread->result = thread->function(thread->argument);
+    os_thread_function_t function = thread->function;
+    void *argument = thread->argument;
+    if (thread->detached) {
+        release_thread_record(thread);
+        function(argument);
+    } else {
+        thread->result = function(argument);
+        release_thread_record(thread);
+    }
 #ifdef _WIN32
     return 0;
 #else
@@ -75,16 +91,19 @@ static void *thread_entry(void *data) {
 #endif
 }
 
-os_thread_status_t create_os_thread(os_thread_t **out,
-                                    os_thread_function_t function,
-                                    void *argument,
-                                    size_t stack_size) {
+static os_thread_status_t create_thread_mode(os_thread_t **out,
+                                             os_thread_function_t function,
+                                             void *argument,
+                                             size_t stack_size,
+                                             bool detached) {
     if (!out)
         return OS_THREAD_INVALID;
     *out = NULL;
     if (!function)
         return OS_THREAD_INVALID;
     os_thread_t *thread = CALLOC(sizeof(*thread));
+    atomic_init(&thread->refs, 2);
+    thread->detached = detached;
     thread->function = function;
     thread->argument = argument;
 #ifdef _WIN32
@@ -134,6 +153,30 @@ os_thread_status_t create_os_thread(os_thread_t **out,
     return OS_THREAD_OK;
 }
 
+os_thread_status_t create_os_thread(os_thread_t **out,
+                                    os_thread_function_t function,
+                                    void *argument,
+                                    size_t stack_size) {
+    return create_thread_mode(out, function, argument, stack_size, false);
+}
+
+os_thread_status_t start_detached_os_thread(os_thread_function_t function, void *argument) {
+    os_thread_t *thread;
+    os_thread_status_t status = create_thread_mode(&thread, function, argument, 0, true);
+    if (status != OS_THREAD_OK)
+        return status;
+        /* The launcher reference survives even if the callback already returned. */
+#ifdef _WIN32
+    if (!CloseHandle(thread->handle))
+        abort();
+#else
+    if (pthread_detach(thread->handle))
+        abort();
+#endif
+    release_thread_record(thread);
+    return OS_THREAD_OK;
+}
+
 os_thread_status_t join_os_thread(os_thread_t *thread, void **result) {
     if (!thread || thread->joined)
         return OS_THREAD_INVALID;
@@ -164,7 +207,7 @@ os_thread_status_t destroy_os_thread(os_thread_t *thread) {
     if (!CloseHandle(thread->handle))
         return OS_THREAD_ERROR;
 #endif
-    FREE(thread);
+    release_thread_record(thread);
     return OS_THREAD_OK;
 }
 

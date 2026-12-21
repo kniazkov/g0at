@@ -27,3 +27,20 @@ local channel; it does not wire the public streams or alter the ABI.
 VM и ресурса. Стек, тред Goat, вид стрима и объекты кучи ему не передаются.
 Этот шаг проверяет драйвер на реальном локальном канале; публичные стримы
 и ABI не меняются.
+
+## Detached supervisor / Самостоятельный супервизор
+
+The detached driver retains a supervisor reference to the queue and a
+resource owner. Cancellation does not join the OS thread. The worker releases
+its native ticket, drains its own automatic close, and drops the queue
+reference before sending its optional native settlement notification.
+Callers must cancel unmapped queued work before dropping their last owner.
+An explicit close follows the ordinary resource-control contract. A launch
+failure publishes the specified error and releases both retained owners.
+
+Отделённый рабочий тред удерживает очередь и ресурс. Отмена не ждёт тред
+ОС. После позднего ответа тред освобождает нативную заявку, выполняет свою
+автоматическую очистку и снимает ссылку на очередь до отправки уведомления.
+Отказ запуска публикует заданную ошибку и снимает обе удержанные ссылки.
+Незапущенную очередь нужно отменить перед уходом её последнего владельца.
+Явный close сохраняет прежний контракт; маршрутизация стримов не меняется.

@@ -24,6 +24,7 @@ struct io_queue_t {
     os_condition_t *changed;
     io_ticket_t *head, *tail, *active;
     atomic_size_t tickets;
+    atomic_uint owners;
     bool cancelled;
 };
 
@@ -46,6 +47,7 @@ static void require_ok(os_thread_status_t status) {
 io_queue_t *create_io_queue(void) {
     io_queue_t *queue = CALLOC(sizeof(*queue));
     atomic_init(&queue->tickets, 0);
+    atomic_init(&queue->owners, 1);
     if (create_os_mutex(&queue->mutex) != OS_THREAD_OK
         || create_os_condition(&queue->changed) != OS_THREAD_OK) {
         require_ok(destroy_os_condition(queue->changed));
@@ -56,8 +58,12 @@ io_queue_t *create_io_queue(void) {
     return queue;
 }
 
+void retain_io_queue(io_queue_t *queue) {
+    atomic_fetch_add(&queue->owners, 1);
+}
+
 void destroy_io_queue(io_queue_t *queue) {
-    if (!queue)
+    if (!queue || atomic_fetch_sub(&queue->owners, 1) != 1)
         return;
     if (atomic_load(&queue->tickets) || queue->head || queue->active)
         abort();
