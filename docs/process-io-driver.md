@@ -44,3 +44,18 @@ failure publishes the specified error and releases both retained owners.
 Отказ запуска публикует заданную ошибку и снимает обе удержанные ссылки.
 Незапущенную очередь нужно отменить перед уходом её последнего владельца.
 Явный close сохраняет прежний контракт; маршрутизация стримов не меняется.
+
+### Per-resource FIFO / Очередь ресурса
+
+The private supervisor owns one native FIFO and one resource owner. Producers
+and an existing worker both attempt to claim the next ticket, but the queue
+allows only one active ticket. Closing admission rejects future submissions and
+cancels client results without waiting for the OS call. The native worker keeps
+the resource until that call returns; unrelated supervisors are independent.
+This primitive does not yet route VM streams or change their explicit close API.
+
+Закрытый нативный супервизор отклоняет новые заявки и отменяет ожидаемые
+результаты, не дожидаясь системного вызова. В каждый момент очередь выдаёт
+только одну активную заявку. Тред удерживает ресурс до системного возврата;
+супервизоры разных ресурсов работают независимо. Подключение стримов VM и
+изменение их явного закрытия в этот слой не входят.
