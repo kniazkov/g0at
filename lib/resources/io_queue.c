@@ -36,6 +36,7 @@ struct io_ticket_t {
     io_kind_t kind;
     int status;
     size_t size;
+    void (*dispose)(void *);
     unsigned char data[];
 };
 
@@ -73,6 +74,14 @@ void destroy_io_queue(io_queue_t *queue) {
 }
 
 io_ticket_t *enqueue_io(io_queue_t *queue, io_kind_t kind, const void *bytes, size_t size) {
+    return enqueue_owned_io(queue, kind, bytes, size, NULL);
+}
+
+io_ticket_t *enqueue_owned_io(io_queue_t *queue,
+                              io_kind_t kind,
+                              const void *bytes,
+                              size_t size,
+                              void (*dispose)(void *)) {
     require_ok(lock_os_mutex(queue->mutex));
     if (queue->cancelled) {
         require_ok(unlock_os_mutex(queue->mutex));
@@ -84,6 +93,7 @@ io_ticket_t *enqueue_io(io_queue_t *queue, io_kind_t kind, const void *bytes, si
     ticket->queue = queue;
     ticket->kind = kind;
     ticket->size = size;
+    ticket->dispose = dispose;
     if (bytes && size)
         memcpy(ticket->data, bytes, size);
     /* Caller and queue each own a reference from publication onwards. */
@@ -101,6 +111,8 @@ io_ticket_t *enqueue_io(io_queue_t *queue, io_kind_t kind, const void *bytes, si
 void release_io_ticket(io_ticket_t *ticket) {
     if (atomic_fetch_sub(&ticket->owners, 1) == 1) {
         io_queue_t *queue = ticket->queue;
+        if (ticket->dispose)
+            ticket->dispose(ticket->data);
         FREE(ticket);
         atomic_fetch_sub(&queue->tickets, 1);
     }
@@ -167,6 +179,20 @@ bool wait_queued_io_observed(io_ticket_t *ticket,
 
 bool wait_queued_io(io_ticket_t *ticket, int *status) {
     return wait_queued_io_observed(ticket, status, NULL, NULL);
+}
+
+bool io_queue_has_active(io_queue_t *queue) {
+    require_ok(lock_os_mutex(queue->mutex));
+    bool active = queue->active != NULL;
+    require_ok(unlock_os_mutex(queue->mutex));
+    return active;
+}
+
+bool io_queue_has_work(io_queue_t *queue) {
+    require_ok(lock_os_mutex(queue->mutex));
+    bool work = queue->active || queue->head;
+    require_ok(unlock_os_mutex(queue->mutex));
+    return work;
 }
 
 bool cancel_io_queue(io_queue_t *queue) {

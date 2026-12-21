@@ -9,6 +9,7 @@
 #include "lib/files/io.h"
 #include "lib/files/standard_stream_backend.h"
 #include "lib/memory/allocate.h"
+#include "lib/resources/io_driver.h"
 #include "model/byte_array.h"
 #include "model/context.h"
 #include "model/resource_release.h"
@@ -379,6 +380,14 @@ int main(int argc, char **argv) {
     destroy_process(p);
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
         assert(fixtures[i].native.closes == 1);
+        io_supervisor_t *supervisor = fixtures[i].stream.io_supervisor;
+        if (supervisor) {
+            /* Stack-owned fixture, unlike the real stream vtable, must
+               explicitly settle native users before freeing its backing data. */
+            close_io_supervisor(supervisor);
+            wait_io_supervisor_idle(supervisor);
+            release_io_supervisor(supervisor);
+        }
         release_resource_control(fixtures[i].stream.control, NULL);
         assert(fixtures[i].native.disposals == 1);
     }

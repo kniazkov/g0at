@@ -25,6 +25,13 @@ void destroy_io_queue(io_queue_t *queue);
  * Returns one caller reference. A cancelled queue rejects new tickets.
  */
 io_ticket_t *enqueue_io(io_queue_t *queue, io_kind_t kind, const void *bytes, size_t size);
+/** Attach native cleanup to the copied ticket bytes. On rejection the caller
+ * still owns the input. Cleanup runs outside the queue lock on final release. */
+io_ticket_t *enqueue_owned_io(io_queue_t *queue,
+                              io_kind_t kind,
+                              const void *bytes,
+                              size_t size,
+                              void (*dispose)(void *));
 void release_io_ticket(io_ticket_t *ticket);
 
 /** Transfer the queue reference to the driver. Only one operation may be active. */
@@ -43,6 +50,9 @@ bool wait_queued_io_observed(io_ticket_t *ticket,
                              void *data);
 /** Irrevocably cancel this queue, without the driver/resource mutex. */
 bool cancel_io_queue(io_queue_t *queue);
+/** After cancellation this is a stable negative predicate. */
+bool io_queue_has_active(io_queue_t *queue);
+bool io_queue_has_work(io_queue_t *queue);
 
 /** Cancel only this ticket; its caller must still own a reference. */
 bool cancel_io_ticket(io_ticket_t *ticket);

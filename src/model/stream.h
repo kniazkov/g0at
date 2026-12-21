@@ -67,7 +67,8 @@ typedef struct {
     stream_kind_t kind;
     unsigned capabilities;
     resource_control_t *control;
-    const byte_stream_backend_t *bytes; /**< Immutable, outlives the stream. */
+    struct io_supervisor_t *io_supervisor; /**< Private native FIFO, initialized on first use. */
+    const byte_stream_backend_t *bytes;    /**< Immutable, outlives the stream. */
     /** Optionally translate the first explicit close failure to an owned Goat exception value. */
     object_t *(*close_error)(process_t *process, int status);
     /** Model-facing adapter, called under the execution lock. Returns an owned result.

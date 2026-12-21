@@ -7,6 +7,7 @@
 #include "encoded_stream.h"
 #include "lib/files/io.h"
 #include "lib/memory/allocate.h"
+#include "lib/resources/io_driver.h"
 #include "module_files.h"
 #include "standard_stream.h"
 #include "stream.h"
@@ -407,6 +408,131 @@ operation_result_t transfer_encoded_stream(stream_object_t *view,
     return result;
 }
 
+typedef struct {
+    const byte_stream_backend_t *backend;
+    byte_buffer_t bytes;
+    size_t read_size;
+    bool all;
+    bool ok;
+    int status;
+} byte_io_request_t;
+
+static byte_io_request_t *load_byte_request(const void *payload) {
+    byte_io_request_t *request;
+    memcpy(&request, payload, sizeof(request));
+    return request;
+}
+
+static void dispose_byte_request(void *payload) {
+    byte_io_request_t *request = load_byte_request(payload);
+    byte_buffer_destroy(&request->bytes);
+    FREE(request);
+}
+
+static int execute_byte_request(void *payload, io_kind_t kind, void *data, size_t size) {
+    if (size != sizeof(byte_io_request_t *))
+        abort();
+    byte_io_request_t *request = load_byte_request(data);
+    if (kind == IO_READ) {
+        bool *pending = standard_input_pending_lf(request->backend, payload);
+        if (pending)
+            *pending = false;
+        request->ok = read_bytes(request->backend,
+                                 payload,
+                                 request->read_size,
+                                 request->all,
+                                 &request->bytes,
+                                 &request->status);
+    } else if (kind == IO_WRITE)
+        request->ok =
+            write_bytes(request->backend, false, payload, &request->bytes, &request->status);
+    else {
+        request->status = request->backend->flush(payload);
+        request->ok = !request->status;
+    }
+    return 0;
+}
+
+typedef struct {
+    io_supervisor_t *supervisor;
+    byte_io_request_t *request;
+    io_kind_t kind;
+} byte_io_submission_t;
+
+static io_ticket_t *submit_byte_request(void *opaque) {
+    byte_io_submission_t *submission = opaque;
+    return submit_owned_supervised_io(submission->supervisor,
+                                      submission->kind,
+                                      &submission->request,
+                                      sizeof(submission->request),
+                                      dispose_byte_request);
+}
+
+static operation_result_t supervised_byte_transfer(stream_object_t *stream,
+                                                   stream_operation_t op,
+                                                   bool writing,
+                                                   byte_buffer_t *buffer,
+                                                   uint64_t size,
+                                                   thread_t *thread) {
+    process_t *process = thread->process;
+    if (!stream_is_open(stream))
+        return operation_exception(get_exception_invalid_operation());
+    if (!stream->io_supervisor)
+        stream->io_supervisor = create_io_supervisor(stream->control, execute_byte_request, -1);
+    module_initializer_pause_t pause = {0};
+    if (!stream->io_supervisor
+        || (os_mutex_depth(process->initialization_mutex)
+            && !pause_module_initializer(process, &pause)))
+        return operation_exception(get_exception_invalid_operation());
+
+    /* Move the snapshot to the ticket. A stopped waiter never inspects late
+       worker state and leaves all request bytes owned by the native driver. */
+    byte_io_request_t *request = ALLOC(sizeof(*request));
+    *request = (byte_io_request_t){.backend = stream->bytes,
+                                   .bytes = *buffer,
+                                   .read_size = size < chunk_size ? (size_t)size : chunk_size,
+                                   .all = op == STREAM_READ_ALL};
+    *buffer = (byte_buffer_t){0};
+    byte_io_submission_t submission = {stream->io_supervisor,
+                                       request,
+                                       op == STREAM_FLUSH ? IO_FLUSH
+                                       : writing          ? IO_WRITE
+                                                          : IO_READ};
+    io_ticket_t *ticket = NULL;
+    int status = -1;
+    bool completed = submit_process_io(thread, submit_byte_request, &submission, &ticket, &status);
+    resume_module_initializer(&pause);
+
+    operation_result_t result = operation_exception(get_exception_invalid_operation());
+    if (completed && !process_stop_requested(process)) {
+        /* Same-VM submissions require the execution lock we hold here.
+           A successful last request may retire only non-I/O housekeeping;
+           never wait for an active/pending ticket or on the stop path. */
+        settle_completed_io_supervisor(stream->io_supervisor);
+    }
+    if (completed && !status && !process_stop_requested(process)) {
+        if (!request->ok && request->status && request->backend->error)
+            result = operation_exception(request->backend->error(process, request->status));
+        else if (request->ok) {
+            if (writing) {
+                INCREF(&stream->base);
+                result = operation_success(&stream->base);
+            } else if (op == STREAM_READ_BYTE)
+                result = operation_success(
+                    request->bytes.length ? create_integer_object(process, request->bytes.data[0])
+                                          : get_null_object());
+            else
+                result =
+                    create_byte_array_literal(thread, request->bytes.data, request->bytes.length);
+        }
+    }
+    if (ticket)
+        release_io_ticket(ticket);
+    else
+        dispose_byte_request(&request);
+    return result;
+}
+
 operation_result_t perform_byte_stream_io(stream_object_t *stream,
                                           stream_operation_t op,
                                           object_t **args,
@@ -454,7 +580,10 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
         byte_buffer_destroy(&buffer);
         return result;
     }
-    operation_result_t result = native_transfer(stream, op, writing, &buffer, size, NULL, thread);
+    operation_result_t result =
+        stream->kind == STREAM_KIND_BYTE
+            ? supervised_byte_transfer(stream, op, writing, &buffer, size, thread)
+            : native_transfer(stream, op, writing, &buffer, size, NULL, thread);
     byte_buffer_destroy(&buffer);
     return result;
 invalid:

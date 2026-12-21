@@ -6,7 +6,7 @@
 
 #include "lib/memory/allocate.h"
 
-#include <stdatomic.h>
+#include <stdlib.h>
 
 typedef struct {
     io_ticket_t *ticket;
@@ -98,7 +98,9 @@ os_thread_status_t start_detached_io_driver(io_queue_t *queue,
 }
 
 struct io_supervisor_t {
-    _Atomic size_t owners;
+    size_t owners;
+    os_mutex_t *lifetime;
+    os_condition_t *idle;
     io_queue_t *queue;
     resource_control_t *control;
     io_driver_operation_t operation;
@@ -110,6 +112,11 @@ typedef struct {
     io_ticket_t *first;
 } io_supervisor_worker_t;
 
+static void require_thread_ok(os_thread_status_t status) {
+    if (status != OS_THREAD_OK)
+        abort();
+}
+
 io_supervisor_t *create_io_supervisor(resource_control_t *control,
                                       io_driver_operation_t operation,
                                       int failure_status) {
@@ -118,8 +125,16 @@ io_supervisor_t *create_io_supervisor(resource_control_t *control,
     io_queue_t *queue = create_io_queue();
     if (!queue)
         return NULL;
-    io_supervisor_t *supervisor = ALLOC(sizeof(*supervisor));
-    atomic_init(&supervisor->owners, 1);
+    io_supervisor_t *supervisor = CALLOC(sizeof(*supervisor));
+    if (create_os_mutex(&supervisor->lifetime) != OS_THREAD_OK
+        || create_os_condition(&supervisor->idle) != OS_THREAD_OK) {
+        require_thread_ok(destroy_os_condition(supervisor->idle));
+        require_thread_ok(destroy_os_mutex(supervisor->lifetime));
+        destroy_io_queue(queue);
+        FREE(supervisor);
+        return NULL;
+    }
+    supervisor->owners = 1;
     supervisor->queue = queue;
     supervisor->control = control;
     supervisor->operation = operation;
@@ -132,18 +147,56 @@ void close_io_supervisor(io_supervisor_t *supervisor) {
     (void)cancel_io_queue(supervisor->queue);
 }
 
+void close_io_supervisor_with_resource_owner(io_supervisor_t *supervisor,
+                                             resource_control_t *control) {
+    close_io_supervisor(supervisor);
+    if (io_queue_has_active(supervisor->queue))
+        return;
+    /* Admission is closed, so a worker can only be retiring. Hand the last
+       native resource reference back to ordinary model cleanup immediately. */
+    require_thread_ok(lock_os_mutex(supervisor->lifetime));
+    bool release = supervisor->control == control;
+    if (release)
+        supervisor->control = NULL;
+    require_thread_ok(unlock_os_mutex(supervisor->lifetime));
+    if (release)
+        release_resource_control(control, NULL);
+}
+
 void retain_io_supervisor(io_supervisor_t *supervisor) {
-    atomic_fetch_add(&supervisor->owners, 1);
+    require_thread_ok(lock_os_mutex(supervisor->lifetime));
+    ++supervisor->owners;
+    require_thread_ok(unlock_os_mutex(supervisor->lifetime));
 }
 
 void release_io_supervisor(io_supervisor_t *supervisor) {
-    if (atomic_fetch_sub(&supervisor->owners, 1) != 1)
+    require_thread_ok(lock_os_mutex(supervisor->lifetime));
+    size_t owners = --supervisor->owners;
+    if (owners == 1)
+        require_thread_ok(broadcast_os_condition(supervisor->idle));
+    require_thread_ok(unlock_os_mutex(supervisor->lifetime));
+    if (owners)
         return;
+    require_thread_ok(destroy_os_condition(supervisor->idle));
+    require_thread_ok(destroy_os_mutex(supervisor->lifetime));
     resource_cleanup_batch_t batch = {0};
-    release_resource_control(supervisor->control, &batch);
+    if (supervisor->control)
+        release_resource_control(supervisor->control, &batch);
     destroy_io_queue(supervisor->queue);
     FREE(supervisor);
     drain_resource_cleanup_batch(&batch);
+}
+
+void wait_io_supervisor_idle(io_supervisor_t *supervisor) {
+    require_thread_ok(lock_os_mutex(supervisor->lifetime));
+    while (supervisor->owners > 1)
+        require_thread_ok(wait_os_condition(supervisor->idle, supervisor->lifetime));
+    require_thread_ok(unlock_os_mutex(supervisor->lifetime));
+}
+
+void settle_completed_io_supervisor(io_supervisor_t *supervisor) {
+    if (!io_queue_has_work(supervisor->queue))
+        wait_io_supervisor_idle(supervisor);
 }
 
 static void *run_supervisor(void *opaque) {
@@ -172,7 +225,15 @@ static void *run_supervisor(void *opaque) {
 
 io_ticket_t *
 submit_supervised_io(io_supervisor_t *supervisor, io_kind_t kind, const void *buffer, size_t size) {
-    io_ticket_t *caller = enqueue_io(supervisor->queue, kind, buffer, size);
+    return submit_owned_supervised_io(supervisor, kind, buffer, size, NULL);
+}
+
+io_ticket_t *submit_owned_supervised_io(io_supervisor_t *supervisor,
+                                        io_kind_t kind,
+                                        const void *buffer,
+                                        size_t size,
+                                        void (*dispose)(void *)) {
+    io_ticket_t *caller = enqueue_owned_io(supervisor->queue, kind, buffer, size, dispose);
     if (!caller)
         return NULL;
     io_ticket_t *ticket;

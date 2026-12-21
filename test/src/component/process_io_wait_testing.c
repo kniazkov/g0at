@@ -6,7 +6,9 @@
 #include "common/module_compilation.h"
 #undef GOAT_NATIVE_OK
 #include "lib/memory/allocate.h"
+#include "lib/process/process_channel.h"
 #include "lib/resources/io_queue.h"
+#include "model/file_stream.h"
 #include "model/module_files.h"
 #include "model/thread.h"
 #include "vm/gc_protocol.h"
@@ -125,9 +127,111 @@ static void check(unsigned order) {
     destroy_io_queue(q);
 }
 
+typedef struct {
+    process_t *vm;
+    object_t *stream;
+    uintptr_t channel;
+    os_mutex_t *mutex;
+    os_condition_t *changed;
+    unsigned reads, closes, disposals;
+    bool stopped;
+} byte_wait_t;
+
+static int native_read(void *payload, uint8_t *out, size_t capacity, size_t *used) {
+    byte_wait_t *f = payload;
+    assert(capacity == 1);
+    assert(lock_os_mutex(f->mutex) == OS_THREAD_OK);
+    ++f->reads;
+    assert(signal_os_condition(f->changed) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
+    int status = read_process_channel(f->channel, out, capacity, child_deadline_after(10000));
+    *used = status == CHANNEL_OK ? capacity : 0;
+    return status == CHANNEL_OK ? 0 : status;
+}
+
+static int close_native_read(void *payload) {
+    byte_wait_t *f = payload;
+    close_process_channel(f->channel);
+    ++f->closes;
+    return 0;
+}
+
+static void dispose_native_read(void *payload) {
+    byte_wait_t *f = payload;
+    assert(lock_os_mutex(f->mutex) == OS_THREAD_OK);
+    ++f->disposals;
+    assert(signal_os_condition(f->changed) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
+}
+
+static const byte_stream_backend_t channel_backend = {.read = native_read};
+
+static void *run_native_read(void *opaque) {
+    byte_wait_t *f = opaque;
+    process_execution_enter(f->vm);
+    thread_t *entry = f->vm->main_thread;
+    gc_session_t session = {0};
+    gc_participant_t participant = {0};
+    assert(gc_session_begin(&session, f->vm, true));
+    assert(gc_participant_enter(&session, entry, &participant));
+    assert(gc_participant_block(&participant));
+    entry->gc_call_participant = &participant;
+    operation_result_t result =
+        perform_byte_stream_io((stream_object_t *)f->stream, STREAM_READ_BYTE, NULL, 0, entry);
+    f->stopped = result.is_exception && process_stop_code(f->vm) == 7;
+    DECREF(result.value);
+    entry->gc_call_participant = NULL;
+    assert(gc_participant_unblock(&participant));
+    assert(gc_participant_leave(&participant));
+    assert(gc_session_end(&session));
+    process_execution_leave(f->vm);
+    return NULL;
+}
+
+static void check_native_stop(void) {
+    uintptr_t pair[2];
+    assert(create_process_channel(pair));
+    byte_wait_t f = {.vm = create_process(), .channel = pair[0]};
+    assert(f.vm);
+    assert(create_os_mutex(&f.mutex) == OS_THREAD_OK);
+    assert(create_os_condition(&f.changed) == OS_THREAD_OK);
+    process_execution_enter(f.vm);
+    resource_control_t *control =
+        create_resource_control(&f, close_native_read, dispose_native_read);
+    assert(control);
+    f.stream = create_native_byte_stream(f.vm, control, &channel_backend, STREAM_READABLE, NULL);
+    process_execution_leave(f.vm);
+    os_thread_t *consumer;
+    assert(create_os_thread(&consumer, run_native_read, &f, 0) == OS_THREAD_OK);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    while (!f.reads)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    assert(request_process_stop(f.vm, 7));
+    /* If stop waits for the syscall, this join is caught by CTest timeout. */
+    assert(join_os_thread(consumer, NULL) == OS_THREAD_OK);
+    assert(destroy_os_thread(consumer) == OS_THREAD_OK);
+    assert(f.stopped);
+    destroy_process(f.vm);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    assert(!f.disposals && f.reads == 1);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    finish_target(create_process());
+    assert(write_process_channel(pair[1], "L", 1, child_deadline_after(10000)) == CHANNEL_OK);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    while (!f.disposals)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(f.disposals == 1 && f.closes == 1 && f.reads == 1);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    close_process_channel(pair[1]);
+    assert(destroy_os_condition(f.changed) == OS_THREAD_OK);
+    assert(destroy_os_mutex(f.mutex) == OS_THREAD_OK);
+}
+
 int main(void) {
     size_t before = get_allocated_memory_size();
     for (unsigned order = 0; order < 3; ++order)
         check(order);
     assert(get_allocated_memory_size() == before);
+    check_native_stop();
 }

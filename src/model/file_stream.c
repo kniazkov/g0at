@@ -8,6 +8,7 @@
 #include "gc_refcount.h"
 #include "lib/files/file_backend.h"
 #include "lib/memory/allocate.h"
+#include "lib/resources/io_driver.h"
 #include "lib/strings/string_ext.h"
 #include "module_files.h"
 #include "resource_release.h"
@@ -126,7 +127,12 @@ static const byte_stream_backend_t bytes = {.read = read_bytes,
                                             .flush = flush_file};
 
 static void release(object_t *obj) {
-    release_model_resource(obj->process, &((file_stream_t *)obj)->stream.control);
+    stream_object_t *stream = &((file_stream_t *)obj)->stream;
+    if (stream->io_supervisor) {
+        close_io_supervisor_with_resource_owner(stream->io_supervisor, stream->control);
+        release_io_supervisor(stream->io_supervisor);
+    }
+    release_model_resource(obj->process, &stream->control);
     remove_object_from_list(&obj->process->objects, obj);
     FREE(obj);
 }

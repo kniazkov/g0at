@@ -211,3 +211,10 @@ bool wait_for_other_process(thread_t *thread,
 struct io_ticket_t;
 /** The caller owns the ticket through this reviewed wait. False leaves status unchanged. */
 bool wait_for_process_io(thread_t *thread, struct io_ticket_t *ticket, int *status);
+/** Submit only after the VM can publish an interruptible wait. The caller
+ * releases any returned ticket, including a result discarded by stop. */
+bool submit_process_io(thread_t *thread,
+                       struct io_ticket_t *(*submit)(void *),
+                       void *data,
+                       struct io_ticket_t **ticket,
+                       int *status);
