@@ -499,6 +499,40 @@ bool format_metadata_normalize(yyjson_mut_doc *doc,
         EACH(functions, i, n, item) {
             REQUIRE(yyjson_mut_get_uint(GET(item, "file")) < yyjson_mut_arr_size(files),
                     "function file");
+            yyjson_mut_val *plans = GET(item, "localHelperRequirements");
+            size_t pi, pn;
+            yyjson_mut_val *plan;
+            EACH(plans, pi, pn, plan) {
+                yyjson_mut_val *args = GET(plan, "argumentTypes");
+                REQUIRE(yyjson_mut_arr_size(args) == yyjson_mut_arr_size(GET(item, "parameters")),
+                        "helper requirement arity");
+                for (size_t prior = 0; prior < pi; ++prior)
+                    REQUIRE(
+                        !yyjson_mut_equals(args,
+                                           GET(yyjson_mut_arr_get(plans, prior), "argumentTypes")),
+                        "duplicate helper requirement signature");
+                yyjson_mut_val *helpers = GET(plan, "localHelpers");
+                size_t hi, hn;
+                yyjson_mut_val *h;
+                EACH(helpers, hi, hn, h) {
+                    uint64_t id = yyjson_mut_get_uint(GET(h, "functionId"));
+                    bool found = false;
+                    size_t bi, bn;
+                    yyjson_mut_val *binding;
+                    EACH(functions, bi, bn, binding) {
+                        if (id == yyjson_mut_get_uint(GET(binding, "functionId")))
+                            found = binding != item
+                                    && yyjson_mut_equals(GET(item, "file"), GET(binding, "file"));
+                    }
+                    REQUIRE(found, "helper function must belong to caller file");
+                    for (size_t prior = 0; prior < hi; ++prior) {
+                        yyjson_mut_val *other = yyjson_mut_arr_get(helpers, prior);
+                        REQUIRE(!yyjson_mut_equals(GET(other, "name"), GET(h, "name"))
+                                    && yyjson_mut_get_uint(GET(other, "functionId")) != id,
+                                "duplicate helper evidence");
+                    }
+                }
+            }
             yyjson_mut_val *analysis = GET(item, "analysis");
             if (analysis) {
                 if (!format_analysis(doc,

@@ -386,6 +386,14 @@ install_test_module(scenario_run_t *r, project_t project, const char *name, byte
 static void verify_ordinary_import_body(scenario_run_t *r,
                                         configuration_t *c,
                                         module_execution_suite_t *suite) {
+    project_t locals = project(r, c, suite, "locals-without-imports");
+    build(r, c, locals, "off", "descriptor", c->compiler, true);
+    const yyjson_val *local_meta = metadata(r, read_bytes(r, locals.output));
+    REQUIRE(!yyjson_arr_size(yyjson_obj_get(local_meta, "dependencies")));
+    size_t li, ln;
+    const yyjson_val *local;
+    yyjson_arr_foreach(yyjson_obj_get(local_meta, "functions"), li, ln, local)
+        REQUIRE(!yyjson_obj_get(local, "localHelperRequirements"));
     project_t provider = project(r, c, suite, "forward-provider");
     build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
     project_t app = project(r, c, suite, "forward-consumer");
@@ -406,6 +414,33 @@ static void verify_ordinary_import_body(scenario_run_t *r,
     const yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
     const yyjson_val *slots = yyjson_obj_get(yyjson_arr_get(plans, 0), "slots");
     REQUIRE(yyjson_arr_size(plans) == 1 && yyjson_arr_size(slots) == 3);
+    const yyjson_val *externals = yyjson_obj_get(meta, "externals");
+    uint64_t wrapper_id =
+        yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(externals, "viaHelper"), "functionId"));
+    uint64_t helper_id =
+        yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(externals, "f"), "functionId"));
+    const yyjson_val *functions = yyjson_obj_get(meta, "functions");
+    REQUIRE(wrapper_id != 0 && helper_id != 0 && wrapper_id != helper_id);
+    size_t fi, fn;
+    const yyjson_val *function;
+    size_t evidenced = 0;
+    yyjson_arr_foreach(functions, fi, fn, function) {
+        if (yyjson_get_uint(yyjson_obj_get(function, "functionId")) != wrapper_id)
+            continue;
+        const yyjson_val *summaries = yyjson_obj_get(function, "localHelperRequirements");
+        size_t si, sn;
+        const yyjson_val *summary;
+        yyjson_arr_foreach(summaries, si, sn, summary) {
+            const yyjson_val *helpers = yyjson_obj_get(summary, "localHelpers");
+            if (!helpers)
+                continue;
+            const yyjson_val *binding = yyjson_arr_get(helpers, 0);
+            REQUIRE(yyjson_arr_size(helpers) == 1 && !strcmp(field(r, binding, "name"), "f"));
+            REQUIRE(yyjson_get_uint(yyjson_obj_get(binding, "functionId")) == helper_id);
+            ++evidenced;
+        }
+    }
+    REQUIRE(evidenced == 1); /* The mixed real/integer signature is not proven. */
     /* The proof-only helper analysis must not add a second persisted plan. */
     const yyjson_val *exported_f = yyjson_obj_get(yyjson_obj_get(meta, "externals"), "f");
     REQUIRE(yyjson_get_uint(yyjson_obj_get(yyjson_arr_get(plans, 0), "functionId"))

@@ -453,6 +453,14 @@ nor emits metadata or C for the helper path; native admission still uses the
 existing direct plan. A missing, dynamic or mutable binding, recursion, or an
 unsupported body rejects the entire helper plan.
 
+A function record may contain optional `localHelperRequirements` for exact scalar
+argument kinds. Each requirement lists `localHelpers` binding records
+(`name`, `functionId`) in first-use order, with duplicate bindings removed.
+The referenced compiled functions must exist in the same declaring file as the
+caller and cannot be the caller itself. Missing metadata in old archives is
+valid. The metadata does not prove that the cell has been initialized, does not
+grant native admission, and does not change the ABI.
+
 ## Native descriptor and calling ABI
 
 Export the data symbol `goat_module_descriptor_v1`, not a query function. It is a
