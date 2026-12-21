@@ -47,8 +47,12 @@ static const node_t *declaring_unit(const node_t *function) {
     const node_t *decl = function->parent;
     const node_t *statement = decl ? decl->parent : NULL;
     const node_t *unit = statement ? statement->parent : NULL;
-    return decl && decl->vtbl->type == NODE_CONSTANT_DECLARATOR && unit && !unit->parent ? unit
-                                                                                         : NULL;
+    /* Lazy declarations keep normal VM first-read semantics, even if the
+       initializer is syntactically a function literal. */
+    if (!decl || decl->vtbl->type != NODE_CONSTANT_DECLARATOR || ((const declarator_t *)decl)->lazy
+        || !unit || unit->parent)
+        return NULL;
+    return unit;
 }
 
 static bool adopt_result(plan_function_t *frame,
@@ -147,7 +151,7 @@ static bool collect_call(arena_t *arena,
         || frame->helper_depth == IMPORT_PLAN_MAX_HELPER_DEPTH)
         return false;
     const variable_t *variable = (const variable_t *)callee;
-    if (!variable->declarator || variable->dynamic_lookup)
+    if (!variable->declarator || variable->dynamic_lookup || variable->declarator->lazy)
         return false;
     const node_t *decl = &variable->declarator->base;
     if (!decl->vtbl || decl->vtbl->type != NODE_CONSTANT_DECLARATOR

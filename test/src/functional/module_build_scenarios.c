@@ -540,6 +540,96 @@ static void verify_ordinary_import_body(scenario_run_t *r,
     }
 }
 
+static void verify_helper_compatibility(scenario_run_t *r,
+                                        configuration_t *c,
+                                        module_execution_suite_t *suite,
+                                        bool native_provider) {
+    project_t provider = project(r, c, suite, "forward-provider");
+    build(r, c, provider, native_provider ? "descriptor" : "off", "descriptor", c->compiler, true);
+    bytes_t library = read_bytes(r, provider.output);
+    REQUIRE(!!yyjson_arr_size(yyjson_obj_get(metadata(r, library), "native")) == native_provider);
+    project_t app = project(r, c, suite, "forward-consumer");
+    install_test_module(r, app, "provider", library);
+    const char *source =
+        native_provider
+            ? "const warm=import \"provider@1\";"
+              "external eager=func(a,b){return (import \"provider@1\").combine(a,b);};"
+              "lazy const helper=func(a,b){return (import \"provider@1\").combine(a,b);};"
+              "external viaHelper=func(a,b){return helper(a,b);};"
+              "lazy const fileAlias=import \"provider@1\";"
+              "external viaFile=func(a,b){return fileAlias.combine(a,b);};"
+              "external viaLocal=func(a,b){lazy const localAlias=import \"provider@1\";"
+              "return localAlias.combine(a,b);};"
+              "const mark=func(){println(\"LAZY\");return 17;}; lazy const pending=mark();"
+              "println(eager(1,2)); println(viaHelper(3,4));"
+              "println(viaLocal(5,6)); println(viaFile(7,8));"
+              "println(\"AFTER\"); println(pending); println(pending);"
+            : "external walk=func(a,b,n){if(n==0)return (import \"provider@1\").combine(a,b);"
+              "return relay(a,b,n-1);};"
+              "const relay=func(a,b,n){return walk(a,b,n);};"
+              "println(walk(6,1,2));";
+    module_execution_put(app.project, "main.goat", source);
+    build(r, c, app, native_provider ? "descriptor" : "off", "descriptor", c->compiler, true);
+    const yyjson_val *meta = metadata(r, read_bytes(r, app.output));
+    const yyjson_val *native = yyjson_obj_get(meta, "native");
+    if (native_provider) {
+        const yyjson_val *variant = yyjson_arr_get(native, 0);
+        const yyjson_val *specs = yyjson_obj_get(variant, "specializations");
+        const yyjson_val *eager = yyjson_obj_get(yyjson_obj_get(meta, "externals"), "eager");
+        const yyjson_val *eager_id = yyjson_obj_get(eager, "functionId");
+        REQUIRE(yyjson_arr_size(specs) == 1);
+        REQUIRE(yyjson_equals(yyjson_obj_get(yyjson_arr_get(specs, 0), "functionId"), eager_id));
+        /* Generic analysis may still report a dependency; it is not admission. */
+        const yyjson_val *plans = yyjson_obj_get(variant, "importRequirements");
+        size_t pi, pn;
+        const yyjson_val *plan;
+        size_t admitted = 0;
+        yyjson_arr_foreach(plans, pi, pn, plan) {
+            REQUIRE(!yyjson_obj_get(plan, "requiresLocalHelpers"));
+            const yyjson_val *slot = yyjson_arr_get(yyjson_obj_get(plan, "slots"), 0);
+            admitted += yyjson_obj_get(slot, "member") != NULL;
+        }
+        REQUIRE(admitted == 1);
+    } else {
+        REQUIRE(!yyjson_arr_size(native));
+    }
+    const char *runner = language_join(r,
+                                       c->directory,
+#ifdef _WIN32
+                                       "goat.exe"
+#else
+                                       "goat"
+#endif
+    );
+    const char *report = language_join(r, module_execution_root(app.project), "helper-native.txt");
+    const char *paths[] = {app.descriptor, app.output};
+    const char *expected = native_provider
+                               ? "INIT\n4\n1\n12\n3\n34\n5\n56\n7\n78\nAFTER\nLAZY\n17\n17\n"
+                               : "INIT\n4\n6\n61\n";
+    for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
+        scenario_command_result_t vm = run_goat(r, runner, paths[i], "off", NULL);
+        scenario_command_result_t candidate = run_goat(r, runner, paths[i], "auto", report);
+        REQUIRE(!vm.exit_code && !candidate.exit_code);
+        scenario_require_bytes(r,
+                               "helper VM",
+                               expected,
+                               strlen(expected),
+                               vm.out,
+                               vm.out_size,
+                               true);
+        scenario_require_bytes(r,
+                               "helper auto",
+                               expected,
+                               strlen(expected),
+                               candidate.out,
+                               candidate.out_size,
+                               true);
+        bytes_t stats = read_bytes(r, report);
+        REQUIRE(contains(stats, native_provider ? "attempts=5" : "attempts=0"));
+        REQUIRE(contains(stats, "retries=0"));
+    }
+}
+
 static void
 verify_facade_forwarder(scenario_run_t *r, configuration_t *c, module_execution_suite_t *suite) {
     project_t provider = project(r, c, suite, "forward-provider");
@@ -1017,6 +1107,10 @@ static void run(scenario_run_t *r, void *arg) {
         binary(r, c, p.output, "42\n");
     } else if (!strcmp(which, "ordinary-import-body")) {
         verify_ordinary_import_body(r, c, suite);
+    } else if (!strcmp(which, "lazy-import-guards")) {
+        verify_helper_compatibility(r, c, suite, true);
+    } else if (!strcmp(which, "missing-helper-service")) {
+        verify_helper_compatibility(r, c, suite, false);
     } else if (!strcmp(which, "facade-forwarder")) {
         verify_facade_forwarder(r, c, suite);
     } else if (!strcmp(which, "receiver-proof")) {
@@ -1106,7 +1200,9 @@ int main(int argc, char **argv) {
                                    "file-alias-forwarder",
                                    "receiver-proof",
                                    "facade-forwarder",
-                                   "ordinary-import-body"};
+                                   "ordinary-import-body",
+                                   "lazy-import-guards",
+                                   "missing-helper-service"};
 
             enum {
                 COUNT = sizeof(names) / sizeof(names[0])
