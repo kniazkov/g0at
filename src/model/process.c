@@ -242,13 +242,27 @@ static bool wait_at_stop_boundary(thread_t *thread,
                                   bool (*wait)(void *, void *),
                                   void *data,
                                   void *result,
-                                  bool (*prepare)(void *)) {
+                                  bool (*prepare)(void *),
+                                  bool direct_input,
+                                  const module_initializer_pause_t *input_pause) {
     process_t *process = thread->process;
     size_t depth = os_mutex_depth(process->execution_mutex);
     if (!depth || process_stop_requested(process))
         return false;
     gc_participant_t *publication = gc_call_wait_begin(thread);
-    if (!publication && (process->gc_session || depth != 1 || thread->initialization_depth))
+    bool known_host_frame = direct_input && thread->direct_host_input_wait && depth == 2
+                            && !os_mutex_depth(process->initialization_mutex);
+    /* The native input path can also prove that its current initializer has
+       released the gate. Do not infer permission from recursion depth alone. */
+    bool parked_initializer = direct_input && input_pause
+                              && process->initializer_pause == input_pause
+                              && input_pause->process == process && thread->initialization_depth
+                              && depth == 1 + thread->initialization_depth
+                              && !os_mutex_depth(process->initialization_mutex);
+    if (!publication
+        && (process->gc_session
+            || (!parked_initializer
+                && ((depth != 1 && !known_host_frame) || thread->initialization_depth))))
         return false;
     /* Start native work only after the VM has accepted the GC/stop boundary. */
     if (prepare && !prepare(data)) {
@@ -282,8 +296,14 @@ bool wait_for_other_process(thread_t *thread,
     if (!target || !outcome)
         return false;
     process_waiter_t ticket = register_process_waiter(target);
-    bool completed =
-        wait_at_stop_boundary(thread, cancel_completion, wait_completion, &ticket, outcome, NULL);
+    bool completed = wait_at_stop_boundary(thread,
+                                           cancel_completion,
+                                           wait_completion,
+                                           &ticket,
+                                           outcome,
+                                           NULL,
+                                           false,
+                                           NULL);
     unregister_process_waiter(&ticket);
     return completed;
 }
@@ -297,7 +317,15 @@ static bool wait_io(void *ticket, void *status) {
 }
 
 bool wait_for_process_io(thread_t *thread, io_ticket_t *ticket, int *status) {
-    return ticket && wait_at_stop_boundary(thread, cancel_io_wait, wait_io, ticket, status, NULL);
+    return ticket
+           && wait_at_stop_boundary(thread,
+                                    cancel_io_wait,
+                                    wait_io,
+                                    ticket,
+                                    status,
+                                    NULL,
+                                    false,
+                                    NULL);
 }
 
 typedef struct {
@@ -326,14 +354,18 @@ bool submit_process_io(thread_t *thread,
                        io_ticket_t *(*submit)(void *),
                        void *data,
                        io_ticket_t **ticket,
-                       int *status) {
+                       int *status,
+                       bool direct_input,
+                       const module_initializer_pause_t *input_pause) {
     process_io_submission_t submission = {.submit = submit, .data = data};
     bool completed = wait_at_stop_boundary(thread,
                                            cancel_io_submission,
                                            wait_io_submission,
                                            &submission,
                                            status,
-                                           prepare_io_submission);
+                                           prepare_io_submission,
+                                           direct_input,
+                                           input_pause);
     *ticket = submission.ticket;
     return completed;
 }

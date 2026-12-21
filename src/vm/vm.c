@@ -438,6 +438,8 @@ static bool wait_for_lazy(runtime_t *runtime, thread_t *thread, lazy_binding_t *
     thread->waiting_lazy = binding;
     if (token && (!gc_participant_unblock(token) || !gc_participant_publish(token)))
         abort();
+    if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
+        abort();
     while (binding->owner && !binding->owner->finished && !process_stop_requested(process)
            && !process->native_failed)
         if (wait_os_condition(process->threads_changed, process->execution_mutex) != OS_THREAD_OK)
@@ -2046,7 +2048,15 @@ execute_module_file(module_file_t *file, context_t *frame, void *data, exception
     if (reviewed && thread->process->resource_cleanup_enabled
         && reviewed_cleanup_depth(thread, runtime->gc_extra_lock_depth))
         outer_cleanup = pause_resource_release_scope(thread->process);
+    bool saved_direct_input = thread->direct_host_input_wait;
+    /* Only this particular outer direct frame owns the extra lock depth.
+       Nested module execution must not inherit the host input admission. */
+    thread->direct_host_input_wait = execution->direct_entry && !initializer
+                                     && !thread->process->gc_session
+                                     && os_mutex_depth(thread->process->execution_mutex) == 2
+                                     && !os_mutex_depth(thread->process->initialization_mutex);
     execute_instructions(runtime, thread, false);
+    thread->direct_host_input_wait = saved_direct_input;
     resume_resource_release_scope(outer_cleanup);
     if (direct_cleanup) {
         process_execution_enter(thread->process);
