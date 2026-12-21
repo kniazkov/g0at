@@ -866,6 +866,18 @@ bool matches_native_module_method(const object_t *function,
            && module_body_ignores_receiver(files, dynamic);
 }
 
+bool matches_native_local_helper(const object_t *function,
+                                 module_files_t *files,
+                                 module_file_t *file,
+                                 uint32_t function_id) {
+    if (!function || function->vtbl != &dynamic_vtbl || !files || !file || !function_id)
+        return false;
+    const object_dynamic_function_t *dynamic = (const object_dynamic_function_t *)function;
+    return !dynamic->native_disabled && dynamic->access.module == module_files_identity(files)
+           && dynamic->access.file_id == module_file_id(file) && dynamic->function_id == function_id
+           && dynamic->closure == module_file_scope(file);
+}
+
 bool function_accepts_gc_participant(const object_t *function) {
     if (function->vtbl == &dynamic_vtbl)
         return true;

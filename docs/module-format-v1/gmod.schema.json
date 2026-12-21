@@ -876,6 +876,9 @@
             ]
           }
         },
+        "requiresLocalHelpers": {
+          "const": true
+        },
         "slots": {
           "type": "array",
           "items": {

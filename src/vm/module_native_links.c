@@ -17,7 +17,9 @@
 typedef struct {
     native_link_definition_t definition;
     const yyjson_val *spec;
+    const yyjson_val *plan;
     const yyjson_val *slots;
+    const yyjson_val *helpers;
     module_native_entry_t entry;
 } link_node_t;
 
@@ -54,7 +56,7 @@ static const yyjson_val *find_spec(const yyjson_val *variant, uint32_t specializ
     return NULL;
 }
 
-static const yyjson_val *find_slots(const yyjson_val *variant, const yyjson_val *spec) {
+static const yyjson_val *find_import_plan(const yyjson_val *variant, const yyjson_val *spec) {
     const yyjson_val *requirements = yyjson_obj_get(variant, "importRequirements");
     const yyjson_val *signature = yyjson_obj_get(spec, "signature");
     for (size_t i = 0; i < yyjson_arr_size(requirements); ++i) {
@@ -62,7 +64,7 @@ static const yyjson_val *find_slots(const yyjson_val *variant, const yyjson_val 
         if (id(plan, "functionId") == id(spec, "functionId")
             && yyjson_equals(yyjson_obj_get(plan, "argumentTypes"),
                              yyjson_obj_get(signature, "arguments")))
-            return yyjson_obj_get(plan, "slots");
+            return plan;
     }
     return NULL;
 }
@@ -172,6 +174,63 @@ enum {
 static const yyjson_val *module_metadata(const module_snapshot_t *snapshot, size_t module) {
     return yyjson_doc_get_root(goat_module_container_metadata(
         validated_module_container(module_snapshot_module(snapshot, module))));
+}
+
+static const yyjson_val *
+local_helpers(const module_snapshot_t *snapshot, size_t owner, const yyjson_val *plan) {
+    const yyjson_val *functions = yyjson_obj_get(module_metadata(snapshot, owner), "functions");
+    uint32_t caller = id(plan, "functionId");
+    for (size_t i = 0; i < yyjson_arr_size(functions); ++i) {
+        const yyjson_val *function = yyjson_arr_get(functions, i);
+        if (id(function, "functionId") != caller)
+            continue;
+        const yyjson_val *requirements = yyjson_obj_get(function, "localHelperRequirements");
+        for (size_t j = 0; j < yyjson_arr_size(requirements); ++j) {
+            const yyjson_val *requirement = yyjson_arr_get(requirements, j);
+            if (yyjson_equals(yyjson_obj_get(plan, "argumentTypes"),
+                              yyjson_obj_get(requirement, "argumentTypes")))
+                return yyjson_obj_get(requirement, "localHelpers");
+        }
+        break;
+    }
+    return NULL;
+}
+
+static bool initialized_local_helpers(module_snapshot_t *snapshot,
+                                      size_t owner,
+                                      uint32_t caller_id,
+                                      const yyjson_val *helpers) {
+    if (!yyjson_arr_size(helpers))
+        return false;
+    module_files_t *files = module_snapshot_files(snapshot, owner);
+    const bytecode_t *code = module_files_bytecode(files);
+    if (!code)
+        return false;
+    const bytecode_function_t *caller = NULL;
+    for (size_t i = 0; i < code->function_count; ++i)
+        if (code->functions[i].id == caller_id) {
+            caller = code->functions + i;
+            break;
+        }
+    module_file_t *file = caller ? module_files_get(files, caller->file) : NULL;
+    if (module_file_state(file) != MODULE_FILE_INITIALIZED)
+        return false;
+    object_t *scope = module_file_scope(file);
+    for (size_t i = 0; i < yyjson_arr_size(helpers); ++i) {
+        const yyjson_val *helper = yyjson_arr_get(helpers, i);
+        const yyjson_val *name = yyjson_obj_get(helper, "name");
+        string_value_t value = decode_utf8_n(yyjson_get_str(name), yyjson_get_len(name));
+        object_t *key = create_string_object(module_snapshot_process(snapshot), value);
+        const field_cell_t *cell = get_own_field_cell(scope, key);
+        DECREF(key);
+        /* The cell uses the bytecode declaration unit, not the live module identity.
+           Never fall through to a prototype, another file or a replaced object. */
+        if (!cell || !cell->is_constant || cell->pending_initialization
+            || cell->file_id != caller->file || cell->binding_unit != code->declaration_unit
+            || !matches_native_local_helper(cell->object, files, file, id(helper, "functionId")))
+            return false;
+    }
+    return true;
 }
 
 static size_t import_hop(const module_snapshot_t *snapshot, size_t owner, const yyjson_val *hop) {
@@ -307,7 +366,8 @@ static void add_node(link_node_t *node,
                      const yyjson_val *variant,
                      const yyjson_val *spec) {
     node->spec = spec;
-    node->slots = find_slots(variant, spec);
+    node->plan = find_import_plan(variant, spec);
+    node->slots = yyjson_obj_get(node->plan, "slots");
     node->definition.signature = signature(scratch, index, spec);
 }
 
@@ -323,7 +383,7 @@ module_link_status_t prepare_native_import_links(module_snapshot_t *snapshot,
                                                  void *state,
                                                  module_native_entry_t *out) {
     const yyjson_val *root = find_spec(variants[origin], specialization);
-    if (!root || !find_slots(variants[origin], root))
+    if (!root || !find_import_plan(variants[origin], root))
         return MODULE_LINK_UNUSED;
     if (!mandatory_services)
         return MODULE_LINK_UNAVAILABLE;
@@ -345,8 +405,21 @@ module_link_status_t prepare_native_import_links(module_snapshot_t *snapshot,
     for (size_t head = 0; head < count; ++head) {
         link_node_t *node = nodes + head;
         size_t length = yyjson_arr_size(node->slots);
-        if (!length)
+        bool expects_helpers = yyjson_is_true(yyjson_obj_get(node->plan, "requiresLocalHelpers"));
+        if (!length) {
+            if (expects_helpers) {
+                status = MODULE_LINK_INVALID;
+                goto done;
+            }
             continue;
+        }
+        size_t owner_node = node->definition.signature.module;
+        const yyjson_val *helpers = local_helpers(snapshot, owner_node, node->plan);
+        if (expects_helpers != (yyjson_arr_size(helpers) != 0)) {
+            status = MODULE_LINK_INVALID;
+            goto done;
+        }
+        node->helpers = helpers;
         native_link_signature_t *imports = alloc_from_arena(scratch, length * sizeof(*imports));
         node->definition.import_count = length;
         node->definition.imports = imports;
@@ -387,6 +460,16 @@ module_link_status_t prepare_native_import_links(module_snapshot_t *snapshot,
         status = MODULE_LINK_READY;
         for (size_t i = 0; i < count; ++i) {
             const link_node_t *node = nodes + i;
+            /* Check live readiness only after the whole static closure has
+               passed. A cold cell must not hide a later signature error. */
+            if (node->helpers
+                && !initialized_local_helpers(snapshot,
+                                              node->definition.signature.module,
+                                              id(node->spec, "functionId"),
+                                              node->helpers)) {
+                status = MODULE_LINK_DEFERRED;
+                goto done;
+            }
             for (size_t j = 0; j < node->definition.import_count; ++j) {
                 size_t provider = node->definition.imports[j].module;
                 const yyjson_val *slot = yyjson_arr_get(node->slots, j);

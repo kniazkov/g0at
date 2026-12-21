@@ -56,6 +56,12 @@ bool matches_native_module_method(const object_t *function,
                                   module_files_t *files,
                                   const object_t *receiver,
                                   uint32_t function_id);
+/** Exact same-file dynamic closure identity for the local helper guard.
+ * Unlike a foreign method check this does not assert receiver independence. */
+bool matches_native_local_helper(const object_t *function,
+                                 module_files_t *files,
+                                 module_file_t *file,
+                                 uint32_t function_id);
 /** @brief Immutable logical metadata, borrowed for the process lifetime. */
 string_view_t module_files_name(const module_files_t *files);
 string_view_t module_files_version(const module_files_t *files);
