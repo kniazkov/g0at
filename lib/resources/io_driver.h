@@ -31,3 +31,17 @@ os_thread_status_t start_detached_io_driver(io_queue_t *queue,
                                             int failure_status,
                                             void (*settled)(void *),
                                             void *settled_data);
+
+typedef struct io_supervisor_t io_supervisor_t;
+
+/** Own a FIFO and one native resource. The callback must not touch the VM. */
+io_supervisor_t *create_io_supervisor(resource_control_t *control,
+                                      io_driver_operation_t operation,
+                                      int failure_status);
+/** Close admission and cancel queued results without waiting for native I/O. */
+void close_io_supervisor(io_supervisor_t *supervisor);
+/** Each caller keeps its supervisor reference until its ticket is released. */
+void retain_io_supervisor(io_supervisor_t *supervisor);
+void release_io_supervisor(io_supervisor_t *supervisor);
+io_ticket_t *
+submit_supervised_io(io_supervisor_t *supervisor, io_kind_t kind, const void *buffer, size_t size);
