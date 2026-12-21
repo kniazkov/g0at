@@ -91,3 +91,38 @@ a ticket is queued, an OS call is active, or stop discarded the result.
 При обычном завершении перед выдачей результата VM даёт простаивающему
 супервизору завершить служебную работу. Эта граница не ждёт поставленную
 заявку или активный системный вызов и пропускается после остановки VM.
+
+### VM text operations / Текстовые операции VM
+
+A native encoding view owns a reference-counted LF and line-ending state. Its
+queued requests keep that state and their output/decoder buffers alive without
+retaining a model object. The view FIFO serializes text operations; the shared
+resource lease orders aliases. Managed views continue to run synchronously.
+
+The `input()` builtin retains its existing host behavior: stdout flush releases
+its lease before stdin acquires one, with no pair of resource locks held.
+Interruptible builtin input is separate from this text-view route. The print
+builtin and native print ABI keep their existing output path.
+
+Explicit close still reports flush and close errors in their original order.
+During stop/teardown an implicit close marks the shared resource closing at
+once, but if an alias holds its native lease the lease adopts the cleanup
+rather than making VM teardown wait. Idle implicit close still uses the
+ordinary model cleanup batch. The closing callback runs only after the lease
+releases its lock.
+
+Нативные заявки текстового вида удерживают собственные буферы и состояние
+перевода строки, а не объекты VM. FIFO упорядочивает запросы одного вида;
+общий lease сериализует операции разных видов над тем же ресурсом. Стримы
+памяти работают как раньше.
+
+Встроенный `input()` работает по-прежнему: flush stdout отдаёт lease до
+получения lease stdin, две блокировки ресурсов одновременно не удерживаются.
+Прерываемый ввод этой встроенной функции реализуется отдельно. Встроенная
+печать и её нативный ABI не меняются.
+
+Явное закрытие по-прежнему сообщает ошибки flush и close в прежнем порядке.
+При остановке неявное закрытие сразу запрещает новые операции над общим
+ресурсом. Если lease ещё удерживается, его тред забирает отложенную очистку;
+VM не ждёт позднего возврата. Свободный ресурс закрывается через обычную
+очередь очистки модели.

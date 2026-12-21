@@ -8,6 +8,14 @@
 #include "lib/threads/os_thread.h"
 #include "stream.h"
 
+typedef struct encoded_native_state_t encoded_native_state_t;
+/** Native configuration is held by either the view or its queued operation. */
+encoded_native_state_t *retain_encoded_native_state(stream_object_t *view);
+void release_encoded_native_state(encoded_native_state_t *state);
+bool *encoded_native_pending_lf(encoded_native_state_t *state);
+void set_native_encoded_ending(encoded_native_state_t *state, const byte_buffer_t *ending);
+bool append_native_encoded_ending(encoded_native_state_t *state, byte_buffer_t *bytes);
+
 void initialize_encoded_stream_vtbl(const object_vtbl_t *prototype);
 bool is_encoded_stream(const stream_object_t *stream);
 /** Private gate of a text view; NULL for other streams. Native callers wait outside the VM. */

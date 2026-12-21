@@ -12,13 +12,16 @@
 #include <stdlib.h>
 
 struct resource_control_t {
-    atomic_size_t references;       /**< Owners, active leases, and queued-task reference. */
-    atomic_int state;               /**< Publication of close ownership and its immutable result. */
-    os_mutex_t *mutex;              /**< Serializes operations and the close callback. */
-    os_condition_t *changed;        /**< Notifies close completion. */
-    resource_control_t *lower;      /**< Strong native dependency, fixed at construction. */
-    void *payload;                  /**< Owned native state. */
-    resource_cleanup_close_t close; /**< One attempt; no model callbacks. */
+    atomic_size_t references; /**< Owners, active leases, and queued-task reference. */
+    atomic_int state;         /**< Publication of close ownership and its immutable result. */
+    os_mutex_t *mutex;        /**< Serializes operations and the close callback. */
+    os_mutex_t *handoff;      /**< Short lock; never spans resource callbacks. */
+    bool active;
+    resource_cleanup_batch_t deferred_close;
+    os_condition_t *changed;            /**< Notifies close completion. */
+    resource_control_t *lower;          /**< Strong native dependency, fixed at construction. */
+    void *payload;                      /**< Owned native state. */
+    resource_cleanup_close_t close;     /**< One attempt; no model callbacks. */
     resource_cleanup_dispose_t dispose; /**< Nonblocking native memory disposal. */
     resource_cleanup_task_t *task;      /**< Reserved until the first close request. */
     resource_cleanup_close_t flush;     /**< Native callback supplied by the winning claim. */
@@ -83,7 +86,9 @@ resource_control_t *create_resource_control(void *payload,
         return NULL;
     resource_control_t *control = CALLOC(sizeof(*control));
     if (create_os_mutex(&control->mutex) != OS_THREAD_OK
-        || create_os_condition(&control->changed) != OS_THREAD_OK) {
+        || create_os_condition(&control->changed) != OS_THREAD_OK
+        || create_os_mutex(&control->handoff) != OS_THREAD_OK) {
+        destroy_os_mutex(control->handoff);
         destroy_os_condition(control->changed);
         destroy_os_mutex(control->mutex);
         FREE(control);
@@ -136,6 +141,16 @@ bool request_resource_close_with_flush(resource_control_t *control,
     return true;
 }
 
+bool defer_active_resource_close(resource_control_t *control,
+                                 resource_cleanup_batch_t *idle_batch,
+                                 resource_cleanup_close_t flush) {
+    checked(lock_os_mutex(control->handoff));
+    resource_cleanup_batch_t *owner = control->active ? &control->deferred_close : idle_batch;
+    bool claimed = request_resource_close_with_flush(control, owner, flush);
+    checked(unlock_os_mutex(control->handoff));
+    return claimed;
+}
+
 int resource_close_flush_status(const resource_control_t *control) {
     return control->flush_status;
 }
@@ -159,6 +174,7 @@ void release_resource_control(resource_control_t *control, resource_cleanup_batc
     if (state != RESOURCE_CLOSED)
         abort(); /* A queued/running close must hold its own reference. */
     control->dispose(control->payload);
+    checked(destroy_os_mutex(control->handoff));
     checked(destroy_os_condition(control->changed));
     checked(destroy_os_mutex(control->mutex));
     FREE(control);
@@ -181,12 +197,16 @@ bool begin_resource_operation(resource_control_t *control, resource_operation_t 
         || resource_control_state(control) != RESOURCE_OPEN)
         return false;
     checked(lock_os_mutex(control->mutex));
+    checked(lock_os_mutex(control->handoff));
     if (resource_control_state(control) != RESOURCE_OPEN) {
+        checked(unlock_os_mutex(control->handoff));
         checked(unlock_os_mutex(control->mutex));
         return false;
     }
     retain_resource_control(control);
     *operation = (resource_operation_t){control, control->payload};
+    control->active = true;
+    checked(unlock_os_mutex(control->handoff));
     return true;
 }
 
@@ -195,6 +215,12 @@ void end_resource_operation(resource_operation_t *operation, resource_cleanup_ba
         return;
     resource_control_t *control = operation->control;
     *operation = (resource_operation_t){0};
+    checked(lock_os_mutex(control->handoff));
+    control->active = false;
+    resource_cleanup_batch_t deferred = take_resource_cleanup_batch(&control->deferred_close);
+    checked(unlock_os_mutex(control->handoff));
     checked(unlock_os_mutex(control->mutex));
+    /* No lock spans a disposer, and the lease owns control through this handoff. */
+    drain_resource_cleanup_batch(&deferred);
     release_resource_control(control, batch);
 }

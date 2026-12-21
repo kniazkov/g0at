@@ -8,8 +8,10 @@
 #include "lib/memory/allocate.h"
 #include "lib/process/process_channel.h"
 #include "lib/resources/io_queue.h"
+#include "model/encoded_stream.h"
 #include "model/file_stream.h"
 #include "model/module_files.h"
+#include "model/resource_release.h"
 #include "model/thread.h"
 #include "vm/gc_protocol.h"
 #include "vm/vm.h"
@@ -135,6 +137,7 @@ typedef struct {
     os_condition_t *changed;
     unsigned reads, closes, disposals;
     bool stopped;
+    stream_operation_t operation;
 } byte_wait_t;
 
 static int native_read(void *payload, uint8_t *out, size_t capacity, size_t *used) {
@@ -164,7 +167,26 @@ static void dispose_native_read(void *payload) {
     assert(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
 }
 
-static const byte_stream_backend_t channel_backend = {.read = native_read};
+static int native_flush(void *payload) {
+    byte_wait_t *f = payload;
+    if (f->reads)
+        return 0;
+    uint8_t ignored;
+    size_t unused;
+    return native_read(payload, &ignored, 1, &unused);
+}
+
+static int native_write(void *payload, const uint8_t *input, size_t count, size_t *written) {
+    (void)payload;
+    (void)input;
+    *written = count;
+    return 0;
+}
+
+static const byte_stream_backend_t channel_backend = {.read = native_read,
+                                                      .write = native_write,
+                                                      .flush = native_flush};
+static const byte_stream_backend_t read_channel_backend = {.read = native_read};
 
 static void *run_native_read(void *opaque) {
     byte_wait_t *f = opaque;
@@ -176,8 +198,10 @@ static void *run_native_read(void *opaque) {
     assert(gc_participant_enter(&session, entry, &participant));
     assert(gc_participant_block(&participant));
     entry->gc_call_participant = &participant;
-    operation_result_t result =
-        perform_byte_stream_io((stream_object_t *)f->stream, STREAM_READ_BYTE, NULL, 0, entry);
+    stream_object_t *stream = (stream_object_t *)f->stream;
+    operation_result_t result = f->operation == STREAM_READ_CHAR
+                                    ? stream->perform(f->stream, f->operation, NULL, 0, entry)
+                                    : perform_byte_stream_io(stream, f->operation, NULL, 0, entry);
     f->stopped = result.is_exception && process_stop_code(f->vm) == 7;
     DECREF(result.value);
     entry->gc_call_participant = NULL;
@@ -188,10 +212,10 @@ static void *run_native_read(void *opaque) {
     return NULL;
 }
 
-static void check_native_stop(void) {
+static void check_native_stop(stream_operation_t operation, bool raw_with_encoded_alias) {
     uintptr_t pair[2];
     assert(create_process_channel(pair));
-    byte_wait_t f = {.vm = create_process(), .channel = pair[0]};
+    byte_wait_t f = {.vm = create_process(), .channel = pair[0], .operation = operation};
     assert(f.vm);
     assert(create_os_mutex(&f.mutex) == OS_THREAD_OK);
     assert(create_os_condition(&f.changed) == OS_THREAD_OK);
@@ -199,7 +223,24 @@ static void check_native_stop(void) {
     resource_control_t *control =
         create_resource_control(&f, close_native_read, dispose_native_read);
     assert(control);
-    f.stream = create_native_byte_stream(f.vm, control, &channel_backend, STREAM_READABLE, NULL);
+    unsigned caps = STREAM_READABLE | (operation == STREAM_FLUSH ? STREAM_WRITABLE : 0);
+    const byte_stream_backend_t *backend =
+        operation == STREAM_FLUSH ? &channel_backend : &read_channel_backend;
+    f.stream = create_native_byte_stream(f.vm, control, backend, caps, NULL);
+    if (operation != STREAM_READ_BYTE || raw_with_encoded_alias) {
+        resource_release_scope_t scope = {0};
+        enter_resource_release_scope(&scope, f.vm, true);
+        object_t *encoding = create_string_object(f.vm, STATIC_STRING(U"utf8"));
+        operation_result_t view = open_encoded_stream(f.stream, &encoding, 1, f.vm->main_thread);
+        assert(!view.is_exception);
+        DECREF(encoding);
+        /* Leave an encoded owner on the same control while its raw alias is
+           blocked. The close must find the lease, not merely the view FIFO. */
+        if (!raw_with_encoded_alias)
+            f.stream = view.value;
+        resource_cleanup_batch_t batch = leave_resource_release_scope(&scope);
+        drain_resource_cleanup_batch(&batch);
+    }
     process_execution_leave(f.vm);
     os_thread_t *consumer;
     assert(create_os_thread(&consumer, run_native_read, &f, 0) == OS_THREAD_OK);
@@ -233,5 +274,8 @@ int main(void) {
     for (unsigned order = 0; order < 3; ++order)
         check(order);
     assert(get_allocated_memory_size() == before);
-    check_native_stop();
+    check_native_stop(STREAM_READ_BYTE, false);
+    check_native_stop(STREAM_READ_BYTE, true);
+    check_native_stop(STREAM_READ_CHAR, false);
+    check_native_stop(STREAM_FLUSH, false);
 }

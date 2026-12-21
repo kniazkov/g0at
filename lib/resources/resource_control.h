@@ -61,6 +61,12 @@ bool request_resource_close_with_flush(resource_control_t *control,
                                        resource_cleanup_batch_t *batch,
                                        resource_cleanup_close_t flush);
 /** Requires a retained control and a completed wait_resource_closed call. */
+/** Claim close without waiting for a running lease. At idle, add it to the
+ * caller batch as usual; an active lease adopts it before releasing ownership. */
+bool defer_active_resource_close(resource_control_t *control,
+                                 resource_cleanup_batch_t *idle_batch,
+                                 resource_cleanup_close_t flush);
+
 int resource_close_flush_status(const resource_control_t *control);
 /** @brief Consistent state snapshot; requires an owned reference. */
 resource_state_t resource_control_state(const resource_control_t *control);

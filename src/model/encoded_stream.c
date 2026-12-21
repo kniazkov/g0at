@@ -7,16 +7,26 @@
 #include "byte_array_stream.h"
 #include "gc_refcount.h"
 #include "lib/memory/allocate.h"
+#include "lib/resources/io_driver.h"
 #include "object_state.h"
 #include "process.h"
 #include "resource_release.h"
 #include "thread.h"
+
+#include <stdatomic.h>
+
+struct encoded_native_state_t {
+    _Atomic size_t owners;
+    bool pending_lf;
+    char line_ending[3];
+};
 
 typedef struct {
     stream_object_t stream;
     stream_encoding_t encoding;
     os_mutex_t *gate;
     bool pending_lf;
+    encoded_native_state_t *native;
     char line_ending[3];
     stream_object_t *memory; /* Managed source. Files share their native control instead. */
     object_t *gc_next;
@@ -59,11 +69,22 @@ bool request_encoded_stream_close(stream_object_t *view, resource_cleanup_batch_
 static void release(object_t *obj) {
     stream_object_t *stream = (stream_object_t *)obj;
     if (stream->control) {
+        if (stream->io_supervisor) {
+            close_io_supervisor_with_resource_owner(stream->io_supervisor, stream->control);
+            release_io_supervisor(stream->io_supervisor);
+        }
+        release_encoded_native_state(((encoded_stream_t *)obj)->native);
         process_t *p = obj->process;
         resource_cleanup_batch_t *batch = p->destruction_batch;
         if (!batch)
             batch = model_resource_cleanup_batch(p);
-        request_encoded_stream_close(stream, batch);
+        if (p->destroying || process_stop_requested(p)) {
+            resource_cleanup_close_t flush =
+                (stream->capabilities & STREAM_WRITABLE) && stream->bytes ? stream->bytes->flush
+                                                                          : NULL;
+            defer_active_resource_close(stream->control, batch, flush);
+        } else
+            request_encoded_stream_close(stream, batch);
         release_model_resource(p, &stream->control);
     }
     if (destroy_os_mutex(((encoded_stream_t *)obj)->gate) != OS_THREAD_OK)
@@ -152,20 +173,50 @@ void initialize_encoded_stream_vtbl(const object_vtbl_t *prototype) {
     vtbl.gc_owned_payload = owned_bytes;
 }
 
-void set_encoded_ending(stream_object_t *view, const byte_buffer_t *ending) {
-    encoded_stream_t *text = (encoded_stream_t *)view;
-    memcpy(text->line_ending, ending->data, ending->length);
-    text->line_ending[ending->length] = 0;
+encoded_native_state_t *retain_encoded_native_state(stream_object_t *view) {
+    encoded_native_state_t *state = ((encoded_stream_t *)view)->native;
+    if (state)
+        atomic_fetch_add(&state->owners, 1);
+    return state;
 }
 
-bool append_encoded_ending(stream_object_t *view, byte_buffer_t *bytes) {
-    const char *ending = ((encoded_stream_t *)view)->line_ending;
+void release_encoded_native_state(encoded_native_state_t *state) {
+    if (state && atomic_fetch_sub(&state->owners, 1) == 1)
+        FREE(state);
+}
+
+bool *encoded_native_pending_lf(encoded_native_state_t *state) {
+    return &state->pending_lf;
+}
+
+static void set_ending(char *target, const byte_buffer_t *ending) {
+    memcpy(target, ending->data, ending->length);
+    target[ending->length] = 0;
+}
+
+void set_encoded_ending(stream_object_t *view, const byte_buffer_t *ending) {
+    set_ending(((encoded_stream_t *)view)->line_ending, ending);
+}
+
+void set_native_encoded_ending(encoded_native_state_t *state, const byte_buffer_t *ending) {
+    set_ending(state->line_ending, ending);
+}
+
+static bool append_ending(const char *ending, byte_buffer_t *bytes) {
     size_t length = strlen(ending);
     size_t offset = bytes->length;
     if (offset > byte_buffer_limit() - length || !byte_buffer_resize(bytes, offset + length, 0))
         return false;
     memcpy(bytes->data + offset, ending, length);
     return true;
+}
+
+bool append_encoded_ending(stream_object_t *view, byte_buffer_t *bytes) {
+    return append_ending(((encoded_stream_t *)view)->line_ending, bytes);
+}
+
+bool append_native_encoded_ending(encoded_native_state_t *state, byte_buffer_t *bytes) {
+    return append_ending(state->line_ending, bytes);
 }
 
 static bool matches(string_view_t name, const char *ascii) {
@@ -263,6 +314,10 @@ open_encoded_stream(object_t *receiver, object_t **args, uint16_t count, thread_
     text->stream.capabilities = source->capabilities & (STREAM_READABLE | STREAM_WRITABLE);
     text->stream.perform = perform;
     if (source->control) {
+        text->native = ALLOC(sizeof(*text->native));
+        atomic_init(&text->native->owners, 1);
+        text->native->pending_lf = false;
+        memcpy(text->native->line_ending, text->line_ending, sizeof(text->line_ending));
         retain_resource_control(source->control);
         text->stream.control = source->control;
         text->stream.bytes = source->bytes;
