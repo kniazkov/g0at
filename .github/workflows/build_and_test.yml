@@ -538,12 +538,14 @@ jobs:
           name: checkout-linux-${{ matrix.arch }}-${{ matrix.compiler }}
           path: build/ci/checkout*.log
           if-no-files-found: ignore
-  windows:
-    name: Build and test (Windows, GCC ${{ matrix.msystem }})
+  windows-shards:
+    name: Windows GCC ${{ matrix.msystem }} (${{ matrix.lane }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
+        lane: [Debug, Release]
+        msystem: [MINGW32, MINGW64, UCRT64]
         include:
           - msystem: MINGW32
             prefix: mingw-w64-i686
@@ -600,44 +602,53 @@ jobs:
           echo "GOAT_DELIVERY_MINGW64_CC=$(cygpath -w /mingw64/bin/gcc.exe)" >> "$GITHUB_ENV"
           echo "GOAT_DELIVERY_UCRT64_CC=$(cygpath -w /ucrt64/bin/gcc.exe)" >> "$GITHUB_ENV"
       - name: Check synchronized parallel build output
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: cmake -P test/build_output.cmake
       - name: Check local full-check orchestration
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: cmake -P test/full_check_driver.cmake
       - name: Inspect Windows Make synchronization handle inheritance
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         timeout-minutes: 7
         run: cmake -P scripts/check_windows_make_sync.cmake
       - name: Preserve Windows Make synchronization evidence
-        if: always()
+        if: always() && matrix.lane == 'Debug'
         uses: actions/upload-artifact@v4
         with:
           name: make-sync-handles-${{ matrix.msystem }}
           path: build/ci/windows-make-sync/probe.log
           if-no-files-found: warn
       - name: Build Debug binaries
+        # Release relocation and parity checks also use Debug runners.
         shell: msys2 {0}
         run: |
           MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c 'scripts\build_mingw.cmd --build-only'
       - name: Run Debug core tests
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c 'scripts\build_mingw.cmd --test-only'
       - name: List Debug test suites
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           cmake -S . -B build
           ctest --test-dir build -N
       - name: Verify Debug format references and frozen inputs
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R "^format[.]reference$|^tool[.]frozen-samples"
       - name: Run Debug integration suites
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure --parallel 4 -L integration
       - name: Accept GC protocol (Debug)
+        if: matrix.lane == 'Debug'
         timeout-minutes: 27
         shell: msys2 {0}
         run: |
@@ -645,7 +656,7 @@ jobs:
           cmake -DBUILD_DIR=build -P scripts/check_gc_acceptance.cmake
           ctest --test-dir build --output-on-failure -L "resource-finalization|byte-array-concurrency|resource-cleanup|resource-control|resource-boundary"
       - name: Preserve GC acceptance evidence
-        if: always()
+        if: always() && matrix.lane == 'Debug'
         uses: actions/upload-artifact@v4
         with:
           name: gc-debug-${{ matrix.msystem }}
@@ -654,14 +665,17 @@ jobs:
             build/Testing/Temporary/LastTestsFailed.log
           if-no-files-found: warn
       - name: Run Debug framework suites
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure --parallel 4 -L "build-publication|process-input|process-stream|scenario-context|scenario-execution|scenario-registry|module-schema|unicode-generator|integer-oracle|format-oracle|frozen-samples-c|format-vectors|migration-helpers|process-watch"
       - name: Verify registered native runner
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R "^native.c_module$"
       - name: Module loading allocation failures
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           for mode in Debug Release; do
@@ -671,80 +685,98 @@ jobs:
             ctest --test-dir build/memory-fault-$mode --output-on-failure -L module-memory-migration
           done
       - name: Check Windows API target compatibility
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_windows_target.sh build/windows-target
       - name: Compile Windows DLLs and check numeric compatibility
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_native_windows.sh build/goat.exe build/native-windows
       - name: Load and validate native libraries
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_native_loader.sh build/goat.exe "build/native loader"
       - name: Dispatch native adapters through CALL
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_native_call.sh build/goat.exe build/unit_testing.exe "build/native call"
       - name: Execute generated libraries and retry bounded native calls
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_native_pipeline.sh build/goat.exe build/unit_testing.exe "build/native pipeline"
       - name: Compare native modes and verify actual adapter entry
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_native_modes.sh build/goat.exe build/functional_testing.exe "build/native modes"
       - name: Run Debug native correctness and performance controls
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -L "native-runner-migration|native-access-libm-migration|native-strings-migration|native-saturation-migration|native-performance-controls|init-snapshot|vm-frame|native-operators"
       - name: Check interactive sessions
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R "^native.interactive$"
       - name: Check character semantics
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R "^native.characters$"
       - name: Check portable bytecode v1
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R "^native.bytecode_v1$"
       - name: Check portable Unicode strings
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R "^native.unicode$"
       - name: Check native artifact integrity
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -L "native-integrity-migration"
       - name: Check for loops and source round trips
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R '^native[.]for$'
 
       - name: Check indexed access and source/binary round trips
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           ctest --test-dir build --output-on-failure -R '^native[.]index$'
       - name: Compile and execute persisted programs
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_binary_program.sh build/goat.exe build/functional_testing.exe "build/binary programs"
       - name: Check numeric adapter ABI
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_native_abi.sh build/goat.exe build/native-abi
       - name: Export, compile and execute C modules
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_c_module.sh build/goat.exe build/c-module
       - name: Compile and execute generated C
+        if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
           bash scripts/check_c_generation.sh build/unit_testing.exe build/c-generation
       - name: Preserve generated C
-        if: always()
+        if: always() && matrix.lane == 'Debug'
         uses: actions/upload-artifact@v4
         with:
           name: generated-C-Windows-${{ matrix.msystem }}
@@ -756,16 +788,18 @@ jobs:
             build/native-windows/program.dll
           if-no-files-found: ignore
       - name: Check Windows build observer
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: bash scripts/check_windows_observer.sh
       - name: Preserve Windows observer controls
-        if: always()
+        if: always() && matrix.lane == 'Release'
         uses: actions/upload-artifact@v4
         with:
           name: observer-control-${{ matrix.msystem }}
           path: build/ci/observer-control/**
           if-no-files-found: warn
       - name: Build Release binaries and package
+        if: matrix.lane == 'Release'
         # A normal run takes a few minutes. Bound CI only, so a stalled tool
         # produces a finished log instead of occupying the runner for hours.
         timeout-minutes: 15
@@ -775,7 +809,7 @@ jobs:
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
       - name: Preserve Windows Release observation
-        if: always()
+        if: always() && matrix.lane == 'Release'
         uses: actions/upload-artifact@v4
         with:
           name: release-observation-${{ matrix.msystem }}
@@ -791,28 +825,28 @@ jobs:
             build/release/_CPack_Packages/**/PreinstallOutput.log.verbose
           if-no-files-found: warn
       - name: Repeat Windows Release packaging ten times
-        if: github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging
+        if: github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging && matrix.lane == 'Release'
         timeout-minutes: 15
         shell: msys2 {0}
         run: bash scripts/repeat_windows_package.sh
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
       - name: Preserve Windows package repetitions
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging && matrix.lane == 'Release'
         uses: actions/upload-artifact@v4
         with:
           name: package-repetitions-${{ matrix.msystem }}
           path: build/ci/package-repetitions/**
           if-no-files-found: warn
       - name: Check two clean Windows Release packages
-        if: github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging
+        if: github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging && matrix.lane == 'Release'
         timeout-minutes: 30
         shell: msys2 {0}
         run: bash scripts/repeat_windows_package.sh --clean
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
       - name: Preserve clean Windows packaging evidence
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.extended_windows_packaging && matrix.lane == 'Release'
         uses: actions/upload-artifact@v4
         with:
           name: package-clean-${{ matrix.msystem }}
@@ -823,27 +857,32 @@ jobs:
             build/package-clean-*/package-diagnostics/**
           if-no-files-found: warn
       - name: Check relocated release package
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: |
           for config in build build/release; do
             "$config/package_scenarios.exe" integration.package.end-to-end "$(cygpath -w "$PWD/build/release/packages")" "$(cygpath -w "$PWD/$config/module_delivery_scenarios.exe")" "$(cygpath -w "$(command -v gcc)")" "$(cygpath -w "$PWD")" "$(cygpath -w "$(command -v cmake)")" --timeout-seconds 1800
           done
       - name: Preserve release package
+        if: matrix.lane == 'Release'
         uses: actions/upload-artifact@v4
         with:
           name: goat-Windows-${{ matrix.msystem }}
           path: build/release/packages/*.zip
           if-no-files-found: error
       - name: Build Release test runners
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: |
           cmake -S . -B build/release
           cmake --build build/release --parallel 4 --target module_import_execution_testing child_process_input_testing child_process_stream_testing scenario_context_testing scenario_execution_testing scenario_registry_testing module_schema_generator_testing unicode_generator_testing integer_oracle_testing format_oracle_testing format_binary_testing module_execution_testing inspect_report_testing process_watch_testing loop_index_testing unicode_interactive_testing bytecode_v1_testing module_json_scenarios module_canonical_hash_scenarios zip_scenarios module_container_scenarios module_bytecode_scenarios module_abi_scenarios module_native_scenarios module_sources_scenarios module_files_scenarios module_imports_scenarios source_include_scenarios module_search_scenarios module_dependencies_scenarios module_graph_scenarios module_snapshot_scenarios module_identity_scenarios module_serialization_scenarios module_initialization_scenarios module_initialization_contract_scenarios module_exception_scenarios module_incomplete_scopes_scenarios module_failed_prototypes_scenarios module_access_scenarios module_multifile_access_scenarios module_context_scenarios module_function_provenance_scenarios module_assignment_scenarios module_import_execution_scenarios module_interface_scenarios module_source_diagnostics_scenarios module_information_scenarios module_dispatch_consistency_scenarios module_validation_scenarios module_writer_scenarios module_build_scenarios module_library_scenarios module_loading_scenarios module_cli_scenarios module_inspect_scenarios inspect_probe_scenarios module_merge_scenarios module_delivery_scenarios package_scenarios frozen_samples format_vectors graph_scenarios module_book_scenarios module_delivery_requirements_scenarios module_musl_scenarios child_process_scenarios cleanup_service_scenarios process_exit_scenarios module_exit_scenarios module_threads_scenarios native_requirements_scenarios native_toolchains_scenarios native_artifact_scenarios native_integrity_scenarios native_cleanup_scenarios native_exit_scenarios module_native_values_scenarios native_runner_testing native_runner_policy_testing native_access_scenarios native_libm_scenarios native_runtime_strings_scenarios native_string_method_scenarios vm_frame_testing init_snapshot_testing native_operator_testing module_operator_scenarios native_saturation_scenarios native_performance_scenarios timed_execution_testing
       - name: Verify Release format references and frozen inputs
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: |
           ctest --test-dir build/release --verbose --output-on-failure -R "^format[.]reference$|^tool[.]frozen-samples"
       - name: Accept GC protocol (Release)
+        if: matrix.lane == 'Release'
         timeout-minutes: 27
         shell: msys2 {0}
         run: |
@@ -851,7 +890,7 @@ jobs:
           cmake -DBUILD_DIR=build/release -P scripts/check_gc_acceptance.cmake
           ctest --test-dir build/release --output-on-failure -L "resource-finalization|byte-array-concurrency|resource-cleanup|resource-control|resource-boundary"
       - name: Preserve GC acceptance evidence
-        if: always()
+        if: always() && matrix.lane == 'Release'
         uses: actions/upload-artifact@v4
         with:
           name: gc-release-${{ matrix.msystem }}
@@ -860,18 +899,22 @@ jobs:
             build/release/Testing/Temporary/LastTestsFailed.log
           if-no-files-found: warn
       - name: Run Release framework, module and native suites
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: |
           ctest --test-dir build/release --output-on-failure --parallel 4 -L "build-publication|process-input|process-stream|scenario-context|scenario-execution|scenario-registry|module-schema|unicode-generator|integer-oracle|format-oracle|frozen-samples-c|format-vectors|migration-helpers|process-watch|language-roundtrip|unicode-interactive|standalone-bytecode|metadata-json|canonical-hash|zip-migration|container-migration|module-bytecode-migration|module-abi-native-migration|module-sources-files-migration|imports-include-migration|module-search-migration|module-dependencies-migration|module-graph-migration|module-snapshot-migration|module-identity-serialization-migration|module-initialization-migration|module-contract-exceptions-migration|module-scopes-prototypes-migration|module-access-migration|module-multifile-access-migration|module-context-provenance-migration|module-assignment-migration|module-execution-interface-migration|module-source-diagnostics-migration|module-information-migration|module-dispatch-consistency-migration|module-validation-migration|module-writer-migration|module-build-library-migration|module-loading-migration|module-cli-migration|module-inspect-migration|inspect-probe-migration|module-merge-migration|module-delivery-migration|package-controls|graph-validation-migration|module-book-migration|module-delivery-requirements-migration|module-musl-migration|child-process-migration|cleanup-service-migration|process-exit-migration|module-exit-migration|module-threads-migration|native-requirements-migration|native-toolchains-migration|native-artifact-migration|native-integrity-migration|native-cleanup-migration|native-exit-values-migration|native-runner-migration|native-access-libm-migration|native-strings-migration|native-saturation-migration|native-performance-controls|init-snapshot|vm-frame|native-operators|module-operators|operator-dispatch|operator-analysis|operator-arithmetic|operator-comparison|operator-logical|operator-index|operator-update|operator-call"
       - name: Compare release native modes
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: |
           bash scripts/check_native_modes.sh build/release/goat.exe build/functional_testing.exe "build/native modes release"
       - name: Compile and execute persisted Release programs
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: |
           bash scripts/check_binary_program.sh build/release/goat.exe build/functional_testing.exe "build/binary programs release"
       - name: Compare precompiled VM and native performance
+        if: matrix.lane == 'Release'
         shell: msys2 {0}
         run: |
           ctest --test-dir build/release --output-on-failure -R "^integration.native_performance.benchmark$"
@@ -879,7 +922,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-execution-Windows-${{ matrix.msystem }}
+          name: native-execution-Windows-${{ matrix.msystem }}${{ matrix.lane == 'Release' && '-release' || '' }}
           path: |
             build/native functional
             build/**/scenario-*/**/timings.json
@@ -904,7 +947,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: failures-Windows-GCC-${{ matrix.msystem }}
+          name: failures-Windows-GCC-${{ matrix.msystem }}${{ matrix.lane == 'Release' && '-release' || '' }}
           path: |
             build/ci/release-build.log
             build/full-check-driver-test/**
@@ -950,9 +993,26 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: checkout-windows-${{ matrix.msystem }}
+          name: checkout-windows-${{ matrix.msystem }}${{ matrix.lane == 'Release' && '-release' || '' }}
           path: build/ci/checkout*.log
           if-no-files-found: ignore
+
+  windows:
+    # Preserve the three established required check names. A skipped, failed or
+    # cancelled shard must not permit a merge through one of these checks.
+    name: Build and test (Windows, GCC ${{ matrix.msystem }})
+    if: always()
+    needs: windows-shards
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        msystem: [MINGW32, MINGW64, UCRT64]
+    steps:
+      - name: Require all Windows Debug and Release shards
+        env:
+          WINDOWS_RESULT: ${{ needs.windows-shards.result }}
+        run: test "$WINDOWS_RESULT" = success
 
   gc-sanitizers:
     name: GC acceptance (Linux x86_64, ${{ matrix.compiler }}, ASan/UBSan)
