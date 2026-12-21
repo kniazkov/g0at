@@ -84,6 +84,12 @@
     "descriptor": "{\"formatVersion\":1,\"name\":\"provider\",\"version\":\"1\",\"main\":\"main.goat\",\"native\":{\"mode\":\"required\"}}"
   },
   {
+    "name": "forward-driver",
+    "source": "const forward=import \"forward@1\"; const via=forward.viaHelper; println(via(7,4,true)); println(via(8,3,false));",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"forward-driver\",\"version\":\"1\",\"main\":\"main.goat\"}"
+  },
+  {
     "name": "forward-consumer",
     "source": "external f=func(a,b){return (import \"provider@1\").combine(b,a);}; println(f(2,7)); println(f(3,8));",
     "files": {},
