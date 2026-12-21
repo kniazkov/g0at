@@ -778,7 +778,10 @@ static yyjson_doc *metadata(const module_sources_t *sources,
         const node_t *node = find_function(roots[f->file], f->id);
         if (node) {
             write_analysis(doc, function, node, code, f);
-            write_helper_requirements(doc, function, node, code, f);
+            /* A helper plan must reach a resolved external provider. Avoid
+               walking ordinary local-only initializers for this absent feature. */
+            if (module_dependencies_count(dependencies))
+                write_helper_requirements(doc, function, node, code, f);
         }
         yyjson_mut_arr_append(functions, function);
     }

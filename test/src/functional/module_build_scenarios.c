@@ -386,6 +386,14 @@ install_test_module(scenario_run_t *r, project_t project, const char *name, byte
 static void verify_ordinary_import_body(scenario_run_t *r,
                                         configuration_t *c,
                                         module_execution_suite_t *suite) {
+    project_t locals = project(r, c, suite, "locals-without-imports");
+    build(r, c, locals, "off", "descriptor", c->compiler, true);
+    const yyjson_val *local_meta = metadata(r, read_bytes(r, locals.output));
+    REQUIRE(!yyjson_arr_size(yyjson_obj_get(local_meta, "dependencies")));
+    size_t li, ln;
+    const yyjson_val *local;
+    yyjson_arr_foreach(yyjson_obj_get(local_meta, "functions"), li, ln, local)
+        REQUIRE(!yyjson_obj_get(local, "localHelperRequirements"));
     project_t provider = project(r, c, suite, "forward-provider");
     build(r, c, provider, "descriptor", "descriptor", c->compiler, true);
     project_t app = project(r, c, suite, "forward-consumer");

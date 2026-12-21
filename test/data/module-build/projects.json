@@ -72,6 +72,12 @@
     "descriptor": "{\"formatVersion\":1,\"name\":\"forwarder\",\"version\":\"1\",\"main\":\"main.goat\"}"
   },
   {
+    "name": "locals-without-imports",
+    "source": "const leaf=func(){return 7;}; const wrapper=func(){return leaf();}; const indexed=func(x){return x[0];}; println(wrapper()); println(indexed([8]));",
+    "files": {},
+    "descriptor": "{\"formatVersion\":1,\"name\":\"locals\",\"version\":\"1\",\"main\":\"main.goat\"}"
+  },
+  {
     "name": "forward-provider",
     "source": "external combine=func(x,y){println(x); return x*10+y;}; println(\"INIT\"); combine(4,5);",
     "files": {},
