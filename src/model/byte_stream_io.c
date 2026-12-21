@@ -1,6 +1,6 @@
 /** @file byte_stream_io.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Synchronous byte transfers independent of the concrete resource.
+ * @brief Owned byte and text transfers independent of the concrete resource.
  */
 #include "byte_array.h"
 #include "byte_array_stream.h"
@@ -145,7 +145,6 @@ typedef struct {
     uint64_t remaining;
     stream_operation_t op;
     bool *pending_lf;
-    resource_control_t *flush_before_read; /* Only input() flushes stdout. */
     bool terminated, invalid;
     gchar_t scalar;
     string_builder_t text;
@@ -214,90 +213,13 @@ static operation_result_t text_result(process_t *p, text_read_t *request) {
         (string_value_t){request->text.data, request->text.length, request->text.data != NULL}));
 }
 
-/* Hold the view gate and one source lease for the complete public operation. */
-static operation_result_t native_transfer(stream_object_t *stream,
-                                          stream_operation_t op,
-                                          bool writing,
-                                          byte_buffer_t *buffer,
-                                          uint64_t size,
-                                          text_read_t *text,
-                                          thread_t *thread) {
-    const byte_stream_backend_t *backend = stream->bytes;
-    resource_control_t *control = stream->control;
-    os_mutex_t *view_gate = encoded_stream_gate(stream);
-    process_t *p = thread->process;
-    module_initializer_pause_t pause = {0};
-    bool ok = false;
-    int status = 0;
-    if (!os_mutex_depth(p->initialization_mutex) || pause_module_initializer(p, &pause)) {
-        gc_participant_t *wait = gc_call_wait_begin(thread);
-        size_t depth = process_execution_suspend(p);
-        if (view_gate && lock_os_mutex(view_gate) != OS_THREAD_OK)
-            abort();
-        resource_operation_t lease = {0};
-        if (text && text->flush_before_read)
-            status = flush_before_input(text->flush_before_read);
-        if (!status && begin_resource_operation(control, &lease)) {
-            if (!writing) {
-                bool *pending = standard_input_pending_lf(backend, lease.payload);
-                if (text && text->flush_before_read)
-                    text->pending_lf = pending;
-                else if (pending)
-                    *pending = false;
-            }
-            if (op == STREAM_LINE_ENDING) {
-                set_encoded_ending(stream, buffer);
-                ok = true;
-            } else if (op == STREAM_WRITE_LINE) {
-                ok = append_encoded_ending(stream, buffer)
-                     && write_bytes(backend, view_gate != NULL, lease.payload, buffer, &status);
-            } else if (op == STREAM_PRINT) {
-                ok = print_bytes(backend, lease.payload, buffer, &status);
-            } else if (op == STREAM_FLUSH) {
-                status = backend->flush(lease.payload);
-                ok = !status;
-            } else if (text) {
-                ok = read_text(text, backend->read, lease.payload, &status);
-            } else
-                ok = writing
-                         ? write_bytes(backend, view_gate != NULL, lease.payload, buffer, &status)
-                         : read_bytes(backend,
-                                      lease.payload,
-                                      size < chunk_size ? (size_t)size : chunk_size,
-                                      op == STREAM_READ_ALL,
-                                      buffer,
-                                      &status);
-            end_resource_operation(&lease, NULL);
-        }
-        if (view_gate && unlock_os_mutex(view_gate) != OS_THREAD_OK)
-            abort();
-        process_execution_resume(p, depth);
-        resume_module_initializer(&pause);
-        gc_call_wait_end(wait);
-    }
-    operation_result_t result;
-    if (!ok && text) {
-        FREE(text->text.data);
-        if (text->invalid)
-            return operation_exception(get_exception_invalid_argument());
-    }
-    if (!ok)
-        result = operation_exception(status && backend->error ? backend->error(p, status)
-                                                              : get_exception_invalid_operation());
-    else if (op == STREAM_PRINT)
-        result = operation_success(get_null_object());
-    else if (writing) {
-        INCREF(&stream->base);
-        result = operation_success(&stream->base);
-    } else if (text) {
-        result = text_result(p, text);
-    } else if (op == STREAM_READ_BYTE) {
-        result = operation_success(buffer->length ? create_integer_object(p, buffer->data[0])
-                                                  : get_null_object());
-    } else
-        result = create_byte_array_literal(thread, buffer->data, buffer->length);
-    return result;
-}
+static operation_result_t supervised_transfer(stream_object_t *stream,
+                                              stream_operation_t op,
+                                              bool writing,
+                                              byte_buffer_t *buffer,
+                                              uint64_t size,
+                                              text_read_t *text,
+                                              thread_t *thread);
 
 operation_result_t read_standard_input(thread_t *thread) {
     process_t *p = thread->process;
@@ -305,11 +227,36 @@ operation_result_t read_standard_input(thread_t *thread) {
     stream_object_t *output = (stream_object_t *)get_standard_stream(p, STANDARD_OUTPUT);
     if (!input || !output)
         return operation_exception(get_exception_invalid_operation());
+    /* The builtin keeps its established host-visible admission until it
+       has an independently reviewed direct-host wait contract. */
     text_read_t request = {.decoder.encoding = STREAM_UTF8,
                            .op = STREAM_READ_LINE,
-                           .remaining = UINT64_MAX,
-                           .flush_before_read = output->control};
-    return native_transfer(input, STREAM_READ_LINE, false, NULL, 0, &request, thread);
+                           .remaining = UINT64_MAX};
+    module_initializer_pause_t pause = {0};
+    bool ok = false;
+    int status = 0;
+    if (!os_mutex_depth(p->initialization_mutex) || pause_module_initializer(p, &pause)) {
+        gc_participant_t *wait = gc_call_wait_begin(thread);
+        size_t depth = process_execution_suspend(p);
+        /* Keep stdout flush before stdin acquisition, with no overlapping leases. */
+        status = flush_before_input(output->control);
+        resource_operation_t lease = {0};
+        if (!status && begin_resource_operation(input->control, &lease)) {
+            request.pending_lf = standard_input_pending_lf(input->bytes, lease.payload);
+            ok = read_text(&request, input->bytes->read, lease.payload, &status);
+            end_resource_operation(&lease, NULL);
+        }
+        process_execution_resume(p, depth);
+        resume_module_initializer(&pause);
+        gc_call_wait_end(wait);
+    }
+    if (ok)
+        return text_result(p, &request);
+    FREE(request.text.data);
+    if (request.invalid)
+        return operation_exception(get_exception_invalid_argument());
+    return operation_exception(status && input->bytes->error ? input->bytes->error(p, status)
+                                                             : get_exception_invalid_operation());
 }
 
 operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline) {
@@ -332,10 +279,29 @@ operation_result_t print_standard_output(thread_t *thread, string_view_t value, 
         memcpy(buffer.data + buffer.length, ending, size);
         buffer.length += size;
     }
-    operation_result_t result =
-        native_transfer(stream, STREAM_PRINT, true, &buffer, 0, NULL, thread);
+    /* The print builtin is also called by direct native module hosts. Keep
+       its established output admission rather than requiring an I/O ticket. */
+    process_t *p = thread->process;
+    module_initializer_pause_t pause = {0};
+    bool ok = false;
+    int status = 0;
+    if (!os_mutex_depth(p->initialization_mutex) || pause_module_initializer(p, &pause)) {
+        gc_participant_t *wait = gc_call_wait_begin(thread);
+        size_t depth = process_execution_suspend(p);
+        resource_operation_t lease = {0};
+        if (begin_resource_operation(stream->control, &lease)) {
+            ok = print_bytes(stream->bytes, lease.payload, &buffer, &status);
+            end_resource_operation(&lease, NULL);
+        }
+        process_execution_resume(p, depth);
+        resume_module_initializer(&pause);
+        gc_call_wait_end(wait);
+    }
     byte_buffer_destroy(&buffer);
-    return result;
+    if (ok)
+        return operation_success(get_null_object());
+    return operation_exception(status && stream->bytes->error ? stream->bytes->error(p, status)
+                                                              : get_exception_invalid_operation());
 }
 
 static bool encode_output(stream_encoding_t encoding,
@@ -384,7 +350,7 @@ operation_result_t transfer_encoded_stream(stream_object_t *view,
         if (op == STREAM_READ)
             request.remaining = (uint64_t)get_object_integer_value(args[0]).value;
         if (!memory)
-            return native_transfer(source, op, false, &buffer, 0, &request, thread);
+            return supervised_transfer(source, op, false, &buffer, 0, &request, thread);
         int status;
         if (!read_text(&request, read_byte_array_chunk, source, &status)) {
             FREE(request.text.data);
@@ -396,7 +362,7 @@ operation_result_t transfer_encoded_stream(stream_object_t *view,
         return operation_exception(get_exception_invalid_argument());
     operation_result_t result;
     if (!memory)
-        result = native_transfer(source, op, true, &buffer, 0, NULL, thread);
+        result = supervised_transfer(source, op, true, &buffer, 0, NULL, thread);
     else if (op == STREAM_LINE_ENDING) {
         set_encoded_ending(view, &buffer);
         result = operation_success(get_null_object());
@@ -411,41 +377,66 @@ operation_result_t transfer_encoded_stream(stream_object_t *view,
 typedef struct {
     const byte_stream_backend_t *backend;
     byte_buffer_t bytes;
+    stream_operation_t op;
+    encoded_native_state_t *encoding_view;
+    text_read_t text;
+    bool text_read;
     size_t read_size;
     bool all;
     bool ok;
     int status;
-} byte_io_request_t;
+} native_stream_request_t;
 
-static byte_io_request_t *load_byte_request(const void *payload) {
-    byte_io_request_t *request;
+static native_stream_request_t *load_stream_request(const void *payload) {
+    native_stream_request_t *request;
     memcpy(&request, payload, sizeof(request));
     return request;
 }
 
-static void dispose_byte_request(void *payload) {
-    byte_io_request_t *request = load_byte_request(payload);
+static void dispose_stream_request(void *payload) {
+    native_stream_request_t *request = load_stream_request(payload);
     byte_buffer_destroy(&request->bytes);
+    FREE(request->text.text.data);
+    release_encoded_native_state(request->encoding_view);
     FREE(request);
 }
 
-static int execute_byte_request(void *payload, io_kind_t kind, void *data, size_t size) {
-    if (size != sizeof(byte_io_request_t *))
+static int execute_stream_request(void *payload, io_kind_t kind, void *data, size_t size) {
+    if (size != sizeof(native_stream_request_t *))
         abort();
-    byte_io_request_t *request = load_byte_request(data);
+    native_stream_request_t *request = load_stream_request(data);
     if (kind == IO_READ) {
         bool *pending = standard_input_pending_lf(request->backend, payload);
-        if (pending)
-            *pending = false;
-        request->ok = read_bytes(request->backend,
-                                 payload,
-                                 request->read_size,
-                                 request->all,
-                                 &request->bytes,
-                                 &request->status);
-    } else if (kind == IO_WRITE)
+        if (request->text_read) {
+            /* Text requests belong to the encoding view's own FIFO. */
+            if (pending)
+                *pending = false;
+            request->text.pending_lf = encoded_native_pending_lf(request->encoding_view);
+            request->ok =
+                read_text(&request->text, request->backend->read, payload, &request->status);
+        } else {
+            if (pending)
+                *pending = false;
+            request->ok = read_bytes(request->backend,
+                                     payload,
+                                     request->read_size,
+                                     request->all,
+                                     &request->bytes,
+                                     &request->status);
+        }
+    } else if (request->op == STREAM_LINE_ENDING) {
+        set_native_encoded_ending(request->encoding_view, &request->bytes);
+        request->ok = true;
+    } else if (request->op == STREAM_WRITE_LINE) {
         request->ok =
-            write_bytes(request->backend, false, payload, &request->bytes, &request->status);
+            append_native_encoded_ending(request->encoding_view, &request->bytes)
+            && write_bytes(request->backend, true, payload, &request->bytes, &request->status);
+    } else if (kind == IO_WRITE)
+        request->ok = write_bytes(request->backend,
+                                  request->encoding_view != NULL,
+                                  payload,
+                                  &request->bytes,
+                                  &request->status);
     else {
         request->status = request->backend->flush(payload);
         request->ok = !request->status;
@@ -455,30 +446,31 @@ static int execute_byte_request(void *payload, io_kind_t kind, void *data, size_
 
 typedef struct {
     io_supervisor_t *supervisor;
-    byte_io_request_t *request;
+    native_stream_request_t *request;
     io_kind_t kind;
-} byte_io_submission_t;
+} native_stream_submission_t;
 
-static io_ticket_t *submit_byte_request(void *opaque) {
-    byte_io_submission_t *submission = opaque;
+static io_ticket_t *submit_stream_request(void *opaque) {
+    native_stream_submission_t *submission = opaque;
     return submit_owned_supervised_io(submission->supervisor,
                                       submission->kind,
                                       &submission->request,
                                       sizeof(submission->request),
-                                      dispose_byte_request);
+                                      dispose_stream_request);
 }
 
-static operation_result_t supervised_byte_transfer(stream_object_t *stream,
-                                                   stream_operation_t op,
-                                                   bool writing,
-                                                   byte_buffer_t *buffer,
-                                                   uint64_t size,
-                                                   thread_t *thread) {
+static operation_result_t supervised_transfer(stream_object_t *stream,
+                                              stream_operation_t op,
+                                              bool writing,
+                                              byte_buffer_t *buffer,
+                                              uint64_t size,
+                                              text_read_t *text,
+                                              thread_t *thread) {
     process_t *process = thread->process;
     if (!stream_is_open(stream))
         return operation_exception(get_exception_invalid_operation());
     if (!stream->io_supervisor)
-        stream->io_supervisor = create_io_supervisor(stream->control, execute_byte_request, -1);
+        stream->io_supervisor = create_io_supervisor(stream->control, execute_stream_request, -1);
     module_initializer_pause_t pause = {0};
     if (!stream->io_supervisor
         || (os_mutex_depth(process->initialization_mutex)
@@ -487,20 +479,30 @@ static operation_result_t supervised_byte_transfer(stream_object_t *stream,
 
     /* Move the snapshot to the ticket. A stopped waiter never inspects late
        worker state and leaves all request bytes owned by the native driver. */
-    byte_io_request_t *request = ALLOC(sizeof(*request));
-    *request = (byte_io_request_t){.backend = stream->bytes,
-                                   .bytes = *buffer,
-                                   .read_size = size < chunk_size ? (size_t)size : chunk_size,
-                                   .all = op == STREAM_READ_ALL};
+    native_stream_request_t *request = ALLOC(sizeof(*request));
+    *request = (native_stream_request_t){.backend = stream->bytes,
+                                         .bytes = *buffer,
+                                         .read_size = size < chunk_size ? (size_t)size : chunk_size,
+                                         .all = op == STREAM_READ_ALL};
+    request->op = op;
+    if (is_encoded_stream(stream))
+        request->encoding_view = retain_encoded_native_state(stream);
+    if (text) {
+        request->text = *text;
+        /* Never give the worker a pointer into the model or the caller stack. */
+        request->text.pending_lf = NULL;
+        request->text_read = true;
+    }
     *buffer = (byte_buffer_t){0};
-    byte_io_submission_t submission = {stream->io_supervisor,
-                                       request,
-                                       op == STREAM_FLUSH ? IO_FLUSH
-                                       : writing          ? IO_WRITE
-                                                          : IO_READ};
+    native_stream_submission_t submission = {stream->io_supervisor,
+                                             request,
+                                             op == STREAM_FLUSH ? IO_FLUSH
+                                             : writing          ? IO_WRITE
+                                                                : IO_READ};
     io_ticket_t *ticket = NULL;
     int status = -1;
-    bool completed = submit_process_io(thread, submit_byte_request, &submission, &ticket, &status);
+    bool completed =
+        submit_process_io(thread, submit_stream_request, &submission, &ticket, &status);
     resume_module_initializer(&pause);
 
     operation_result_t result = operation_exception(get_exception_invalid_operation());
@@ -511,10 +513,15 @@ static operation_result_t supervised_byte_transfer(stream_object_t *stream,
         settle_completed_io_supervisor(stream->io_supervisor);
     }
     if (completed && !status && !process_stop_requested(process)) {
-        if (!request->ok && request->status && request->backend->error)
+        if (!request->ok && request->text.invalid)
+            result = operation_exception(get_exception_invalid_argument());
+        else if (!request->ok && request->status && request->backend->error)
             result = operation_exception(request->backend->error(process, request->status));
         else if (request->ok) {
-            if (writing) {
+            if (request->text_read) {
+                result = text_result(process, &request->text);
+                request->text.text.data = NULL;
+            } else if (writing) {
                 INCREF(&stream->base);
                 result = operation_success(&stream->base);
             } else if (op == STREAM_READ_BYTE)
@@ -529,7 +536,7 @@ static operation_result_t supervised_byte_transfer(stream_object_t *stream,
     if (ticket)
         release_io_ticket(ticket);
     else
-        dispose_byte_request(&request);
+        dispose_stream_request(&request);
     return result;
 }
 
@@ -581,9 +588,7 @@ operation_result_t perform_byte_stream_io(stream_object_t *stream,
         return result;
     }
     operation_result_t result =
-        stream->kind == STREAM_KIND_BYTE
-            ? supervised_byte_transfer(stream, op, writing, &buffer, size, thread)
-            : native_transfer(stream, op, writing, &buffer, size, NULL, thread);
+        supervised_transfer(stream, op, writing, &buffer, size, NULL, thread);
     byte_buffer_destroy(&buffer);
     return result;
 invalid:
