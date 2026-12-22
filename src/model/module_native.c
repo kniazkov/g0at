@@ -94,6 +94,8 @@ static uint32_t GOAT_MODULE_CALL request_exit(void *state,
                                               uint32_t type,
                                               int64_t code) {
     call_memory_t *memory = state;
+    if (native_vm_stopping(&memory->call))
+        return GOAT_MODULE_STOPPED;
     if (memory->call.output.failed)
         return GOAT_MODULE_HOST_EXCEPTION;
     submit_exit_request(&memory->call.exit_request,
@@ -475,12 +477,11 @@ module_native_call_status_t call_module_native(module_files_t *files,
                                                          &native_status);
     process_execution_resume(thread->process, depth);
     gc_call_wait_end(wait);
-    if (memory.call.exit_request.accepted) {
+    if (memory.call.exit_request.accepted)
         commit_native_vm_exit(thread->process, memory.call.exit_request.code);
-        outcome = MODULE_NATIVE_ERROR;
-        goto done;
-    }
-    if (native_status == GOAT_MODULE_STOPPED && native_stop_observed(&memory.call)) {
+    /* Do not convert a late result or turn a late backend error into the VM's
+       outcome. The snapshot and invocation are still owned on this path. */
+    if (native_vm_stopping(&memory.call)) {
         thread->process->native_terminal_stop = true;
         outcome = MODULE_NATIVE_ERROR;
         goto done;

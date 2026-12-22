@@ -21,7 +21,12 @@
 #include <string.h>
 #ifdef _WIN32
 #    include <process.h>
+/* MinGW can omit its BOOL typedef, preserving the Goat opcode. */
+#    define _NO_BOOL_TYPEDEF
+#    include <windows.h>
+#    undef _NO_BOOL_TYPEDEF
 #else
+#    include <poll.h>
 #    include <unistd.h>
 #endif
 
@@ -142,6 +147,44 @@ static void *stop_after_input(void *opaque) {
     return NULL;
 }
 
+/* The provider signals after acquiring its native context; stdin is reserved
+   exclusively for the external scenario to release the blocked provider. */
+static void *stop_parked_native(void *opaque) {
+    stop_fixture_t *fixture = opaque;
+    char *path = fs_environment("GOAT_LOADING_NATIVE_MARKER", NULL);
+    assert(path);
+    uint64_t deadline = child_monotonic_ms() + 30000;
+    for (;;) {
+        char marks[3];
+        FILE *file = FOPEN(path, "rb");
+        bool parked = file && fread(marks, 1, sizeof(marks), file) == sizeof(marks)
+                      && !memcmp(marks, "LCP", sizeof(marks));
+        if (file)
+            assert(!fclose(file));
+        if (parked)
+            break;
+        assert(child_monotonic_ms() < deadline);
+#ifdef _WIN32
+        Sleep(1);
+#else
+        poll(NULL, 0, 1);
+#endif
+    }
+    FREE(path);
+    assert(request_process_stop(fixture->target, 9));
+    assert(!request_process_stop(fixture->target, 77));
+    process_t *peer = module_snapshot_process(fixture->peer);
+    assert(!process_stop_requested(peer));
+    assert(run_module_file(peer, module_files_main(module_snapshot_files(fixture->peer, 0))) == 0);
+    fixture->peer_successes = peer->main_thread->native_successes;
+    free_module_snapshot(fixture->peer);
+    fixture->peer = NULL;
+    /* The unrelated VM has finished and released its graph; the target is
+       still parked and the scenario has not permitted it to return. */
+    FPRINTF(stdout, "PARENT-EXIT\n");
+    return NULL;
+}
+
 static int execute(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], CLEANUP_SERVICE_ARGUMENT)) {
         marker("cleaner.pid", NULL);
@@ -176,8 +219,9 @@ static int execute(int argc, char **argv) {
         return 2;
     }
     process_t *process = module_snapshot_process(snapshot);
-    bool has_peer = !strcmp(fault, "poll-stop");
-    bool polling = has_peer || !strcmp(fault, "poll-vm");
+    bool late_stop = !strcmp(fault, "late-stop");
+    bool has_peer = !strcmp(fault, "poll-stop") || late_stop;
+    bool polling = !strcmp(fault, "poll-stop") || !strcmp(fault, "poll-vm");
     if (polling || !strcmp(fault, "poll-old")) {
         process_execution_enter(process);
         assert(configure_native_poll_required(process));
@@ -220,8 +264,12 @@ static int execute(int argc, char **argv) {
     os_thread_t *observer = NULL;
     stop_fixture_t stop_fixture = {.target = process,
                                    .peer = has_peer ? load_poll_peer(argv[1]) : NULL};
-    if (polling)
-        assert(create_os_thread(&observer, stop_after_input, &stop_fixture, 0) == OS_THREAD_OK);
+    if (polling || late_stop)
+        assert(create_os_thread(&observer,
+                                late_stop ? stop_parked_native : stop_after_input,
+                                &stop_fixture,
+                                0)
+               == OS_THREAD_OK);
     if (!strcmp(fault, "late-worker")) {
         assert(!process->main_thread->finished);
         assert(create_os_thread(&observer, observe_entry_completion, process, 0) == OS_THREAD_OK);
@@ -251,7 +299,7 @@ static int execute(int argc, char **argv) {
         thread = thread->next;
     } while (thread != process->main_thread);
     yyjson_mut_obj_add_uint(doc, root, "native_successes", native_successes);
-    if (polling || !strcmp(fault, "poll-old")) {
+    if (polling || late_stop || !strcmp(fault, "poll-old")) {
         yyjson_mut_obj_add_uint(doc, root, "native_attempts", native_attempts);
         yyjson_mut_obj_add_uint(doc, root, "peer_successes", stop_fixture.peer_successes);
         yyjson_mut_obj_add_uint(doc, root, "native_retries", native_retries);

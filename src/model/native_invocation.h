@@ -26,8 +26,12 @@ typedef struct {
     bool effect_started;
 } native_invocation_t;
 
+static inline bool native_vm_stopping(const native_invocation_t *call) {
+    return call->vm_stop && atomic_load(call->vm_stop);
+}
+
 static inline bool native_stop_observed(const native_invocation_t *call) {
-    return call->exit_request.accepted || (call->vm_stop && atomic_load(call->vm_stop));
+    return call->exit_request.accepted || native_vm_stopping(call);
 }
 
 /** Mark before the first observable action, including a potentially partial write. */
