@@ -10,7 +10,9 @@
   [driver](../../../../test/windows_isolation/experiment.c),
   [manifest generation](../../../../test/windows_isolation/prepare.cmake),
   [CTest](../../../../test/windows_isolation/CMakeLists.txt).
-- Target isolated results / Ожидаемо с изоляцией:
+- Observed isolated results / Получено с изоляцией:
   A, B, A → `1111, 2221, 1112`; B, A, B → `2221, 1111, 2222`.
+- Verified Windows profiles and logs are listed in the guides /
+  Проверенные профили Windows и ссылки на логи указаны в руководствах.
 - The real `loader` mode still needs VM integration; no window opens here /
   Для режима `loader` ещё нужна интеграция с VM; стенд не открывает окно.
