@@ -76,6 +76,7 @@ set(release_labels
   init-snapshot
   vm-frame
   native-operators
+  extension-abi
   module-operators
   operator-dispatch
   operator-analysis

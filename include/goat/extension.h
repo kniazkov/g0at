@@ -90,7 +90,9 @@ typedef struct goat_extension_descriptor_v1 {
 } goat_extension_descriptor_v1_t;
 
 /** Describe a complete C object type used as state. */
+// clang-format off: clang-format 18.1.3 and 18.1.8 disagree on this initializer.
 #define GOAT_STATE(type) {sizeof(type), _Alignof(type)}
+// clang-format on
 
 /** Define the immutable descriptor export in exactly one C translation unit.
  * Optional designated fields: .state, .init, .dispose. An empty declaration
