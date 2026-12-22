@@ -13,6 +13,8 @@
 
 /** Return the ABI scalar tag, or UINT32_MAX for an unknown type. */
 uint32_t goat_module_scalar_tag(const yyjson_val *type);
+/** @brief Interpret a result contract without admitting union argument/import slots. */
+uint32_t goat_module_result_tag(const yyjson_val *type, bool v2);
 /** Validate strict-schema specialization records, ABI-specific symbols and disjoint guards.
  * Does not resolve function IDs/arity against bytecode or load native code.
  */

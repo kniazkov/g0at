@@ -28,6 +28,14 @@ bool c_generation_signature_supported(const c_generation_context_t *context) {
     if (!c_result_supported(c_generation_return_type(context)))
         return false;
     for (size_t i = 0; i < context->summary->parameter_count; i++)
+        if (!c_has_payload(c_generation_parameter_type(context, i))
+            && c_generation_parameter_type(context, i) != C_VALUE_NUMERIC)
+            return false;
+    return true;
+}
+
+bool c_has_only_concrete_parameters(const c_generation_context_t *context) {
+    for (size_t i = 0; i < context->summary->parameter_count; i++)
         if (!c_has_payload(c_generation_parameter_type(context, i)))
             return false;
     return true;

@@ -29,7 +29,8 @@ enum {
     GOAT_MODULE_REAL = 2,
     GOAT_MODULE_STRING = 3,
     GOAT_MODULE_BOOLEAN = 4,
-    GOAT_MODULE_CHARACTER = 5
+    GOAT_MODULE_CHARACTER = 5,
+    GOAT_MODULE_NUMERIC_RESULT = 6 ///< Result contract only; no new value-slot tag.
 };
 
 enum {

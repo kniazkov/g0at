@@ -19,7 +19,7 @@ bool test_c_contract_types() {
         c_value_type_t expected;
     } cases[] = {{LATTICE_TOP, C_VALUE_UNKNOWN},
                  {LATTICE_NOT_NULL, C_VALUE_UNKNOWN},
-                 {LATTICE_NUMERIC, C_VALUE_UNKNOWN},
+                 {LATTICE_NUMERIC, C_VALUE_NUMERIC},
                  {LATTICE_BOTTOM, C_VALUE_UNKNOWN},
                  {LATTICE_INTEGER, C_VALUE_INT64},
                  {LATTICE_INTEGER_CONSTANT, C_VALUE_INT64},
@@ -70,8 +70,7 @@ bool test_c_contract_checks() {
     summary->effects = FUNCTION_EFFECT_UNKNOWN;
     check_function_c_contract(summary);
     ASSERT(summary->c_support == FUNCTION_C_UNKNOWN);
-    ASSERT(summary->c_blockers
-           == (C_BLOCKER_PARAMETERS | C_BLOCKER_RETURN | C_BLOCKER_EFFECTS | C_BLOCKER_BODY));
+    ASSERT(summary->c_blockers == (C_BLOCKER_RETURN | C_BLOCKER_EFFECTS | C_BLOCKER_BODY));
     summary->effects = FUNCTION_EFFECT_NONE;
     summary->parameter_types[0] = make_integer_range_element(arena, INT64_MIN, INT64_MAX);
     const double values[] = {NAN, INFINITY, -INFINITY, -0.0, 0.0, 1.0};

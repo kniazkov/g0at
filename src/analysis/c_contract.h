@@ -15,7 +15,8 @@ typedef enum {
     C_VALUE_BOOL,
     C_VALUE_CHAR,
     C_VALUE_STRING,
-    C_VALUE_NULL
+    C_VALUE_NULL,
+    C_VALUE_NUMERIC /**< Tagged integer/real inside generated C. */
 } c_value_type_t;
 
 /** @brief Failed or pending checks; BODY remains until an entire body is proven. */
@@ -45,7 +46,7 @@ static inline bool c_has_payload(c_value_type_t type) {
 
 /** @brief Null is supported only as a result. */
 static inline bool c_result_supported(c_value_type_t type) {
-    return type == C_VALUE_NULL || c_has_payload(type);
+    return type == C_VALUE_NULL || type == C_VALUE_NUMERIC || c_has_payload(type);
 }
 
 /** @brief Checks one signature's preconditions; never claims body support. */

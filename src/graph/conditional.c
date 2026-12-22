@@ -139,8 +139,11 @@ native(const node_t *node, const lattice_element_t *value, const c_expression_co
     if (truth == ABSTRACT_TRUE || truth == ABSTRACT_FALSE)
         return c_type_name(c_expression_type(context, child(node, truth == ABSTRACT_TRUE ? 1 : 2)));
     c_value_type_t a = c_expression_type(context, child(node, 1));
+    c_value_type_t b = c_expression_type(context, child(node, 2));
+    bool numeric_arms = (a == C_VALUE_INT64 || a == C_VALUE_DOUBLE || a == C_VALUE_NUMERIC)
+                        && (b == C_VALUE_INT64 || b == C_VALUE_DOUBLE || b == C_VALUE_NUMERIC);
     return c_type_name(c_expression_type(context, child(node, 0))) && c_type_name(a)
-           && a == c_expression_type(context, child(node, 2));
+           && (a == b || (value->type == LATTICE_NUMERIC && numeric_arms));
 }
 
 static node_vtbl_t vtbl = {.type = NODE_CONDITIONAL,

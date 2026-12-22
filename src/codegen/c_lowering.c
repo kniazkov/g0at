@@ -19,12 +19,21 @@
 #include <string.h>
 
 const gchar_t *c_type_name(c_value_type_t type) {
-    return type == C_VALUE_INT64    ? U"int64_t"
-           : type == C_VALUE_DOUBLE ? U"double"
-           : type == C_VALUE_BOOL   ? U"bool"
-           : type == C_VALUE_CHAR   ? U"uint32_t"
-           : type == C_VALUE_STRING ? U"goat_native_string_view_v2_t"
-                                    : NULL;
+    return type == C_VALUE_INT64     ? U"int64_t"
+           : type == C_VALUE_DOUBLE  ? U"double"
+           : type == C_VALUE_BOOL    ? U"bool"
+           : type == C_VALUE_CHAR    ? U"uint32_t"
+           : type == C_VALUE_STRING  ? U"goat_native_string_view_v2_t"
+           : type == C_VALUE_NUMERIC ? U"native_numeric_t"
+                                     : NULL;
+}
+
+string_value_t c_wrap_numeric(c_value_type_t type, const gchar_t *expression) {
+    if (type == C_VALUE_INT64)
+        return format_string(U"g_numeric_integer(%s)", expression);
+    if (type == C_VALUE_DOUBLE)
+        return format_string(U"g_numeric_real(%s)", expression);
+    return type == C_VALUE_NUMERIC ? format_string(U"%s", expression) : (string_value_t){0};
 }
 
 static c_generated_expression_t literal(const node_t *node,
@@ -121,7 +130,16 @@ bool c_emit_return(const node_t *node,
     c_generated_expression_t expression = generate_c_code_from_node(value, context);
     if (!expression.success)
         return false;
-    bool valid = expression.type == c_generation_return_type(context);
+    c_value_type_t result_type = c_generation_return_type(context);
+    if (result_type == C_VALUE_NUMERIC && expression.type != result_type) {
+        string_value_t tagged = c_wrap_numeric(expression.type, expression.value.data);
+        if (tagged.data) {
+            FREE_STRING(expression.value);
+            expression.value = tagged;
+            expression.type = result_type;
+        }
+    }
+    bool valid = expression.type == result_type;
     if (valid) {
         c_emit_prelude(expression.prelude, builder, indent);
         if (expression.type == C_VALUE_NULL) {

@@ -142,18 +142,19 @@ bool c_numeric_operands(const node_t *node, const c_expression_context_t *contex
         return false;
     for (size_t i = 0; i < get_node_child_count(node); i++) {
         c_value_type_t type = c_expression_type(context, get_node_child(node, i));
-        if (type != C_VALUE_INT64 && type != C_VALUE_DOUBLE)
+        if (type != C_VALUE_INT64 && type != C_VALUE_DOUBLE && type != C_VALUE_NUMERIC)
             return false;
     }
     return get_node_child_count(node) != 0;
 }
 
 const gchar_t *c_expression_type_name(c_value_type_t type) {
-    return type == C_VALUE_INT64    ? U"int64"
-           : type == C_VALUE_DOUBLE ? U"double"
-           : type == C_VALUE_BOOL   ? U"bool"
-           : type == C_VALUE_CHAR   ? U"char"
-           : type == C_VALUE_NULL   ? U"null"
-           : type == C_VALUE_STRING ? U"string"
-                                    : U"unknown";
+    return type == C_VALUE_INT64     ? U"int64"
+           : type == C_VALUE_DOUBLE  ? U"double"
+           : type == C_VALUE_NUMERIC ? U"numeric"
+           : type == C_VALUE_BOOL    ? U"bool"
+           : type == C_VALUE_CHAR    ? U"char"
+           : type == C_VALUE_NULL    ? U"null"
+           : type == C_VALUE_STRING  ? U"string"
+                                     : U"unknown";
 }

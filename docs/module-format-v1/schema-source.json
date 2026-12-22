@@ -614,6 +614,7 @@
         "result": {
           "enum": [
             "null",
+            "numeric",
             "boolean",
             "integer",
             "real",

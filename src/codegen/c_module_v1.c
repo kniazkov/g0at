@@ -26,12 +26,13 @@
 #include <string.h>
 
 static const char *kind(c_value_type_t type) {
-    return type == C_VALUE_INT64    ? "integer"
-           : type == C_VALUE_BOOL   ? "boolean"
-           : type == C_VALUE_CHAR   ? "character"
-           : type == C_VALUE_NULL   ? "null"
-           : type == C_VALUE_STRING ? "string"
-                                    : "real";
+    return type == C_VALUE_INT64     ? "integer"
+           : type == C_VALUE_BOOL    ? "boolean"
+           : type == C_VALUE_CHAR    ? "character"
+           : type == C_VALUE_NULL    ? "null"
+           : type == C_VALUE_NUMERIC ? "numeric"
+           : type == C_VALUE_STRING  ? "string"
+                                     : "real";
 }
 
 static bool emitted(const c_module_output_t *output, const c_module_function_t *entry) {
@@ -1148,6 +1149,10 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
         if (!emitted(&lowered, entry))
             continue;
         c_generation_context_t context = {.summary = entry->summary};
+        if (!c_has_only_concrete_parameters(&context)) {
+            output.generated_count--;
+            continue;
+        }
         size_t id = entry->id + 1;
         char symbol[64];
         snprintf(symbol, sizeof(symbol), "goat_fn_%zu_v2", id);

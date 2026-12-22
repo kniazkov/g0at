@@ -86,7 +86,8 @@ static const char *
 snapshot_entry(goat_native_entry_v2_t *copy, const goat_native_entry_v2_t *entry, size_t *budget) {
     if (!entry->invoke)
         return "missing adapter";
-    if (entry->return_type != GOAT_NATIVE_NULL && !supported_type(entry->return_type))
+    if (entry->return_type != GOAT_NATIVE_NULL && entry->return_type != GOAT_NATIVE_NUMERIC_RESULT
+        && !supported_type(entry->return_type))
         return "invalid return type";
     if (entry->flags & ~(uint32_t)(GOAT_NATIVE_PURE | GOAT_NATIVE_POLL_STOP))
         return "unknown flags";

@@ -236,6 +236,7 @@ static const json_literal literals_104[] = {
 };
 static const json_literal literals_105[] = {
     {JSON_STRING, "null"},
+    {JSON_STRING, "numeric"},
     {JSON_STRING, "boolean"},
     {JSON_STRING, "integer"},
     {JSON_STRING, "real"},
@@ -457,7 +458,7 @@ static const json_schema schemas[193] = {
     {.literals = literals_102, .literal_count = 2},
     {.types = JSON_ARRAY, .items = &schemas[104]},
     {.literals = literals_104, .literal_count = 6},
-    {.literals = literals_105, .literal_count = 6},
+    {.literals = literals_105, .literal_count = 7},
     {.types = JSON_OBJECT, .fields = fields_106, .field_count = 5, .closed = true},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
     {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},

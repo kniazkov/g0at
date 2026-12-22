@@ -45,6 +45,7 @@ static c_module_output_t generate(arena_t *arena, const c_module_t *module, bool
                       U"/* Generated Goat native specializations; no program entry point. */");
     c_emit_headers(builder, 0);
     add_static_source(builder, 0, U"");
+    size_t exported_count = 0;
     c_module_failure_t **tail = &output.failures;
     for (const c_module_function_t *entry = module ? module->head : NULL; entry;
          entry = entry->next) {
@@ -74,13 +75,17 @@ static c_module_output_t generate(arena_t *arena, const c_module_t *module, bool
         c_generation_result_t *result = &results[entry->id];
         if (result->status == C_GENERATION_OK) {
             add_formatted_source(builder, 0, result->source);
-            c_emit_adapter(builder, entry);
+            c_generation_context_t context = {.summary = entry->summary};
+            if (c_has_only_concrete_parameters(&context)) {
+                c_emit_adapter(builder, entry);
+                exported_count++;
+            }
         } else {
             FREE_STRING(result->source);
         }
     }
     if (legacy_metadata)
-        c_emit_native_module(builder, module, results, output.generated_count);
+        c_emit_native_module(builder, module, results, exported_count);
     output.source = build_source(builder);
     destroy_source_builder(builder);
     FREE(results);

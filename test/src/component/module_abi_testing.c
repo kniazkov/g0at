@@ -357,6 +357,41 @@ static void api_checks(void) {
            == GOAT_ABI_OK);
     assert(result.tag == GOAT_MODULE_STRING && result.payload == argument.payload);
     assert(!state.bulk_releases);
+    /* A union contract never replaces the concrete result tag. Old contracts stay exact. */
+    state.output = sentinel;
+    assert(goat_module_abi_invoke(adapter,
+                                  GOAT_MODULE_NUMERIC_RESULT,
+                                  &context,
+                                  0,
+                                  NULL,
+                                  &result,
+                                  NULL,
+                                  NULL,
+                                  &native_status)
+           == GOAT_ABI_OK);
+    assert(result.tag == GOAT_MODULE_REAL && result.payload == sentinel.payload);
+    assert(goat_module_abi_invoke(adapter,
+                                  GOAT_MODULE_INTEGER,
+                                  &context,
+                                  0,
+                                  NULL,
+                                  &result,
+                                  NULL,
+                                  NULL,
+                                  &native_status)
+           == GOAT_ABI_VALUE);
+    state.output = (goat_module_value_v1){GOAT_MODULE_BOOLEAN, 0, 1};
+    assert(goat_module_abi_invoke(adapter,
+                                  GOAT_MODULE_NUMERIC_RESULT,
+                                  &context,
+                                  0,
+                                  NULL,
+                                  &result,
+                                  NULL,
+                                  NULL,
+                                  &native_status)
+           == GOAT_ABI_VALUE);
+    assert(result.tag == GOAT_MODULE_REAL && result.payload == sentinel.payload);
     puts("Module ABI layouts, values, services and one-shot invocation passed");
 }
 

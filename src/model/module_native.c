@@ -458,7 +458,8 @@ module_native_call_status_t call_module_native(module_files_t *files,
     goat_module_value_v1 result;
     uint32_t native_status;
     uint32_t result_tag =
-        goat_module_scalar_tag(yyjson_obj_get(yyjson_obj_get(selected, "signature"), "result"));
+        goat_module_result_tag(yyjson_obj_get(yyjson_obj_get(selected, "signature"), "result"),
+                               true);
     memory.call.vm_stop = &thread->process->stop_status;
     bind_native_output(thread->process, &memory.call.output);
     thread->native_attempts++;

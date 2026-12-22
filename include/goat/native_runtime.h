@@ -153,4 +153,60 @@ static inline void g_guard_leave(void) {
         g_guard->depth--;
 }
 
+/** @brief Wrap a concrete integer without widening it through binary64. */
+static inline native_numeric_t g_numeric_integer(int64_t value) {
+    return (native_numeric_t){NATIVE_NUMERIC_INTEGER, {.integer = value}};
+}
+
+/** @brief Round real results at the same precision boundary as the scalar C emitter. */
+static inline native_numeric_t g_numeric_real(double value) {
+    volatile double rounded = value;
+    return (native_numeric_t){NATIVE_NUMERIC_REAL, {.real = rounded}};
+}
+
+/** @brief Convert only the active member for an operation that requires a real. */
+static inline double g_numeric_as_real(native_numeric_t value) {
+    if (value.kind == NATIVE_NUMERIC_REAL)
+        return value.value.real;
+    /* Force the integer conversion to binary64 before mixed arithmetic on x87. */
+    volatile double converted = (double)value.value.integer;
+    return converted;
+}
+
+static inline native_numeric_t g_numeric_add(native_numeric_t a, native_numeric_t b) {
+    if (a.kind == NATIVE_NUMERIC_INTEGER && b.kind == NATIVE_NUMERIC_INTEGER)
+        return g_numeric_integer(g_i64_add(a.value.integer, b.value.integer));
+    return g_numeric_real(g_numeric_as_real(a) + g_numeric_as_real(b));
+}
+
+static inline native_numeric_t g_numeric_sub(native_numeric_t a, native_numeric_t b) {
+    if (a.kind == NATIVE_NUMERIC_INTEGER && b.kind == NATIVE_NUMERIC_INTEGER)
+        return g_numeric_integer(g_i64_sub(a.value.integer, b.value.integer));
+    return g_numeric_real(g_numeric_as_real(a) - g_numeric_as_real(b));
+}
+
+static inline native_numeric_t g_numeric_mul(native_numeric_t a, native_numeric_t b) {
+    if (a.kind == NATIVE_NUMERIC_INTEGER && b.kind == NATIVE_NUMERIC_INTEGER)
+        return g_numeric_integer(g_i64_mul(a.value.integer, b.value.integer));
+    return g_numeric_real(g_numeric_as_real(a) * g_numeric_as_real(b));
+}
+
+static inline native_numeric_t g_numeric_neg(native_numeric_t value) {
+    return value.kind == NATIVE_NUMERIC_INTEGER ? g_numeric_integer(g_i64_neg(value.value.integer))
+                                                : g_numeric_real(-value.value.real);
+}
+
+/** @brief Test native numeric truth without converting the integer payload. */
+static inline bool g_numeric_truth(native_numeric_t value) {
+    return value.kind == NATIVE_NUMERIC_INTEGER ? value.value.integer != 0
+                                                : value.value.real != 0.0;
+}
+
+/** @brief Carry the concrete kind in the existing ABI value slot. */
+static inline goat_native_value_v2_t g_numeric_box(native_numeric_t value) {
+    if (value.kind == NATIVE_NUMERIC_INTEGER)
+        return (goat_native_value_v2_t){.type = GOAT_NATIVE_I64,
+                                        .value.integer = value.value.integer};
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_F64, .value.real = value.value.real};
+}
 #endif

@@ -108,4 +108,43 @@ sed 's/(void)g_context;/goat_native_allocate(g_context, 17);/' "$output_dir/modu
 compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" -I"$output_dir" "$repo_root/test/src/functional/native_allocator/context.c" -lm -o "$output_dir/context.exe"
 "$output_dir/context.exe"
 ok
+current='numeric tags survive two native calls and the VM boundary'
+numeric="$output_dir/tagged_numeric.goat"
+cp "$repo_root/test/data/functional/native_abi/tagged_numeric.goat" "$numeric"
+"$interpreter" --native off --optimize none "$numeric" > "$output_dir/numeric.vm"
+printf 'true\n9007199254740995\ntrue\n5.0\n12\n' > "$output_dir/numeric.expected"
+diff -b --strip-trailing-cr "$output_dir/numeric.expected" "$output_dir/numeric.vm"
+"$interpreter" --native required --optimize all --save-native "$output_dir/numeric.report" "$numeric" > "$output_dir/numeric.native"
+diff -b --strip-trailing-cr "$output_dir/numeric.vm" "$output_dir/numeric.native"
+grep -q '^attempts=4' "$output_dir/numeric.report"
+grep -q '^succeeded=4' "$output_dir/numeric.report"
+grep -q '^retries=0' "$output_dir/numeric.report"
+"$interpreter" --compile --native required --optimize all "$numeric"
+"$interpreter" --run --native required --save-native "$output_dir/numeric.gbin.report" "${numeric%.goat}.gbin" > "$output_dir/numeric.gbin.out"
+diff -b --strip-trailing-cr "$output_dir/numeric.vm" "$output_dir/numeric.gbin.out"
+grep -q '^attempts=4' "$output_dir/numeric.gbin.report"
+grep -q '^succeeded=4' "$output_dir/numeric.gbin.report"
+grep -q '^retries=0' "$output_dir/numeric.gbin.report"
+"$interpreter" --save-c "$numeric"
+grep -q 'g_numeric_add(' "${numeric%.goat}.c"
+grep -E 'uint32_t g_f5_i_[(].*int64_t' "${numeric%.goat}.c" >/dev/null
+grep -E 'uint32_t g_f3_n_[(].*native_numeric_t' "${numeric%.goat}.c" >/dev/null
+mkdir -p "$output_dir/numeric-module"
+cp "$numeric" "$output_dir/numeric-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"tagged","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/numeric-module/tagged.gmod"
+"$interpreter" --native required --save-native "$output_dir/numeric.module.report" "$output_dir/numeric-module/tagged.gmod" > "$output_dir/numeric.module.out"
+diff -b --strip-trailing-cr "$output_dir/numeric.vm" "$output_dir/numeric.module.out"
+grep -q '^succeeded=4' "$output_dir/numeric.module.report"
+grep -q '^retries=0' "$output_dir/numeric.module.report"
+ok
+current='concrete observations alone do not grant a tagged internal call'
+negative="$output_dir/tagged_unproven.goat"
+sed '/^addTwo(Process.current()/d' "$numeric" > "$negative"
+"$interpreter" --native auto --optimize all --save-native "$output_dir/numeric.unproven.report" "$negative" > "$output_dir/numeric.unproven.out"
+diff -b --strip-trailing-cr "$output_dir/numeric.vm" "$output_dir/numeric.unproven.out"
+grep -q '^succeeded=5' "$output_dir/numeric.unproven.report"
+grep -q '^retries=0' "$output_dir/numeric.unproven.report"
+"$interpreter" --save-c "$negative"
+if grep -Eq 'Goat function: outer[(]|uint32_t g_f3_n_[(]' "${negative%.goat}.c"; then false; fi
+ok
 printf 'Native ABI testing done; total: %d, passed: %d, failed: 0\n' "$passed" "$passed"

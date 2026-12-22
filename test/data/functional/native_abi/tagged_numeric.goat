@@ -1,0 +1,20 @@
+const choose = func(flag) {
+    if (flag) return 9007199254740993;
+    return 3.0;
+};
+const middle = func(flag) { return choose(flag); };
+const addTwo = func(value) { return value + 2; };
+const outer = func(flag) {
+    const intermediate = middle(flag);
+    return addTwo(intermediate);
+};
+const homogeneous = func(n) { return n + 1; };
+// Both input branches are reachable to the abstract interpreter.
+addTwo(Process.current().arguments.length ? 7 : 1.0);
+var a = outer(true);
+var b = outer(false);
+println(a.instanceOf(Integer));
+println(a);
+println(b.instanceOf(Real));
+println(b);
+println(homogeneous(11));

@@ -56,6 +56,7 @@ make_name(arena_t *arena, size_t function_id, const function_summary_t *summary)
                       : summary->parameter_types[i]->type == LATTICE_BOOLEAN ? U"_b"
                       : summary->parameter_types[i]->type == LATTICE_CHAR    ? U"_c"
                       : summary->parameter_types[i]->type == LATTICE_STRING  ? U"_s"
+                      : summary->parameter_types[i]->type == LATTICE_NUMERIC ? U"_n"
                                                                              : U"_r");
     string_value_t text = append_char(&builder, U'_');
     gchar_t *name = alloc_from_arena(arena, (text.length + 1) * sizeof(*name));

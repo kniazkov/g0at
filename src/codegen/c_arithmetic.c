@@ -11,7 +11,7 @@
 #include "lib/strings/string_ext.h"
 
 static bool numeric(c_value_type_t type) {
-    return type == C_VALUE_INT64 || type == C_VALUE_DOUBLE;
+    return type == C_VALUE_INT64 || type == C_VALUE_DOUBLE || type == C_VALUE_NUMERIC;
 }
 
 /** @brief Copies prelude statements before evaluating and rounding the operand once. */
@@ -24,6 +24,20 @@ string_value_t c_capture_operand(source_builder_t *prelude,
         add_source(prelude, line->indent, U"%s", line->text.data);
     }
     string_value_t name = format_string(U"g_t%zu", context->temporary_count++);
+    if (type == C_VALUE_NUMERIC) {
+        string_value_t tagged = c_wrap_numeric(operand->type, operand->value.data);
+        add_source(prelude, 0, U"native_numeric_t %s = %s;", name.data, tagged.data);
+        FREE_STRING(tagged);
+        return name;
+    }
+    if (type == C_VALUE_DOUBLE && operand->type == C_VALUE_NUMERIC) {
+        add_source(prelude,
+                   0,
+                   U"volatile double %s = g_numeric_as_real(%s);",
+                   name.data,
+                   operand->value.data);
+        return name;
+    }
     if (type == C_VALUE_STRING) {
         add_source(prelude, 0, U"%s %s = %s;", c_type_name(type), name.data, operand->value.data);
         return name;
@@ -86,7 +100,9 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
                                           .prelude = prelude};
     }
     c_value_type_t type =
-        left.type == C_VALUE_INT64 && right.type == C_VALUE_INT64 ? C_VALUE_INT64 : C_VALUE_DOUBLE;
+        left.type == C_VALUE_DOUBLE || right.type == C_VALUE_DOUBLE     ? C_VALUE_DOUBLE
+        : left.type == C_VALUE_NUMERIC || right.type == C_VALUE_NUMERIC ? C_VALUE_NUMERIC
+                                                                        : C_VALUE_INT64;
     if (!numeric(left.type) || !numeric(right.type)
         || c_generation_expression_type(context, node) != type) {
         destroy_c_expression(&left);
@@ -105,6 +121,16 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
         add_source(prelude,
                    0,
                    U"int64_t %s = g_i64_%s(%s, %s);",
+                   value.data,
+                   operation == U'+'   ? U"add"
+                   : operation == U'-' ? U"sub"
+                                       : U"mul",
+                   a.data,
+                   b.data);
+    } else if (type == C_VALUE_NUMERIC) {
+        add_source(prelude,
+                   0,
+                   U"native_numeric_t %s = g_numeric_%s(%s, %s);",
                    value.data,
                    operation == U'+'   ? U"add"
                    : operation == U'-' ? U"sub"
@@ -147,7 +173,13 @@ c_unary_arithmetic(const node_t *node, c_generation_context_t *context, bool neg
     if (operand.type == C_VALUE_INT64) {
         context->helper_flags |= C_HELPER_I64_NEG;
         add_source(prelude, 0, U"int64_t %s = g_i64_neg(%s);", value.data, argument.data);
-    } else
+    } else if (operand.type == C_VALUE_NUMERIC)
+        add_source(prelude,
+                   0,
+                   U"native_numeric_t %s = g_numeric_neg(%s);",
+                   value.data,
+                   argument.data);
+    else
         add_source(prelude, 0, U"volatile double %s = -%s;", value.data, argument.data);
     c_value_type_t type = operand.type;
     abstract_truth_t truth = operand.literal_truth;
