@@ -126,3 +126,25 @@ releases its lock.
 ресурсом. Если lease ещё удерживается, его тред забирает отложенную очистку;
 VM не ждёт позднего возврата. Свободный ресурс закрывается через обычную
 очередь очистки модели.
+
+### Interruptible builtin input / Прерываемый встроенный ввод
+
+The builtin submits stdout flush and stdin read as separate requests, in that
+order. The output lease ends before stdin can be admitted. Closed stdout
+remains optional, while a real flush error is returned. Both requests use
+native-owned tickets and discard late results after process stop.
+
+The outer direct no-GC module host may authorize its known recursive execution
+frame for these two requests only. A no-GC include initializer instead presents
+its own matching pause token and known lock depth after releasing the
+initializer gate. Unknown recursive host calls and other waits do not use
+either exception. No GC ownership rule is relaxed.
+
+Встроенный `input()` ставит flush stdout и чтение stdin в очередь последовательно:
+lease вывода освобождается до приёма чтения. Закрытый stdout не мешает вводу, но
+реальная ошибка flush возвращается. Остановка отбрасывает поздний результат.
+
+При прямом запуске модульного хоста без GC разрешён только известный внешний
+рекурсивный кадр VM и только для этих двух заявок. При `include` инициализатор без GC подтверждает точный токен паузы и известную
+глубину блокировки после освобождения своего gate. Ни то ни другое не
+распространяется на произвольные рекурсивные вызовы хоста или другие ожидания.

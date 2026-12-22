@@ -5,6 +5,7 @@
 #define GOAT_NATIVE_OK GOAT_MODULE_NATIVE_OK
 #include "common/module_compilation.h"
 #undef GOAT_NATIVE_OK
+#include "lib/files/standard_stream_backend.h"
 #include "lib/memory/allocate.h"
 #include "lib/process/process_channel.h"
 #include "lib/resources/io_queue.h"
@@ -12,6 +13,7 @@
 #include "model/file_stream.h"
 #include "model/module_files.h"
 #include "model/resource_release.h"
+#include "model/standard_stream.h"
 #include "model/thread.h"
 #include "vm/gc_protocol.h"
 #include "vm/vm.h"
@@ -269,6 +271,278 @@ static void check_native_stop(stream_operation_t operation, bool raw_with_encode
     assert(destroy_os_mutex(f.mutex) == OS_THREAD_OK);
 }
 
+typedef struct {
+    process_t *vm;
+    module_file_t *entry;
+    int status;
+} lazy_run_t;
+
+static void *run_lazy(void *opaque) {
+    lazy_run_t *run = opaque;
+    run->status = run_module_file(run->vm, run->entry);
+    return NULL;
+}
+
+static bool lazy_reader_parked(process_t *process) {
+    thread_t *root = process->main_thread;
+    if (!root)
+        return false;
+    thread_t *t = root;
+    do {
+        if (t->waiting_lazy)
+            return true;
+        t = t->next;
+    } while (t != root);
+    return false;
+}
+
+static void check_lazy_byte_stop(void) {
+    uintptr_t pair[2];
+    assert(create_process_channel(pair));
+    byte_wait_t f = {.vm = create_process(), .channel = pair[0]};
+    assert(f.vm);
+    assert(create_os_mutex(&f.mutex) == OS_THREAD_OK);
+    assert(create_os_condition(&f.changed) == OS_THREAD_OK);
+    char source[] = "lazy const item=stdin.readByte();"
+                    "const read=func(){return item;};"
+                    "spawn(read);read();";
+    module_source_t input = {.path = "lazy.goat",
+                             .name = "lazy.goat",
+                             .source = source,
+                             .length = sizeof(source) - 1};
+    module_sources_t sources = {.files = &input, .count = 1};
+    module_compilation_error_t error = {0};
+    module_compilation_t *compiled = NULL;
+    assert(compile_module_sources(&sources, &compiled, &error));
+    process_execution_enter(f.vm);
+    assert(configure_gc_boundaries(f.vm, true, true));
+    resource_control_t *control =
+        create_resource_control(&f, close_native_read, dispose_native_read);
+    assert(control);
+    f.vm->standard_streams[STANDARD_INPUT] =
+        create_native_byte_stream(f.vm, control, &read_channel_backend, STREAM_READABLE, NULL);
+    module_files_t *files = NULL;
+    assert(create_module_files_from_snapshot(f.vm, compiled->metadata, compiled->code, &files));
+    module_file_t *entry = module_files_main(files);
+    assert(prepare_process_launch(f.vm,
+                                  module_files_identity(files),
+                                  module_file_id(entry),
+                                  "/wait/lazy.goat"));
+    process_execution_leave(f.vm);
+    lazy_run_t run = {.vm = f.vm, .entry = entry};
+    os_thread_t *runner;
+    assert(create_os_thread(&runner, run_lazy, &run, 0) == OS_THREAD_OK);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    while (!f.reads)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    process_execution_enter(f.vm);
+    while (!f.vm->stop_waits || !lazy_reader_parked(f.vm))
+        assert(wait_os_condition(f.vm->threads_changed, f.vm->execution_mutex) == OS_THREAD_OK);
+    process_execution_leave(f.vm);
+    assert(request_process_stop(f.vm, 7));
+    assert(join_os_thread(runner, NULL) == OS_THREAD_OK);
+    assert(destroy_os_thread(runner) == OS_THREAD_OK);
+    assert(run.status == 7 && !f.vm->stop_waits && !lazy_reader_parked(f.vm));
+    destroy_process(f.vm);
+    free_module_compilation(compiled);
+    clear_module_compilation_error(&error);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    assert(f.reads == 1 && !f.disposals);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    assert(write_process_channel(pair[1], "L", 1, child_deadline_after(10000)) == CHANNEL_OK);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    while (!f.disposals)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(f.reads == 1 && f.closes == 1 && f.disposals == 1);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    close_process_channel(pair[1]);
+    assert(destroy_os_condition(f.changed) == OS_THREAD_OK);
+    assert(destroy_os_mutex(f.mutex) == OS_THREAD_OK);
+}
+
+typedef struct {
+    process_t *vm;
+    uintptr_t read_end;
+    os_mutex_t *mutex;
+    os_condition_t *changed;
+    bool flushing, release_flush, flushed, reading, replied, stopped;
+} input_order_t;
+
+static input_order_t *ordered_input;
+
+bool paused_standard_read(standard_stream_backend_t *stream,
+                          void *out,
+                          size_t size,
+                          size_t *used,
+                          fs_error_t *error) {
+    (void)stream;
+    (void)error;
+    input_order_t *f = ordered_input;
+    assert(f && size == 1);
+    assert(lock_os_mutex(f->mutex) == OS_THREAD_OK);
+    assert(f->flushed);
+    f->reading = true;
+    assert(signal_os_condition(f->changed) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
+    int status = read_process_channel(f->read_end, out, size, child_deadline_after(10000));
+    *used = status == CHANNEL_OK ? size : 0;
+    assert(lock_os_mutex(f->mutex) == OS_THREAD_OK);
+    f->replied = true;
+    assert(signal_os_condition(f->changed) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
+    return status == CHANNEL_OK;
+}
+
+static int ordered_flush(void *opaque) {
+    input_order_t *f = opaque;
+    assert(lock_os_mutex(f->mutex) == OS_THREAD_OK);
+    assert(!f->flushing && !f->reading);
+    f->flushing = true;
+    assert(signal_os_condition(f->changed) == OS_THREAD_OK);
+    while (!f->release_flush)
+        assert(wait_os_condition(f->changed, f->mutex) == OS_THREAD_OK);
+    assert(!f->reading);
+    f->flushed = true;
+    assert(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
+    return 0;
+}
+
+static int close_ordered_output(void *payload) {
+    (void)payload;
+    return 0;
+}
+
+static void dispose_ordered_output(void *payload) {
+    (void)payload;
+}
+
+static const byte_stream_backend_t ordered_output = {.write = native_write, .flush = ordered_flush};
+
+static void *run_ordered_input(void *opaque) {
+    input_order_t *f = opaque;
+    process_execution_enter(f->vm);
+    thread_t *entry = f->vm->main_thread;
+    gc_session_t session = {0};
+    gc_participant_t participant = {0};
+    assert(gc_session_begin(&session, f->vm, true));
+    assert(gc_participant_enter(&session, entry, &participant));
+    assert(gc_participant_block(&participant));
+    entry->gc_call_participant = &participant;
+    operation_result_t result = read_standard_input(entry);
+    f->stopped = result.is_exception && process_stop_code(f->vm) == 7;
+    DECREF(result.value);
+    entry->gc_call_participant = NULL;
+    assert(gc_participant_unblock(&participant));
+    assert(gc_participant_leave(&participant));
+    assert(gc_session_end(&session));
+    process_execution_leave(f->vm);
+    return NULL;
+}
+
+static void check_input_order(bool stop_during_flush, bool direct_host) {
+    uintptr_t pair[2];
+    assert(create_process_channel(pair));
+    input_order_t f = {.vm = create_process(), .read_end = pair[0]};
+    assert(f.vm && create_os_mutex(&f.mutex) == OS_THREAD_OK);
+    assert(create_os_condition(&f.changed) == OS_THREAD_OK);
+    ordered_input = &f;
+    process_execution_enter(f.vm);
+    resource_control_t *control =
+        create_resource_control(&f, close_ordered_output, dispose_ordered_output);
+    f.vm->standard_streams[STANDARD_OUTPUT] =
+        create_native_byte_stream(f.vm, control, &ordered_output, STREAM_WRITABLE, NULL);
+    module_compilation_t *compiled = NULL;
+    module_compilation_error_t error = {0};
+    lazy_run_t direct = {.vm = f.vm};
+    if (direct_host) {
+        char source[] = "input();";
+        module_source_t input = {.path = "input.goat",
+                                 .name = "input.goat",
+                                 .source = source,
+                                 .length = sizeof(source) - 1};
+        module_sources_t sources = {.files = &input, .count = 1};
+        assert(compile_module_sources(&sources, &compiled, &error));
+        module_files_t *files = NULL;
+        assert(create_module_files_from_snapshot(f.vm, compiled->metadata, compiled->code, &files));
+        direct.entry = module_files_main(files);
+        assert(prepare_process_launch(f.vm,
+                                      module_files_identity(files),
+                                      module_file_id(direct.entry),
+                                      "/wait/input.goat"));
+    }
+    process_execution_leave(f.vm);
+    os_thread_t *runner;
+    assert(create_os_thread(&runner,
+                            direct_host ? run_lazy : run_ordered_input,
+                            direct_host ? (void *)&direct : (void *)&f,
+                            0)
+           == OS_THREAD_OK);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    while (!f.flushing)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(!f.reading);
+    if (stop_during_flush) {
+        assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+        assert(request_process_stop(f.vm, 7));
+        assert(join_os_thread(runner, NULL) == OS_THREAD_OK);
+        assert(destroy_os_thread(runner) == OS_THREAD_OK);
+        assert(direct_host ? direct.status == 7 : f.stopped);
+        retain_resource_control(control);
+        resource_cleanup_batch_t cancelled = {0};
+        assert(defer_active_resource_close(control, &cancelled, NULL));
+        assert(!cancelled.head);
+        destroy_process(f.vm);
+        if (compiled)
+            free_module_compilation(compiled);
+        clear_module_compilation_error(&error);
+        assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+        assert(!f.reading && !f.flushed);
+        f.release_flush = true;
+        assert(broadcast_os_condition(f.changed) == OS_THREAD_OK);
+        assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+        assert(wait_resource_closed(control, NULL));
+        release_resource_control(control, NULL);
+        close_process_channel(pair[1]);
+        close_process_channel(pair[0]);
+        ordered_input = NULL;
+        assert(destroy_os_condition(f.changed) == OS_THREAD_OK);
+        assert(destroy_os_mutex(f.mutex) == OS_THREAD_OK);
+        return;
+    }
+    f.release_flush = true;
+    assert(broadcast_os_condition(f.changed) == OS_THREAD_OK);
+    while (!f.reading)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    assert(request_process_stop(f.vm, 7));
+    assert(join_os_thread(runner, NULL) == OS_THREAD_OK);
+    assert(destroy_os_thread(runner) == OS_THREAD_OK);
+    assert(direct_host ? direct.status == 7 : f.stopped);
+    resource_control_t *input_control =
+        ((stream_object_t *)f.vm->standard_streams[STANDARD_INPUT])->control;
+    retain_resource_control(input_control);
+    resource_cleanup_batch_t batch = {0};
+    assert(defer_active_resource_close(input_control, &batch, NULL));
+    assert(!batch.head);
+    destroy_process(f.vm);
+    if (compiled)
+        free_module_compilation(compiled);
+    clear_module_compilation_error(&error);
+    assert(write_process_channel(pair[1], "\n", 1, child_deadline_after(10000)) == CHANNEL_OK);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    while (!f.replied)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    assert(wait_resource_closed(input_control, NULL));
+    release_resource_control(input_control, NULL);
+    close_process_channel(pair[1]);
+    close_process_channel(pair[0]);
+    ordered_input = NULL;
+    assert(destroy_os_condition(f.changed) == OS_THREAD_OK);
+    assert(destroy_os_mutex(f.mutex) == OS_THREAD_OK);
+}
+
 int main(void) {
     size_t before = get_allocated_memory_size();
     for (unsigned order = 0; order < 3; ++order)
@@ -278,4 +552,9 @@ int main(void) {
     check_native_stop(STREAM_READ_BYTE, true);
     check_native_stop(STREAM_READ_CHAR, false);
     check_native_stop(STREAM_FLUSH, false);
+    check_lazy_byte_stop();
+    check_input_order(false, false);
+    check_input_order(true, false);
+    check_input_order(false, true);
+    check_input_order(true, true);
 }

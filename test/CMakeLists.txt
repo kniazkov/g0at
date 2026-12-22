@@ -1207,7 +1207,8 @@ add_dependencies(process_isolation_testing io_queue_testing)
 add_test(NAME core.io_queue COMMAND io_queue_testing)
 set_tests_properties(core.io_queue PROPERTIES LABELS "integration" TIMEOUT 20)
 
-add_executable(process_io_wait_testing src/component/process_io_wait_testing.c)
+add_executable(process_io_wait_testing src/component/process_io_wait_testing.c
+    $<TARGET_OBJECTS:standard_input_fixture>)
 target_link_libraries(process_io_wait_testing PRIVATE goat_validation m)
 add_dependencies(process_isolation_testing process_io_wait_testing)
 add_test(NAME core.process_io_wait COMMAND process_io_wait_testing)

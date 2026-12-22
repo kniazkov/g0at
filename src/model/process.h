@@ -213,8 +213,11 @@ struct io_ticket_t;
 bool wait_for_process_io(thread_t *thread, struct io_ticket_t *ticket, int *status);
 /** Submit only after the VM can publish an interruptible wait. The caller
  * releases any returned ticket, including a result discarded by stop. */
+struct module_initializer_pause_t;
 bool submit_process_io(thread_t *thread,
                        struct io_ticket_t *(*submit)(void *),
                        void *data,
                        struct io_ticket_t **ticket,
-                       int *status);
+                       int *status,
+                       bool direct_input,
+                       const struct module_initializer_pause_t *input_pause);
