@@ -6,7 +6,7 @@
 /* ABI declarations begin. */
 #ifndef GOAT_NATIVE_ABI_V2_H
 #    define GOAT_NATIVE_ABI_V2_H
-#    include "unicode.h"
+#    include "native_types.h"
 
 #    include <stddef.h>
 #    include <stdint.h>

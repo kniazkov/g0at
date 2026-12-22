@@ -13,7 +13,7 @@ set(native_headers_dir "${package_root}/include/goat")
 install(TARGETS goat goat-inspect goat-merge RUNTIME DESTINATION bin CONFIGURATIONS Release)
 install(TARGETS goat_native ARCHIVE DESTINATION lib CONFIGURATIONS Release)
 install(FILES "${native_headers_dir}/unicode.h" "${native_headers_dir}/native_abi.h" "${native_headers_dir}/native_runtime.h"
-  "${native_headers_dir}/native_strings.h" "${native_headers_dir}/native_services.def"
+  "${native_headers_dir}/native_types.h" "${native_headers_dir}/native_strings.h" "${native_headers_dir}/native_services.def"
   DESTINATION include/goat CONFIGURATIONS Release)
 install(FILES "${package_root}/LICENSE.txt" "${package_root}/docs/package/README.md"
   DESTINATION . CONFIGURATIONS Release)

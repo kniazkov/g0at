@@ -62,6 +62,7 @@ add_custom_command(
     "${native_headers_dir}/native_services.def"
     "${native_headers_dir}/native_runtime.h"
     "${native_headers_dir}/native_strings.h"
+    "${native_headers_dir}/native_types.h"
     "${native_headers_dir}/module_abi.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/strings.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/str.c"
