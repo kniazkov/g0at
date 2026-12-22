@@ -273,6 +273,18 @@ static void check_service_registry(void) {
 
 /** Exact optional-prefix boundaries; no extension access with an old provider. */
 static void exit_service_prefixes(void) {
+    exit_request_t invalid = {.vm_local = true};
+    submit_exit_request(&invalid, false, 7);
+    submit_exit_request(&invalid, true, 7);
+    assert(!invalid.accepted && invalid.error == EXIT_REQUEST_INVALID_ARGUMENT);
+    exit_request_t initializing = {.vm_local = true, .initializing = true};
+    submit_exit_request(&initializing, true, 7);
+    submit_exit_request(&initializing, false, 256);
+    assert(!initializing.accepted && initializing.error == EXIT_REQUEST_DURING_INITIALIZATION);
+    exit_request_t accepted = {.vm_local = true};
+    submit_exit_request(&accepted, true, 0);
+    submit_exit_request(&accepted, false, 7);
+    assert(accepted.accepted && accepted.code == 0 && accepted.error == EXIT_REQUEST_NONE);
     check_service_registry();
     goat_module_services_v1 module = {0};
     goat_module_context_v1 module_context = {&module, NULL};
@@ -296,6 +308,21 @@ static void exit_service_prefixes(void) {
     legacy.struct_size = GOAT_NATIVE_EXIT_SERVICES_SIZE;
     assert(goat_native_request_exit(&legacy_context, 1, GOAT_NATIVE_I64, 7)
            == GOAT_NATIVE_ABI_MISMATCH);
+    /* Allocate physically short tables, so sanitizer runs would detect
+       any read of the absent optional callback instead of just a bad call. */
+    size_t module_prefix = offsetof(goat_module_services_v1, request_exit);
+    size_t native_prefix = offsetof(goat_native_services_v2_t, request_exit);
+    void *short_module = CALLOC(module_prefix), *short_native = CALLOC(native_prefix);
+    ((goat_module_services_v1 *)short_module)->struct_size = module_prefix;
+    ((goat_native_services_v2_t *)short_native)->struct_size = native_prefix;
+    goat_module_context_v1 short_module_context = {short_module, NULL};
+    goat_native_context_v2_t short_native_context = {short_native, NULL};
+    assert(goat_module_request_exit(&short_module_context, 1, GOAT_MODULE_INTEGER, 7)
+           == GOAT_MODULE_ABI_MISMATCH);
+    assert(goat_native_request_exit(&short_native_context, 1, GOAT_NATIVE_I64, 7)
+           == GOAT_NATIVE_ABI_MISMATCH);
+    FREE(short_module);
+    FREE(short_native);
     uint32_t reported = 0;
     module_context.state = legacy_context.state = &reported;
     module.report_frame = legacy.report_frame = save_frame;
@@ -442,6 +469,33 @@ start_research_sibling(const char *path, native_library_t *library, research_sib
     /* OS-wide exit reclaims the worker; it is deliberately not joined. */
 }
 
+static void verify_neighbor_vm(process_t *peer) {
+    char source[] = "external answer=40+2;";
+    module_source_t input = {.path = "neighbor.goat",
+                             .name = "neighbor.goat",
+                             .source = source,
+                             .length = sizeof(source) - 1};
+    module_sources_t sources = {.files = &input, .count = 1};
+    module_compilation_error_t error = {0};
+    module_compilation_t *compiled = NULL;
+    assert(compile_module_sources(&sources, &compiled, &error));
+    module_files_t *files = NULL;
+    assert(create_module_files_from_snapshot(peer, compiled->metadata, compiled->code, &files));
+    module_file_t *entry = module_files_main(files);
+    assert(prepare_process_launch(peer,
+                                  module_files_identity(files),
+                                  module_file_id(entry),
+                                  "/native-exit/neighbor.goat"));
+    assert(!process_stop_requested(peer) && run_module_file(peer, entry) == 0);
+    object_static_string_t key = {0};
+    object_t *answer =
+        get_object_property(module_file_scope(entry), get_static_string_object(&key, U"answer"));
+    assert(answer && get_object_integer_value(answer).value == 42);
+    destroy_process(peer);
+    free_module_compilation(compiled);
+    clear_module_compilation_error(&error);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--exit-prefixes")) {
         exit_service_prefixes();
@@ -460,6 +514,7 @@ int main(int argc, char **argv) {
     fs_error_t argument_error = {0};
     assert(fs_arguments(&argc, &argv, &argument_error));
     assert(argc == 4 || argc == 5);
+    bool vm_local = argc == 5 && !strcmp(argv[4], "vm-local-exit");
     module_sources_t *sources = NULL;
     module_sources_error_t source_error = {0};
     module_compilation_t *compilation = NULL;
@@ -480,6 +535,11 @@ int main(int argc, char **argv) {
     actions = yyjson_obj_get(root, "actions");
     fail_resolution = yyjson_get_bool(yyjson_obj_get(root, "resolverFailure"));
     process_t *process = create_process();
+    if (vm_local) {
+        process_execution_enter(process);
+        assert(configure_native_vm_exit(process));
+        process_execution_leave(process);
+    }
     module_files_t *files = NULL;
     assert(create_module_files_from_snapshot(process,
                                              compilation->metadata,
@@ -498,7 +558,7 @@ int main(int argc, char **argv) {
         bind_legacy_entry(files, legacy.library);
     }
     research_sibling_t sibling = {0};
-    if (argc == 5) {
+    if (argc == 5 && !vm_local) {
         assert(legacy_path);
         start_research_sibling(argv[4], legacy.library, &sibling);
     }
@@ -527,6 +587,8 @@ int main(int argc, char **argv) {
         yyjson_doc_free(immutable);
         yyjson_mut_doc_free(variant);
     }
+    /* The independent VM already exists while the first adapter requests exit. */
+    process_t *peer = vm_local ? create_process() : NULL;
     int result = binding_failure ? 0 : run_module_file(process, module_files_main(files));
     thread_t *thread = process->main_thread;
     size_t attempts = 0, successes = 0, retries = 0;
@@ -538,6 +600,14 @@ int main(int argc, char **argv) {
             string_value_t error = convert_object_to_string(thread->exception.value);
             fprintf_utf8(stderr, U"VM error: %s\n", error.data);
             FREE_STRING(error);
+            if (vm_local) {
+                const exception_trace_frame_t *origin =
+                    exception_trace_frame(thread->exception.trace, 0);
+                assert(origin && origin->native_entry && origin->file_id == main_file);
+                string_value_t trace = format_exception_trace(process, thread->exception.trace);
+                fprintf_utf8(stderr, U"NATIVE ORIGIN: %s\n", trace.data);
+                FREE_STRING(trace);
+            }
         }
         if (thread->native_diagnostic) {
             fprintf(stderr, "%s\n", thread->native_diagnostic);
@@ -559,6 +629,13 @@ int main(int argc, char **argv) {
         attempts,
         successes,
         retries);
+    if (vm_local) {
+        assert(attempts && !retries && !process->native_failed);
+        if (process_stop_requested(process))
+            assert(process_stop_code(process) == result);
+        verify_neighbor_vm(peer);
+        fputs("NEIGHBOR OK\n", stderr);
+    }
     if (process->native_failed) {
         unsigned before_calls = calls, before_resolutions = resolutions;
         assert(run_module_file(process, module_files_main(files)) != 0);

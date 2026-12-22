@@ -200,13 +200,16 @@ void process_execution_resume(process_t *process, size_t depth) {
 }
 
 void submit_exit_request(exit_request_t *request, bool single_integer, int64_t code) {
-    if (request->error != EXIT_REQUEST_NONE)
+    if (request->accepted || request->error != EXIT_REQUEST_NONE)
         return;
     if (!single_integer || code < 0 || code > 255)
         request->error = EXIT_REQUEST_INVALID_ARGUMENT;
     else if (request->initializing)
         request->error = EXIT_REQUEST_DURING_INITIALIZATION;
-    else
+    else if (request->vm_local) {
+        request->accepted = true;
+        request->code = (uint8_t)code;
+    } else
         process_exit_request((unsigned)code);
 }
 
@@ -368,6 +371,21 @@ bool submit_process_io(thread_t *thread,
                                            input_pause);
     *ticket = submission.ticket;
     return completed;
+}
+
+bool configure_native_vm_exit(process_t *process) {
+    if (!process || !os_mutex_depth(process->execution_mutex) || process->execution
+        || process->gc_session || process->launch_module || process->destroying
+        || process_stop_requested(process))
+        return false;
+    process->native_vm_exit = true;
+    return true;
+}
+
+void commit_native_vm_exit(process_t *process, uint8_t code) {
+    assert(process->native_vm_exit && os_mutex_depth(process->execution_mutex));
+    if (request_process_stop(process, code))
+        process->native_exit_committed = true;
 }
 
 bool request_process_stop(process_t *process, uint8_t code) {
