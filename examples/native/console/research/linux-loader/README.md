@@ -20,7 +20,8 @@ The named output directory must not exist. Without an argument the harness uses
 and removes its own temporary directory. Each claim runs in a fresh OS process.
 The script clears development loader overrides; do not use `LD_LIBRARY_PATH` to
 make the bundle pass. Default build uses `-fPIC -shared`, assigned `SONAME`,
-`RUNPATH=$ORIGIN` on each consumer, and checks dependency edges via `readelf`.
+`RUNPATH=$ORIGIN` on each consumer, and checks dependency edges via `readelf`. AArch64 uses inline atomics in
+`libink.so` so the libc-free control does not gain a compiler runtime dependency.
 Fresh processes are also used as a portability control only. Windows is #1139.
 
 ## Measured on Foundry19

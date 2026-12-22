@@ -26,13 +26,20 @@ version=$(./probe version)
 printf '%s\n' "$version"
 
 simple=(-fPIC -shared -nostdlib -Wl,-z,defs)
+# The relaxed counter must remain atomic without importing a compiler runtime.
+# AArch64 GCC/Clang can outline it to a helper that -nostdlib leaves unresolved.
+ink_atomic=()
+compiler_macros=$("$cc" -dM -E -x c - </dev/null)
+if grep -q '^#define __aarch64__ ' <<<"$compiler_macros"; then
+    ink_atomic=(-mno-outline-atomics)
+fi
 origin='-Wl,--enable-new-dtags,-rpath,$ORIGIN'
 for kit in A B; do
     mkdir "$kit"
     marker=1
     [[ $kit == A ]] || marker=2
     kit_flags=("${flags[@]}" "-DMARKER=$marker")
-    "$cc" "${kit_flags[@]}" "${simple[@]}" -Wl,-soname,libink.so "$src/ink.c" -o "$kit/libink.so"
+    "$cc" "${kit_flags[@]}" "${simple[@]}" "${ink_atomic[@]}" -Wl,-soname,libink.so "$src/ink.c" -o "$kit/libink.so"
     "$cc" "${kit_flags[@]}" "${simple[@]}" -Wl,-soname,libbadge.so "$origin" \
         "$src/badge.c" -L"$kit" -link -o "$kit/libbadge.so"
     "$cc" "${kit_flags[@]}" "${simple[@]}" -I"$root/include" -Wl,-soname,libjournal.so "$origin" \
@@ -40,6 +47,12 @@ for kit in A B; do
     "$cc" "${kit_flags[@]}" "${simple[@]}" -Wl,-soname,liblate.so "$src/late.c" -o "$kit/liblate.so"
     "$cc" "${kit_flags[@]}" -D_GNU_SOURCE -fPIC -shared -Wl,-z,defs,-soname,libextra.so \
         "$origin" "$src/extra.c" -ldl -o "$kit/libextra.so"
+    # The smallest graph measures namespace slots without introducing libc/TLS.
+    readelf -d "$kit/libink.so" >"$kit/ink-tags.txt"
+    if grep -Fq '(NEEDED)' "$kit/ink-tags.txt"; then
+        echo "unexpected runtime dependency in $kit/libink.so" >&2
+        exit 1
+    fi
     readelf -d "$kit/libjournal.so" "$kit/libbadge.so" "$kit/libink.so" >"$kit/tags.txt"
     grep -q 'Shared library: \[libbadge.so\]' "$kit/tags.txt"
     grep -q 'Shared library: \[libink.so\]' "$kit/tags.txt"
