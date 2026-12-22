@@ -261,15 +261,26 @@ void loading_lifecycle_case_run(scenario_run_t *r,
             owner =
                 loading_owner_start(r, runner, root, modes[i], archive, c->mode, modes[i], NULL);
             loading_owner_wait_line(owner, "PEER-LIVE");
+            // The peer has not called native code yet, so the first marker
+            // identifies the target cleaner rather than a racing overwrite.
+            const char *target_pid = loading_owner_mark(owner, "cleaner.pid");
             cleaner = loading_owner_watch_cleaner(owner);
             loading_owner_watch_alive(owner, cleaner);
             loading_owner_expect_calls(owner, "LCP");
             loading_owner_watch_alive(owner, loading_owner_watch_process(owner));
-            directory = loading_owner_extraction(owner);
+            directory = loading_owner_mark(owner, "target.directory");
             loading_owner_require_directory(owner, directory, true);
             loading_owner_send(owner, "G", 1, 5000);
             loading_owner_wait_line(owner, "49");
             loading_owner_wait_line(owner, "RESERVATION-ONLY");
+            // The peer has now executed native code and published its own
+            // cleaner identity while the host still waits at the next gate.
+            REQUIRE(strcmp(target_pid, loading_owner_mark(owner, "cleaner.pid")));
+            process_watch_t *peer_cleaner = loading_owner_watch_cleaner(owner);
+            loading_owner_watch_alive(owner, peer_cleaner);
+            const char *peer_directory = loading_owner_mark(owner, "peer.directory");
+            REQUIRE(strcmp(directory, peer_directory));
+            loading_owner_require_directory(owner, peer_directory, true);
             loading_owner_expect_calls(owner, "LCP");
             loading_owner_watch_alive(owner, loading_owner_watch_process(owner));
             loading_owner_require_directory(owner, directory, true);
@@ -277,9 +288,13 @@ void loading_lifecycle_case_run(scenario_run_t *r,
             loading_owner_end(owner, i ? 37 : 0, false, true);
             loading_owner_expect_output(owner, "PEER-LIVE\n49\nRESERVATION-ONLY\nHOST-BOUNDARY\n");
             loading_owner_expect_calls(owner, "LCP");
+            // The outer workspace must not be traversed while either of its
+            // extraction trees is still being deleted by a cleaner.
             loading_owner_watch_wait(owner, cleaner);
+            loading_owner_watch_wait(owner, peer_cleaner);
             REQUIRE(!strcmp(loading_owner_mark(owner, "cleaner.done"), "done"));
             loading_owner_wait_absent(owner, directory);
+            loading_owner_wait_absent(owner, peer_directory);
         }
     } else if (c->kind == NONRETURNING) {
         const char *base = loading_graft(fixture,
