@@ -5,6 +5,18 @@ include_directories("${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJE
 
 add_subdirectory(extension_abi)
 
+# Standalone experiment: compile private ELF fixtures, never load production modules.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+  find_program(goat_loader_bash bash)
+  find_program(goat_loader_readelf readelf)
+  if(goat_loader_bash AND goat_loader_readelf)
+    add_test(NAME extension.linux-loader
+      COMMAND ${CMAKE_COMMAND} -E env "CC=${CMAKE_C_COMPILER}"
+      ${goat_loader_bash} ${PROJECT_SOURCE_DIR}/examples/native/console/research/linux-loader/check.sh)
+    set_tests_properties(extension.linux-loader PROPERTIES LABELS "integration;linux-loader" TIMEOUT 45)
+  endif()
+endif()
+
 # OS observer is independent of all production process and cleanup implementations.
 add_library(goat_process_watch_support STATIC support/process_watch.c)
 add_executable(process_watch_testing src/support/process_watch_testing.c)
