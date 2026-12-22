@@ -34,6 +34,30 @@ Goat handlers receive all actual arguments in the read-only `arguments` array,
 including extra arguments; missing formal parameters receive null. Zero arguments
 are valid. Built-in handlers retain their own arity and type restrictions.
 
+<a id="probing-callability"></a>
+## Probing callability
+
+The global `callable(value)` returns a boolean. It accepts a function (including
+a builtin or a closure) or a user object whose accessible, own or inherited
+`"()"` property resolves to a function. A missing, inaccessible, or non-function
+handler gives `false`. This does not execute the handler, check its arity, or
+guarantee that the call succeeds. With no argument, `callable()` raises
+`INVALID_ARGUMENT`.
+
+```goat
+println(callable(print)); // true
+println(callable(true));  // false
+var item = {};
+item["()"] = func(required) { return required; };
+println(callable(item));  // true
+item["()"] = null;
+println(callable(item));  // false
+```
+
+A probe uses the current property and prototype chain each time, so analysis
+does not replace it with a constant even for the same object. Extension-library
+availability is a separate step, #1138.
+
 ## Implementation and verification
 
 Generation saves the callee and any method receiver on the operand stack before

@@ -141,7 +141,7 @@ bool test_native_int_domains() {
             || math == &builtin_ends_with || math == &builtin_is_empty || math == &builtin_is_blank
             || math == &builtin_to_upper_case || math == &builtin_to_lower_case
             || math == &builtin_replace || math == &builtin_repeat || math == &builtin_format
-            || math == &builtin_str)
+            || math == &builtin_str || math == &builtin_callable)
             continue;
         args[0] = make_numeric_element();
         args[1] = make_top_element();

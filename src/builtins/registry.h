@@ -22,6 +22,9 @@ object_t *get_function_asin(void);
 extern const builtin_function_t builtin_atan;
 object_t *get_function_atan(void);
 
+extern const builtin_function_t builtin_callable;
+object_t *get_function_callable(void);
+
 extern const builtin_function_t builtin_cbrt;
 object_t *get_function_cbrt(void);
 
@@ -229,7 +232,8 @@ object_t *get_function_trunc(void);
     X(to_lower_case)                                                                               \
     X(to_upper_case)                                                                               \
     X(trim)                                                                                        \
-    X(trunc)
+    X(trunc)                                                                                       \
+    X(callable)
 
 #define BUILTIN_COUNT_ENTRY(name) +1
 

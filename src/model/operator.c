@@ -32,6 +32,29 @@ lookup_operator_handler(const function_access_t *access, object_t *receiver, obj
                                .exception = {failure.value, retain_exception_trace(failure.trace)}};
 }
 
+static void observe_callable_wait(void *data, bool waiting) {
+    (void)data;
+    (void)waiting;
+}
+
+bool is_callable_object(const function_access_t *access, object_t *object) {
+    if (is_function_object(object))
+        return true;
+    if (object->vtbl->type != TYPE_USER_DEFINED_OBJECT)
+        return false;
+    /* Use the same access and shadowing rules as CALL. A failed selection is
+       false, not a call-time exception or a reason to run the selected function. */
+    static object_static_string_t call_key;
+    object_t *key = get_static_string_object(&call_key, U"()");
+    /* Like CALL's preflight, restart the prototype scan after a module wait
+       before borrowing any handler. This never starts a module initializer. */
+    await_accessible_property(access, object, key, observe_callable_wait, NULL);
+    operator_lookup_t selected = lookup_operator_handler(access, object, key);
+    bool callable = selected.status == OPERATOR_FOUND;
+    clear_operator_lookup(&selected);
+    return callable;
+}
+
 void clear_operator_lookup(operator_lookup_t *lookup) {
     DECREFIF(lookup->function);
     clear_exception(&lookup->exception);

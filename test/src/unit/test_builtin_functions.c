@@ -23,7 +23,7 @@ static const builtin_function_t *lookup(const gchar_t *name) {
 bool test_builtin_registry() {
     size_t count;
     const builtin_function_t *const *functions = get_builtin_functions(&count);
-    ASSERT(count == 56 && count == BUILTIN_FUNCTION_COUNT);
+    ASSERT(count == 57 && count == BUILTIN_FUNCTION_COUNT);
     ASSERT(get_object_keys(get_root_context()->data).size == count + 2 + 16);
     for (size_t i = 0; i < count; i++) {
         const builtin_function_t *f = functions[i];
@@ -47,6 +47,9 @@ bool test_builtin_registry() {
     }
     /* Thread operations are not numeric functions. Their abstract domains and
        binding effects conservatively account for concurrently executed code. */
+    ASSERT(lookup(U"callable") == &builtin_callable && builtin_callable.min_args == 1);
+    ASSERT(builtin_callable.interpret(NULL, NULL, 1)->type == LATTICE_BOOLEAN);
+    ASSERT(builtin_callable.interpret(NULL, NULL, 0)->type == LATTICE_BOTTOM);
     ASSERT(lookup(U"spawn") == &builtin_spawn && lookup(U"join") == &builtin_join);
     ASSERT(builtin_spawn.min_args == 1 && builtin_join.min_args == 0);
     ASSERT(builtin_spawn.interpret(NULL, NULL, 1)->type == LATTICE_INTEGER);
@@ -119,7 +122,7 @@ bool test_builtin_numeric_results() {
             || descriptor == &builtin_is_blank || descriptor == &builtin_to_upper_case
             || descriptor == &builtin_to_lower_case || descriptor == &builtin_replace
             || descriptor == &builtin_repeat || descriptor == &builtin_format
-            || descriptor == &builtin_str)
+            || descriptor == &builtin_str || descriptor == &builtin_callable)
             continue;
         for (size_t i = 0; i < sizeof(samples) / sizeof(*samples); i++) {
             for (size_t j = 0;
@@ -210,7 +213,7 @@ bool test_builtin_errors() {
         const builtin_function_t *f = functions[i];
         if (f == &builtin_open || f == &builtin_print || f == &builtin_println
             || f == &builtin_input || f == &builtin_int || f == &builtin_str || f == &builtin_spawn
-            || f == &builtin_join)
+            || f == &builtin_join || f == &builtin_callable)
             continue;
         for (size_t bad = 0; bad < f->min_args; bad++) {
             for (int kind = 0; kind < 5; kind++) {
