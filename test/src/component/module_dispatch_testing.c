@@ -321,6 +321,12 @@ static void exit_service_prefixes(void) {
            == GOAT_MODULE_ABI_MISMATCH);
     assert(goat_native_request_exit(&short_native_context, 1, GOAT_NATIVE_I64, 7)
            == GOAT_NATIVE_ABI_MISMATCH);
+    assert(goat_module_poll_stop(&short_module_context) == GOAT_MODULE_SUCCESS);
+    assert(goat_native_poll_stop(&short_native_context) == GOAT_NATIVE_OK);
+    _Static_assert(offsetof(goat_module_services_v1, poll_stop)
+                       == offsetof(goat_module_services_v1, imports)
+                              + sizeof(((goat_module_services_v1 *)0)->imports),
+                   "Optional poll must follow the existing import slot");
     FREE(short_module);
     FREE(short_native);
     uint32_t reported = 0;

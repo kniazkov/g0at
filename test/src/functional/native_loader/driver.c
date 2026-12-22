@@ -116,7 +116,10 @@ int main(int argc, char **argv) {
     assert(unloads(marker) == before + 2);
     result = load_native_library(generated);
     assert(result.status == NATIVE_LIBRARY_OK
-           && get_native_library_entry_count(result.library) == 6);
+           && get_native_library_entry_count(result.library) == 7);
+    for (uint32_t i = 0; i < 7; i++)
+        assert(get_native_library_entry(result.library, i)->flags
+               == (GOAT_NATIVE_PURE | GOAT_NATIVE_POLL_STOP));
     function = create_native_function_descriptor(result.library, 4);
     assert(function && get_native_function_entry_count(function) == 1);
     destroy_native_library_result(&result);

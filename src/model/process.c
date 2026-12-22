@@ -382,10 +382,18 @@ bool configure_native_vm_exit(process_t *process) {
     return true;
 }
 
+bool configure_native_poll_required(process_t *process) {
+    if (!process || !os_mutex_depth(process->execution_mutex) || process->execution
+        || process->gc_session || process->destroying || process_stop_requested(process))
+        return false;
+    process->native_poll_required = true;
+    return true;
+}
+
 void commit_native_vm_exit(process_t *process, uint8_t code) {
     assert(process->native_vm_exit && os_mutex_depth(process->execution_mutex));
     if (request_process_stop(process, code))
-        process->native_exit_committed = true;
+        process->native_terminal_stop = true;
 }
 
 bool request_process_stop(process_t *process, uint8_t code) {

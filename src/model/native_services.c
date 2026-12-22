@@ -87,6 +87,8 @@ static void GOAT_NATIVE_CALL report_frame(void *state, uint32_t id) {
 
 static uint32_t GOAT_NATIVE_CALL println_int(void *state, int64_t value) {
     native_invocation_t *call = ((native_memory_t *)state)->call;
+    if (call && native_stop_observed(call))
+        return GOAT_NATIVE_STOPPED;
     if (!call || !call->output.println_int)
         return GOAT_NATIVE_BAD_REQUEST;
     return native_println_int(call, value) ? GOAT_NATIVE_OK : GOAT_NATIVE_HOST_EXCEPTION;
@@ -94,10 +96,17 @@ static uint32_t GOAT_NATIVE_CALL println_int(void *state, int64_t value) {
 
 static uint32_t GOAT_NATIVE_CALL begin_effect(void *state) {
     native_memory_t *memory = state;
+    if (memory->call && native_stop_observed(memory->call))
+        return GOAT_NATIVE_STOPPED;
     if (!memory->call)
         return GOAT_NATIVE_BAD_REQUEST;
     native_begin_effect(memory->call);
     return GOAT_NATIVE_OK;
+}
+
+static uint32_t GOAT_NATIVE_CALL poll_stop(void *state) {
+    native_invocation_t *call = ((native_memory_t *)state)->call;
+    return call && native_stop_observed(call) ? GOAT_NATIVE_STOPPED : GOAT_NATIVE_OK;
 }
 
 /** @brief Shared immutable table; mutable state belongs exclusively to each invocation. */
@@ -107,6 +116,7 @@ static const goat_native_services_v2_t services = {
 #define GOAT_SERVICE(field, required, result, args, host, bridge, builtin, effect, raises) host,
 #include "goat/native_services.def"
 #undef GOAT_SERVICE
+    poll_stop,
 };
 
 goat_native_context_v2_t init_native_context(native_memory_t *memory) {

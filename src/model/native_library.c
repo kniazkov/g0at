@@ -88,7 +88,7 @@ snapshot_entry(goat_native_entry_v2_t *copy, const goat_native_entry_v2_t *entry
         return "missing adapter";
     if (entry->return_type != GOAT_NATIVE_NULL && !supported_type(entry->return_type))
         return "invalid return type";
-    if (entry->flags & ~(uint32_t)GOAT_NATIVE_PURE)
+    if (entry->flags & ~(uint32_t)(GOAT_NATIVE_PURE | GOAT_NATIVE_POLL_STOP))
         return "unknown flags";
     if (entry->parameter_count > UINT16_MAX)
         return "too many formal parameters";

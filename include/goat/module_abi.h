@@ -42,7 +42,8 @@ enum {
     GOAT_MODULE_HOST_EXCEPTION = 6,
     /** Pure adapter exhausted resources without observable effects. Host must
      * independently require a complete purity proof before replaying in the VM. */
-    GOAT_MODULE_PURE_RETRY = 7
+    GOAT_MODULE_PURE_RETRY = 7,
+    GOAT_MODULE_STOPPED = 8
 };
 
 /** Borrowed Unicode scalars, no terminator required. All padding must be zero.
@@ -81,6 +82,8 @@ typedef struct goat_module_services_v1 {
 #undef GOAT_SERVICE_MODULE
     /** Optional invocation-local view; never access it without a size check. */
     const struct goat_module_import_table *imports;
+    /** Must stay after imports to preserve the existing archive service layout. */
+    uint32_t(GOAT_MODULE_CALL *poll_stop)(void *state);
 } goat_module_services_v1;
 
 typedef struct goat_module_context_v1 {
@@ -154,6 +157,15 @@ static inline uint32_t goat_module_begin_effect(const goat_module_context_v1 *co
 }
 
 /** @brief Optional host termination; reject old providers without reading past the prefix. */
+static inline uint32_t goat_module_poll_stop(const goat_module_context_v1 *context) {
+    if (!context || !context->services
+        || context->services->struct_size
+               < offsetof(goat_module_services_v1, poll_stop) + sizeof(context->services->poll_stop)
+        || !context->services->poll_stop)
+        return GOAT_MODULE_SUCCESS;
+    return context->services->poll_stop(context->state);
+}
+
 static inline uint32_t goat_module_request_exit(const goat_module_context_v1 *context,
                                                 uint32_t count,
                                                 uint32_t type,

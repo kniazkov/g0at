@@ -164,12 +164,18 @@ static void bridge(source_builder_t *builder) {
         U"static uint32_t GOAT_NATIVE_CALL g_v1_println_int(void *state, int64_t value) {");
     add_static_source(builder, 1, U"return goat_module_println_int(state, value);");
     add_static_source(builder, 0, U"}");
+    add_static_source(builder,
+                      0,
+                      U"static uint32_t GOAT_NATIVE_CALL g_v1_poll_stop(void *state) {");
+    add_static_source(builder, 1, U"return goat_module_poll_stop(state);");
+    add_static_source(builder, 0, U"}");
     add_static_source(builder, 0, U"static const goat_native_services_v2_t g_v1_services = {");
     add_static_source(builder, 1, U"sizeof(goat_native_services_v2_t),");
     size_t service_count;
     const native_service_info_t *registry = native_service_registry(&service_count);
     for (size_t i = 0; i < service_count; ++i)
         add_source(builder, 1, U"%s,", registry[i].bridge);
+    add_static_source(builder, 1, U"g_v1_poll_stop,");
     add_static_source(builder, 0, U"};");
     add_static_source(
         builder,
@@ -1287,6 +1293,11 @@ string_value_t append_c_module_v1_descriptor(string_view_t source,
         add_source(builder, 1, U"%u,", (unsigned char)json[i]);
     add_static_source(builder, 1, U"0");
     add_static_source(builder, 0, U"};");
+    /* The immutable marker belongs to the same image as its validated entries. */
+    add_static_source(builder,
+                      0,
+                      U"GOAT_MODULE_EXPORT const unsigned char goat_module_stop_poll_v1[] "
+                      U"= {71, 79, 65, 84, 80, 79, 76, 49};");
     string_value_t out = build_source(builder);
     destroy_source_builder(builder);
     goat_module_json_free(json);

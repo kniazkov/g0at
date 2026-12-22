@@ -100,6 +100,48 @@ static bool write_bytes(void *state, FILE *file, const void *data, size_t size) 
     return FWRITE(data, 1, size, file) == size;
 }
 
+typedef struct {
+    process_t *target;
+    module_snapshot_t *peer;
+    size_t peer_successes;
+} stop_fixture_t;
+
+static module_snapshot_t *load_poll_peer(const char *target_path) {
+    size_t length = strlen(target_path);
+    char *path = ALLOC(length + sizeof(".peer"));
+    snprintf(path, length + sizeof(".peer"), "%s.peer", target_path);
+    module_search_t *search = NULL;
+    module_search_error_t error = {0};
+    module_snapshot_t *snapshot = NULL;
+    module_graph_t *graph = NULL;
+    assert(!prepare_module_search_from_environment(path, NULL, &search, &error));
+    assert(!load_module_snapshot(path, search, NULL, &snapshot, &graph));
+    free_module_search(search);
+    clear_module_search_error(&error);
+    free_module_graph(graph);
+    FREE(path);
+    module_loading_options_t options = {.mode = NATIVE_REQUIRED};
+    module_loading_result_t prepared = prepare_module_snapshot_native(snapshot, &options);
+    assert(!prepared.status);
+    clear_module_loading_result(&prepared);
+    return snapshot;
+}
+
+static void *stop_after_input(void *opaque) {
+    stop_fixture_t *fixture = opaque;
+    assert(getchar() != EOF);
+    if (fixture->peer) {
+        process_t *peer = module_snapshot_process(fixture->peer);
+        assert(run_module_file(peer, module_files_main(module_snapshot_files(fixture->peer, 0)))
+               == 0);
+        fixture->peer_successes = peer->main_thread->native_successes;
+    }
+    assert(request_process_stop(fixture->target, 0));
+    if (fixture->peer)
+        assert(!process_stop_requested(module_snapshot_process(fixture->peer)));
+    return NULL;
+}
+
 static int execute(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], CLEANUP_SERVICE_ARGUMENT)) {
         marker("cleaner.pid", NULL);
@@ -132,6 +174,14 @@ static int execute(int argc, char **argv) {
         FPRINTF(stderr, "RESULT {\"graph\":%d}\n", graph_status);
         free_module_graph(graph);
         return 2;
+    }
+    process_t *process = module_snapshot_process(snapshot);
+    bool has_peer = !strcmp(fault, "poll-stop");
+    bool polling = has_peer || !strcmp(fault, "poll-vm");
+    if (polling || !strcmp(fault, "poll-old")) {
+        process_execution_enter(process);
+        assert(configure_native_poll_required(process));
+        process_execution_leave(process);
     }
     module_loading_options_t options = {.mode = !strcmp(argv[2], "off")        ? NATIVE_OFF
                                                 : !strcmp(argv[2], "required") ? NATIVE_REQUIRED
@@ -167,8 +217,11 @@ static int execute(int argc, char **argv) {
         fflush(stdout);
         assert(getchar() != EOF);
     }
-    process_t *process = module_snapshot_process(snapshot);
     os_thread_t *observer = NULL;
+    stop_fixture_t stop_fixture = {.target = process,
+                                   .peer = has_peer ? load_poll_peer(argv[1]) : NULL};
+    if (polling)
+        assert(create_os_thread(&observer, stop_after_input, &stop_fixture, 0) == OS_THREAD_OK);
     if (!strcmp(fault, "late-worker")) {
         assert(!process->main_thread->finished);
         assert(create_os_thread(&observer, observe_entry_completion, process, 0) == OS_THREAD_OK);
@@ -178,6 +231,8 @@ static int execute(int argc, char **argv) {
         assert(join_os_thread(observer, NULL) == OS_THREAD_OK);
         assert(destroy_os_thread(observer) == OS_THREAD_OK);
     }
+    if (stop_fixture.peer)
+        free_module_snapshot(stop_fixture.peer);
     const char *directory = module_snapshot_native_directory(snapshot);
     if (directory)
         marker("directory", directory);
@@ -187,13 +242,21 @@ static int execute(int argc, char **argv) {
     yyjson_mut_obj_add_int(doc, root, "status", status);
     yyjson_mut_obj_add_uint(doc, root, "reports", reports);
     yyjson_mut_obj_add_uint(doc, root, "writes", writes);
-    size_t native_successes = 0;
+    size_t native_successes = 0, native_attempts = 0, native_retries = 0;
     thread_t *thread = process->main_thread;
     do {
         native_successes += thread->native_successes;
+        native_attempts += thread->native_attempts;
+        native_retries += thread->native_retries;
         thread = thread->next;
     } while (thread != process->main_thread);
     yyjson_mut_obj_add_uint(doc, root, "native_successes", native_successes);
+    if (polling || !strcmp(fault, "poll-old")) {
+        yyjson_mut_obj_add_uint(doc, root, "native_attempts", native_attempts);
+        yyjson_mut_obj_add_uint(doc, root, "peer_successes", stop_fixture.peer_successes);
+        yyjson_mut_obj_add_uint(doc, root, "native_retries", native_retries);
+        yyjson_mut_obj_add_bool(doc, root, "stopped", process_stop_requested(process));
+    }
     yyjson_mut_obj_add_bool(doc, root, "terminal", process->native_failed);
     yyjson_mut_obj_add_uint(doc, root, "native_status", process->main_thread->native_status);
     if (process->main_thread->exception.trace) {

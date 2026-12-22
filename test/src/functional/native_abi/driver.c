@@ -21,6 +21,11 @@ find(const goat_native_module_v2_t *module, uint64_t function, uint32_t first) {
     return 0;
 }
 
+static uint32_t GOAT_NATIVE_CALL stop_after_three_edges(void *state) {
+    unsigned *checkpoints = state;
+    return ++*checkpoints == 3 ? GOAT_NATIVE_STOPPED : GOAT_NATIVE_OK;
+}
+
 int test_native_abi(goat_native_query_v2_t query) {
     assert(!query(0));
     assert(!query(1)); /* Same query symbol, incompatible version-first adapter. */
@@ -33,10 +38,10 @@ int test_native_abi(goat_native_query_v2_t query) {
     assert(module->value_alignment == _Alignof(goat_native_value_v2_t));
     assert(module->entry_size == sizeof(goat_native_entry_v2_t));
     assert(module->pointer_size == sizeof(void *));
-    assert(module->entry_count == 6 && module->entries);
+    assert(module->entry_count == 7 && module->entries);
     for (uint32_t i = 0; i < module->entry_count; i++) {
         assert(module->entries[i].invoke);
-        assert(module->entries[i].flags == GOAT_NATIVE_PURE);
+        assert(module->entries[i].flags == (GOAT_NATIVE_PURE | GOAT_NATIVE_POLL_STOP));
         assert(!module->entries[i].binding_name);
         for (uint32_t j = 0; j < i; j++)
             assert(module->entries[i].specialization_id != module->entries[j].specialization_id);
@@ -47,6 +52,7 @@ int test_native_abi(goat_native_query_v2_t query) {
     const goat_native_entry_v2_t *reverse = find(module, 2, GOAT_NATIVE_F64);
     const goat_native_entry_v2_t *constant = find(module, 3, 0);
     const goat_native_entry_v2_t *fib = find(module, 4, GOAT_NATIVE_I64);
+    const goat_native_entry_v2_t *count = find(module, 5, GOAT_NATIVE_I64);
     assert(integer->return_type == GOAT_NATIVE_I64 && real->return_type == GOAT_NATIVE_F64);
     assert(mixed->parameter_count == 2 && mixed->parameter_types[1] == GOAT_NATIVE_F64);
     assert(reverse->parameter_count == 2 && reverse->parameter_types[1] == GOAT_NATIVE_I64);
@@ -90,6 +96,22 @@ int test_native_abi(goat_native_query_v2_t query) {
     assert(constant->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 0, NULL, &untouched)
                == GOAT_NATIVE_OK
            && untouched.value.integer == 42);
+
+    /* Actual exported legacy C sees stop at its continue edge, leaves the
+       result untouched and can be entered again using an older host prefix. */
+    unsigned checkpoints = 0;
+    services = *test_context().services;
+    services.struct_size = sizeof(services);
+    services.poll_stop = stop_after_three_edges;
+    allocator = (goat_native_context_v2_t){&services, &checkpoints};
+    goat_native_value_v2_t bound = {.type = GOAT_NATIVE_I64, .value.integer = 8};
+    untouched = (goat_native_value_v2_t){.type = 99};
+    assert(count->invoke(&allocator, GOAT_NATIVE_ABI_VERSION, 1, &bound, &untouched)
+           == GOAT_NATIVE_STOPPED);
+    assert(checkpoints == 3 && untouched.type == 99);
+    assert(test_invoke(count->invoke, GOAT_NATIVE_ABI_VERSION, 1, &bound, &untouched)
+               == GOAT_NATIVE_OK
+           && untouched.type == GOAT_NATIVE_I64 && untouched.value.integer == 8);
 
     goat_native_value_v2_t args[3] = {{.type = GOAT_NATIVE_I64}, {.type = GOAT_NATIVE_F64}, {0}};
     goat_native_value_v2_t result = {0};

@@ -155,7 +155,8 @@ goat_native_query_v2(uint32_t version) {
             entries[1].binding_name = "";
             break;
         case 22:
-            entries[1].flags = 2;
+            /* Exercise an unknown bit; bit 1 now advertises cooperative polling. */
+            entries[1].flags = UINT32_C(0x80000000);
             break;
         case 23:
             entries[1].function_id = 8;

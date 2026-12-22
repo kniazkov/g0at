@@ -28,7 +28,8 @@ int main(void) {
     assert(module && module->entry_count == 1);
     const goat_native_entry_v2_t *entry = module->entries;
     assert(entry->parameter_count == 1 && entry->parameter_types[0] == GOAT_NATIVE_STRING);
-    assert(entry->return_type == GOAT_NATIVE_STRING && entry->flags == GOAT_NATIVE_PURE);
+    assert(entry->return_type == GOAT_NATIVE_STRING
+           && entry->flags == (GOAT_NATIVE_PURE | GOAT_NATIVE_POLL_STOP));
     native_memory_t memory = {0};
     goat_native_context_v2_t context = init_native_context(&memory);
     size_t baseline = get_allocated_memory_size();

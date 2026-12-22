@@ -59,7 +59,9 @@ static bool validate(const c_module_t *module,
         while (expected && expected->id != actual->specialization_id)
             expected = expected->next;
         if (!expected || !emitted(output, expected) || expected->function_id != actual->function_id
-            || actual->flags != (function_summary_is_pure(expected->summary) ? GOAT_NATIVE_PURE : 0)
+            || actual->flags
+                   != (GOAT_NATIVE_POLL_STOP
+                       | (function_summary_is_pure(expected->summary) ? GOAT_NATIVE_PURE : 0))
             || actual->binding_name || expected->summary->parameter_count != actual->parameter_count
             || tag(expected->summary->return_type->type) != actual->return_type)
             return false;

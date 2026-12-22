@@ -73,8 +73,10 @@ struct process_t {
 
     /** @brief Host-requested VM cancellation; language exit terminates the OS process. */
     bool exit_requested;
-    bool native_exit_committed; /**< Cooperative stop won by an accepted native request. */
-    bool native_vm_exit;        /**< Fixed before execution; legacy hosts leave it disabled. */
+    bool native_terminal_stop; /**< A native adapter unwound for an accepted exit or confirmed stop.
+                                */
+    bool native_poll_required; /**< Reject artifacts without verified backedge checkpoints. */
+    bool native_vm_exit;       /**< Fixed before execution; legacy hosts leave it disabled. */
     struct process_stop_wait_t *stop_waits; /**< Scoped native stop notification hooks. */
     atomic_uint stop_status;                /**< Zero until accepted, then code + 1. */
     /** @brief Terminal backend contract failure; stops all further Goat execution. */
@@ -203,6 +205,7 @@ void publish_exit_error(thread_t *thread, exit_request_error_t error);
  */
 /** Select VM-local native request_exit before starting this VM. */
 bool configure_native_vm_exit(process_t *process);
+bool configure_native_poll_required(process_t *process);
 void commit_native_vm_exit(process_t *process, uint8_t code);
 bool request_process_stop(process_t *process, uint8_t code);
 bool process_stop_requested(const process_t *process);

@@ -431,6 +431,7 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
         }
     }
     goat_native_value_v2_t result = {0};
+    call->vm_stop = &thread->process->stop_status;
     bind_native_output(thread->process, &call->output);
     thread->native_attempts++;
     gc_participant_t *wait = gc_call_wait_begin(thread);
@@ -443,6 +444,11 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
         /* A native exit belongs to this VM and never enters exception/replay. */
         goat_native_deallocate_all(&native_context);
         commit_native_vm_exit(thread->process, call->exit_request.code);
+        return false;
+    }
+    if (status == GOAT_NATIVE_STOPPED && native_stop_observed(call)) {
+        thread->process->native_terminal_stop = true;
+        goat_native_deallocate_all(&native_context);
         return false;
     }
     if (native_service_failed(call) && status == GOAT_NATIVE_HOST_EXCEPTION) {
@@ -698,6 +704,8 @@ static bool dynamic_call_impl(object_t *obj,
                 || dfobj->native_disabled
             ? NULL
             : select_native_entry(dfobj, arg_count, thread->data_stack);
+    if (entry && thread->process->native_poll_required && !(entry->flags & GOAT_NATIVE_POLL_STOP))
+        entry = NULL;
     if (entry) {
         native_invocation_t call = {
             .exit_request = {.initializing = thread->initialization_depth != 0,
@@ -706,7 +714,7 @@ static bool dynamic_call_impl(object_t *obj,
             retry = true;
         } else if (invoke_native_entry(entry, arg_count, thread, &call)) {
             return true;
-        } else if (call.exit_request.accepted) {
+        } else if (native_stop_observed(&call)) {
             return false;
         } else if (!thread->native_status && thread->exception.value) {
             if (!thread->exception.trace)
