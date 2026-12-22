@@ -624,6 +624,52 @@ static bool closed_output(void) {
     return true;
 }
 
+typedef struct {
+    process_t *process;
+    unsigned writes, flushes;
+    bool fail;
+} late_native_output_t;
+
+static int late_native_write(void *opaque, const uint8_t *data, size_t size, size_t *used) {
+    late_native_output_t *output = opaque;
+    if (!data || !size || output->writes++ || !request_process_stop(output->process, 9))
+        abort();
+    /* This real shared-library service was already admitted. Its late success
+       or failure is allowed, but it cannot change the selected VM outcome. */
+    *used = output->fail ? 0 : size;
+    return output->fail ? 17 : 0;
+}
+
+static int late_native_flush(void *opaque) {
+    late_native_output_t *output = opaque;
+    output->flushes++;
+    return 0;
+}
+
+static bool discard_legacy_late_return(void) {
+    static const byte_stream_backend_t backend = {.write_text = late_native_write,
+                                                  .flush = late_native_flush};
+    for (unsigned fail = 0; fail <= 1; fail++) {
+        bytecode_t *code =
+            compile(U"const f=func(n){println(n);return n;}; var result=f(1); var late=99;");
+        ASSERT(code && bind_function(code, 0, 9));
+        process_t *proc = create_process();
+        late_native_output_t output = {.process = proc, .fail = fail != 0};
+        resource_control_t *control = create_resource_control(&output, probe_close, probe_dispose);
+        ASSERT(control);
+        proc->standard_streams[STANDARD_OUTPUT] =
+            create_native_byte_stream(proc, control, &backend, STREAM_WRITABLE, NULL);
+        ASSERT(run(proc, code) == 9 && process_stop_code(proc) == 9);
+        ASSERT(proc->main_thread->native_attempts == 1 && !proc->main_thread->native_retries);
+        ASSERT(!proc->main_thread->native_successes && !proc->main_thread->native_status
+               && !proc->main_thread->exception.value && !proc->native_failed);
+        ASSERT(output.writes == 1 && output.flushes == !fail && !variable(proc, U"late"));
+        free_bytecode(code);
+        destroy_process(proc);
+    }
+    return true;
+}
+
 /** Even a nominally pure adapter must not replay a partially completed operation. */
 static bool effect_veto(void) {
     for (unsigned mode = 41; mode <= 43; ++mode) {
@@ -799,6 +845,8 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"unmatched signature preserves bytecode throw/catch", fallback_exception},
         {"integer output matches VM on short writes and errors", integer_output},
         {"closed stdout raises the same exception as bytecode", closed_output},
+        {"legacy adapter ignores late success or service failure after VM stop",
+         discard_legacy_late_return},
         {"nested service effects veto replay only for their own invocation", effect_veto},
         {"service exception after effect reaches VM catch", exception_after_effect},
         {"resource retry scope restores native entry after exception unwind", retry_exception}};

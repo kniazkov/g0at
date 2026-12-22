@@ -197,3 +197,34 @@ back unless their complete checkpoint capability can be established.
 образе. Старые и неизвестные варианты исполняются на VM до входа в адаптер.
 Для старого скалярного ABI требуется явный флаг; межбиблиотечные импорты без
 доказанного покрытия точками остановки остаются на VM.
+
+### A native activation that returns late / Поздний возврат внешнего вызова
+
+A stop request revokes further Goat execution, not physical execution of an
+uncooperative library. The active adapter still owns its call frame, temporary
+memory and argument references. In module mode the running snapshot also owns
+the loaded image and the cleanup service. The stop caller can continue, but
+must not report the target complete or free these resources while the native
+activation is still live.
+
+When a parked adapter returns, the host observes the selected stop before
+publishing its value or backend failure. A late retry is not replayed. Host
+services for new effects and exit cannot override the selected stop; existing
+allocation and deallocation remain available until the adapter unwinds. Normal
+teardown then unloads the module once, and the existing owner-death cleaner
+removes temporary extraction files. This does not add an OS shutdown rule for
+a library that never returns or change the legacy process-wide exit contract.
+
+Запрос остановки запрещает новое исполнение Goat, но не прерывает физически
+внешнюю библиотеку. Пока адаптер не вернулся, активный вызов держит свой
+контекст, временную память и аргументы. Загруженный образ и уборщик принадлежат
+активному снимку модуля. Тред, запросивший остановку, может продолжить работу;
+завершение целевой VM нельзя объявлять, пока нативный вызов ещё использует данные.
+
+После возврата хост проверяет принятый код остановки до публикации результата
+или ошибки адаптера. Поздний запрос повтора не запускает Goat повторно. Сервисы
+новых эффектов и выхода не меняют принятый результат; выделение и освобождение
+памяти доступны до выхода из адаптера. Штатная очистка выгружает модуль один
+раз, а существующий уборщик удаляет временную распаковку после завершения
+процесса-владельца. Завершение ОС при невозвращающейся библиотеке и прежний
+глобальный режим exit здесь не меняются.

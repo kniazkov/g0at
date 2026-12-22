@@ -424,7 +424,7 @@ const char *loading_custom(loading_fixture_t *f,
                       file)
                     >= 0;
     bool nonreturning = !strcmp(kind, "nonreturning-loop") || !strcmp(kind, "nonreturning-block");
-    if (nonreturning || linked || !strcmp(kind, "link-provider")
+    if (nonreturning || linked || !strcmp(kind, "link-provider") || !strcmp(kind, "late-stop")
         || !strcmp(kind, "forward-output-failure"))
         ok = ok
              && fputs("\n__attribute__((destructor)) static void unloaded(void) { mark('U'); }",
@@ -482,6 +482,18 @@ const char *loading_custom(loading_fixture_t *f,
                 ? "for(;;){atomic_signal_fence(memory_order_seq_cst);}}"
             : !strcmp(kind, "nonreturning-block")
                 ? "\n#ifdef _WIN32\nSleep(INFINITE);\n#else\nfor(;;)pause();\n#endif\nreturn 0;}"
+            : !strcmp(kind, "late-stop")
+                ? "unsigned char *owned=c->services->allocate(c->state,1);"
+                  "if(!owned)abort(); *owned=42; mark('P');"
+                  "int reply=getchar(); if(reply==EOF || *owned!=42)abort();"
+                  "if(goat_module_begin_effect(c)!=GOAT_MODULE_STOPPED ||"
+                  "goat_module_println_int(c,900)!=GOAT_MODULE_STOPPED ||"
+                  "goat_module_request_exit(c,1,GOAT_MODULE_INTEGER,77)!=GOAT_MODULE_STOPPED)"
+                  "abort();"
+                  "c->services->deallocate(c->state,owned); mark('R');"
+                  "r->tag=GOAT_MODULE_INTEGER;r->reserved=0;r->payload=1;"
+                  "return reply=='E' ? GOAT_MODULE_RESOURCE_LIMIT :"
+                  "reply=='T' ? GOAT_MODULE_PURE_RETRY : GOAT_MODULE_SUCCESS;}"
             : linked && i == 0
                 ? "const goat_module_import_table *links=goat_module_imports(c);"
                   "if(!links || links->count!=1 || !links->slots[0] || !links->slots[0]->adapter)"

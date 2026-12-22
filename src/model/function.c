@@ -396,6 +396,8 @@ static uint32_t GOAT_NATIVE_CALL native_request_exit(void *state,
                                                      uint32_t type,
                                                      int64_t code) {
     native_memory_t *memory = state;
+    if (native_vm_stopping(memory->call))
+        return GOAT_NATIVE_STOPPED;
     if (memory->call->output.failed)
         return GOAT_NATIVE_HOST_EXCEPTION;
     submit_exit_request(&memory->call->exit_request, count == 1 && type == GOAT_NATIVE_I64, code);
@@ -440,13 +442,11 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
     process_execution_resume(thread->process, execution_depth);
     gc_call_wait_end(wait);
     FREE(args);
-    if (call->exit_request.accepted) {
-        /* A native exit belongs to this VM and never enters exception/replay. */
-        goat_native_deallocate_all(&native_context);
+    if (call->exit_request.accepted)
         commit_native_vm_exit(thread->process, call->exit_request.code);
-        return false;
-    }
-    if (status == GOAT_NATIVE_STOPPED && native_stop_observed(call)) {
+    /* The parked activation owned its context until return. A late status
+       cannot replace the accepted stop, copy its result, or replay Goat. */
+    if (native_vm_stopping(call)) {
         thread->process->native_terminal_stop = true;
         goat_native_deallocate_all(&native_context);
         return false;

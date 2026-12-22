@@ -19,7 +19,8 @@ typedef enum {
     NONRETURNING,
     KILLED,
     HELD,
-    STOP_POLL
+    STOP_POLL,
+    LATE_STOP
 } lifecycle_kind_t;
 
 typedef struct {
@@ -45,6 +46,7 @@ static const lifecycle_case_t cases[] = {
     {"held-auto", HELD, "auto", NULL, false},
     {"held-required", HELD, "required", NULL, false},
     {"stop-poll-generated", STOP_POLL, "required", NULL, false},
+    {"late-stop-return", LATE_STOP, "required", NULL, false},
 };
 
 size_t loading_lifecycle_case_count(void) {
@@ -189,6 +191,50 @@ void loading_lifecycle_case_run(scenario_run_t *r,
         result = loading_owner_end(owner, 0, true, false);
         loading_owner_expect_output(owner, "49\n64\n");
         REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_attempts")) == 0);
+    } else if (c->kind == LATE_STOP) {
+        const char *compiled =
+            loading_build(fixture,
+                          "late-stop-source",
+                          "external f=func(x){return x*x;}; println(f(7)); println(900);",
+                          "required",
+                          NULL);
+        archive = loading_custom(fixture, "late-stop", compiled, "late-stop", false);
+        const char *peer = loading_build(fixture,
+                                         "late-stop-peer",
+                                         "external f=func(n){return n*n;}; println(f(7));",
+                                         "required",
+                                         NULL);
+        size_t peer_size;
+        const char *peer_bytes = language_read(r, peer, &peer_size);
+        size_t peer_path_size = strlen(archive) + sizeof(".peer");
+        char *peer_path = language_owned(r, ALLOC(peer_path_size));
+        snprintf(peer_path, peer_path_size, "%s.peer", archive);
+        language_write(r, peer_path, peer_bytes, peer_size);
+
+        static const char replies[] = {'S', 'E', 'T'};
+        static const char *const modes[] = {"late-success", "late-error", "late-retry"};
+        for (size_t i = 0; i < sizeof(replies); i++) {
+            owner =
+                loading_owner_start(r, runner, root, modes[i], archive, c->mode, "late-stop", NULL);
+            loading_owner_wait_line(owner, "49");
+            loading_owner_wait_line(owner, "PARENT-EXIT");
+            loading_owner_expect_calls(owner, "LCP");
+            loading_owner_watch_alive(owner, loading_owner_watch_process(owner));
+            directory = loading_owner_extraction(owner);
+            loading_owner_require_directory(owner, directory, true);
+            const char signal[] = {replies[i], '\n'};
+            loading_owner_send(owner, signal, sizeof(signal), 5000);
+            result = loading_owner_end(owner, 9, true, false);
+            loading_owner_expect_output(owner, "49\nPARENT-EXIT\n");
+            loading_owner_expect_calls(owner, "LCPRU");
+            REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_attempts")) == 1);
+            REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_successes")) == 0);
+            REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_retries")) == 0);
+            REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "peer_successes")) == 1);
+            REQUIRE(yyjson_is_true(yyjson_obj_get(result, "stopped")));
+            REQUIRE(!yyjson_is_true(yyjson_obj_get(result, "terminal")));
+            loading_owner_absent(owner, directory);
+        }
     } else if (c->kind == NONRETURNING) {
         const char *base = loading_graft(fixture,
                                          "nonreturning",
