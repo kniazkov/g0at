@@ -26,6 +26,7 @@ static const struct {
              {"native_abi.h", native_abi_data, sizeof(native_abi_data)},
              {"native_runtime.h", native_runtime_data, sizeof(native_runtime_data)},
              {"native_strings.h", native_strings_data, sizeof(native_strings_data)},
+             {"native_types.h", native_types_data, sizeof(native_types_data)},
              {"module_abi.h", module_abi_data, sizeof(module_abi_data)},
              {GOAT_NATIVE_ARCHIVE_NAME, native_archive_data, sizeof(native_archive_data)}};
 

@@ -22,6 +22,7 @@ diff -b --strip-trailing-cr "$repo_root/include/goat/native_abi.h" "$output_dir/
 diff -b --strip-trailing-cr "$repo_root/include/goat/native_runtime.h" "$output_dir/native_runtime.h"
 if grep -Eq 'static inline|typedef struct|ABI declarations begin' "$output_dir/module.c"; then false; fi
 
+diff -b --strip-trailing-cr "$repo_root/include/goat/native_types.h" "$output_dir/native_types.h"
 diff -b --strip-trailing-cr "$repo_root/include/goat/native_strings.h" "$output_dir/native_strings.h"
 ok
 current='separately compiled host calls numeric adapters'
@@ -32,6 +33,13 @@ ok
 current='exported C compiles using only its companion headers'
 "${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -pedantic-errors -O2 "${compiler_flags[@]}" \
     -c "$output_dir/module.c" -o "$output_dir/standalone.o"
+ok
+current='shared native types cross separately compiled translation units by value'
+cp "$repo_root/test/src/functional/native_types/callee.c" "$output_dir/types-callee.c"
+compile -c "$output_dir/types-callee.c" -o "$output_dir/types-callee.o"
+compile "$repo_root/test/src/functional/native_types/host.c" "$output_dir/types-callee.o" \
+    -o "$output_dir/types.exe"
+"$output_dir/types.exe"
 ok
 current='save-c preserves conflicting support headers'
 mkdir -p "$output_dir/conflict"

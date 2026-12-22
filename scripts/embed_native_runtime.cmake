@@ -11,6 +11,7 @@ foreach(name
   native_services
   native_runtime
   native_strings
+  native_types
   module_abi
   native_archive
 )

@@ -267,6 +267,7 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     const char *required[] = {"include/goat/native_abi.h",
                               "include/goat/native_runtime.h",
                               "include/goat/native_strings.h",
+                              "include/goat/native_types.h",
                               "include/goat/native_services.def",
                               "lib/libgoat_native.a",
                               "README.md",
@@ -361,6 +362,7 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     const char *headers[] = {"native_abi.h",
                              "native_runtime.h",
                              "native_strings.h",
+                             "native_types.h",
                              "native_services.def"};
     for (size_t i = 0; i < sizeof(headers) / sizeof(*headers); i++) {
         const char *p = join(r, work, headers[i]);
