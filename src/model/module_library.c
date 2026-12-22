@@ -38,6 +38,7 @@ struct module_library_t {
     void *handle;
     module_symbol_t *symbols;
     size_t count;
+    bool stop_poll_capable;
 #ifdef __linux__
     uintptr_t base;
     image_range_t *ranges;
@@ -391,6 +392,10 @@ module_library_result_t load_module_library_observed(const char *path,
         failure = "Native module descriptor is unreadable, mutable, foreign or mismatched";
         goto failed;
     }
+    static const unsigned char marker[] = {'G', 'O', 'A', 'T', 'P', 'O', 'L', '1'};
+    const void *poll = symbol_address(library, "goat_module_stop_poll_v1");
+    library->stop_poll_capable =
+        readable(library, poll, sizeof(marker)) && !memcmp(poll, marker, sizeof(marker));
     if (observer) {
         observer(MODULE_LIBRARY_DESCRIPTOR, true, context);
         observer(MODULE_LIBRARY_SYMBOLS, false, context);
@@ -453,6 +458,7 @@ bool resolve_module_library_entry(module_library_t *library,
         out->adapter = library->symbols[i].adapter;
         out->readable = readable;
         out->readable_state = library;
+        out->stop_poll_capable = library->stop_poll_capable;
         return true;
     }
     return false;

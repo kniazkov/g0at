@@ -844,7 +844,7 @@ static bool finish_call(runtime_t *runtime, thread_t *thread, bool result) {
     }
     /* An accepted native VM exit has no result and no language exception.
        Let the execution loop observe stop without recording a failed call. */
-    if (!result && !thread->process->native_exit_committed)
+    if (!result && !thread->process->native_terminal_stop)
         runtime->status = 1;
     return result;
 }

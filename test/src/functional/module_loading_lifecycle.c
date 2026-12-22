@@ -5,6 +5,7 @@
 #include "module_loading_lifecycle.h"
 
 #include "lib/files/file_system.h"
+#include "lib/memory/allocate.h"
 #include "test/support/language_execution.h"
 #include "test/support/module_loading_owner.h"
 
@@ -17,7 +18,8 @@ typedef enum {
     LATE,
     NONRETURNING,
     KILLED,
-    HELD
+    HELD,
+    STOP_POLL
 } lifecycle_kind_t;
 
 typedef struct {
@@ -42,6 +44,7 @@ static const lifecycle_case_t cases[] = {
     {"killed-owner", KILLED, "required", NULL, false},
     {"held-auto", HELD, "auto", NULL, false},
     {"held-required", HELD, "required", NULL, false},
+    {"stop-poll-generated", STOP_POLL, "required", NULL, false},
 };
 
 size_t loading_lifecycle_case_count(void) {
@@ -136,6 +139,56 @@ void loading_lifecycle_case_run(scenario_run_t *r,
         loading_owner_expect_output(owner, "ENTRY-END\nENTRY-FINISHED\n49\n");
         loading_owner_expect_calls(owner, "LC");
         loaded(r, result);
+    } else if (c->kind == STOP_POLL) {
+        static const char source[] =
+            "external spin=func(n){ println(n); "
+            "while(n>0){ for(var i=0;i<4;i=i+1){if(i==2)continue;} continue; } return 0; }; "
+            "spin(41); println(900);";
+        archive = loading_build(fixture, c->name, source, "required", NULL);
+        const char *peer = loading_build(fixture,
+                                         "poll-peer",
+                                         "external f=func(n){return n*n;}; println(f(7));",
+                                         "required",
+                                         NULL);
+        size_t peer_size;
+        const char *peer_bytes = language_read(r, peer, &peer_size);
+        size_t peer_path_length = strlen(archive) + sizeof(".peer");
+        char *peer_path = language_owned(r, ALLOC(peer_path_length));
+        REQUIRE(peer_path);
+        snprintf(peer_path, peer_path_length, "%s.peer", archive);
+        language_write(r, peer_path, peer_bytes, peer_size);
+        owner = loading_owner_start(r, runner, root, c->name, archive, c->mode, "poll-stop", NULL);
+        loading_owner_wait_line(owner, "41");
+        loading_owner_resume(owner);
+        result = loading_owner_end(owner, 0, true, false);
+        loading_owner_expect_output(owner, "41\n49\n");
+        loaded(r, result);
+        REQUIRE(yyjson_is_true(yyjson_obj_get(result, "stopped")));
+        REQUIRE(!yyjson_is_true(yyjson_obj_get(result, "terminal")));
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_attempts")) == 1);
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_retries")) == 0);
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "peer_successes")) == 1);
+        archive = loading_build(fixture, "poll-vm", source, "off-no-opt", NULL);
+        owner = loading_owner_start(r, runner, root, "poll-vm", archive, "off", "poll-vm", NULL);
+        loading_owner_wait_line(owner, "41");
+        loading_owner_resume(owner);
+        result = loading_owner_end(owner, 0, true, false);
+        loading_owner_expect_output(owner, "41\n");
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_attempts")) == 0);
+
+        const char *base =
+            loading_custom(fixture, "poll-old", loading_base(fixture), "valid", false);
+        owner = loading_owner_start(r, runner, root, "poll-old", base, "auto", "poll-old", NULL);
+        result = loading_owner_end(owner, 0, true, false);
+        loading_owner_expect_output(owner, "49\n64\n");
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_attempts")) == 0);
+        base =
+            loading_custom(fixture, "poll-unknown", loading_base(fixture), "poll-unknown", false);
+        owner =
+            loading_owner_start(r, runner, root, "poll-unknown", base, "auto", "poll-old", NULL);
+        result = loading_owner_end(owner, 0, true, false);
+        loading_owner_expect_output(owner, "49\n64\n");
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_attempts")) == 0);
     } else if (c->kind == NONRETURNING) {
         const char *base = loading_graft(fixture,
                                          "nonreturning",

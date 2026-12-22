@@ -165,3 +165,35 @@ and the general public exit switch are separate steps.
 свою VM, без исключения языка и повторного исполнения. Раскладка таблиц ABI
 не меняется; распространение остановки в генерируемом коде относится к отдельной
 задаче.
+
+### Generated native checkpoints / Точки остановки в генерируемом коде
+
+The optional stop-poll service is appended to both ABI tables, after the
+existing module import-table slot. A short table supplies no poll; its old
+prefix, import offset and legacy process-wide behavior stay unchanged.
+Checkpoint status means terminal stop only if the owning VM confirms it.
+A confirmed stop unwinds native stack guards and the outer allocation
+context, without replaying the call or manufacturing a language exception.
+
+A generated loop checks the service immediately before the backward edge,
+after the step and any post-condition. Both fallthrough and continue use
+this path. Local generated calls propagate the terminal status unchanged.
+A stoppable host only enters an archive whose validated loaded image exports
+the immutable `goat_module_stop_poll_v1` marker with version 1. Missing or
+unknown markers fall back to bytecode before adapter entry. The legacy scalar
+descriptor needs its explicit poll flag. Native cross-image imports also fall
+back unless their complete checkpoint capability can be established.
+
+Необязательный сервис проверки остановки дописан в конец обеих таблиц ABI,
+после прежнего слота таблицы импортов в модульном ABI. Короткая таблица
+сохраняет старый префикс и поведение. Статус остановки принимается только с
+подтверждением своей VM. Подтверждённый статус очищает охранные кадры и
+временную память без повторного исполнения и исключения языка.
+
+Генерируемый цикл проверяет запрос перед обратным переходом, после шага и
+условия do-while. Обычное завершение тела и continue проходят через одну
+точку. Локальные нативные вызовы передают статус наружу. Для прерываемого
+режима хост проверяет неизменяемый маркер версии 1 в том же загруженном
+образе. Старые и неизвестные варианты исполняются на VM до входа в адаптер.
+Для старого скалярного ABI требуется явный флаг; межбиблиотечные импорты без
+доказанного покрытия точками остановки остаются на VM.

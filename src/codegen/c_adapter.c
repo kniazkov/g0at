@@ -182,7 +182,10 @@ void c_emit_native_module(source_builder_t *builder,
                        type_tag(c_generation_return_type(&context)),
                        parameters.data,
                        entry->id,
-                       function_summary_is_pure(entry->summary) ? U"GOAT_NATIVE_PURE" : U"0");
+                       /* Only c_generate_definition products reach this descriptor. */
+                       function_summary_is_pure(entry->summary)
+                           ? U"GOAT_NATIVE_PURE | GOAT_NATIVE_POLL_STOP"
+                           : U"GOAT_NATIVE_POLL_STOP");
             FREE_STRING(parameters);
         }
         add_static_source(builder, 0, U"};");

@@ -240,6 +240,7 @@ static const char *build_sources(loading_fixture_t *f,
     }
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     REQUIRE(doc);
+    bool unoptimized = !strcmp(mode, "off-no-opt");
     scenario_defer(r, free_mut, doc);
     yyjson_mut_val *object = yyjson_mut_obj(doc), *native = yyjson_mut_obj(doc);
     REQUIRE(object && native);
@@ -248,7 +249,7 @@ static const char *build_sources(loading_fixture_t *f,
             && yyjson_mut_obj_add_str(doc, object, "name", name)
             && yyjson_mut_obj_add_str(doc, object, "version", "1")
             && yyjson_mut_obj_add_str(doc, object, "main", "main.goat")
-            && yyjson_mut_obj_add_str(doc, native, "mode", mode)
+            && yyjson_mut_obj_add_str(doc, native, "mode", unoptimized ? "off" : mode)
             && yyjson_mut_obj_add_val(doc, object, "native", native));
     size_t length;
     char *text = owned(r, yyjson_mut_write(doc, 0, &length));
@@ -258,7 +259,7 @@ static const char *build_sources(loading_fixture_t *f,
                           "native-build",
                           descriptor,
                           archive,
-                          "descriptor",
+                          unoptimized ? "off-no-opt" : "descriptor",
                           "descriptor",
                           f->compiler,
                           NULL};
@@ -311,6 +312,9 @@ const char *loading_custom(loading_fixture_t *f,
     archive_t *a = read_archive(f, original);
     yyjson_mut_val *v = variant(r, a), *specs = yyjson_mut_obj_get(v, "specializations");
     REQUIRE(yyjson_mut_is_arr(specs));
+    bool unknown_poll_marker = !strcmp(kind, "poll-unknown");
+    if (unknown_poll_marker)
+        kind = "valid";
     bool linked = !strncmp(kind, "linked-", 7);
     if (linked) {
         /* Ordinary scalar fixture: the application exports f and g, while the
@@ -413,6 +417,12 @@ const char *loading_custom(loading_fixture_t *f,
         "atomic_flag_clear_explicit(&marker_lock,memory_order_release);}\n__attribute__(("
         "constructor)) static void loaded(void) { mark('L'); }";
     ok = fputs(prefix, file) >= 0;
+    if (unknown_poll_marker)
+        ok = ok
+             && fputs("\nGOAT_MODULE_EXPORT const unsigned char goat_module_stop_poll_v1[] = "
+                      "{71, 79, 65, 84, 80, 79, 76, 57};\n",
+                      file)
+                    >= 0;
     bool nonreturning = !strcmp(kind, "nonreturning-loop") || !strcmp(kind, "nonreturning-block");
     if (nonreturning || linked || !strcmp(kind, "link-provider")
         || !strcmp(kind, "forward-output-failure"))

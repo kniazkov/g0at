@@ -7,6 +7,8 @@
 #include "exit_request.h"
 #include "native_frames.h"
 
+#include <stdatomic.h>
+
 /** Borrow only native resource state from the process-owned stdout root. */
 typedef struct native_output_t {
     struct resource_control_t *control;
@@ -18,10 +20,15 @@ typedef struct native_output_t {
 
 typedef struct {
     exit_request_t exit_request;
+    const atomic_uint *vm_stop; /**< Owning VM remains alive for this native invocation. */
     native_frames_t frames;
     native_output_t output;
     bool effect_started;
 } native_invocation_t;
+
+static inline bool native_stop_observed(const native_invocation_t *call) {
+    return call->exit_request.accepted || (call->vm_stop && atomic_load(call->vm_stop));
+}
 
 /** Mark before the first observable action, including a potentially partial write. */
 static inline void native_begin_effect(native_invocation_t *call) {
@@ -44,5 +51,5 @@ static inline bool native_println_int(native_invocation_t *call, int64_t value) 
 
 /** Additional runtime veto. The adapter status and purity proof are still required. */
 static inline bool native_replay_allowed(const native_invocation_t *call) {
-    return !call->effect_started && !native_service_failed(call);
+    return !call->effect_started && !native_service_failed(call) && !native_stop_observed(call);
 }

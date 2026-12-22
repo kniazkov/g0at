@@ -11,6 +11,7 @@
 #include "analysis/analysis.h"
 #include "analysis/interpreter.h"
 #include "analysis/receiver_independence.h"
+#include "cli/options.h"
 #include "codegen/native_artifact_validation.h"
 #include "common/module_build.h"
 #include "common/module_compilation.h"
@@ -451,8 +452,12 @@ int main(int argc, char **argv) {
     else if (argc == 4 && !strcmp(argv[1], "native-image"))
         result = native_image(argv[2], argv[3]);
     else if (argc == 7 && !strcmp(argv[1], "native-build")) {
-        module_build_options_t options = {.override_mode = strcmp(argv[4], "descriptor") != 0,
-                                          .mode = !strcmp(argv[4], "off")        ? NATIVE_OFF
+        bool unoptimized = !strcmp(argv[4], "off-no-opt");
+        options_t source_options = {.optimization_level = OPTIMIZATION_NONE};
+        module_build_options_t options = {.source_options = unoptimized ? &source_options : NULL,
+                                          .override_mode = strcmp(argv[4], "descriptor") != 0,
+                                          .mode = (unoptimized || !strcmp(argv[4], "off"))
+                                                      ? NATIVE_OFF
                                                   : !strcmp(argv[4], "required") ? NATIVE_REQUIRED
                                                                                  : NATIVE_AUTO,
                                           .target = strcmp(argv[5], "descriptor") ? argv[5] : NULL,

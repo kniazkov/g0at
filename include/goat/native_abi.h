@@ -41,11 +41,13 @@ enum {
     GOAT_NATIVE_ABI_MISMATCH = 3,
     GOAT_NATIVE_RESOURCE_LIMIT = 4,
     GOAT_NATIVE_EXTERNAL_ERROR = 5,
-    GOAT_NATIVE_HOST_EXCEPTION = 6
+    GOAT_NATIVE_HOST_EXCEPTION = 6,
+    GOAT_NATIVE_STOPPED = 8
 };
 
 enum {
-    GOAT_NATIVE_PURE = 1
+    GOAT_NATIVE_PURE = 1,
+    GOAT_NATIVE_POLL_STOP = 2
 };
 
 #    ifdef __cplusplus
@@ -118,6 +120,7 @@ typedef struct goat_native_services_v2_t {
         result(GOAT_NATIVE_CALL *field) args;
 #    include "native_services.def"
 #    undef GOAT_SERVICE
+    uint32_t(GOAT_NATIVE_CALL *poll_stop)(void *state);
 } goat_native_services_v2_t;
 
 /** @brief Borrowed host context. State is opaque to native code and thread-confined.
@@ -199,6 +202,16 @@ static inline uint32_t goat_native_request_exit(const goat_native_context_v2_t *
         || !context->services->request_exit)
         return GOAT_NATIVE_ABI_MISMATCH;
     return context->services->request_exit(context->state, count, type, code);
+}
+
+/** Append-only, so legacy process-wide hosts can omit the checkpoint. */
+static inline uint32_t goat_native_poll_stop(const goat_native_context_v2_t *context) {
+    if (!context || !context->services
+        || context->services->struct_size < offsetof(goat_native_services_v2_t, poll_stop)
+                                                + sizeof(context->services->poll_stop)
+        || !context->services->poll_stop)
+        return GOAT_NATIVE_OK;
+    return context->services->poll_stop(context->state);
 }
 
 /** @brief Checks the memory-service prefix before entering a generated module. */

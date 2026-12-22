@@ -109,6 +109,8 @@ static void GOAT_MODULE_CALL report_frame(void *state, uint32_t id) {
 
 static uint32_t GOAT_MODULE_CALL println_int(void *state, int64_t value) {
     native_invocation_t *call = &((call_memory_t *)state)->call;
+    if (call && native_stop_observed(call))
+        return GOAT_MODULE_STOPPED;
     if (!call->output.println_int)
         return GOAT_MODULE_BAD_REQUEST;
     return native_println_int(call, value) ? GOAT_MODULE_SUCCESS : GOAT_MODULE_HOST_EXCEPTION;
@@ -116,8 +118,15 @@ static uint32_t GOAT_MODULE_CALL println_int(void *state, int64_t value) {
 
 static uint32_t GOAT_MODULE_CALL begin_effect(void *state) {
     call_memory_t *memory = state;
+    if (native_stop_observed(&memory->call))
+        return GOAT_MODULE_STOPPED;
     native_begin_effect(&memory->call);
     return GOAT_MODULE_SUCCESS;
+}
+
+static uint32_t GOAT_MODULE_CALL poll_stop(void *state) {
+    return native_stop_observed(&((call_memory_t *)state)->call) ? GOAT_MODULE_STOPPED
+                                                                 : GOAT_MODULE_SUCCESS;
 }
 
 static const goat_module_services_v1 services = {
@@ -130,6 +139,7 @@ static const goat_module_services_v1 services = {
 #undef GOAT_SERVICE
 #undef GOAT_SERVICE_MODULE
     NULL,
+    poll_stop,
 };
 
 static bool contains(const void *base, size_t size, const void *pointer, size_t length) {
@@ -392,18 +402,16 @@ module_native_call_status_t call_module_native(module_files_t *files,
     }
     if (!selected || !native_stack_has_headroom())
         goto done;
+    const char *symbol = yyjson_get_str(yyjson_obj_get(selected, "symbol"));
     uint32_t specialization = integer_field(selected, "specializationId");
     if (binding->entry_guard && !binding->entry_guard(binding->state, specialization))
         goto done;
     gc_participant_t *resolution_wait = binding->gc_resolution ? gc_call_wait_begin(thread) : NULL;
-    bool resolved = binding->resolve(binding->state,
-                                     specialization,
-                                     yyjson_get_str(yyjson_obj_get(selected, "symbol")),
-                                     &memory.entry);
+    bool resolved = binding->resolve(binding->state, specialization, symbol, &memory.entry);
     gc_call_wait_end(resolution_wait);
     /* Loading can release the execution lock. A different thread may terminate
        the run during I/O; do not begin native code or replace its exit status. */
-    if (thread->process->native_failed || thread->process->exit_requested) {
+    if (thread->process->native_failed || process_stop_requested(thread->process)) {
         outcome = MODULE_NATIVE_ERROR;
         goto done;
     }
@@ -429,6 +437,11 @@ module_native_call_status_t call_module_native(module_files_t *files,
         }
         goto done;
     }
+    /* A marker proves the entered image, not separate imports. Fail closed
+       until the whole cross-image call chain can carry the same guarantee. */
+    if (thread->process->native_poll_required
+        && (!memory.entry.stop_poll_capable || memory.entry.imports))
+        goto done;
     /* Services have a size-gated optional tail. Older adapters continue to see
        the original prefix, and separate invocations never overwrite each other. */
     /* Resolution can suspend the execution lock. Confirm the live gate again
@@ -446,6 +459,7 @@ module_native_call_status_t call_module_native(module_files_t *files,
     uint32_t native_status;
     uint32_t result_tag =
         goat_module_scalar_tag(yyjson_obj_get(yyjson_obj_get(selected, "signature"), "result"));
+    memory.call.vm_stop = &thread->process->stop_status;
     bind_native_output(thread->process, &memory.call.output);
     thread->native_attempts++;
     gc_participant_t *wait = gc_call_wait_begin(thread);
@@ -463,6 +477,11 @@ module_native_call_status_t call_module_native(module_files_t *files,
     gc_call_wait_end(wait);
     if (memory.call.exit_request.accepted) {
         commit_native_vm_exit(thread->process, memory.call.exit_request.code);
+        outcome = MODULE_NATIVE_ERROR;
+        goto done;
+    }
+    if (native_status == GOAT_MODULE_STOPPED && native_stop_observed(&memory.call)) {
+        thread->process->native_terminal_stop = true;
         outcome = MODULE_NATIVE_ERROR;
         goto done;
     }

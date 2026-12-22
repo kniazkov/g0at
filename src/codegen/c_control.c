@@ -272,6 +272,15 @@ bool c_emit_for(const node_t *node,
                 add_source(builder, indent + 2, U"if (!(%s)) goto g_loop_%zu_end;", truth.data, id);
             }
         }
+        if (success && reaches_step && context->module_definition) {
+            /* Continue and fallthrough both reach this edge; a terminating
+               condition does not perform the backward transition. */
+            add_static_source(builder, indent + 2, U"g_status = goat_native_poll_stop(g_context);");
+            add_static_source(builder, indent + 2, U"if (g_status != GOAT_NATIVE_OK) {");
+            add_static_source(builder, indent + 3, U"g_guard_leave();");
+            add_static_source(builder, indent + 3, U"return g_status;");
+            add_static_source(builder, indent + 2, U"}");
+        }
         add_static_source(builder, indent + 1, U"}");
         add_source(builder, indent + 1, U"goto g_loop_%zu_end;", id);
         add_source(builder, indent + 1, U"g_loop_%zu_end:;", id);
