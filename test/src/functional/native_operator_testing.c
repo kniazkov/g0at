@@ -215,8 +215,13 @@ int main(int argc, char **argv) {
                                   "examples",
                                   "composition",
                                   "init-modes",
-                                  "init-trace"};
-    const size_t count = sizeof(names) / sizeof(names[0]);
+                                  "init-trace",
+                                  "callable"};
+
+    enum {
+        count = sizeof(names) / sizeof(names[0])
+    };
+
     if (argc == 2 && !strcmp(argv[1], "--list")) {
         for (size_t i = 0; i < count; i++)
             printf("native.operators.%s\n", names[i]);
@@ -226,20 +231,22 @@ int main(int argc, char **argv) {
         char *exe = absolute_fs_path(argv[2], &error);
         clear_fs_error(&error);
         if (exe) {
-            state_t states[10];
-            scenario_definition_t definitions[10];
-            char ids[10][80];
+            state_t states[count];
+            scenario_definition_t definitions[count];
+            char ids[count][80];
             for (size_t i = 0; i < count; i++) {
                 snprintf(ids[i], sizeof(ids[i]), "native.operators.%s", names[i]);
-                /* Only the call fixture has a complete scalar specialization. */
-                bool scalar_call = !strcmp(names[i], "call");
+                /* Scalar controls prove that VM assertions also hold with an active native path. */
+                unsigned native_calls = !strcmp(names[i], "call")       ? 2
+                                        : !strcmp(names[i], "callable") ? 1
+                                                                        : 0;
                 states[i] =
                     (state_t){exe,
                               i == 6 ? "program" : names[i],
                               i == 6 ? "../../docs/book/examples/31-operators" : "native-operators",
-                              scalar_call ? 1 : 0,
-                              scalar_call ? 2 : 0,
-                              scalar_call ? 2 : 0};
+                              native_calls ? 1 : 0,
+                              native_calls,
+                              native_calls};
                 definitions[i] = (scenario_definition_t){ids[i], 180000, body, &states[i], NULL};
             }
             scenario_options_t options = {.build_directory = argv[3], .data_directory = argv[4]};

@@ -1,0 +1,41 @@
+println(callable(print));
+println(callable(true));
+
+const scalar = func(n) { return n + 1; };
+if (scalar(1) != 2) throw "native scalar control";
+
+const make = func() {
+    const state = { var calls = 0; };
+    const handler = func(required) { state.calls += 1; return required; };
+    const proto = {};
+    const middle = proto -> {};
+    const child = middle -> {};
+    const same = child;
+    const probe = func(value) { return callable(value); };
+    if (!probe(handler) || probe(null) || probe(42) || probe("text") || probe([]))
+        throw "function and primitive classification";
+    if (probe(same)) throw "absent handler";
+    proto["()"] = handler;
+    if (!probe(same)) throw "inherited handler";
+    middle["()"] = null;
+    if (probe(same)) throw "shadowed handler";
+    middle["()"] = handler;
+    if (!probe(same)) throw "replaced inherited handler";
+    child["()"] = proto;
+    if (probe(same)) throw "a callable object is not a function-valued handler";
+    child["()"] = print;
+    if (!probe(same)) throw "own builtin handler";
+    child["()"] = handler;
+    if (!probe(same) || state.calls != 0) throw "probe invoked its argument";
+    if (same(42) != 42 || state.calls != 1) throw "selected handler was not callable";
+    child["()"] = false;
+    if (probe(same)) throw "same reference must reflect the latest handler";
+};
+make();
+try {
+    callable();
+    throw "missing arity error";
+} catch (e) {
+    if (e != Exceptions.INVALID_ARGUMENT) throw e;
+}
+println("callable: ok");

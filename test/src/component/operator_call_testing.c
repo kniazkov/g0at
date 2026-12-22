@@ -604,8 +604,9 @@ static void lookup_case(void) {
     for (unsigned inherited = 0; inherited < 2; ++inherited) {
         string_value_t s =
             format_string(U"var result=false;var effects=0;const a=%s;"
+                          U"const denied=!callable(a);"
                           U"const arg=func(){effects=1;return 7;};try {a(arg());}"
-                          U"catch(e){result=e==Exceptions.ACCESS_DENIED && effects==1;}",
+                          U"catch(e){result=denied && e==Exceptions.ACCESS_DENIED && effects==1;}",
                           inherited ? U"restricted -> {}" : U"restricted");
         program(s.data, CALL, 0);
         FREE_STRING(s);

@@ -1857,6 +1857,7 @@ foreach(operator_case
   logical
   index
   call
+  callable
   unwind
   examples
   composition

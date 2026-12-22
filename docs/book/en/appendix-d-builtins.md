@@ -25,6 +25,7 @@ The shared wrapper checks minimum arity: too few arguments produce the string ex
 | `abs(x)` | 1 | Absolute value; preserves integer or real type. |
 | `sign(x)` | 1 | Integer −1, 0, or 1; NaN gives 0. |
 | `instanceOf(proto)` | 1 | Method `value.instanceOf(proto)`; `true` if proto is in value's prototype chain. |
+| `callable(value)` | 1 | Tests whether a value has a callable target without invoking it. |
 
 The function form `instanceOf(value, proto)` requires two arguments; too few produce `INVALID_ARGUMENT`. The check uses identity and the receiver's ancestor topology, without type conversion. The method is defined on the root object and is available on every value, including primitive literals: `null.instanceOf(Object)`, `(13).instanceOf(Number)`, `(3.14).instanceOf(Real)`. Wrap an integer in parentheses before the dot: the spelling `13.instanceOf(...)` is read as a real literal.
 

@@ -29,6 +29,8 @@ typedef enum {
 /** @brief Ordinary property lookup on user objects; absence does not include null or denial. */
 operator_lookup_t
 lookup_operator_handler(const function_access_t *access, object_t *receiver, object_t *key);
+/** @brief Tests ordinary call target selection without invoking a handler. */
+bool is_callable_object(const function_access_t *access, object_t *object);
 /** @brief Releases owned members; safe to repeat. */
 void clear_operator_lookup(operator_lookup_t *lookup);
 /** @brief Borrows function and receiver; arguments already own their stack references.
