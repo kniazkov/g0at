@@ -10,6 +10,7 @@
 #include "context.h"
 #include "lib/memory/allocate.h"
 #include "lib/process/process_exit.h"
+#include "lib/process/process_registry.h"
 #include "lib/resources/io_queue.h"
 #include "module_files.h"
 #include "object_list.h"
@@ -119,7 +120,8 @@ size_t trim_process_object_pools(process_t *process) {
 void destroy_process(process_t *process) {
     /* All execution, including worker joins, must finish before teardown. */
     if (process->execution || process->gc_session || process->finished_workers
-        || process->stop_waits || os_mutex_depth(process->execution_mutex)
+        || process->stop_waits || process->foreign_activations
+        || os_mutex_depth(process->execution_mutex)
         || os_mutex_depth(process->initialization_mutex))
         abort();
     assert(!process->destroying && !process->draining_releases && !process->pending_releases
@@ -390,6 +392,49 @@ bool configure_native_poll_required(process_t *process) {
     return true;
 }
 
+bool configure_process_host_registration(process_t *process, process_registration_t *registration) {
+    if (!process || !registration || !registration->registry
+        || !os_mutex_depth(process->execution_mutex) || process->execution
+        || process->host_registration || process->destroying || process_stop_requested(process)
+        || !attach_process_registration(registration))
+        return false;
+    process->host_registration = registration;
+    return true;
+}
+
+void refresh_process_native_quarantine(process_t *process) {
+    assert(os_mutex_depth(process->execution_mutex));
+    if (!process->host_registration)
+        return;
+    unsigned stop = atomic_load(&process->stop_status);
+    bool pinned =
+        stop && process->active_threads && process->active_threads == process->foreign_activations;
+    if (pinned != process->native_quarantined) {
+        /* VM lock precedes registry lock; the registry never calls into a VM.
+           A host may already have sealed the OS boundary when a call returns. */
+        if (set_process_registration_quarantine(process->host_registration,
+                                                pinned,
+                                                stop ? (uint8_t)(stop - 1) : 0))
+            process->native_quarantined = pinned;
+    }
+}
+
+void enter_process_foreign_activation(process_t *process) {
+    if (!process->host_registration)
+        return;
+    assert(os_mutex_depth(process->execution_mutex));
+    ++process->foreign_activations;
+    refresh_process_native_quarantine(process);
+}
+
+void leave_process_foreign_activation(process_t *process) {
+    if (!process->host_registration)
+        return;
+    assert(os_mutex_depth(process->execution_mutex) && process->foreign_activations);
+    --process->foreign_activations;
+    refresh_process_native_quarantine(process);
+}
+
 void commit_native_vm_exit(process_t *process, uint8_t code) {
     assert(process->native_vm_exit && os_mutex_depth(process->execution_mutex));
     if (request_process_stop(process, code))
@@ -405,6 +450,7 @@ bool request_process_stop(process_t *process, uint8_t code) {
     process_execution_enter(process);
     for (process_stop_wait_t *wait = process->stop_waits; wait; wait = wait->next)
         wait->cancel(wait->data);
+    refresh_process_native_quarantine(process);
     if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
         abort();
     process_execution_leave(process);

@@ -6,6 +6,7 @@
 
 #include "lib/memory/allocate.h"
 #include "lib/threads/os_thread.h"
+#include "process_exit.h"
 
 #include <stdlib.h>
 
@@ -13,7 +14,7 @@ struct process_registry_t {
     os_mutex_t *mutex;
     os_condition_t *quiescent;
     process_registration_t *members;
-    bool initial_retired;
+    bool initial_retired, host_sealed;
     uint8_t initial_code;
 };
 
@@ -45,7 +46,8 @@ bool reserve_process_registration(process_registration_t *parent, process_regist
         return false;
     process_registry_t *registry = parent->registry;
     require_ok(lock_os_mutex(registry->mutex));
-    bool accepted = parent->state == PROCESS_REGISTRATION_RUNNING && !child->registry;
+    bool accepted =
+        !registry->host_sealed && parent->state == PROCESS_REGISTRATION_RUNNING && !child->registry;
     if (accepted) {
         /* Reserve and parent retirement must use the same lock, even before OS launch. */
         *child = (process_registration_t){.registry = registry,
@@ -79,9 +81,9 @@ static void unlink_member(process_registration_t *member) {
     *link = member->next;
     member->next = NULL;
     member->state = PROCESS_REGISTRATION_RETIRED;
-    /* Reservations count as members: quiescence cannot precede OS launch resolution. */
-    if (!registry->members)
-        require_ok(broadcast_os_condition(registry->quiescent));
+    /* The last runnable member or launch reservation may leave while
+       quarantined executors still own their contexts. Wake both wait modes. */
+    require_ok(broadcast_os_condition(registry->quiescent));
 }
 
 bool rollback_process_registration(process_registration_t *child) {
@@ -96,12 +98,48 @@ bool rollback_process_registration(process_registration_t *child) {
     return accepted;
 }
 
+bool attach_process_registration(process_registration_t *member) {
+    if (!member || !member->registry)
+        return false;
+    process_registry_t *registry = member->registry;
+    require_ok(lock_os_mutex(registry->mutex));
+    bool accepted = !registry->host_sealed && member->state == PROCESS_REGISTRATION_RUNNING
+                    && !member->attached;
+    if (accepted)
+        member->attached = true;
+    require_ok(unlock_os_mutex(registry->mutex));
+    return accepted;
+}
+
+bool set_process_registration_quarantine(process_registration_t *member,
+                                         bool quarantined,
+                                         uint8_t code) {
+    if (!member || !member->registry)
+        return false;
+    process_registry_t *registry = member->registry;
+    require_ok(lock_os_mutex(registry->mutex));
+    bool changed =
+        !registry->host_sealed && member->attached
+        && member->state
+               == (quarantined ? PROCESS_REGISTRATION_RUNNING : PROCESS_REGISTRATION_QUARANTINED);
+    if (changed) {
+        member->state =
+            quarantined ? PROCESS_REGISTRATION_QUARANTINED : PROCESS_REGISTRATION_RUNNING;
+        if (quarantined)
+            member->quarantined_code = code;
+        require_ok(broadcast_os_condition(registry->quiescent));
+    }
+    require_ok(unlock_os_mutex(registry->mutex));
+    return changed;
+}
+
 bool retire_process_registration(process_registration_t *member, uint8_t code) {
     if (!member || !member->registry)
         return false;
     process_registry_t *registry = member->registry;
     require_ok(lock_os_mutex(registry->mutex));
-    bool accepted = member->state == PROCESS_REGISTRATION_RUNNING;
+    bool accepted = member->state == PROCESS_REGISTRATION_RUNNING
+                    || member->state == PROCESS_REGISTRATION_QUARANTINED;
     if (accepted) {
         if (member->initial) {
             /* Preserve zero as a valid result, independent of surviving VMs. */
@@ -133,6 +171,43 @@ uint8_t wait_process_registry(process_registry_t *registry) {
         require_ok(wait_os_condition(registry->quiescent, registry->mutex));
     uint8_t code = registry->initial_code;
     require_ok(unlock_os_mutex(registry->mutex));
+    return code;
+}
+
+static bool host_ready(const process_registry_t *registry, uint8_t *code) {
+    bool initial_available = registry->initial_retired;
+    *code = registry->initial_code;
+    for (const process_registration_t *member = registry->members; member; member = member->next) {
+        if (member->state != PROCESS_REGISTRATION_QUARANTINED)
+            return false;
+        if (member->initial) {
+            initial_available = true;
+            *code = member->quarantined_code;
+        }
+    }
+    return initial_available;
+}
+
+bool process_registry_host_ready(process_registry_t *registry) {
+    require_ok(lock_os_mutex(registry->mutex));
+    uint8_t code;
+    bool ready = host_ready(registry, &code);
+    require_ok(unlock_os_mutex(registry->mutex));
+    return ready;
+}
+
+uint8_t finish_process_registry_host(process_registry_t *registry) {
+    require_ok(lock_os_mutex(registry->mutex));
+    uint8_t code;
+    while (!host_ready(registry, &code))
+        require_ok(wait_os_condition(registry->quiescent, registry->mutex));
+    bool pinned = registry->members != NULL;
+    if (pinned)
+        registry->host_sealed = true;
+    require_ok(unlock_os_mutex(registry->mutex));
+    /* Never free pinned state or execute destructors under live native code. */
+    if (pinned)
+        process_exit_request(code);
     return code;
 }
 

@@ -75,8 +75,11 @@ struct process_t {
     bool exit_requested;
     bool native_terminal_stop; /**< A native adapter unwound for an accepted exit or confirmed stop.
                                 */
-    bool native_poll_required; /**< Reject artifacts without verified backedge checkpoints. */
-    bool native_vm_exit;       /**< Fixed before execution; legacy hosts leave it disabled. */
+    struct process_registration_t *host_registration; /**< Borrowed for the VM lifetime. */
+    size_t foreign_activations; /**< Potentially uncancellable calls, counted under VM lock. */
+    bool native_quarantined;    /**< Last host may exit; this VM has not completed. */
+    bool native_poll_required;  /**< Reject artifacts without verified backedge checkpoints. */
+    bool native_vm_exit;        /**< Fixed before execution; legacy hosts leave it disabled. */
     struct process_stop_wait_t *stop_waits; /**< Scoped native stop notification hooks. */
     atomic_uint stop_status;                /**< Zero until accepted, then code + 1. */
     /** @brief Terminal backend contract failure; stops all further Goat execution. */
@@ -206,6 +209,13 @@ void publish_exit_error(thread_t *thread, exit_request_error_t error);
 /** Select VM-local native request_exit before starting this VM. */
 bool configure_native_vm_exit(process_t *process);
 bool configure_native_poll_required(process_t *process);
+/** Attach a live host-owned registration before the VM's first instruction. */
+bool configure_process_host_registration(process_t *process,
+                                         struct process_registration_t *registration);
+/** Track only calls without established cooperative checkpoints. With VM lock held. */
+void enter_process_foreign_activation(process_t *process);
+void leave_process_foreign_activation(process_t *process);
+void refresh_process_native_quarantine(process_t *process);
 void commit_native_vm_exit(process_t *process, uint8_t code);
 bool request_process_stop(process_t *process, uint8_t code);
 bool process_stop_requested(const process_t *process);

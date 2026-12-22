@@ -465,6 +465,9 @@ module_native_call_status_t call_module_native(module_files_t *files,
     bind_native_output(thread->process, &memory.call.output);
     thread->native_attempts++;
     gc_participant_t *wait = gc_call_wait_begin(thread);
+    bool foreign = !memory.entry.stop_poll_capable || memory.entry.imports;
+    if (foreign)
+        enter_process_foreign_activation(thread->process);
     size_t depth = process_execution_suspend(thread->process);
     goat_module_abi_error error = goat_module_abi_invoke(memory.entry.adapter,
                                                          result_tag,
@@ -476,6 +479,8 @@ module_native_call_status_t call_module_native(module_files_t *files,
                                                          &memory,
                                                          &native_status);
     process_execution_resume(thread->process, depth);
+    if (foreign)
+        leave_process_foreign_activation(thread->process);
     gc_call_wait_end(wait);
     if (memory.call.exit_request.accepted)
         commit_native_vm_exit(thread->process, memory.call.exit_request.code);

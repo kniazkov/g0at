@@ -2522,6 +2522,7 @@ static void complete_program_thread(thread_t *thread, int status) {
     thread->finished = true;
     assert(thread->process->active_threads);
     --thread->process->active_threads;
+    refresh_process_native_quarantine(thread->process);
     broadcast_os_condition(thread->process->threads_changed);
 }
 

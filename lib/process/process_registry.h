@@ -20,10 +20,13 @@ typedef struct process_registration_t {
         PROCESS_REGISTRATION_EMPTY,
         PROCESS_REGISTRATION_RESERVED,
         PROCESS_REGISTRATION_RUNNING,
+        PROCESS_REGISTRATION_QUARANTINED,
         PROCESS_REGISTRATION_RETIRED
     } state;
 
     bool initial;
+    bool attached; /**< At most one executor VM may borrow this identity. */
+    uint8_t quarantined_code;
 } process_registration_t;
 
 /** Register the initial VM (or the CLI which hosts its lifetime). */
@@ -38,7 +41,17 @@ bool reserve_process_registration(process_registration_t *parent, process_regist
 bool commit_process_registration(process_registration_t *child);
 bool rollback_process_registration(process_registration_t *child);
 
-/** Retire a running member after teardown. Only the initial member's code is saved. */
+/** Attach the committed registration to exactly one VM. Reject reserved,
+ * retired, and already attached members. */
+bool attach_process_registration(process_registration_t *member);
+
+/** Change host readiness without publishing completion. A quarantined member
+ * continues owning its activation and registration until actual teardown. */
+bool set_process_registration_quarantine(process_registration_t *member,
+                                         bool quarantined,
+                                         uint8_t code);
+
+/** Retire a running or quarantined member after actual teardown. */
 bool retire_process_registration(process_registration_t *member, uint8_t code);
 
 /** Observes the same quiescence predicate as wait, without blocking. */
@@ -48,6 +61,14 @@ bool read_process_registry_code(process_registry_t *registry, uint8_t *code);
  * The CLI supervisor waits here; a registered executor must not wait for itself.
  */
 uint8_t wait_process_registry(process_registry_t *registry);
+
+/** Nonblocking observation for the host only; never publishes VM completion. */
+bool process_registry_host_ready(process_registry_t *registry);
+
+/** Sole host supervisor, never a registered executor. Wait for normal teardown
+ * or atomically seal the last-host boundary when only stopped, pinned VMs
+ * remain. The latter uses the existing non-unwinding OS exit. */
+uint8_t finish_process_registry_host(process_registry_t *registry);
 
 /** The supervisor destroys only after the registry is quiescent and has no other users. */
 void destroy_process_registry(process_registry_t *registry);
