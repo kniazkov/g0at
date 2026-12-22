@@ -4,6 +4,7 @@
  */
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct os_thread_t os_thread_t;
 typedef struct os_mutex_t os_mutex_t;
@@ -15,7 +16,8 @@ typedef enum {
     OS_THREAD_INVALID,
     OS_THREAD_BUSY,
     OS_THREAD_DEADLOCK,
-    OS_THREAD_ERROR
+    OS_THREAD_ERROR,
+    OS_THREAD_TIMEOUT
 } os_thread_status_t;
 
 /** @brief Starts immediately; zero uses the OS default (at least 8 MiB on Linux), otherwise
@@ -57,6 +59,9 @@ os_thread_status_t create_os_condition(os_condition_t **out);
  * A recursive mutex is fully released during the wait and its original depth is restored.
  */
 os_thread_status_t wait_os_condition(os_condition_t *condition, os_mutex_t *mutex);
+/** As wait_os_condition, bounded by an absolute monotonic millisecond deadline. */
+os_thread_status_t
+wait_os_condition_until(os_condition_t *condition, os_mutex_t *mutex, uint64_t deadline_ms);
 os_thread_status_t signal_os_condition(os_condition_t *condition);
 os_thread_status_t broadcast_os_condition(os_condition_t *condition);
 /** @brief Requires no concurrent users; active waiters return BUSY. NULL is a no-op. */
