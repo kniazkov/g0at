@@ -15,10 +15,15 @@ install(TARGETS goat_native ARCHIVE DESTINATION lib CONFIGURATIONS Release)
 install(FILES "${native_headers_dir}/unicode.h" "${native_headers_dir}/native_abi.h" "${native_headers_dir}/native_runtime.h"
   "${native_headers_dir}/native_types.h" "${native_headers_dir}/native_strings.h" "${native_headers_dir}/native_services.def"
   DESTINATION include/goat CONFIGURATIONS Release)
+# Extension authors need only the installed headers; no VM or link library.
+install(FILES "${native_headers_dir}/extension.h" "${native_headers_dir}/module_abi.h"
+  DESTINATION include/goat CONFIGURATIONS Release)
 install(FILES "${package_root}/LICENSE.txt" "${package_root}/docs/package/README.md"
   DESTINATION . CONFIGURATIONS Release)
 install(FILES "${package_root}/docs/native-runtime.md" "${package_root}/docs/native-memory.md"
   "${package_root}/docs/native-strings.md"
+  DESTINATION docs CONFIGURATIONS Release)
+install(FILES "${package_root}/docs/extension-abi-v1.md" "${package_root}/docs/extension-abi-v1.ru.md"
   DESTINATION docs CONFIGURATIONS Release)
 install(FILES "${package_root}/example/hello_world.goat"
   "${package_root}/example/native_quadratic.goat"

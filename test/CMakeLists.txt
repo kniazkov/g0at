@@ -3,6 +3,8 @@
 
 include_directories("${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+add_subdirectory(extension_abi)
+
 # OS observer is independent of all production process and cleanup implementations.
 add_library(goat_process_watch_support STATIC support/process_watch.c)
 add_executable(process_watch_testing src/support/process_watch_testing.c)
