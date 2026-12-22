@@ -684,6 +684,13 @@ jobs:
             cmake --build build/memory-fault-$mode --parallel 2 --target module_memory_scenarios
             ctest --test-dir build/memory-fault-$mode --output-on-failure -L module-memory-migration
           done
+      - name: Run Windows DLL isolation experiment
+        shell: msys2 {0}
+        run: |
+          cmake -S test/windows_isolation -B "build/windows-isolation-${{ matrix.lane }}" \
+            -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=${{ matrix.lane }}
+          cmake --build "build/windows-isolation-${{ matrix.lane }}" --parallel 2 --target windows_dll_isolation
+          ctest --test-dir "build/windows-isolation-${{ matrix.lane }}" --verbose --no-tests=error
       - name: Check Windows API target compatibility
         if: matrix.lane == 'Debug'
         shell: msys2 {0}

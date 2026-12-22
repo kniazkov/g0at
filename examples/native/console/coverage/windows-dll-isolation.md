@@ -1,0 +1,16 @@
+# Same-named Windows DLLs / Одноимённые DLL на Windows
+
+- Contract / Контракт: [#1010 §§9, 105.1, 106.1, 106.3](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7947036106),
+  [#1139](https://github.com/kniazkov/g0at/issues/1139).
+- Guide and result table / Руководство и таблица результатов:
+  [English](../../../../docs/windows-dll-isolation.md),
+  [Русский](../../../../docs/windows-dll-isolation.ru.md).
+- Runnable pre-VM sketch / Исполняемый стенд до VM:
+  [fixture](../../../../test/windows_isolation/fixture.c),
+  [driver](../../../../test/windows_isolation/experiment.c),
+  [manifest generation](../../../../test/windows_isolation/prepare.cmake),
+  [CTest](../../../../test/windows_isolation/CMakeLists.txt).
+- Target isolated results / Ожидаемо с изоляцией:
+  A, B, A → `1111, 2221, 1112`; B, A, B → `2221, 1111, 2222`.
+- The real `loader` mode still needs VM integration; no window opens here /
+  Для режима `loader` ещё нужна интеграция с VM; стенд не открывает окно.
