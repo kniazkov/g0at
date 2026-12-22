@@ -363,7 +363,8 @@ module_native_call_status_t call_module_native(module_files_t *files,
         CALLOC(allocation_size_multiply(storage_count, sizeof(*strings)));
     call_memory_t memory = {.strings = strings,
                             .count = storage_count,
-                            .call.exit_request.initializing = thread->initialization_depth != 0};
+                            .call.exit_request = {.initializing = thread->initialization_depth != 0,
+                                                  .vm_local = thread->process->native_vm_exit}};
     module_native_call_status_t outcome = MODULE_NATIVE_FALLBACK;
     for (size_t i = 0; i < actual_count; i++) {
         object_t *arg = peek_object_from_stack(thread->data_stack, actual_count - 1 - i);
@@ -460,6 +461,11 @@ module_native_call_status_t call_module_native(module_files_t *files,
                                                          &native_status);
     process_execution_resume(thread->process, depth);
     gc_call_wait_end(wait);
+    if (memory.call.exit_request.accepted) {
+        commit_native_vm_exit(thread->process, memory.call.exit_request.code);
+        outcome = MODULE_NATIVE_ERROR;
+        goto done;
+    }
     if (native_service_failed(&memory.call) && native_status == GOAT_MODULE_HOST_EXCEPTION) {
         publish_native_service_error(thread, &memory.call);
         /* A language exception requested through the host is not a broken ABI.
