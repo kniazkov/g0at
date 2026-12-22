@@ -21,6 +21,7 @@
 #else
 #    include <errno.h>
 #    include <pthread.h>
+#    include <time.h>
 #endif
 
 struct os_thread_t {
@@ -327,7 +328,16 @@ os_thread_status_t create_os_condition(os_condition_t **out) {
 #ifdef _WIN32
     InitializeConditionVariable(&condition->native);
 #else
-    if (pthread_cond_init(&condition->native, NULL)) {
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr)) {
+        FREE(condition);
+        return OS_THREAD_ERROR;
+    }
+    int status = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    if (!status)
+        status = pthread_cond_init(&condition->native, &attr);
+    pthread_condattr_destroy(&attr);
+    if (status) {
         FREE(condition);
         return OS_THREAD_ERROR;
     }
@@ -336,7 +346,8 @@ os_thread_status_t create_os_condition(os_condition_t **out) {
     return OS_THREAD_OK;
 }
 
-os_thread_status_t wait_os_condition(os_condition_t *condition, os_mutex_t *mutex) {
+static os_thread_status_t
+wait_condition(os_condition_t *condition, os_mutex_t *mutex, bool timed, uint64_t deadline_ms) {
     if (!condition || !mutex || atomic_load(&mutex->owner) != current_owner())
         return OS_THREAD_INVALID;
     size_t depth = mutex->depth;
@@ -345,15 +356,43 @@ os_thread_status_t wait_os_condition(os_condition_t *condition, os_mutex_t *mute
     atomic_fetch_add(&mutex->condition_waiters, 1);
     atomic_store(&mutex->owner, 0);
 #ifdef _WIN32
-    bool success = SleepConditionVariableSRW(&condition->native, &mutex->native, INFINITE, 0) != 0;
+    DWORD timeout = INFINITE;
+    if (timed) {
+        uint64_t now = GetTickCount64();
+        uint64_t remaining = now < deadline_ms ? deadline_ms - now : 0;
+        timeout = remaining < INFINITE ? (DWORD)remaining : INFINITE - 1;
+    }
+    bool success = SleepConditionVariableSRW(&condition->native, &mutex->native, timeout, 0) != 0;
+    os_thread_status_t status = success                           ? OS_THREAD_OK
+                                : GetLastError() == ERROR_TIMEOUT ? OS_THREAD_TIMEOUT
+                                                                  : OS_THREAD_ERROR;
 #else
-    bool success = pthread_cond_wait(&condition->native, &mutex->native) == 0;
+    int result;
+    if (timed) {
+        struct timespec limit = {.tv_sec = (time_t)(deadline_ms / 1000),
+                                 .tv_nsec = (long)(deadline_ms % 1000) * 1000000L};
+        result = pthread_cond_timedwait(&condition->native, &mutex->native, &limit);
+    } else {
+        result = pthread_cond_wait(&condition->native, &mutex->native);
+    }
+    os_thread_status_t status = result == 0           ? OS_THREAD_OK
+                                : result == ETIMEDOUT ? OS_THREAD_TIMEOUT
+                                                      : OS_THREAD_ERROR;
 #endif
     mutex->depth = depth;
     atomic_store(&mutex->owner, current_owner());
     atomic_fetch_sub(&mutex->condition_waiters, 1);
     atomic_fetch_sub(&condition->waiters, 1);
-    return success ? OS_THREAD_OK : OS_THREAD_ERROR;
+    return status;
+}
+
+os_thread_status_t wait_os_condition(os_condition_t *condition, os_mutex_t *mutex) {
+    return wait_condition(condition, mutex, false, 0);
+}
+
+os_thread_status_t
+wait_os_condition_until(os_condition_t *condition, os_mutex_t *mutex, uint64_t deadline_ms) {
+    return wait_condition(condition, mutex, true, deadline_ms);
 }
 
 os_thread_status_t signal_os_condition(os_condition_t *condition) {
