@@ -439,6 +439,12 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
     process_execution_resume(thread->process, execution_depth);
     gc_call_wait_end(wait);
     FREE(args);
+    if (call->exit_request.accepted) {
+        /* A native exit belongs to this VM and never enters exception/replay. */
+        goat_native_deallocate_all(&native_context);
+        commit_native_vm_exit(thread->process, call->exit_request.code);
+        return false;
+    }
     if (native_service_failed(call) && status == GOAT_NATIVE_HOST_EXCEPTION) {
         publish_native_service_error(thread, call);
         thread->native_status = GOAT_NATIVE_OK;
@@ -693,11 +699,15 @@ static bool dynamic_call_impl(object_t *obj,
             ? NULL
             : select_native_entry(dfobj, arg_count, thread->data_stack);
     if (entry) {
-        native_invocation_t call = {.exit_request.initializing = thread->initialization_depth != 0};
+        native_invocation_t call = {
+            .exit_request = {.initializing = thread->initialization_depth != 0,
+                             .vm_local = thread->process->native_vm_exit}};
         if (!native_stack_has_headroom()) {
             retry = true;
         } else if (invoke_native_entry(entry, arg_count, thread, &call)) {
             return true;
+        } else if (call.exit_request.accepted) {
+            return false;
         } else if (!thread->native_status && thread->exception.value) {
             if (!thread->exception.trace)
                 thread->exception.trace = source_trace(thread, dfobj, module, &call.frames);

@@ -77,8 +77,8 @@ SIGPIPE on that thread so a closed output pipe cannot replace the selected statu
 The host service tables provide an optional size-checked `request_exit` tail.
 Existing mandatory prefixes and value layouts stay unchanged. The service
 retains exact argument count/type/range and the owning thread's dynamic
-initializer context, captured before releasing the model lock. Valid exit does
-not return. The first rejection records an error code in the outer call state.
+initializer context, captured before releasing the model lock. In the legacy
+process-wide mode, valid exit does not return. The first rejection records an error code in the outer call state.
 A subsequent request cannot override it or terminate the process. The VM sets
 the thread exception only after the adapter returns and the lock is restored.
 A rejected request returns the
@@ -147,3 +147,21 @@ All concurrent scenarios use explicit handshakes; external timeouts detect a
 hang, not prove ordering. Deadline assertions allow scheduler delays. Existing
 Linux/Windows build scripts run the suites without CTest. Local unsupported ACL
 or process-inspection limitations do not weaken CI checks.
+
+### VM-local native admission / Нативный выход из отдельной VM
+
+An internal pre-launch host setting selects VM-local `request_exit` for both
+adapter generations. The default keeps the documented process-wide behavior;
+the public builtin `exit` does not change here. Each invocation records only its
+first accepted code or first rejection. After the adapter unwinds to the host,
+the accepted code is committed to the owning VM with no language exception or
+replay. No native headers or table layouts change. Generated native propagation
+and the general public exit switch are separate steps.
+
+Внутренний параметр хоста до запуска выбирает локальный режим `request_exit`
+для обоих адаптеров. По умолчанию остаётся прежнее завершение процесса ОС;
+встроенный `exit` здесь не переключается. Первый принятый код или первый отказ
+фиксируется в вызове. После возврата адаптера принятый код останавливает только
+свою VM, без исключения языка и повторного исполнения. Раскладка таблиц ABI
+не меняется; распространение остановки в генерируемом коде относится к отдельной
+задаче.

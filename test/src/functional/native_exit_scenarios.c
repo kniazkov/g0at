@@ -339,6 +339,52 @@ static void body(scenario_run_t *r, void *user) {
         REQUIRE(has(result.err, result.err_size, "METRICS "));
     else
         REQUIRE(result.err_size == 0);
+    if ((!strncmp(name, "code-", 5) || !strncmp(name, "legacy-call-", 12))
+        || !strcmp(name, "invalid-then-valid")) {
+        scenario_command_result_t local = command(r,
+                                                  c,
+                                                  ARGS(c->host,
+                                                       language_join(r, root, "main.goat"),
+                                                       language_join(r, root, "config.json"),
+                                                       "required",
+                                                       "vm-local-exit"),
+                                                  15000);
+        REQUIRE(local.exit_code == yyjson_get_sint(status));
+        scenario_require_bytes(r,
+                               "VM-local native exit stdout",
+                               expected,
+                               strlen(expected),
+                               local.out,
+                               local.out_size,
+                               true);
+        REQUIRE(has(local.err, local.err_size, "NEIGHBOR OK"));
+        REQUIRE(has(local.err,
+                    local.err_size,
+                    !strcmp(name, "invalid-then-valid") ? "\"attempts\":2" : "\"attempts\":1"));
+        REQUIRE(has(local.err, local.err_size, "\"retries\":0"));
+    }
+    if (!strcmp(name, "invalid-0") || !strcmp(name, "legacy-invalid")) {
+        static const char input[] = "const stop = func(x) { return 100; };\n"
+                                    "stop(256);\n"
+                                    "println(\"unreachable\");\n";
+        const char *uncaught = language_join(r, root, "uncaught.goat");
+        write_text(r, uncaught, input, sizeof(input) - 1);
+        scenario_command_result_t rejected = command(r,
+                                                     c,
+                                                     ARGS(c->host,
+                                                          uncaught,
+                                                          language_join(r, root, "config.json"),
+                                                          "required",
+                                                          "vm-local-exit"),
+                                                     15000);
+        REQUIRE(rejected.exit_code == 1 && rejected.out_size == 0);
+        REQUIRE(has(rejected.err, rejected.err_size, "INVALID_ARGUMENT"));
+        REQUIRE(has(rejected.err, rejected.err_size, "NATIVE ORIGIN"));
+        REQUIRE(has(rejected.err, rejected.err_size, "uncaught.goat:2:"));
+        REQUIRE(has(rejected.err, rejected.err_size, "NEIGHBOR OK"));
+        REQUIRE(has(rejected.err, rejected.err_size, "\"attempts\":1"));
+        REQUIRE(has(rejected.err, rejected.err_size, "\"retries\":0"));
+    }
 }
 
 static const char *const research_cases[] = {

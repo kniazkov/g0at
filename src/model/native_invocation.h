@@ -29,7 +29,8 @@ static inline void native_begin_effect(native_invocation_t *call) {
 }
 
 static inline bool native_service_failed(const native_invocation_t *call) {
-    return call->output.failed || call->exit_request.error != EXIT_REQUEST_NONE;
+    return call->output.failed || call->exit_request.accepted
+           || call->exit_request.error != EXIT_REQUEST_NONE;
 }
 
 /** Never retry or overwrite a deferred exception with another output operation. */

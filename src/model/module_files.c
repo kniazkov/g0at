@@ -552,7 +552,9 @@ static module_initialize_status_t initialize_file(module_file_t *file,
     file->initialization_parent = NULL;
     success = success && !failure->value && !process_stop_requested(process);
     if (!success) {
-        if (!failure->value) {
+        /* A committed native stop still leaves initialization incomplete,
+           but the VM-local exit is not a language error to cache or throw. */
+        if (!failure->value && !process->native_exit_committed) {
             failure->value = get_exception_invalid_operation();
             INCREF(failure->value);
         }
