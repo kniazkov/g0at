@@ -206,12 +206,40 @@ static void check_reservation(void) {
     check_code(registry, 19);
 }
 
+static void check_quarantine_reservation(void) {
+    process_registration_t initial = {0}, pinned = {0}, pending = {0}, denied = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    assert(registry && reserve_process_registration(&initial, &pinned));
+    assert(!attach_process_registration(&pinned));
+    assert(commit_process_registration(&pinned));
+    assert(!set_process_registration_quarantine(&pinned, true, 9));
+    assert(attach_process_registration(&pinned) && !attach_process_registration(&pinned));
+    assert(reserve_process_registration(&initial, &pending));
+    assert(set_process_registration_quarantine(&pinned, true, 9));
+    assert(!reserve_process_registration(&pinned, &denied));
+    assert(retire_process_registration(&initial, 0));
+    assert(!process_registry_host_ready(registry));
+    assert(commit_process_registration(&pending));
+    assert(!process_registry_host_ready(registry));
+    assert(retire_process_registration(&pending, 22));
+    assert(process_registry_host_ready(registry) && !read_process_registry_code(registry, NULL));
+
+    /* Readiness is not an exit claim. A finite native return before a supervisor
+       seals this boundary restores ordinary ownership and teardown. */
+    assert(set_process_registration_quarantine(&pinned, false, 0));
+    assert(!process_registry_host_ready(registry));
+    assert(retire_process_registration(&pinned, 9));
+    assert(finish_process_registry_host(registry) == 0);
+    check_code(registry, 0);
+}
+
 int main(void) {
     size_t before = get_allocated_memory_size();
     check_child_first();
     check_generations();
     check_reservation();
     check_commit_after_parent_retirement();
+    check_quarantine_reservation();
     assert(get_allocated_memory_size() == before);
     return 0;
 }

@@ -423,7 +423,8 @@ const char *loading_custom(loading_fixture_t *f,
                       "{71, 79, 65, 84, 80, 79, 76, 57};\n",
                       file)
                     >= 0;
-    bool nonreturning = !strcmp(kind, "nonreturning-loop") || !strcmp(kind, "nonreturning-block");
+    bool nonreturning = !strcmp(kind, "nonreturning-loop") || !strcmp(kind, "nonreturning-block")
+                        || !strcmp(kind, "quarantine-loop");
     if (nonreturning || linked || !strcmp(kind, "link-provider") || !strcmp(kind, "late-stop")
         || !strcmp(kind, "forward-output-failure"))
         ok = ok
@@ -482,6 +483,10 @@ const char *loading_custom(loading_fixture_t *f,
                 ? "for(;;){atomic_signal_fence(memory_order_seq_cst);}}"
             : !strcmp(kind, "nonreturning-block")
                 ? "\n#ifdef _WIN32\nSleep(INFINITE);\n#else\nfor(;;)pause();\n#endif\nreturn 0;}"
+            : !strcmp(kind, "quarantine-loop")
+                ? "unsigned char *owned=c->services->allocate(c->state,1);"
+                  "if(!owned)abort(); *owned=42; mark('P');"
+                  "for(;;){atomic_signal_fence(memory_order_seq_cst);}}"
             : !strcmp(kind, "late-stop")
                 ? "unsigned char *owned=c->services->allocate(c->state,1);"
                   "if(!owned)abort(); *owned=42; mark('P');"

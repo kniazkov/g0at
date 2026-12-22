@@ -524,6 +524,7 @@ foreach(module_loading_case
   frozen
   stop-poll-generated
   late-stop-return
+  native-quarantine-boundary
   continued-auto
   continued-auto-exit
   continued-required
@@ -1536,7 +1537,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1957 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1958 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

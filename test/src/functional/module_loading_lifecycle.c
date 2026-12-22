@@ -20,7 +20,8 @@ typedef enum {
     KILLED,
     HELD,
     STOP_POLL,
-    LATE_STOP
+    LATE_STOP,
+    QUARANTINE
 } lifecycle_kind_t;
 
 typedef struct {
@@ -47,6 +48,7 @@ static const lifecycle_case_t cases[] = {
     {"held-required", HELD, "required", NULL, false},
     {"stop-poll-generated", STOP_POLL, "required", NULL, false},
     {"late-stop-return", LATE_STOP, "required", NULL, false},
+    {"native-quarantine-boundary", QUARANTINE, "required", NULL, true},
 };
 
 size_t loading_lifecycle_case_count(void) {
@@ -234,6 +236,50 @@ void loading_lifecycle_case_run(scenario_run_t *r,
             REQUIRE(yyjson_is_true(yyjson_obj_get(result, "stopped")));
             REQUIRE(!yyjson_is_true(yyjson_obj_get(result, "terminal")));
             loading_owner_absent(owner, directory);
+        }
+    } else if (c->kind == QUARANTINE) {
+        const char *compiled = loading_build(fixture,
+                                             "quarantine-source",
+                                             "external f=func(n){return n*n;}; f(7); println(900);",
+                                             "required",
+                                             NULL);
+        archive = loading_custom(fixture, "quarantine", compiled, "quarantine-loop", false);
+        const char *peer = loading_build(fixture,
+                                         "quarantine-peer",
+                                         "external f=func(n){return n*n;}; println(f(7));",
+                                         "required",
+                                         NULL);
+        size_t peer_size;
+        const char *peer_bytes = language_read(r, peer, &peer_size);
+        size_t peer_path_size = strlen(archive) + sizeof(".peer");
+        char *peer_path = language_owned(r, ALLOC(peer_path_size));
+        snprintf(peer_path, peer_path_size, "%s.peer", archive);
+        language_write(r, peer_path, peer_bytes, peer_size);
+
+        static const char *const modes[] = {"quarantine-child", "quarantine-initial"};
+        for (size_t i = 0; i < sizeof(modes) / sizeof(*modes); i++) {
+            owner =
+                loading_owner_start(r, runner, root, modes[i], archive, c->mode, modes[i], NULL);
+            loading_owner_wait_line(owner, "PEER-LIVE");
+            cleaner = loading_owner_watch_cleaner(owner);
+            loading_owner_watch_alive(owner, cleaner);
+            loading_owner_expect_calls(owner, "LCP");
+            loading_owner_watch_alive(owner, loading_owner_watch_process(owner));
+            directory = loading_owner_extraction(owner);
+            loading_owner_require_directory(owner, directory, true);
+            loading_owner_send(owner, "G", 1, 5000);
+            loading_owner_wait_line(owner, "49");
+            loading_owner_wait_line(owner, "RESERVATION-ONLY");
+            loading_owner_expect_calls(owner, "LCP");
+            loading_owner_watch_alive(owner, loading_owner_watch_process(owner));
+            loading_owner_require_directory(owner, directory, true);
+            loading_owner_send(owner, "G", 1, 5000);
+            loading_owner_end(owner, i ? 37 : 0, false, true);
+            loading_owner_expect_output(owner, "PEER-LIVE\n49\nRESERVATION-ONLY\nHOST-BOUNDARY\n");
+            loading_owner_expect_calls(owner, "LCP");
+            loading_owner_watch_wait(owner, cleaner);
+            REQUIRE(!strcmp(loading_owner_mark(owner, "cleaner.done"), "done"));
+            loading_owner_wait_absent(owner, directory);
         }
     } else if (c->kind == NONRETURNING) {
         const char *base = loading_graft(fixture,

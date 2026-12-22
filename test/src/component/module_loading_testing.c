@@ -11,6 +11,8 @@
 #include "lib/memory/allocate.h"
 #include "lib/process/cleanup_service.h"
 #include "lib/process/process_channel.h"
+#include "lib/process/process_completion.h"
+#include "lib/process/process_registry.h"
 #include "model/thread.h"
 #include "vm/module_loading.h"
 #include "vm/vm.h"
@@ -109,6 +111,8 @@ typedef struct {
     process_t *target;
     module_snapshot_t *peer;
     size_t peer_successes;
+    process_registry_t *registry;
+    process_registration_t peer_registration;
 } stop_fixture_t;
 
 static module_snapshot_t *load_poll_peer(const char *target_path) {
@@ -147,10 +151,8 @@ static void *stop_after_input(void *opaque) {
     return NULL;
 }
 
-/* The provider signals after acquiring its native context; stdin is reserved
-   exclusively for the external scenario to release the blocked provider. */
-static void *stop_parked_native(void *opaque) {
-    stop_fixture_t *fixture = opaque;
+/* A deadline detects hangs; only the provider's marker admits the next action. */
+static void await_parked_native(void) {
     char *path = fs_environment("GOAT_LOADING_NATIVE_MARKER", NULL);
     assert(path);
     uint64_t deadline = child_monotonic_ms() + 30000;
@@ -171,18 +173,115 @@ static void *stop_parked_native(void *opaque) {
 #endif
     }
     FREE(path);
+}
+
+/* Stdin is reserved for the external scenario to release the blocked provider. */
+static void *stop_parked_native(void *opaque) {
+    stop_fixture_t *fixture = opaque;
+    await_parked_native();
     assert(request_process_stop(fixture->target, 9));
     assert(!request_process_stop(fixture->target, 77));
+    assert(!process_registry_host_ready(fixture->registry));
     process_t *peer = module_snapshot_process(fixture->peer);
     assert(!process_stop_requested(peer));
     assert(run_module_file(peer, module_files_main(module_snapshot_files(fixture->peer, 0))) == 0);
     fixture->peer_successes = peer->main_thread->native_successes;
     free_module_snapshot(fixture->peer);
     fixture->peer = NULL;
+    assert(retire_process_registration(&fixture->peer_registration, 0));
+    assert(process_registry_host_ready(fixture->registry)
+           && !read_process_registry_code(fixture->registry, NULL));
     /* The unrelated VM has finished and released its graph; the target is
        still parked and the scenario has not permitted it to return. */
     FPRINTF(stdout, "PARENT-EXIT\n");
     return NULL;
+}
+
+typedef struct {
+    module_snapshot_t *snapshot;
+    process_registration_t *registration;
+    process_completion_t *completion;
+} quarantine_worker_t;
+
+static void *run_forever_snapshot(void *data) {
+    quarantine_worker_t *worker = data;
+    module_snapshot_t *snapshot = worker->snapshot;
+    process_t *process = module_snapshot_process(snapshot);
+    int status = run_module_file(process, module_files_main(module_snapshot_files(snapshot, 0)));
+    process_finisher_t finisher = {0};
+    process_outcome_t result = {process_stop_requested(process) ? PROCESS_STOPPED
+                                                                : PROCESS_RETURNED,
+                                (uint8_t)status};
+    assert(claim_process_completion(worker->completion, result, &finisher));
+    free_module_snapshot(snapshot);
+    assert(retire_process_registration(worker->registration, (uint8_t)status));
+    assert(publish_process_completion(&finisher));
+    return NULL;
+}
+
+static void attach_registration(process_t *process, process_registration_t *registration) {
+    process_execution_enter(process);
+    assert(configure_process_host_registration(process, registration));
+    process_execution_leave(process);
+}
+
+static void *supervise_quarantined_host(void *registry) {
+    (void)finish_process_registry_host(registry);
+    abort(); /* Pinned tasks use the OS boundary, not ordinary retirement. */
+}
+
+static int
+test_quarantine_host(module_snapshot_t *target, const char *path, bool target_is_initial) {
+    process_registration_t initial = {0}, child = {0}, pending = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    assert(registry && reserve_process_registration(&initial, &child));
+    assert(commit_process_registration(&child));
+    process_registration_t *target_registration = target_is_initial ? &initial : &child;
+    process_registration_t *peer_registration = target_is_initial ? &child : &initial;
+    process_t *target_process = module_snapshot_process(target);
+    module_snapshot_t *peer = load_poll_peer(path);
+    process_t *peer_process = module_snapshot_process(peer);
+    attach_registration(target_process, target_registration);
+    attach_registration(peer_process, peer_registration);
+    process_completion_t *completion = create_process_completion();
+    uint64_t reservation = reserve_process_start(completion);
+    assert(reservation && resolve_process_start(completion, reservation, true));
+    quarantine_worker_t task = {target, target_registration, completion};
+    os_thread_t *worker = NULL;
+    assert(create_os_thread(&worker, run_forever_snapshot, &task, 0) == OS_THREAD_OK);
+    await_parked_native();
+    int code = target_is_initial ? 37 : 9;
+    assert(request_process_stop(target_process, (uint8_t)code));
+    process_execution_enter(target_process);
+    assert(target_process->native_quarantined && target_process->foreign_activations == 1
+           && !target_process->main_thread->finished);
+    process_execution_leave(target_process);
+    assert(!process_registry_host_ready(registry) && !read_process_registry_code(registry, NULL)
+           && !read_process_completion(completion, NULL));
+    os_thread_t *supervisor = NULL;
+    assert(create_os_thread(&supervisor, supervise_quarantined_host, registry, 0) == OS_THREAD_OK);
+    FPRINTF(stdout, "PEER-LIVE\n");
+    assert(getchar() == 'G');
+    /* The first barrier had a running peer but no reservation. Now arrange
+       the opposite barrier: the peer retires, its pending launch still counts. */
+    assert(reserve_process_registration(peer_registration, &pending));
+    assert(!process_stop_requested(peer_process));
+    assert(run_module_file(peer_process, module_files_main(module_snapshot_files(peer, 0))) == 0);
+    assert(peer_process->main_thread->native_successes == 1);
+    free_module_snapshot(peer);
+    assert(retire_process_registration(peer_registration, 0));
+    assert(!process_registry_host_ready(registry) && !read_process_registry_code(registry, NULL)
+           && !read_process_completion(completion, NULL));
+    FPRINTF(stdout, "RESERVATION-ONLY\n");
+    assert(getchar() == 'G');
+    assert(!read_process_registry_code(registry, NULL)
+           && !read_process_completion(completion, NULL));
+    FPRINTF(stdout, "HOST-BOUNDARY\n");
+    /* Only OS teardown can reclaim the pinned worker. The independent
+       supervisor is already waiting and rollback opens its boundary. */
+    assert(rollback_process_registration(&pending));
+    (void)join_os_thread(supervisor, NULL);
+    abort();
 }
 
 static int execute(int argc, char **argv) {
@@ -256,6 +355,8 @@ static int execute(int argc, char **argv) {
         return 3;
     }
     clear_module_loading_result(&prepared);
+    if (!strcmp(fault, "quarantine-child") || !strcmp(fault, "quarantine-initial"))
+        return test_quarantine_host(snapshot, argv[1], !strcmp(fault, "quarantine-initial"));
     if (!strcmp(fault, "frozen")) {
         FPRINTF(stdout, "READY\n");
         fflush(stdout);
@@ -264,6 +365,16 @@ static int execute(int argc, char **argv) {
     os_thread_t *observer = NULL;
     stop_fixture_t stop_fixture = {.target = process,
                                    .peer = has_peer ? load_poll_peer(argv[1]) : NULL};
+    process_registration_t registration = {0};
+    if (late_stop) {
+        stop_fixture.registry = create_process_registry(&registration);
+        assert(stop_fixture.registry);
+        assert(reserve_process_registration(&registration, &stop_fixture.peer_registration));
+        assert(commit_process_registration(&stop_fixture.peer_registration));
+        attach_registration(process, &registration);
+        attach_registration(module_snapshot_process(stop_fixture.peer),
+                            &stop_fixture.peer_registration);
+    }
     if (polling || late_stop)
         assert(create_os_thread(&observer,
                                 late_stop ? stop_parked_native : stop_after_input,
@@ -281,6 +392,8 @@ static int execute(int argc, char **argv) {
     }
     if (stop_fixture.peer)
         free_module_snapshot(stop_fixture.peer);
+    if (late_stop)
+        assert(!process->native_quarantined && !process_registry_host_ready(stop_fixture.registry));
     const char *directory = module_snapshot_native_directory(snapshot);
     if (directory)
         marker("directory", directory);
@@ -342,6 +455,11 @@ static int execute(int argc, char **argv) {
         assert(!directory || inspect_fs_path(directory, true, &information, NULL));
     }
     free_module_snapshot(snapshot);
+    if (late_stop) {
+        assert(retire_process_registration(&registration, (uint8_t)status));
+        assert(finish_process_registry_host(stop_fixture.registry) == status);
+        destroy_process_registry(stop_fixture.registry);
+    }
     return status;
 }
 

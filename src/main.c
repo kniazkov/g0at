@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
     uint8_t code = ret_val >= 0 && ret_val <= 255 ? (uint8_t)ret_val : EXIT_FAILURE;
     if (!retire_process_registration(&initial, code))
         abort();
-    code = wait_process_registry(processes);
+    code = finish_process_registry_host(processes);
     destroy_process_registry(processes);
 
     destroy_options(opt);

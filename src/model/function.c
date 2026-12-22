@@ -437,9 +437,14 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
     bind_native_output(thread->process, &call->output);
     thread->native_attempts++;
     gc_participant_t *wait = gc_call_wait_begin(thread);
+    bool foreign = !(entry->flags & GOAT_NATIVE_POLL_STOP);
+    if (foreign)
+        enter_process_foreign_activation(thread->process);
     size_t execution_depth = process_execution_suspend(thread->process);
     uint32_t status = entry->invoke(&native_context, GOAT_NATIVE_ABI_VERSION, count, args, &result);
     process_execution_resume(thread->process, execution_depth);
+    if (foreign)
+        leave_process_foreign_activation(thread->process);
     gc_call_wait_end(wait);
     FREE(args);
     if (call->exit_request.accepted)

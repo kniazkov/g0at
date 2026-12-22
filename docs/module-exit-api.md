@@ -228,3 +228,37 @@ a library that never returns or change the legacy process-wide exit contract.
 раз, а существующий уборщик удаляет временную распаковку после завершения
 процесса-владельца. Завершение ОС при невозвращающейся библиотеке и прежний
 глобальный режим exit здесь не меняются.
+
+### Quarantine and the last host boundary / Карантин и граница последнего хоста
+
+An executor with an accepted stop may enter host quarantine only when every
+remaining active Goat thread is inside a native call without proven cooperative
+checkpoints. This status is derived from VM execution ownership, not a timeout
+or a guess about whether foreign code will return. Quarantine retains the
+registration, call memory, image, and cleanup ownership. It never publishes
+a result, releases waiters, or attempts OS thread cancellation.
+
+The separate host supervisor can seal the boundary only when every remaining
+registration is quarantined. A runnable peer or unresolved launch reservation
+blocks it. A late return before sealing restores normal teardown. If sealing
+wins, the host uses the existing whole-process terminator, preserving the
+original VM's retired result (including zero), or its accepted stop code when
+the original VM itself is pinned. The OS reclaims the active image without
+in-process unloading; the external cleaner removes extraction files after
+owner death. Output-flush rules are unchanged.
+
+После принятия stop VM попадает в карантин хоста, только когда все оставшиеся
+активные треды находятся в нативных вызовах без доказанных точек остановки.
+Основание — состояние выполнения под блокировкой VM, а не тайм-аут и не
+попытка отличить долгий вызов от бесконечного. Регистрация, память вызова,
+образ и владение уборкой остаются живы. Карантин не публикует результат, не
+будит ожидание результата и не прерывает тред средствами ОС.
+
+Отдельный наблюдатель хоста может закрыть границу только тогда, когда остались
+лишь карантинные регистрации. Работающая VM и незавершённое резервирование
+запуска запрещают выход. Если вызов успел вернуться до закрытия границы,
+действует штатная очистка. Иначе хост использует прежнее завершение процесса
+ОС с сохранённым кодом исходной VM (включая ноль) либо с её принятым stop-кодом,
+если исходная VM осталась в C. Образ не выгружается под живым тредом;
+временную распаковку удаляет внешний уборщик после смерти владельца.
+Правила сброса вывода не меняются.
