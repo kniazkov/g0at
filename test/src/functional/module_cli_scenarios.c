@@ -1239,6 +1239,44 @@ static const char *repack_resources(suite_t *s,
     return put(r, path(s, output), (bytes_t){result, size});
 }
 
+static scenario_command_result_t
+sibling_tool(suite_t *s, const char *tool, const char *const *tail, bool fail) {
+    scenario_run_t *r = s->r;
+    const char *slash = strrchr(s->c->goat, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(s->c->goat, '\\');
+    if (!slash || (backslash && backslash > slash))
+        slash = backslash;
+#endif
+    REQUIRE(slash);
+    const char *exe = string(r, "%.*s/%s%s", (int)(slash - s->c->goat), s->c->goat, tool, SUFFIX);
+    size_t count = 0;
+    while (tail[count])
+        ++count;
+    const char **args = language_owned(r, CALLOC((count + 2) * sizeof(*args)));
+    args[0] = exe;
+    for (size_t i = 0; i < count; ++i)
+        args[i + 1] = tail[i];
+    child_options_t options = {.executable = exe,
+                               .arguments = args,
+                               .working_directory = s->cwd,
+                               .environment = environment(r, NULL),
+                               .empty_stdin = true};
+    scenario_command_result_t result = scenario_command_capture(r, &options);
+    REQUIRE(fail ? result.exit_code == 1 : result.exit_code == 0);
+    return result;
+}
+
+static void
+reject_resource_merge(suite_t *s, const char *destination, const char *good, const char *other) {
+    scenario_run_t *r = s->r;
+    bytes_t previous = read_bytes(r, destination);
+    scenario_command_result_t rejected =
+        sibling_tool(s, "goat-merge", ARGS(destination, good, other), true);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size}, "different main hashes"));
+    equal(r, "failed merge preserves output", previous, read_bytes(r, destination));
+}
+
 static void resources(suite_t *s) {
     scenario_run_t *r = s->r;
     project_t a =
@@ -1310,6 +1348,104 @@ static void resources(suite_t *s) {
     const char *stored = repack_resources(s, original, "stored.gbin", false, false, false);
     REQUIRE(!strcmp(hash, field(r, archive(r, stored).metadata, "mainHash")));
     run_binary(s, stored, "off", "3\n");
+    // Mix a native build and stored resource-only counterpart in both orders.
+    const char *merged = path(s, "merged.gbin"), *reverse = path(s, "merged-reverse.gbin");
+    sibling_tool(s, "goat-merge", ARGS(merged, a.binary, stored), false);
+    sibling_tool(s, "goat-merge", ARGS(reverse, stored, a.binary), false);
+    equal(r, "input permutation is deterministic", read_bytes(r, merged), read_bytes(r, reverse));
+    archive_t combined = archive(r, merged);
+    REQUIRE(!strcmp(hash, field(r, combined.metadata, "mainHash")));
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(combined.metadata, "resources")) == 3);
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(combined.metadata, "native")) == 1);
+    format_zip_info_t info;
+    char zip_error[256];
+    REQUIRE(format_zip_inspect(combined.zip.data,
+                               combined.zip.size,
+                               SIZE_MAX,
+                               &info,
+                               zip_error,
+                               sizeof(zip_error)));
+    REQUIRE(info.count == 6); // metadata, bytecode, native library and three resources
+    for (size_t i = 0; i < 3; ++i) {
+        const char *entry = string(r, "resources/%s", names[i]);
+        equal(r,
+              "merged resource bytes",
+              member(r, original.zip, entry),
+              member(r, combined.zip, entry));
+    }
+    run_binary(s, merged, "required", "3\n");
+    scenario_command_result_t report = sibling_tool(s, "goat-inspect", ARGS(merged), false);
+    REQUIRE(contains((bytes_t){report.out, report.out_size}, "Resources:"));
+    for (size_t i = 0; i < 3; ++i) {
+        REQUIRE(contains((bytes_t){report.out, report.out_size}, names[i]));
+        REQUIRE(contains((bytes_t){report.out, report.out_size}, digests[i]));
+    }
+    report = sibling_tool(s, "goat-inspect", ARGS("--json", merged), false);
+    yyjson_doc *json = yyjson_read(report.out, report.out_size, 0);
+    REQUIRE(json);
+    scenario_defer(r, free_doc, json);
+    yyjson_val *modules = yyjson_obj_get(yyjson_doc_get_root(json), "modules");
+    REQUIRE(yyjson_arr_size(modules) == 1);
+    yyjson_val *reported =
+        yyjson_obj_get(yyjson_obj_get(yyjson_arr_get(modules, 0), "metadata"), "resources");
+    REQUIRE(yyjson_arr_size(reported) == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        REQUIRE(!strcmp(field(r, yyjson_arr_get(reported, i), "name"), names[i]));
+        REQUIRE(!strcmp(field(r, yyjson_arr_get(reported, i), "hash"), digests[i]));
+    }
+
+    // Bind a consumer to a resource-bearing dependency and then rebuild only
+    // its resource bytes. The bytecode and identity are unchanged, hash is not.
+    project_t dep =
+        project(s, "resource-dependency", "value", "value-local", ",\"resources\":\"assets\"");
+    const char *dep_asset = text_file(r, language_join(r, dep.dir, "assets/font.ttf"), "font-A");
+    project_t consumer = project(s, "resource-consumer", "app", "app", NULL);
+    const char *dep_modules = language_join(r, consumer.dir, "modules");
+    const char *dep_bin = build(s, dep, dep_modules, "off", false, NULL);
+    archive_t pinned = archive(r, dep_bin);
+    build(s, consumer, NULL, "off", false, NULL);
+    archive_t consuming = archive(r, consumer.binary);
+    REQUIRE(!strcmp(
+        field(r, yyjson_arr_get(yyjson_obj_get(consuming.metadata, "dependencies"), 0), "hash"),
+        field(r, pinned.metadata, "mainHash")));
+    invoke(s,
+           ARGS(consumer.binary, "--native", "off", "--module-dir", dep_modules),
+           "11\n",
+           false,
+           NULL,
+           NULL);
+    text_file(r, dep_asset, "font-B");
+    build(s, dep, dep_modules, "off", false, NULL);
+    archive_t changed = archive(r, dep_bin);
+    equal(r,
+          "dependency bytecode unchanged",
+          member(r, pinned.zip, "bytecode.bin"),
+          member(r, changed.zip, "bytecode.bin"));
+    REQUIRE(strcmp(field(r, pinned.metadata, "mainHash"), field(r, changed.metadata, "mainHash")));
+    invoke(s,
+           ARGS(consumer.binary, "--native", "off", "--module-dir", dep_modules),
+           "",
+           true,
+           NULL,
+           NULL);
+    scenario_command_result_t stale =
+        sibling_tool(s,
+                     "goat-inspect",
+                     ARGS("--json", consumer.binary, "--module-dir", dep_modules),
+                     true);
+    REQUIRE(contains((bytes_t){stale.out, stale.out_size}, "DEPENDENCY_HASH_MISMATCH"));
+    // The failed graph still reports the consumer metadata with no exports.
+    stale =
+        sibling_tool(s, "goat-inspect", ARGS(consumer.binary, "--module-dir", dep_modules), true);
+    REQUIRE(contains((bytes_t){stale.out, stale.out_size}, "Exports:"));
+    put(r, dep_bin, pinned.zip);
+    invoke(s,
+           ARGS(consumer.binary, "--native", "off", "--module-dir", dep_modules),
+           "11\n",
+           false,
+           NULL,
+           NULL);
+
     run_binary(s, a.binary, "off", "3\n");
     const char *wrong_case = repack_resources(s, original, "wrong-case.gbin", true, false, false);
     const char *missing =
@@ -1321,6 +1457,13 @@ static void resources(suite_t *s) {
     const char *wrong_digest =
         repack_resources(s, original, "stale-digest.gbin", false, false, true);
     invoke(s, ARGS(wrong_digest, "--native", "off"), "", true, NULL, NULL);
+    bytes_t before_rejection = read_bytes(r, merged);
+    sibling_tool(s, "goat-merge", ARGS(merged, a.binary, wrong_digest), true);
+    sibling_tool(s, "goat-merge", ARGS(merged, wrong_digest, a.binary), true);
+    equal(r,
+          "unverified input never replaces merged output",
+          before_rejection,
+          read_bytes(r, merged));
 
     build(s, a, language_join(r, a.dir, "assets/build"), "off", true, NULL);
     REQUIRE(!exists(r, language_join(r, a.dir, "assets/build")));
@@ -1329,19 +1472,39 @@ static void resources(suite_t *s) {
     text_file(r, title_b, "goat");
     build(s, b, NULL, "off", false, NULL);
     REQUIRE(strcmp(hash, field(r, archive(r, b.binary).metadata, "mainHash")));
+    equal(r,
+          "resource-only mutation keeps bytecode",
+          member(r, original.zip, "bytecode.bin"),
+          member(r, archive(r, b.binary).zip, "bytecode.bin"));
+    reject_resource_merge(s, merged, a.binary, b.binary);
     text_file(r, title_b, "Goat");
     const char *added = text_file(r, language_join(r, b.dir, "data/added"), "only another name");
     build(s, b, NULL, "off", false, NULL);
     REQUIRE(strcmp(hash, field(r, archive(r, b.binary).metadata, "mainHash")));
+    equal(r,
+          "resource-only mutation keeps bytecode",
+          member(r, original.zip, "bytecode.bin"),
+          member(r, archive(r, b.binary).zip, "bytecode.bin"));
+    reject_resource_merge(s, merged, a.binary, b.binary);
     REQUIRE(remove_fs_entry(added, NULL));
     REQUIRE(remove_fs_entry(title_b, NULL));
     build(s, b, NULL, "off", false, NULL);
     const char *removed = field(r, archive(r, b.binary).metadata, "mainHash");
     REQUIRE(strcmp(hash, removed));
+    equal(r,
+          "removed resource keeps bytecode",
+          member(r, original.zip, "bytecode.bin"),
+          member(r, archive(r, b.binary).zip, "bytecode.bin"));
+    reject_resource_merge(s, merged, a.binary, b.binary);
     text_file(r, language_join(r, b.dir, "data/ui/renamed.txt"), "Goat");
     build(s, b, NULL, "off", false, NULL);
     const char *renamed = field(r, archive(r, b.binary).metadata, "mainHash");
     REQUIRE(strcmp(hash, renamed) && strcmp(removed, renamed));
+    equal(r,
+          "renamed resource keeps bytecode",
+          member(r, original.zip, "bytecode.bin"),
+          member(r, archive(r, b.binary).zip, "bytecode.bin"));
+    reject_resource_merge(s, merged, a.binary, b.binary);
 
     project_t old = project(s, "legacy-resources", "resources-test", "default-auto", NULL);
     build(s, old, NULL, "off", false, NULL);
@@ -1359,6 +1522,10 @@ static void resources(suite_t *s) {
     REQUIRE(!strcmp(field(r, legacy.metadata, "mainHash"),
                     field(r, empty_module.metadata, "mainHash")));
     run_binary(s, old.binary, "off", "3\n");
+    const char *merged_legacy = path(s, "merged-legacy.gbin");
+    sibling_tool(s, "goat-merge", ARGS(merged_legacy, old.binary, empty.binary), false);
+    REQUIRE(!yyjson_obj_get(archive(r, merged_legacy).metadata, "resources"));
+    run_binary(s, merged_legacy, "off", "3\n");
 }
 
 static void uppercase(suite_t *s) {
