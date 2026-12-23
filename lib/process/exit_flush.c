@@ -8,6 +8,7 @@
 #include "lib/memory/allocate.h"
 
 #include <stdatomic.h>
+#include <stdlib.h>
 
 enum {
     FLUSH_BUDGET_MS = 1000,
@@ -63,6 +64,15 @@ static void *drive_exit_flush(void *argument) {
             lane->armed = false;
             break;
         }
+    }
+    // An unused lane owns no user I/O. Retire its reference before waking
+    // the idle owner, which may immediately destroy the batch.
+    if (!flush->dispatched) {
+        if (atomic_fetch_sub(&flush->refs, 1) <= 1)
+            abort();
+        broadcast_os_condition(flush->changed);
+        unlock_os_mutex(flush->mutex);
+        return NULL;
     }
     exit_flush_receiver_t receiver = lane->receiver;
     exit_flush_gate_t gate = {flush};
@@ -190,6 +200,12 @@ void release_exit_flush(exit_flush_t *flush) {
     lock_os_mutex(flush->mutex);
     flush->closed = true;
     broadcast_os_condition(flush->changed);
+    // Ordinary VM teardown must not leave idle lane allocations visible to
+    // the CLI leak check. Never wait for an already-dispatched physical call.
+    while (!flush->dispatched && atomic_load(&flush->refs) != 1) {
+        if (wait_os_condition(flush->changed, flush->mutex) != OS_THREAD_OK)
+            abort();
+    }
     unlock_os_mutex(flush->mutex);
     drop_batch(flush);
 }

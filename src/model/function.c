@@ -118,6 +118,12 @@ static bool static_call(object_t *obj, uint16_t arg_count, object_t *receiver, t
     for (size_t i = 0; i < arg_count; i++)
         DECREF(args[i]);
     FREE(args);
+    if (thread->process->explicit_vm_exit) {
+        // A validated exit wins over any late result or language exception.
+        release_exception_trace(trace);
+        DECREFIF(result.value);
+        return false;
+    }
     if (result.is_exception) {
         clear_exception(&thread->exception);
         thread->exception = (exception_t){result.value, trace};

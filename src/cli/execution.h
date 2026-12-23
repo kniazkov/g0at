@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "lib/collections/vector.h"
+#include "lib/process/process_registry.h"
 #include "vm/gc.h"
 
 typedef struct {
@@ -13,7 +14,9 @@ typedef struct {
 
 /** Configure the idle CLI process once, copying its borrowed UTF-8 script arguments.
  * A NULL vector denotes an empty argument list. */
-bool configure_cli_execution(process_t *process, const vector_t *arguments);
+bool configure_cli_execution(process_t *process,
+                             const vector_t *arguments,
+                             process_registration_t *registration);
 /** Restore the session frame and finish cleanup before the next VM entry.
  * The previous run has returned and all its workers have joined. */
 void prepare_interactive_line(process_t *process,

@@ -225,8 +225,13 @@ static object_t *exit_exception(exit_request_error_t error) {
 }
 
 operation_result_t request_program_exit(thread_t *thread, int64_t code) {
-    exit_request_t request = {.initializing = thread && thread->initialization_depth};
+    exit_request_t request = {.initializing = thread && thread->initialization_depth,
+                              .vm_local = thread && thread->process->native_vm_exit};
     submit_exit_request(&request, thread != NULL, code);
+    if (request.accepted) {
+        commit_native_vm_exit(thread->process, request.code);
+        return operation_success(get_null_object());
+    }
     return operation_exception(exit_exception(request.error));
 }
 
@@ -380,8 +385,7 @@ bool submit_process_io(thread_t *thread,
 
 bool configure_native_vm_exit_platform(process_t *process, const exit_flush_platform_t *platform) {
     if (!process || !os_mutex_depth(process->execution_mutex) || process->execution
-        || process->gc_session || process->launch_module || process->destroying
-        || process_stop_requested(process))
+        || process->gc_session || process->destroying || process_stop_requested(process))
         return false;
     if (!process->native_vm_exit) {
         // Only explicitly opted-in VMs create native lanes. Do not duplicate
@@ -422,8 +426,8 @@ void refresh_process_native_quarantine(process_t *process) {
     if (!process->host_registration)
         return;
     unsigned stop = atomic_load(&process->stop_status);
-    bool pinned =
-        stop && process->active_threads && process->active_threads == process->foreign_activations;
+    bool pinned = stop && !process->exit_flush_dispatched && process->active_threads
+                  && process->active_threads == process->foreign_activations;
     if (pinned != process->native_quarantined) {
         /* VM lock precedes registry lock; the registry never calls into a VM.
            A host may already have sealed the OS boundary when a call returns. */
@@ -508,9 +512,14 @@ static void dispatch_process_exit_output(process_t *process, uint64_t selected) 
 
 void settle_process_exit_output(process_t *process) {
     assert(os_mutex_depth(process->execution_mutex));
+    while (process->exit_flush_settling) {
+        if (wait_os_condition(process->threads_changed, process->execution_mutex) != OS_THREAD_OK)
+            abort();
+    }
     if (!process->exit_flush_dispatched)
         return;
     assert(!os_mutex_depth(process->initialization_mutex));
+    process->exit_flush_settling = true;
     exit_flush_t *flush = process->exit_flush;
     // The active VM runner pins the process and its execution frame. Lanes
     // refer only to native snapshots, even after this wait times out.
@@ -520,7 +529,11 @@ void settle_process_exit_output(process_t *process) {
     process_execution_resume(process, depth);
     process->exit_flush = NULL;
     process->exit_flush_dispatched = false;
+    process->exit_flush_settling = false;
     release_exit_flush(flush);
+    // A stopped VM may now become eligible for the last-host boundary.
+    refresh_process_native_quarantine(process);
+    broadcast_os_condition(process->threads_changed);
 }
 
 static bool claim_process_stop(process_t *process, uint8_t code) {
@@ -541,6 +554,7 @@ void commit_native_vm_exit(process_t *process, uint8_t code) {
     uint64_t selected = process->exit_clock();
     if (claim_process_stop(process, code)) {
         process->native_terminal_stop = true;
+        process->explicit_vm_exit = true;
         dispatch_process_exit_output(process, selected);
         notify_process_stop(process);
     }
