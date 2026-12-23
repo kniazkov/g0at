@@ -4,6 +4,7 @@
  * @brief Implementation of function object expressions.
  */
 
+#include "analysis/analysis.h"
 #include "analysis/c_body.h"
 #include "analysis/function_effects.h"
 #include "analysis/function_summary.h"
@@ -320,6 +321,9 @@ typedef struct {
     /** @brief Observed body signatures, owned by the graph arena. */
     function_summary_set_t *summaries;
 
+    /** @brief Lexical isolation evidence, separate from generic optimization flags. */
+    bool parent_independent;
+
     /**
      * @brief Index of the `ARG` instruction containing index of the first instruction of the
      * function body.
@@ -571,7 +575,18 @@ void fill_function_body(node_t *node, list_t *statements) {
     assert(node->vtbl->type == NODE_FUNCTION_OBJECT);
     function_object_t *fobj = (function_object_t *)node;
     fobj->body->statements = statements;
+    fobj->parent_independent = false;
     fobj->code_instr_index = BAD_INSTR_INDEX;
+}
+
+bool function_has_parent_independence(const node_t *node) {
+    return node && node->vtbl && node->vtbl->type == NODE_FUNCTION_OBJECT
+           && ((const function_object_t *)node)->parent_independent;
+}
+
+void set_function_parent_independence(node_t *node, bool proved) {
+    assert(node && node->vtbl && node->vtbl->type == NODE_FUNCTION_OBJECT);
+    ((function_object_t *)node)->parent_independent = proved;
 }
 
 function_summary_set_t *get_function_summaries(const node_t *node) {
