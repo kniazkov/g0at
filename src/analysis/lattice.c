@@ -42,6 +42,33 @@ static const lattice_element_t char_element = {.type = LATTICE_CHAR};
 /** @brief Boolean lattice element singleton. */
 static const lattice_element_t boolean_element = {.type = LATTICE_BOOLEAN};
 
+/** Canonical signature keys own no arena payload and have process-long lifetime. */
+static const nullable_element_t nullable_integer = {{LATTICE_NULLABLE}, &integer_element};
+static const nullable_element_t nullable_real = {{LATTICE_NULLABLE}, &real_element};
+static const nullable_element_t nullable_numeric = {{LATTICE_NULLABLE}, &numeric_element};
+static const nullable_element_t nullable_boolean = {{LATTICE_NULLABLE}, &boolean_element};
+static const nullable_element_t nullable_char = {{LATTICE_NULLABLE}, &char_element};
+static const nullable_element_t nullable_string = {{LATTICE_NULLABLE}, &string_element};
+
+const lattice_element_t *canonical_nullable_scalar(lattice_type_t non_null) {
+    switch (non_null) {
+        case LATTICE_INTEGER:
+            return &nullable_integer.base;
+        case LATTICE_REAL:
+            return &nullable_real.base;
+        case LATTICE_NUMERIC:
+            return &nullable_numeric.base;
+        case LATTICE_BOOLEAN:
+            return &nullable_boolean.base;
+        case LATTICE_CHAR:
+            return &nullable_char.base;
+        case LATTICE_STRING:
+            return &nullable_string.base;
+        default:
+            return &top_element;
+    }
+}
+
 /** @brief True lattice element singleton. */
 static const lattice_element_t true_element = {.type = LATTICE_TRUE};
 

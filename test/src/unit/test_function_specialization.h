@@ -6,5 +6,6 @@
 #include <stdbool.h>
 
 bool test_function_signature_types();
+bool test_function_signature_nullable();
 bool test_function_signature_arguments();
 bool test_function_signature_calls();

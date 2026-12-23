@@ -44,8 +44,8 @@ bool test_function_signature_types() {
         make_not_null_element(),
         make_user_defined_object_element(),
         make_top_element(),
-        make_nullable_element(arena, make_integer_constant_element(arena, 7)),
-        make_nullable_element(arena, make_known_function_element(arena, function, NULL))};
+        make_nullable_element(arena, make_known_function_element(arena, function, NULL)),
+        make_nullable_element(arena, make_integer_constant_element(arena, 7))};
     const lattice_type_t types[] = {LATTICE_INTEGER, LATTICE_INTEGER,  LATTICE_INTEGER,
                                     LATTICE_INTEGER, LATTICE_REAL,     LATTICE_REAL,
                                     LATTICE_REAL,    LATTICE_STRING,   LATTICE_STRING,
@@ -53,7 +53,7 @@ bool test_function_signature_types() {
                                     LATTICE_BOOLEAN, LATTICE_FUNCTION, LATTICE_FUNCTION,
                                     LATTICE_ARRAY,   LATTICE_ARRAY,    LATTICE_NULL,
                                     LATTICE_NUMERIC, LATTICE_NOT_NULL, LATTICE_USER_DEFINED_OBJECT,
-                                    LATTICE_TOP,     LATTICE_TOP,      LATTICE_TOP};
+                                    LATTICE_TOP,     LATTICE_TOP,      LATTICE_NULLABLE};
     function_summary_t *previous = NULL;
     size_t unique = 0;
     for (size_t i = 0; i < sizeof(values) / sizeof(*values); i++) {
@@ -79,6 +79,94 @@ bool test_function_signature_types() {
     ASSERT(!register_function_specialization(set, &bottom, 1));
     ASSERT(set->tail == previous);
     destroy_arena(arena);
+    return true;
+}
+
+bool test_function_signature_nullable() {
+    arena_t *owner = create_arena(16);
+    arena_t *inputs = create_arena(16);
+    string_view_t arg = {U"x", 1};
+    node_t *function = create_function_object_node(owner, &arg, 1);
+    function_summary_set_t *set = get_function_summaries(function);
+    const lattice_element_t *source[] = {
+        make_integer_constant_element(inputs, 7),
+        make_real_constant_element(inputs, 2.5),
+        make_numeric_element(),
+        make_true_element(),
+        make_char_constant_element(inputs, 'A'),
+        make_string_constant_element(inputs, (string_view_t){U"", 0}),
+    };
+    const lattice_type_t types[] = {LATTICE_INTEGER,
+                                    LATTICE_REAL,
+                                    LATTICE_NUMERIC,
+                                    LATTICE_BOOLEAN,
+                                    LATTICE_CHAR,
+                                    LATTICE_STRING};
+    const lattice_element_t *keys[6];
+    function_summary_t *summaries[6];
+    for (size_t i = 0; i < 6; ++i) {
+        const lattice_element_t *value = make_nullable_element(inputs, source[i]);
+        keys[i] = function_summary_type(value);
+        ASSERT(keys[i]->type == LATTICE_NULLABLE
+               && ((const nullable_element_t *)keys[i])->non_null->type == types[i]);
+        ASSERT(keys[i] == canonical_nullable_scalar(types[i]));
+        summaries[i] = register_function_specialization(set, &value, 1);
+        ASSERT(summaries[i] && summaries[i]->parameter_types[0] == keys[i]);
+        for (size_t j = 0; j < i; ++j)
+            ASSERT(keys[i] != keys[j] && summaries[i] != summaries[j]);
+    }
+    destroy_arena(inputs);
+    inputs = create_arena(16);
+    const lattice_element_t *fresh[] = {
+        make_integer_range_element(inputs, -7, 8),
+        make_real_constant_element(inputs, -0.0),
+        make_numeric_element(),
+        make_false_element(),
+        make_char_constant_element(inputs, 'B'),
+        make_string_constant_element(inputs, (string_view_t){U"text", 4}),
+    };
+    for (size_t i = 0; i < 6; ++i) {
+        const lattice_element_t *value = make_nullable_element(inputs, fresh[i]);
+        ASSERT(function_summary_type(value) == keys[i]);
+        ASSERT(register_function_specialization(set, &value, 1) == summaries[i]);
+        ASSERT(function_summary_type_covers(keys[i], make_null_element()));
+        ASSERT(function_summary_type_covers(keys[i], function_summary_type(fresh[i])));
+        ASSERT(!function_summary_type_covers(make_not_null_element(), keys[i]));
+        ASSERT(function_summary_type_covers(make_top_element(), keys[i]));
+        for (size_t j = 0; j < 6; ++j)
+            ASSERT(function_summary_type_covers(keys[i], keys[j])
+                   == (i == j || (i == 2 && (j == 0 || j == 1))));
+    }
+    ASSERT(!function_summary_type_covers(make_not_null_element(), make_null_element()));
+    ASSERT(!function_summary_type_covers(make_integer_element(), keys[0]));
+    ASSERT(function_summary_type(lattice_join(inputs, keys[0], keys[1])) == keys[2]);
+    ASSERT(function_summary_type(lattice_join(inputs, keys[0], keys[3])) == make_top_element());
+    ASSERT(function_summary_type(make_nullable_element(inputs, make_user_defined_object_element()))
+           == make_top_element());
+    ASSERT(function_summary_type(make_nullable_element(inputs, make_array_element()))
+           == make_top_element());
+    ASSERT(canonical_nullable_scalar(LATTICE_NOT_NULL) == make_top_element());
+    size_t count = 0;
+    for (function_summary_t *s = set->head; s; s = s->next)
+        ++count;
+    ASSERT(count == 6 && set->tail == summaries[5]);
+    bool exact = true;
+    const lattice_element_t *nil = make_null_element(), *integer = make_integer_element();
+    /* All six nullable contracts cover null. No table order can choose one. */
+    ASSERT(!find_function_specialization(set, &nil, 1, &exact) && !exact);
+    ASSERT(find_function_specialization(set, &integer, 1, &exact) == summaries[0] && !exact);
+    ASSERT(find_function_specialization(set, keys + 2, 1, &exact) == summaries[2] && exact);
+    function_summary_t *null_signature = register_function_specialization(set, &nil, 1);
+    ASSERT(find_function_specialization(set, &nil, 1, &exact) == null_signature && exact);
+    const lattice_element_t *not_null = make_not_null_element();
+    register_function_specialization(set, &not_null, 1);
+    /* Integer belongs to both nullable(integer) and NOT_NULL, neither contains
+       the other. An actual exact integer key resolves the ambiguity. */
+    ASSERT(!find_function_specialization(set, &integer, 1, &exact) && !exact);
+    function_summary_t *integer_signature = register_function_specialization(set, &integer, 1);
+    ASSERT(find_function_specialization(set, &integer, 1, &exact) == integer_signature && exact);
+    destroy_arena(inputs);
+    destroy_arena(owner);
     return true;
 }
 

@@ -432,6 +432,11 @@ const lattice_element_t *make_bottom_element();
  * The input and its payload must live as long as the returned value. */
 const lattice_element_t *make_nullable_element(arena_t *arena, const lattice_element_t *value);
 
+/** @brief Canonical immutable type-only nullable scalar key, or TOP for unsupported domains.
+ * The input is the normalized non-null type, not a constant/range or a nullable tag.
+ */
+const lattice_element_t *canonical_nullable_scalar(lattice_type_t non_null);
+
 /** @brief Widens a mixed nullable fact to TOP for consumers without a union representation. */
 const lattice_element_t *lattice_widen_nullable(const lattice_element_t *value);
 

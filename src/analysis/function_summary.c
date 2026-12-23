@@ -243,6 +243,9 @@ const lattice_element_t *function_summary_type(const lattice_element_t *value) {
             return make_null_element();
         case LATTICE_NUMERIC:
             return make_numeric_element();
+        case LATTICE_NULLABLE:
+            return canonical_nullable_scalar(
+                function_summary_type(((const nullable_element_t *)value)->non_null)->type);
         case LATTICE_NOT_NULL:
             return make_not_null_element();
         case LATTICE_BYTE_ARRAY:
@@ -251,6 +254,84 @@ const lattice_element_t *function_summary_type(const lattice_element_t *value) {
         default:
             return make_top_element();
     }
+}
+
+bool function_summary_type_covers(const lattice_element_t *domain, const lattice_element_t *value) {
+    if (domain == value || domain->type == LATTICE_TOP || value->type == LATTICE_BOTTOM)
+        return true;
+    if (domain->type == LATTICE_NULLABLE) {
+        if (value->type == LATTICE_NULL)
+            return true;
+        const lattice_element_t *part = ((const nullable_element_t *)domain)->non_null;
+        if (value->type == LATTICE_NULLABLE)
+            value = ((const nullable_element_t *)value)->non_null;
+        return function_summary_type_covers(part, value);
+    }
+    if (domain->type == LATTICE_NOT_NULL)
+        return value->type != LATTICE_TOP && value->type != LATTICE_NULL
+               && value->type != LATTICE_NULLABLE;
+    return domain->type == LATTICE_NUMERIC
+           && (value->type == LATTICE_INTEGER || value->type == LATTICE_REAL);
+}
+
+/** @brief Whether a registered signature covers all normalized actual arguments. */
+static bool signature_applies(const function_summary_t *summary,
+                              const lattice_element_t *const *args,
+                              size_t count,
+                              bool *exact) {
+    *exact = true;
+    for (size_t i = 0; i < summary->parameter_count; ++i) {
+        const lattice_element_t *value =
+            function_summary_type(i < count ? args[i] : make_null_element());
+        const lattice_element_t *domain = summary->parameter_types[i];
+        *exact &= domain == value;
+        if (!function_summary_type_covers(domain, value))
+            return false;
+    }
+    return true;
+}
+
+/** @brief Whether every parameter domain of the narrower signature fits the broader one. */
+static bool signature_covers(const function_summary_t *broader,
+                             const function_summary_t *narrower) {
+    for (size_t i = 0; i < broader->parameter_count; ++i)
+        if (!function_summary_type_covers(broader->parameter_types[i],
+                                          narrower->parameter_types[i]))
+            return false;
+    return true;
+}
+
+/** @brief Prefer an exact key, otherwise require a unique most specific covering signature.
+ * Nullable domains can overlap at null without either covering the other.
+ */
+function_summary_t *find_function_specialization(function_summary_set_t *set,
+                                                 const lattice_element_t *const *args,
+                                                 size_t count,
+                                                 bool *matched_exactly) {
+    *matched_exactly = false;
+    function_summary_t *fallback = NULL;
+    for (function_summary_t *s = set->head; s; s = s->next) {
+        bool exact;
+        if (!signature_applies(s, args, count, &exact))
+            continue;
+        if (exact) {
+            *matched_exactly = true;
+            return s;
+        }
+        if (!fallback || signature_covers(fallback, s))
+            fallback = s;
+    }
+    if (fallback) {
+        /* A later narrower candidate may dominate earlier incomparable domains.
+           Refuse inference if any applicable domain does not cover the winner. */
+        for (function_summary_t *s = set->head; s; s = s->next) {
+            bool exact;
+            if (s != fallback && signature_applies(s, args, count, &exact)
+                && !signature_covers(s, fallback))
+                return NULL;
+        }
+    }
+    return fallback;
 }
 
 function_summary_t *register_function_specialization(function_summary_set_t *set,

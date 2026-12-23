@@ -200,7 +200,7 @@ static const lattice_element_t *array_read(const array_literal_t *array,
     /* Later operands may mutate a referenced array. Indexed calls also supply a receiver. */
     if (value->type == LATTICE_TYPED_ARRAY || value->type == LATTICE_NULLABLE
         || value->type == LATTICE_KNOWN_FUNCTION || value->type == LATTICE_FUNCTION_SET)
-        return function_summary_type(value);
+        return lattice_widen_nullable(function_summary_type(value));
     return value;
 }
 

@@ -145,6 +145,7 @@ void reset_function_summary_set(function_summary_set_t *set);
 /**
  * @brief Finds or adds a type signature; missing arguments are NULL, extras are ignored.
  * Constants/ranges lose their values, callable identities become FUNCTION, typed arrays ARRAY.
+ * The six canonical nullable scalar domains retain their non-null type; others become TOP.
  * BOTTOM in any supplied argument prevents registration, including ignored extra arguments.
  */
 function_summary_t *register_function_specialization(function_summary_set_t *set,
@@ -153,6 +154,20 @@ function_summary_t *register_function_specialization(function_summary_set_t *set
 
 /** @brief Removes value refinements from a type; preserves BOTTOM for no normal return. */
 const lattice_element_t *function_summary_type(const lattice_element_t *value);
+
+/** @brief Find an exact or uniquely most specific covering registered domain.
+ * Does not create a specialization. Sets matched_exactly only for an exact key;
+ * incomparable applicable domains conservatively yield NULL.
+ */
+function_summary_t *find_function_specialization(function_summary_set_t *set,
+                                                 const lattice_element_t *const *args,
+                                                 size_t count,
+                                                 bool *matched_exactly);
+
+/** @brief True when a normalized type-only signature domain covers another canonical key.
+ * Nullable domains include null and their specific non-null domain, not all scalar types.
+ */
+bool function_summary_type_covers(const lattice_element_t *domain, const lattice_element_t *value);
 
 /** @brief Formats only the parameter type tuple; release with FREE_STRING(). */
 string_value_t function_signature_to_string(const function_summary_t *summary);
