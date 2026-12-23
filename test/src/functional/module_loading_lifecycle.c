@@ -222,8 +222,13 @@ void loading_lifecycle_case_run(scenario_run_t *r,
             loading_owner_wait_line(owner, "PARENT-EXIT");
             loading_owner_expect_calls(owner, "LCP");
             loading_owner_watch_alive(owner, loading_owner_watch_process(owner));
-            directory = loading_owner_extraction(owner);
+            // The peer's cleaner also waits for the OS owner to exit. Directory enumeration
+            // is not a way to identify the parked target when both extractions still exist.
+            directory = loading_owner_mark(owner, "target.directory.log");
+            const char *peer_directory = loading_owner_mark(owner, "peer.directory.log");
+            REQUIRE(strcmp(directory, peer_directory));
             loading_owner_require_directory(owner, directory, true);
+            loading_owner_require_directory(owner, peer_directory, true);
             const char signal[] = {replies[i], '\n'};
             loading_owner_send(owner, signal, sizeof(signal), 5000);
             result = loading_owner_end(owner, 9, true, false);
@@ -235,7 +240,14 @@ void loading_lifecycle_case_run(scenario_run_t *r,
             REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "peer_successes")) == 1);
             REQUIRE(yyjson_is_true(yyjson_obj_get(result, "stopped")));
             REQUIRE(!yyjson_is_true(yyjson_obj_get(result, "terminal")));
+            yyjson_val *reported_directory = yyjson_obj_get(result, "directory");
+            REQUIRE(yyjson_is_str(reported_directory));
+            REQUIRE(!strcmp(yyjson_get_str(reported_directory), directory));
+            // loading_owner_end has already waited for the target path. A shared
+            // cleaner.done marker says nothing about the other cleaner's completion.
+            loading_owner_wait_absent(owner, peer_directory);
             loading_owner_absent(owner, directory);
+            loading_owner_absent(owner, peer_directory);
         }
     } else if (c->kind == QUARANTINE) {
         const char *compiled = loading_build(fixture,
