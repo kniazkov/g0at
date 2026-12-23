@@ -47,6 +47,7 @@ All IDs below have prefix `integration.native_exit.`.
 | legacy-invalid | Legacy invalid argument is catchable; finally and later code run |
 | legacy-initializer | Legacy callback during initializer rejects exit, later call exits |
 | legacy-forged-257, legacy-forged-258 | Forged and ignored legacy host error are terminal, with metrics |
+| division-zero-module, division-zero-legacy | Status 9 reaches catch/finally, uncaught nested/native trace, stdout once, no replay, unknown status fails closed, accepted VM stop wins |
 | loop-vm, loop-native, block-vm, block-native | Noncooperative spinning/blocked worker interrupted through VM/native exit; `entered` proves the explicit worker readiness handshake |
 
 For ABI calls, status is exact and stdout is strictly UTF-8 decoded with **only**
@@ -58,8 +59,10 @@ stdout uses Python's ASCII byte-whitespace stripping, not Unicode stripping.
 
 ## Frozen inputs
 
-`scenarios.json` records all 27 expanded cases, signatures/actions in their exact
-original order, function IDs, expected output, status and error-policy flags.
+`scenarios.json` retains all 27 original cases in their exact order, function IDs,
+signatures/actions, expected output, status and error-policy flags. Two additional
+arithmetic-status scenarios appended by #1227 are not part of the frozen migration
+corpus.
 The 56 source/config/include literals were compared against the **unmodified**
 original `run()` implementation. Config JSON bytes match Python `json.dumps`,
 except that its per-run absolute legacy library path is represented by

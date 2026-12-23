@@ -872,6 +872,7 @@ foreach(mode
   retry
   host-exception
   host-bad-status
+  division-zero
   fallback-array
   fallback-method
 )
@@ -1239,3 +1240,9 @@ target_link_libraries(exit_flush_testing PRIVATE goat_common)
 add_dependencies(process_isolation_testing exit_flush_testing)
 add_test(NAME core.exit_flush COMMAND exit_flush_testing)
 set_tests_properties(core.exit_flush PROPERTIES LABELS "integration;process-exit-migration" TIMEOUT 20)
+
+add_executable(process_exit_output_testing src/component/process_exit_output_testing.c)
+target_link_libraries(process_exit_output_testing PRIVATE goat_validation m)
+add_dependencies(exit_flush_testing process_exit_output_testing)
+add_test(NAME core.process_exit_output COMMAND process_exit_output_testing)
+set_tests_properties(core.process_exit_output PROPERTIES LABELS "integration;process-exit-migration" TIMEOUT 30)

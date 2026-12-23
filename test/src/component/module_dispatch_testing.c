@@ -194,6 +194,32 @@ static uint32_t GOAT_MODULE_CALL native_exit_ignored(const goat_module_context_v
 
 FIXED_ADAPTER(forged_exception, GOAT_MODULE_INTEGER, 0, 0, GOAT_MODULE_HOST_EXCEPTION)
 
+static uint32_t division_failure_inner(const goat_module_context_v1 *context) {
+    goat_module_report_frame(context, 2);
+    assert(context->services->allocate(context->state, 127));
+    return GOAT_MODULE_DIVISION_BY_ZERO;
+}
+
+static uint32_t GOAT_MODULE_CALL division_failure(const goat_module_context_v1 *context,
+                                                  uint32_t abi,
+                                                  uint32_t count,
+                                                  const goat_module_value_v1 *args,
+                                                  goat_module_value_v1 *result) {
+    (void)result;
+    assert(abi == GOAT_MODULE_ABI_VERSION && count == 1);
+    ++calls;
+    if (args[0].payload == 266)
+        return UINT32_MAX;
+    if (args[0].payload == 267) {
+        (void)goat_module_request_exit(context, 1, GOAT_MODULE_INTEGER, 7);
+        return GOAT_MODULE_DIVISION_BY_ZERO;
+    }
+    uint32_t status = goat_module_println_int(context, -37);
+    if (status != GOAT_MODULE_SUCCESS)
+        return status;
+    return division_failure_inner(context);
+}
+
 static uint32_t GOAT_MODULE_CALL native_loop(const goat_module_context_v1 *context,
                                              uint32_t abi,
                                              uint32_t count,
@@ -386,6 +412,7 @@ static goat_module_adapter_v2 lookup(const char *action) {
                    {"exit", native_exit},
                    {"exit-ignored", native_exit_ignored},
                    {"exit-forged", forged_exception},
+                   {"division-zero", division_failure},
                    {"loop", native_loop},
                    {"block", native_block},
                    {"wait", native_wait}};
@@ -502,6 +529,14 @@ static void verify_neighbor_vm(process_t *peer) {
     clear_module_compilation_error(&error);
 }
 
+static os_thread_t *exit_lanes[2];
+static unsigned exit_lane_count;
+
+static os_thread_status_t track_exit_lane(os_thread_function_t fn, void *state) {
+    assert(exit_lane_count < 2);
+    return create_os_thread(&exit_lanes[exit_lane_count++], fn, state, 0);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--exit-prefixes")) {
         exit_service_prefixes();
@@ -543,7 +578,9 @@ int main(int argc, char **argv) {
     process_t *process = create_process();
     if (vm_local) {
         process_execution_enter(process);
-        assert(configure_native_vm_exit(process));
+        // Track the prearmed workers for the allocator assertion below.
+        exit_flush_platform_t platform = {.launch = track_exit_lane};
+        assert(configure_native_vm_exit_platform(process, &platform));
         process_execution_leave(process);
     }
     module_files_t *files = NULL;
@@ -648,6 +685,10 @@ int main(int argc, char **argv) {
         assert(calls == before_calls && resolutions == before_resolutions);
     }
     destroy_process(process);
+    for (unsigned i = 0; i < exit_lane_count; ++i) {
+        assert(join_os_thread(exit_lanes[i], NULL) == OS_THREAD_OK);
+        assert(destroy_os_thread(exit_lanes[i]) == OS_THREAD_OK);
+    }
     destroy_native_library_result(&legacy);
     assert(cleanups == (unsigned)bound);
     yyjson_doc_free(configuration);

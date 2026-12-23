@@ -1,0 +1,1 @@
+{"specializations": [{"specializationId": 1, "functionId": 1, "symbol": "goat_fn_1_v2", "signature": {"id": "goat.adapter.v2", "arguments": ["integer"], "result": "integer"}, "when": {"argumentTypes": ["integer"]}}], "actions": ["division-zero"], "legacyLibrary": null}

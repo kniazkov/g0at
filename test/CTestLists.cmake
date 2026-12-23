@@ -712,6 +712,8 @@ foreach(native_exit_case IN ITEMS
   legacy-initializer
   legacy-forged-257
   legacy-forged-258
+  division-zero-module
+  division-zero-legacy
   loop-vm
   loop-native
   block-vm
@@ -1538,7 +1540,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1959 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1961 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

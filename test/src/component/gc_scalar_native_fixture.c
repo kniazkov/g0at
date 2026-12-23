@@ -37,7 +37,7 @@ static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_context_v2_t *context,
     check_strings(args);
     /* Per-call native allocations must be reclaimed on success, failure and retry. */
     assert(goat_native_allocate(context, 127));
-    if (mode >= 5) {
+    if (mode == 5 || mode == 6) {
         assert(goat_native_request_exit(context, 1, GOAT_NATIVE_I64, 256)
                == GOAT_NATIVE_HOST_EXCEPTION);
         /* Even a faulty adapter cannot replace a pending error with a valid exit. */
@@ -48,6 +48,8 @@ static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_context_v2_t *context,
     check_strings(args);
     if (mode == 5)
         return GOAT_NATIVE_HOST_EXCEPTION;
+    if (mode == 7)
+        return GOAT_NATIVE_DIVISION_BY_ZERO;
     if (mode == 3)
         return GOAT_NATIVE_BAD_REQUEST;
     if (mode == 4)
