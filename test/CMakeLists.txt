@@ -872,6 +872,7 @@ foreach(mode
   retry
   host-exception
   host-bad-status
+  division-zero
   fallback-array
   fallback-method
 )

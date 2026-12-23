@@ -194,6 +194,32 @@ static uint32_t GOAT_MODULE_CALL native_exit_ignored(const goat_module_context_v
 
 FIXED_ADAPTER(forged_exception, GOAT_MODULE_INTEGER, 0, 0, GOAT_MODULE_HOST_EXCEPTION)
 
+static uint32_t division_failure_inner(const goat_module_context_v1 *context) {
+    goat_module_report_frame(context, 2);
+    assert(context->services->allocate(context->state, 127));
+    return GOAT_MODULE_DIVISION_BY_ZERO;
+}
+
+static uint32_t GOAT_MODULE_CALL division_failure(const goat_module_context_v1 *context,
+                                                  uint32_t abi,
+                                                  uint32_t count,
+                                                  const goat_module_value_v1 *args,
+                                                  goat_module_value_v1 *result) {
+    (void)result;
+    assert(abi == GOAT_MODULE_ABI_VERSION && count == 1);
+    ++calls;
+    if (args[0].payload == 266)
+        return UINT32_MAX;
+    if (args[0].payload == 267) {
+        (void)goat_module_request_exit(context, 1, GOAT_MODULE_INTEGER, 7);
+        return GOAT_MODULE_DIVISION_BY_ZERO;
+    }
+    uint32_t status = goat_module_println_int(context, -37);
+    if (status != GOAT_MODULE_SUCCESS)
+        return status;
+    return division_failure_inner(context);
+}
+
 static uint32_t GOAT_MODULE_CALL native_loop(const goat_module_context_v1 *context,
                                              uint32_t abi,
                                              uint32_t count,
@@ -386,6 +412,7 @@ static goat_module_adapter_v2 lookup(const char *action) {
                    {"exit", native_exit},
                    {"exit-ignored", native_exit_ignored},
                    {"exit-forged", forged_exception},
+                   {"division-zero", division_failure},
                    {"loop", native_loop},
                    {"block", native_block},
                    {"wait", native_wait}};

@@ -462,6 +462,14 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
         goat_native_deallocate_all(&native_context);
         return false;
     }
+    if (!native_service_failed(call) && status == GOAT_NATIVE_DIVISION_BY_ZERO) {
+        /* Publish only after the host has restored execution and GC participation. */
+        clear_exception(&thread->exception);
+        thread->exception.value = get_exception_division_by_zero();
+        thread->native_status = GOAT_NATIVE_OK;
+        goat_native_deallocate_all(&native_context);
+        return false;
+    }
     if (native_service_failed(call))
         status = GOAT_NATIVE_BAD_REQUEST;
     /* Only an explicitly tagged numeric contract admits either concrete result tag. */

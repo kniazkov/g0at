@@ -505,6 +505,18 @@ module_native_call_status_t call_module_native(module_files_t *files,
         outcome = MODULE_NATIVE_ERROR;
         goto done;
     }
+    if (!native_service_failed(&memory.call) && native_status == GOAT_MODULE_DIVISION_BY_ZERO) {
+        /* Unlike PURE_RETRY, an arithmetic exception commits this invocation. */
+        clear_exception(&thread->exception);
+        thread->exception.value = get_exception_division_by_zero();
+        thread->exception.trace = resolve_native_trace(
+            thread->context,
+            (native_trace_entry_t){module_files_identity(files), file_id, body},
+            code,
+            &memory.call.frames);
+        outcome = MODULE_NATIVE_ERROR;
+        goto done;
+    }
     if (native_service_failed(&memory.call))
         error = GOAT_ABI_CALL_FAILED;
     if (native_replay_allowed(&memory.call) && !thread->process->exit_requested

@@ -113,3 +113,38 @@ changes trigger dependent rebuilds. Binary archives and generated `.inc` files
 are not tracked in Git; the build-time generator requires CMake, not Python.
 The loader uses ABI v2 with a per-call [memory context](native-memory.md).
 See also [native string operations](native-strings.md).
+
+## Арифметическое исключение / Arithmetic exception
+
+Код 9 (`GOAT_NATIVE_DIVISION_BY_ZERO` для legacy v2,
+`GOAT_MODULE_DIVISION_BY_ZERO` для модульного ABI v1) означает завершение
+вызова с исключением Goat `Exceptions.DIVISION_BY_ZERO`. Адаптер возвращает
+статус непосредственно, не публикует значение и не передаёт указатель на объект
+VM. Вложенные нативные вызовы возвращают статус вверх без повторения действий.
+Хост после восстановления execution/GC формирует исключение и стек вызовов,
+освобождает память внешнего вызова. Принятая остановка VM имеет приоритет,
+а ранее зафиксированная ошибка сервиса не заменяется арифметической ошибкой.
+В отличие от разрешённого чистого повторного выполнения, этот статус не
+разрешает повторять тело в VM, даже если тело было чистым. Неизвестный статус
+по-прежнему считается ошибкой ABI. Старый хост, не знающий код 9, безопасно
+прерывает вызов как ошибку нативного адаптера, а не как перехватываемое исключение;
+он не повторяет тело. Для перехвата требуется новая версия интерпретатора.
+Новых полей таблицы сервисов, форматов значений и дополнительных callback нет.
+Модули, собранные со старыми заголовками, не меняют поведения.
+Генерация деления в C будет добавлена отдельно.
+
+Status 9 (`GOAT_NATIVE_DIVISION_BY_ZERO` in legacy v2 and
+`GOAT_MODULE_DIVISION_BY_ZERO` in module ABI v1) completes the invocation
+with Goat's `Exceptions.DIVISION_BY_ZERO`. The adapter returns the status
+directly without publishing a result or referring to VM objects. Nested native
+calls propagate the status without repeating effects. Once execution and GC
+participation are restored, the host builds the exception and trace and releases
+the outer invocation's memory. An accepted VM stop takes precedence; an already
+recorded service error cannot be replaced by the arithmetic error. Unlike a
+permitted pure retry, this status never authorizes replay in the VM, even for a
+pure body. An unknown status remains an ABI failure. An older host that does not
+recognize 9 terminates the invocation as a native adapter failure rather than
+a catchable exception; it does not replay the body. Catching the exception
+requires an updated interpreter. No service fields, value layouts or callbacks
+are added, and modules built against older headers retain their behavior.
+Generating C division is a separate step.

@@ -1,0 +1,3 @@
+const stop = func(x) { print("VM_REPLAY"); return 100; };
+const inner = func() { return 99; };
+try { stop(265); println("UNREACHABLE"); } catch(e) { println(e == Exceptions.DIVISION_BY_ZERO); } finally { println("finally"); } println("after");

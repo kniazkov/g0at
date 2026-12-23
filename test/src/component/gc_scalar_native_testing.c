@@ -200,15 +200,21 @@ int main(int argc, char **argv) {
     resource_mode = runtime_mode && !strcmp(argv[4], "runtime-resources");
     startup_mode = runtime_mode && !strcmp(argv[4], "runtime-startup");
     concurrent_mode = startup_mode || (runtime_mode && !strcmp(argv[4], "runtime-workers"));
-    const char *modes[] =
-        {"alias", "substring", "copy", "failure", "retry", "host-exception", "host-bad-status"};
+    const char *modes[] = {"alias",
+                           "substring",
+                           "copy",
+                           "failure",
+                           "retry",
+                           "host-exception",
+                           "host-bad-status",
+                           "division-zero"};
     fallback_array = resource_mode && !strcmp(argv[2], "fallback-array");
     fallback_method = resource_mode && !strcmp(argv[2], "fallback-method");
     bool fallback = fallback_array || fallback_method;
     unsigned mode = 0;
-    while (!fallback && mode < 7 && strcmp(argv[2], modes[mode]))
+    while (!fallback && mode < 8 && strcmp(argv[2], modes[mode]))
         ++mode;
-    assert(mode < 7);
+    assert(mode < 8);
     size_t lock_depth = (size_t)strtoul(argv[3], NULL, 10);
     assert(lock_depth == 0 || lock_depth == 2);
     expect_publication = runtime_mode && lock_depth == 0;
@@ -276,7 +282,10 @@ int main(int argc, char **argv) {
     assert(thread->native_status
            == (mode == 3 || mode == 6 ? GOAT_NATIVE_BAD_REQUEST : GOAT_NATIVE_OK));
     if (expect_host_exception) {
-        assert(thread->exception.value == (mode == 5 ? get_exception_invalid_argument() : NULL));
+        object_t *exception = mode == 5   ? get_exception_invalid_argument()
+                              : mode == 7 ? get_exception_division_by_zero()
+                                          : NULL;
+        assert(thread->exception.value == exception);
         assert(exception_trace_size(thread->exception.trace) > 0);
         assert(exception_trace_frame(thread->exception.trace, 0)->native_entry);
     }
