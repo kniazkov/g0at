@@ -33,11 +33,14 @@ static bool copy_script_arguments(process_t *process, const vector_t *arguments)
     return process->current_process.arguments != NULL;
 }
 
-bool configure_cli_execution(process_t *process, const vector_t *arguments) {
+bool configure_cli_execution(process_t *process,
+                             const vector_t *arguments,
+                             process_registration_t *registration) {
     process_execution_enter(process);
     bool ready = configure_gc_policy(process, GC_POLICY_DEFAULT_MIN_BYTES, true)
                  && configure_resource_cleanup(process, true, true)
-                 && copy_script_arguments(process, arguments);
+                 && copy_script_arguments(process, arguments) && configure_native_vm_exit(process)
+                 && (!registration || configure_process_host_registration(process, registration));
     process_execution_leave(process);
     return ready;
 }

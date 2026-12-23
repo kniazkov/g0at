@@ -222,7 +222,9 @@ static int execute_snapshot(const options_t *options,
                             module_snapshot_t *snapshot,
                             native_execution_mode_t native_mode,
                             native_build_context_t *context,
-                            bool native_disabled) {
+                            bool native_disabled,
+                            process_registration_t *registration,
+                            bool *explicit_exit) {
     module_loading_options_t loading = {.mode = native_disabled ? NATIVE_OFF : native_mode,
                                         .cleanup = native_build_cleanup(context),
                                         .report = module_loading_warning};
@@ -243,11 +245,16 @@ static int execute_snapshot(const options_t *options,
         FREE_STRING(text);
     }
     process_t *process = module_snapshot_process(snapshot);
-    if (!configure_cli_execution(process, options->script_args)) {
+    if (!configure_cli_execution(process, options->script_args, registration)) {
         FPRINTF(stderr, "Could not initialize program execution.\n");
         return 1;
     }
     int status = run_module_file(process, module_files_main(files));
+    // Public exit never runs later Goat code or emits failure/report diagnostics.
+    if (process->explicit_vm_exit) {
+        *explicit_exit = true;
+        return process_stop_code(process);
+    }
     thread_t *thread = process->main_thread;
     do {
         if (thread->native_diagnostic)
@@ -284,7 +291,7 @@ static int execute_snapshot(const options_t *options,
                                         .bound_functions = bound};
     options_t effective = *options;
     effective.native_execution = native_mode;
-    if (!output_native_report(&effective, &report, process) && !process->exit_requested)
+    if (!output_native_report(&effective, &report, process))
         status = 1;
     return status;
 }
@@ -351,7 +358,10 @@ static bool print_source_syntax(const char *path) {
     return reported;
 }
 
-int try_module_program(const options_t *options, bool *handled) {
+int try_module_program(const options_t *options,
+                       bool *handled,
+                       process_registration_t *registration,
+                       bool *explicit_exit) {
     *handled = false;
     bool descriptor = extension(options, "gmod");
     bool binary = options->run_binary || extension(options, "gbin");
@@ -577,7 +587,13 @@ int try_module_program(const options_t *options, bool *handled) {
         FPRINTF(stderr, "Native report conflicts with a source or module archive.\n");
         goto done;
     }
-    result = execute_snapshot(options, snapshot, native_mode, context, native_disabled);
+    result = execute_snapshot(options,
+                              snapshot,
+                              native_mode,
+                              context,
+                              native_disabled,
+                              registration,
+                              explicit_exit);
 done:
     FREE(compiler_environment);
     FREE(output);

@@ -72,7 +72,7 @@ struct process_t {
     uint32_t launch_file;       /**< Entry source index inside launch_module. */
     object_t *launch_directory; /**< Owned shared directory, also a GC root. */
 
-    /** @brief Host-requested VM cancellation; language exit terminates the OS process. */
+    /** @brief Legacy host-requested VM cancellation, separate from atomic stop status. */
     bool exit_requested;
     bool native_terminal_stop; /**< A native adapter unwound for an accepted exit or confirmed stop.
                                 */
@@ -81,7 +81,9 @@ struct process_t {
     bool native_quarantined;    /**< Last host may exit; this VM has not completed. */
     bool native_poll_required;  /**< Reject artifacts without verified backedge checkpoints. */
     bool native_vm_exit;        /**< Fixed before execution; legacy hosts leave it disabled. */
+    bool explicit_vm_exit;      /**< The winning request was a validated VM-local exit(). */
     bool exit_flush_dispatched;
+    bool exit_flush_settling; /**< One runner owns settlement while the model lock is released. */
     exit_flush_t *exit_flush;
     uint64_t (*exit_clock)(void);
     struct process_stop_wait_t *stop_waits; /**< Scoped native stop notification hooks. */

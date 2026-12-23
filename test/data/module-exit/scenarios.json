@@ -3441,5 +3441,197 @@
         "stderr_policy": "ignore"
       }
     ]
+  },
+  {
+    "id": "integration.module_exit.thread-zero-first",
+    "name": "thread-zero-first",
+    "steps": [
+      {
+        "kind": "compile",
+        "name": "app",
+        "code": "var started=false; spawn(func(){ started=true; while(true){} exit(7); }); while(!started){} try { print(\"zero\"); exit(0); } catch(e) { println(\"caught\"); } finally { println(\"finally\"); }",
+        "version": "1",
+        "files": {}
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$HOST",
+          "binary",
+          "$ROOT/app.gbin"
+        ],
+        "expected": "zero",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/app.gbin"
+        ],
+        "expected": "zero",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/sources/app-1/module.gmod"
+        ],
+        "expected": "zero",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "--optimize",
+          "none",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "zero",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "--optimize",
+          "all",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "zero",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "auto",
+          "--optimize",
+          "all",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "zero",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      }
+    ]
+  },
+  {
+    "id": "integration.module_exit.thread-seven-first",
+    "name": "thread-seven-first",
+    "steps": [
+      {
+        "kind": "compile",
+        "name": "app",
+        "code": "const worker=spawn(func(){ try { print(\"seven\"); exit(7); } finally { println(\"worker-finally\"); } }); try { join(worker); exit(0); } catch(e) { println(\"caught\"); } finally { println(\"finally\"); }",
+        "version": "1",
+        "files": {}
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$HOST",
+          "binary",
+          "$ROOT/app.gbin"
+        ],
+        "expected": "seven",
+        "status": 7,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/app.gbin"
+        ],
+        "expected": "seven",
+        "status": 7,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/sources/app-1/module.gmod"
+        ],
+        "expected": "seven",
+        "status": 7,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "--optimize",
+          "none",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "seven",
+        "status": 7,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "--optimize",
+          "all",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "seven",
+        "status": 7,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "auto",
+          "--optimize",
+          "all",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "seven",
+        "status": 7,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      }
+    ]
   }
 ]
