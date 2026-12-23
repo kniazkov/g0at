@@ -1,0 +1,21 @@
+{
+  "formatVersion": 2,
+  "name": "journal",
+  "version": "1.0",
+  "main": "journal.goat",
+  "extensions": {
+    "journal": {
+      "abi": "goat.extension.v1",
+      "functions": {
+        "line": "goat_journal_line_v1"
+      },
+      "variants": {
+        "@GOAT_EXTENSION_PROFILE@": {
+          "library": "@JOURNAL_LIBRARY@",
+          "bundledLibraries": [],
+          "minApiRevision": @GOAT_EXTENSION_MIN_API_REVISION@
+        }
+      }
+    }
+  }
+}

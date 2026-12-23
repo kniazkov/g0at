@@ -142,7 +142,7 @@ static void metadata_body(scenario_run_t *run, void *user) {
     yyjson_doc *doc = parse(run, data, size);
     yyjson_val *cases = yyjson_doc_get_root(doc);
     scenario_require(run,
-                     yyjson_is_arr(cases) && yyjson_arr_size(cases) == 440,
+                     yyjson_is_arr(cases) && yyjson_arr_size(cases) == 441,
                      "missing or truncated metadata case corpus");
     size_t index, count, accepted = 0, rejected = 0;
     yyjson_val *item;
@@ -202,7 +202,7 @@ static void metadata_body(scenario_run_t *run, void *user) {
         }
     }
     scenario_require(run,
-                     accepted == 93 && rejected == 347,
+                     accepted == 94 && rejected == 347,
                      "metadata corpus coverage count mismatch");
     printf("[ ok ] Module JSON black-box checks passed: %zu (%zu accepted, %zu rejected)\n",
            count,

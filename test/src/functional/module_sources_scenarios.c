@@ -494,6 +494,54 @@ static void body(scenario_run_t *r, void *user) {
     write_json(r, resource_desc, resource_config);
     RUN(resource_desc, 2);
 #endif
+    const char *extension_desc = PATH("extensions/module.gmod");
+    put(r, PATH("extensions/main.goat"), "println(\"MUST NOT RUN\");");
+    put(r, PATH("extensions/assets/ui/title.txt"), "Journal");
+    const char *dll = put(r, PATH("extensions/bin/gui.dll"), "not loaded");
+    put(r, PATH("extensions/lib/gui.so"), "different platform, not loaded");
+    const char *dep = put(r, PATH("extensions/lib/libSDL3.so.0"), "not loaded either");
+    put(r,
+        extension_desc,
+        "{\"formatVersion\":2,\"name\":\"journal\",\"version\":\"1\",\"main\":\"main.goat\","
+        "\"resources\":\"assets\",\"dependencies\":{\"console\":\"1\"},\"native\":{\"mode\":"
+        "\"off\"},"
+        "\"extensions\":{\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"create\":\"goat_"
+        "console_create_v1\"},"
+        "\"variants\":{\"windows-x86_64-mingw64\":{\"library\":\"bin/"
+        "gui.dll\",\"bundledLibraries\":[],\"minApiRevision\":2},"
+        "\"linux-x86_64-gnu\":{\"library\":\"lib/gui.so\",\"bundledLibraries\":[\"lib/"
+        "libSDL3.so.0\"]}}}}}");
+    v = execute(r, c, extension_desc, true, 0, PATH("extensions/assets"), NULL, NULL, NULL);
+    yyjson_val *extension_files = get(v, "extensionFiles");
+    scenario_require(r,
+                     yyjson_arr_size(extension_files) == 3
+                         && yyjson_arr_size(get(v, "resources")) == 1,
+                     "all profiles and resources inventoried");
+    yyjson_val *first = yyjson_arr_get(extension_files, 0),
+               *last_extension = yyjson_arr_get(extension_files, 2);
+    scenario_require(r,
+                     !strcmp(yyjson_get_str(get(first, "resolved")), dll)
+                         && yyjson_get_uint(get(first, "revision")) == 2
+                         && !yyjson_get_bool(get(first, "bundled"))
+                         && !strcmp(yyjson_get_str(get(last_extension, "resolved")), dep)
+                         && yyjson_get_uint(get(last_extension, "revision")) == 1
+                         && yyjson_get_bool(get(last_extension, "bundled")),
+                     "ready paths and API revision are variant-specific and resolved from .gmod");
+    execute(r, c, extension_desc, true, 5, NULL, "2", NULL, NULL);
+    fs_error_t extension_error = {0};
+    scenario_require(r,
+                     remove_fs_entry(dep, &extension_error),
+                     "remove explicitly declared dependency");
+    clear_fs_error(&extension_error);
+    RUN(extension_desc, 2);
+    put(r, dep, "restored");
+    scenario_require(r,
+                     remove_fs_entry(dll, &extension_error),
+                     "remove explicitly declared library");
+    clear_fs_error(&extension_error);
+    RUN(extension_desc, 2);
+    if (link_file(r, dep, dll, true, true))
+        RUN(extension_desc, 2);
     printf("%zu source graph fixtures passed\n", c->count);
 }
 

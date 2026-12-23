@@ -68,3 +68,6 @@ use their system dynamic loaders in the test. This is a header/ABI prototype
 check, not a Goat load, a console startup or an old/new released-VM test:
 production compatibility and lifecycle are separate checklist items. See the
 [console coverage map](../examples/native/console/docs/extension-abi-v1.md).
+
+See [the v2 build descriptor](module-format-v2/README.md) for the per-variant
+`minApiRevision` and a single build setting shared by the SDK and `.gmod`.

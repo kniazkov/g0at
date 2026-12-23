@@ -1059,6 +1059,169 @@
     },
     "target": {
       "$ref": "#/$defs/target"
+    },
+    "gmod-v2": {
+      "type": "object",
+      "properties": {
+        "formatVersion": {
+          "const": 2
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+          "maxLength": 255
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+          "maxLength": 250
+        },
+        "main": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resources": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dependencies": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+            "maxLength": 255
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+            "maxLength": 250
+          }
+        },
+        "native": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "off",
+                "auto",
+                "required"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^(host|[a-z0-9][a-z0-9_-]*(\\+[a-z0-9_-]+)*)$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "description": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "homepage": {
+          "type": "string"
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/author"
+          }
+        },
+        "extensions": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+            "maxLength": 255
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "abi": {
+                "const": "goat.extension.v1"
+              },
+              "functions": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "maxLength": 255
+                }
+              },
+              "variants": {
+                "type": "object",
+                "propertyNames": {
+                  "enum": [
+                    "linux-x86_64-gnu",
+                    "linux-aarch64-gnu",
+                    "windows-x86_64-mingw64",
+                    "windows-x86_64-ucrt64",
+                    "windows-x86-mingw32",
+                    "linux-x86_64-musl",
+                    "linux-aarch64-musl",
+                    "linux-x86_64-gnu+avx2",
+                    "windows-x86_64-mingw64+avx2",
+                    "windows-x86_64-ucrt64+avx2",
+                    "linux-x86_64-musl+avx2",
+                    "linux-aarch64-gnu+sha2",
+                    "linux-aarch64-musl+sha2"
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "library": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 65525
+                    },
+                    "bundledLibraries": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 65525
+                      },
+                      "uniqueItems": true
+                    },
+                    "minApiRevision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4294967295
+                    }
+                  },
+                  "required": [
+                    "library",
+                    "bundledLibraries"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "abi",
+              "functions",
+              "variants"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "formatVersion",
+        "name",
+        "version",
+        "main"
+      ],
+      "additionalProperties": false
     }
   }
 }

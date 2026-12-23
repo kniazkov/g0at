@@ -501,6 +501,37 @@ static void basic(suite_t *s) {
     run_binary(s, p.binary, "off", "replacement\n");
     fs_entries_t *files = entries(r, language_join(r, p.dir, "modules/basic"));
     REQUIRE(files->count == 1 && !strcmp(files->names[0], "1.gbin"));
+    project_t extended = project(s, "extended", "extended", "basic", NULL);
+    text_file(
+        r,
+        extended.descriptor,
+        "{\"formatVersion\":2,\"name\":\"extended\",\"version\":\"1\",\"main\":\"main.goat\"}");
+    build(s, extended, NULL, "off", false, NULL);
+    bytes_t original = read_bytes(r, extended.binary);
+    text_file(r, language_join(r, extended.dir, "ready.so"), "not executed");
+    text_file(r,
+              extended.descriptor,
+              "{\"formatVersion\":2,\"name\":\"extended\",\"version\":\"1\",\"main\":\"main.goat\","
+              "\"extensions\":{\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"create\":"
+              "\"goat_console_create_v1\"},"
+              "\"variants\":{\"linux-x86_64-gnu\":{\"library\":\"ready.so\",\"bundledLibraries\":[]"
+              "}}}}}");
+    scenario_command_result_t rejected =
+        invoke(s, ARGS("build", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
+                     "Extension packaging is not yet supported"));
+    rejected = invoke(s, ARGS("run", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
+                     "Extension packaging is not yet supported"));
+    equal(r,
+          "unsupported extensions preserve existing archive",
+          original,
+          read_bytes(r, extended.binary));
+    language_remove(r, language_join(r, extended.dir, "ready.so"));
+    rejected =
+        invoke(s, ARGS("build", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
+                     "extension library must be an existing regular file"));
 }
 
 static void strict_descriptor(suite_t *s, unsigned index) {

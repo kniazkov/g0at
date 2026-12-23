@@ -446,6 +446,115 @@ static void diagnostic_checks(void) {
     puts("[ ok ] module JSON independent diagnostics");
 }
 
+static void extension_descriptors(void) {
+    const char *prefix = "{\"formatVersion\":2,\"name\":\"journal\",\"version\":\"1\","
+                         "\"main\":\"main.goat\",\"resources\":\"assets\","
+                         "\"dependencies\":{\"console\":\"1\"},\"native\":{\"mode\":\"off\"},"
+                         "\"extensions\":{%s}}";
+    const char *group = "\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"create\":\"goat_"
+                        "console_create_v1\"},"
+                        "\"variants\":{\"windows-x86_64-mingw64\":{\"library\":\"bin/win/"
+                        "gui.dll\",\"bundledLibraries\":[],\"minApiRevision\":2},"
+                        "\"linux-x86_64-gnu\":{\"library\":\"bin/linux/"
+                        "gui.so\",\"bundledLibraries\":[\"bin/linux/libSDL3.so.0\"]}}}";
+    char json[4096];
+    assert(snprintf(json, sizeof(json), prefix, group) > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_OK);
+    yyjson_doc *doc = NULL, *again = NULL;
+    assert(!goat_module_json_read(json, strlen(json), GOAT_MODULE_GMOD, &doc));
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    yyjson_val *variants =
+        yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(root, "extensions"), "gui"), "variants");
+    assert(goat_module_extension_min_revision(yyjson_obj_get(variants, "windows-x86_64-mingw64"))
+           == 2);
+    assert(goat_module_extension_min_revision(yyjson_obj_get(variants, "linux-x86_64-gnu")) == 1);
+    char *canonical = NULL, *second = NULL;
+    size_t length = 0, second_length = 0;
+    assert(!goat_module_json_write(doc, GOAT_MODULE_GMOD, false, &canonical, &length));
+    assert(!goat_module_json_read(canonical, length, GOAT_MODULE_GMOD, &again));
+    assert(!goat_module_json_write(again, GOAT_MODULE_GMOD, false, &second, &second_length));
+    assert(length == second_length && !memcmp(canonical, second, length));
+    goat_module_json_free(canonical);
+    goat_module_json_free(second);
+    yyjson_doc_free(doc);
+    yyjson_doc_free(again);
+    const char *variant_format = "\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"create\":"
+                                 "\"goat_console_create_v1\"},\"variants\":{%s}}";
+    const char *invalid[] = {
+        "\"host\":{\"library\":\"a.so\",\"bundledLibraries\":[]}",
+        "\"linux-x86_64-ucrt64\":{\"library\":\"a.so\",\"bundledLibraries\":[]}",
+        "\"linux-x86_64-gnu+sha2\":{\"library\":\"a.so\",\"bundledLibraries\":[]}",
+        "\"linux-x86_64-gnu\":{\"library\":\"a.so\"}",
+        "\"linux-x86_64-gnu\":{\"library\":\"/a.so\",\"bundledLibraries\":[]}",
+        "\"linux-x86_64-gnu\":{\"library\":\"../a.so\",\"bundledLibraries\":[]}",
+        "\"linux-x86_64-gnu\":{\"library\":\"C:/a.so\",\"bundledLibraries\":[]}",
+        "\"linux-x86_64-gnu\":{\"library\":\"bin\\\\a.so\",\"bundledLibraries\":[]}",
+        "\"linux-x86_64-gnu\":{\"library\":\"a.so\",\"bundledLibraries\":[\"a.so\"]}",
+        "\"linux-x86_64-gnu\":{\"library\":\"a.so\",\"bundledLibraries\":[\"b.so\",\"b.so\"]}",
+        "\"linux-x86_64-gnu\":{\"library\":\"a.so\",\"bundledLibraries\":[],\"minApiRevision\":0}",
+        "\"linux-x86_64-gnu\":{\"library\":\"a.so\",\"bundledLibraries\":[],\"minApiRevision\":"
+        "4294967296}",
+        "\"linux-x86_64-gnu\":{\"library\":\"a.so\",\"bundledLibraries\":[],\"minApiRevision\":1."
+        "0}",
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        char part[2048];
+        assert(snprintf(part, sizeof(part), variant_format, invalid[i]) > 0);
+        assert(snprintf(json, sizeof(json), prefix, part) > 0);
+        check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_INVALID_FIELD);
+    }
+    char duplicate[2048];
+    assert(snprintf(duplicate,
+                    sizeof(duplicate),
+                    "%s,\"other\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"cr\\u0065ate\":"
+                    "\"other\"},\"variants\":{}}",
+                    group)
+           > 0);
+    assert(snprintf(json, sizeof(json), prefix, duplicate) > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_INVALID_FIELD);
+    assert(snprintf(json,
+                    sizeof(json),
+                    prefix,
+                    "\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"create\":\"bad "
+                    "symbol\"},\"variants\":{}}")
+           > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_INVALID_FIELD);
+    assert(snprintf(json,
+                    sizeof(json),
+                    prefix,
+                    "\"gui\":{\"abi\":\"goat.extension.v2\",\"functions\":{},\"variants\":{}}")
+           > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_INVALID_FIELD);
+    assert(snprintf(json,
+                    sizeof(json),
+                    prefix,
+                    "\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"bad\\u0000name\":"
+                    "\"symbol\"},\"variants\":{}}")
+           > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_INVALID_FIELD);
+    assert(snprintf(json,
+                    sizeof(json),
+                    prefix,
+                    "\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{},\"variants\":{},"
+                    "\"command\":\"untrusted\"}")
+           > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_UNKNOWN_FIELD);
+    assert(snprintf(duplicate,
+                    sizeof(duplicate),
+                    "%s,\"other\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"Create\":"
+                    "\"other\"},\"variants\":{}}",
+                    group)
+           > 0);
+    assert(snprintf(json, sizeof(json), prefix, duplicate) > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_OK);
+    check("{\"formatVersion\":1,\"name\":\"g\",\"version\":\"1\",\"main\":\"a\",\"extensions\":{}}",
+          GOAT_MODULE_GMOD,
+          GOAT_MODULE_JSON_UNKNOWN_FIELD);
+    check("{\"formatVersion\":3,\"name\":\"g\",\"version\":\"1\",\"main\":\"a\"}",
+          GOAT_MODULE_GMOD,
+          GOAT_MODULE_JSON_UNSUPPORTED_VERSION);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--information-merge"))
         return merge_stdin();
@@ -569,6 +678,7 @@ int main(int argc, char **argv) {
     const char invalid[] = "{\"formatVersion\":1,\"name\":\"\xc3\x28\"}";
     assert(goat_module_json_read(invalid, sizeof(invalid) - 1, GOAT_MODULE_METADATA, &doc)
            == GOAT_MODULE_JSON_SYNTAX);
+    extension_descriptors();
     printf("Module JSON testing done; total: %d, passed: %d, failed: 0\n", total, total);
     return 0;
 }

@@ -70,3 +70,6 @@ ctest --test-dir build/extension-abi -V
 Это проверка прототипа ABI, не загрузка из Goat, не запуск консоли и не
 сравнение выпущенных версий VM. Реальная совместимость и жизненный цикл
 принимаются отдельно. См. [карту покрытия консоли](../examples/native/console/docs/extension-abi-v1.md).
+
+См. [описание сборки v2](module-format-v2/README.ru.md): `minApiRevision`
+варианта и общий параметр системы сборки для SDK и `.gmod`.

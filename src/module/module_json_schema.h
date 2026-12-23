@@ -2,7 +2,7 @@
 /* clang-format off */
 #pragma once
 
-static const json_schema schemas[199];
+static const json_schema schemas[230];
 
 static const json_field fields_0[] = {
     {"name", &schemas[1], true},
@@ -358,7 +358,61 @@ static const json_field fields_188[] = {
 static const json_literal literals_189[] = {
     {JSON_INTEGER, "1"},
 };
-static const json_schema schemas[199] = {
+static const json_field fields_199[] = {
+    {"formatVersion", &schemas[200], true},
+    {"name", &schemas[201], true},
+    {"version", &schemas[202], true},
+    {"main", &schemas[203], true},
+    {"resources", &schemas[204], false},
+    {"dependencies", &schemas[205], false},
+    {"native", &schemas[208], false},
+    {"description", &schemas[211], false},
+    {"license", &schemas[212], false},
+    {"homepage", &schemas[213], false},
+    {"authors", &schemas[214], false},
+    {"extensions", &schemas[216], false},
+};
+static const json_literal literals_200[] = {
+    {JSON_INTEGER, "2"},
+};
+static const json_field fields_208[] = {
+    {"mode", &schemas[209], false},
+    {"target", &schemas[210], false},
+};
+static const json_literal literals_209[] = {
+    {JSON_STRING, "off"},
+    {JSON_STRING, "auto"},
+    {JSON_STRING, "required"},
+};
+static const json_field fields_218[] = {
+    {"abi", &schemas[219], true},
+    {"functions", &schemas[220], true},
+    {"variants", &schemas[223], true},
+};
+static const json_literal literals_219[] = {
+    {JSON_STRING, "goat.extension.v1"},
+};
+static const json_literal literals_224[] = {
+    {JSON_STRING, "linux-x86_64-gnu"},
+    {JSON_STRING, "linux-aarch64-gnu"},
+    {JSON_STRING, "windows-x86_64-mingw64"},
+    {JSON_STRING, "windows-x86_64-ucrt64"},
+    {JSON_STRING, "windows-x86-mingw32"},
+    {JSON_STRING, "linux-x86_64-musl"},
+    {JSON_STRING, "linux-aarch64-musl"},
+    {JSON_STRING, "linux-x86_64-gnu+avx2"},
+    {JSON_STRING, "windows-x86_64-mingw64+avx2"},
+    {JSON_STRING, "windows-x86_64-ucrt64+avx2"},
+    {JSON_STRING, "linux-x86_64-musl+avx2"},
+    {JSON_STRING, "linux-aarch64-gnu+sha2"},
+    {JSON_STRING, "linux-aarch64-musl+sha2"},
+};
+static const json_field fields_225[] = {
+    {"library", &schemas[226], true},
+    {"bundledLibraries", &schemas[227], true},
+    {"minApiRevision", &schemas[229], false},
+};
+static const json_schema schemas[230] = {
     {.types = JSON_OBJECT, .fields = fields_0, .field_count = 2, .closed = true},
     {.types = JSON_STRING, .min_length = 1},
     {.types = JSON_STRING},
@@ -558,9 +612,41 @@ static const json_schema schemas[199] = {
     {.reference = &schemas[106]},
     {.types = JSON_ARRAY, .items = &schemas[198]},
     {.reference = &schemas[133]},
+    {.types = JSON_OBJECT, .fields = fields_199, .field_count = 12, .closed = true},
+    {.literals = literals_200, .literal_count = 1},
+    {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
+    {.types = JSON_STRING, .max_length = 250, .pattern = PATTERN_NAME},
+    {.types = JSON_STRING, .min_length = 1},
+    {.types = JSON_STRING, .min_length = 1},
+    {.types = JSON_OBJECT, .keys = &schemas[206], .extra = &schemas[207]},
+    {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
+    {.types = JSON_STRING, .max_length = 250, .pattern = PATTERN_NAME},
+    {.types = JSON_OBJECT, .fields = fields_208, .field_count = 2, .closed = true},
+    {.literals = literals_209, .literal_count = 3},
+    {.types = JSON_STRING, .pattern = PATTERN_TARGET},
+    {.types = JSON_STRING},
+    {.types = JSON_STRING},
+    {.types = JSON_STRING},
+    {.types = JSON_ARRAY, .items = &schemas[215]},
+    {.reference = &schemas[0]},
+    {.types = JSON_OBJECT, .keys = &schemas[217], .extra = &schemas[218]},
+    {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_NAME},
+    {.types = JSON_OBJECT, .fields = fields_218, .field_count = 3, .closed = true},
+    {.literals = literals_219, .literal_count = 1},
+    {.types = JSON_OBJECT, .keys = &schemas[221], .extra = &schemas[222]},
+    {.types = JSON_STRING, .min_length = 1, .max_length = 255},
+    {.types = JSON_STRING, .max_length = 255, .pattern = PATTERN_EXTENSION_SYMBOL},
+    {.types = JSON_OBJECT, .keys = &schemas[224], .extra = &schemas[225]},
+    {.literals = literals_224, .literal_count = 13},
+    {.types = JSON_OBJECT, .fields = fields_225, .field_count = 3, .closed = true},
+    {.types = JSON_STRING, .min_length = 1, .max_length = 65525},
+    {.types = JSON_ARRAY, .items = &schemas[228], .unique = true},
+    {.types = JSON_STRING, .min_length = 1, .max_length = 65525},
+    {.types = JSON_INTEGER, .bounded = true, .minimum = INT64_C(1), .maximum = INT64_C(4294967295)},
 };
 
 #define GMOD_SCHEMA (&schemas[143])
 #define METADATA_SCHEMA (&schemas[160])
 #define TARGET_SCHEMA (&schemas[187])
 #define NATIVE_SCHEMA (&schemas[188])
+#define GMOD_V2_SCHEMA (&schemas[199])

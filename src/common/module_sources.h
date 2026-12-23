@@ -28,6 +28,14 @@ typedef struct {
     char *path, *name;
 } module_resource_t;
 
+/** Owned build path and borrowed descriptor names. No binary is loaded or read. */
+typedef struct {
+    char *path;
+    const char *group, *profile, *relative;
+    uint32_t min_api_revision;
+    bool bundled;
+} module_extension_file_t;
+
 typedef struct {
     char *descriptor_path, *base_directory;
     yyjson_doc *descriptor; /**< Normalized complete .gmod; NULL for direct source. */
@@ -35,6 +43,8 @@ typedef struct {
     size_t count;
     module_resource_t *resources;
     size_t resource_count;
+    module_extension_file_t *extension_files;
+    size_t extension_file_count;
 } module_sources_t;
 
 typedef enum {

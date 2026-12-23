@@ -13,6 +13,7 @@ static const char *outputs[] = {"docs/module-format-v1/gmod.schema.json",
                                 "docs/module-format-v1/module.schema.json",
                                 "docs/module-format-v1/target.schema.json",
                                 "docs/module-format-v1/native.schema.json",
+                                "docs/module-format-v2/gmod.schema.json",
                                 "src/module/module_json_schema.h"};
 #define OUTPUT_COUNT (sizeof(outputs) / sizeof(*outputs))
 
@@ -154,6 +155,7 @@ static void test(scenario_run_t *run, void *user) {
     }
     directory(run, work, "docs");
     directory(run, work, "docs/module-format-v1");
+    directory(run, work, "docs/module-format-v2");
     directory(run, work, "src");
     directory(run, work, "src/module");
     command(run, settings, work, source, false, 0);
