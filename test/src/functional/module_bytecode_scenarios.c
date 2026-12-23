@@ -421,7 +421,35 @@ static void functions_cases(scenario_run_t *r, configuration_t *c) {
         "functions",
         "[{\"functionId\":1,\"file\":0,\"instruction\":1,\"parameters\":[{\"name\":\"Ж\\u0000😀\"}]"
         "},{\"functionId\":4294967295,\"file\":0,\"instruction\":4,\"parameters\":[]}]");
-    check(r, c, m, code, OK, 0);
+    check(r, c, m, code, OK, 0); // Legacy zero-flag function records remain valid.
+    yyjson_mut_doc *proof = clone(r, m);
+    literal(r, proof, item(proof, "functions", 0), "parentIndependent", "true");
+    image_t proved = i;
+    proved.ins[1].flags = 1;
+    bytes_t proved_code = encode(r, proved);
+    check(r, c, proof, proved_code, OK, 0);
+    check(r, c, proof, code, FUNCTIONS, 0);
+    check(r, c, m, proved_code, FUNCTIONS, 0);
+    // Matching global proof counts are insufficient: the exact body must agree.
+    yyjson_mut_doc *wrong_body = clone(r, m);
+    literal(r, wrong_body, item(wrong_body, "functions", 1), "parentIndependent", "true");
+    check(r, c, wrong_body, proved_code, FUNCTIONS, 0);
+    const char *invalid_proofs[] = {"false", "null", "1", "\"true\"", "{}"};
+    for (size_t k = 0; k < N(invalid_proofs); ++k) {
+        yyjson_mut_doc *invalid = clone(r, m);
+        literal(r, invalid, item(invalid, "functions", 0), "parentIndependent", invalid_proofs[k]);
+        check(r, c, invalid, proved_code, JSON, 0);
+    }
+    proved.ins[1].flags = 2;
+    check(r, c, proof, encode(r, proved), IMAGE, 0);
+    proved.ins[1].flags = 3;
+    check(r, c, proof, encode(r, proved), IMAGE, 0);
+    proved.ins[1].flags = 1;
+    proved.ins[2].flags = 1; // Positive proof bit on a non-FUNC opcode remains invalid.
+    check(r, c, proof, encode(r, proved), IMAGE, 0);
+    proved.ins[2].flags = 0;
+    proved.functions[0][7] = 1; // The reserved function word is still reserved.
+    check(r, c, proof, encode(r, proved), IMAGE, 0);
     yyjson_mut_doc *d = clone(r, m);
     yyjson_mut_val *arr = yyjson_mut_arr(d);
     yyjson_mut_arr_append(arr, yyjson_mut_val_mut_copy(d, item(m, "functions", 1)));
@@ -842,7 +870,7 @@ static void body(scenario_run_t *r, void *user) {
     external_cases(r, c);
     reserved_cases(r, c);
     corrupt_cases(r, c);
-    scenario_require(r, c->count == 182, "complete legacy case count");
+    scenario_require(r, c->count == 195, "complete bytecode case count");
     printf("Module bytecode validation: %zu cases passed\n", c->count);
 }
 

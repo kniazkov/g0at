@@ -48,6 +48,13 @@ check_tables(const bytecode_t *code, const yyjson_val *root, size_t *index) {
         const bytecode_function_t *function = code->functions + i;
         yyjson_val *json = yyjson_arr_get(functions, i);
         yyjson_val *parameters = yyjson_obj_get(json, "parameters");
+        yyjson_val *proof = yyjson_obj_get(json, "parentIndependent");
+        // An omitted field means no proof, never permission. A positive claim
+        // must agree with the validated image for this exact function ID/FUNC.
+        bool proved =
+            (code->instructions[function->instruction].flags & FUNC_FLAG_PARENT_INDEPENDENT) != 0;
+        if ((proof && !yyjson_is_true(proof)) || proved != (proof != NULL))
+            return MODULE_BYTECODE_FUNCTIONS;
         if (number(json, "functionId") != function->id || number(json, "file") != function->file
             || number(json, "instruction") != function->instruction
             || yyjson_arr_size(parameters) != function->parameter_count)

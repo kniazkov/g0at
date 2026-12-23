@@ -121,3 +121,74 @@ const worker = func() {
 к #1023, диагностика `Process.create` — к #1024. Регрессионный тест
 `function parent independence` в `core.unit` проверяет вывод анализатора
 до/после оптимизации независимо от будущих возможностей.
+
+## Transporting the proof to executable functions (#1023)
+
+A compiler emits the positive proof only on the FUNC instruction belonging to
+the bound body proven by the #1022 pass. GOATBC01 instruction flags are zero
+except the known FUNC bit 0. Module manifests mirror that bit with the optional
+`parentIndependent: true` field on the corresponding function ID and instruction.
+The reader rejects an unknown flag, a non-FUNC flag, a non-true field or either
+direction of manifest/image disagreement. Old zero-flag bytecode and manifests
+without the field still execute normally, but never provide proof. Old readers
+reject new proof-bearing artifacts; the unchanged bytecode version intentionally
+does not make an old reader silently accept new metadata. The reserved function
+table word remains zero; no native ABI or pointer is serialized.
+
+FUNC copies this evidence and its code identity into the dynamic function object
+before publishing that object. It is independent of the alias, containing field,
+array, call receiver, native adapter, or observed value. Copying a function's
+code identity within the existing same-VM transfer mechanism preserves its proof.
+The common object query returns false for missing, unknown or unproven metadata,
+non-function objects, builtin values and lazy initializer closures. Normal
+same-VM calls, loads and repeated execution are unchanged.
+
+The compiler evidence and mainHash are consistency checks, not cryptographic
+authentication of authorship. A malicious producer could forge an otherwise
+valid artifact. Future child-process copying must never carry parent lexical
+cells, object addresses or VM pointers across heaps, irrespective of this
+evidence. No Process.create authorization or diagnostics are added here.
+
+The `function proof images` and `function proof modules` cases in `core.unit`
+exercise source, serialized image, validated GBIN, fresh VMs, array/method values,
+copies, nested captures and old artifacts. `integration.module_bytecode`
+covers mismatched bodies, malformed metadata and flags; `native.native_call`
+checks the same positive and negative evidence for native-bound function
+objects.
+
+## Перенос доказательства в исполняемые функции (#1023)
+
+Компилятор записывает положительное доказательство только в инструкцию FUNC
+того тела, для которого проход #1022 его получил. Флаги GOATBC01 равны нулю,
+кроме известного бита 0 у FUNC. Манифест модуля отражает этот бит необязательным
+полем `parentIndependent: true` у соответствующих ID функции и инструкции.
+Читатель отклоняет неизвестные флаги, флаг у другой инструкции, значение поля
+отличное от true и любое несовпадение манифеста и образа. Старый байткод с
+нулевыми флагами и манифест без поля по-прежнему выполняются, но не дают
+доказательства. Старые читатели отвергают новые артефакты с доказательством;
+сохранение номера версии не означает молчаливого согласия старого читателя
+с новыми метаданными. Reserved записи функции остаётся нулевым; ABI и
+указатели не сериализуются.
+
+FUNC переносит это доказательство и идентификатор тела в динамический объект
+функции до публикации объекта. Признак не зависит от псевдонима, поля,
+массива, получателя вызова, нативного адаптера или наблюдаемого значения.
+Копирование идентификатора в существующем механизме переноса внутри одной VM
+сохраняет доказательство. Общий запрос объекта возвращает false при отсутствии
+или неизвестности доказательства, для не-функций, встроенных функций и
+ленивых замыканий инициализации. Обычные вызовы, загрузки и повторное
+исполнение в одной VM не меняются.
+
+Вывод компилятора и mainHash обеспечивают согласованность, но не
+криптографическую аутентификацию автора. Злонамеренный изготовитель может
+подделать формально валидный артефакт. Будущий перенос в дочернюю VM не должен
+переносить ячейки лексического окружения, адреса объектов и указатели
+родителя между кучами независимо от такого доказательства. Разрешение
+запуска и диагностика Process.create здесь не реализованы.
+
+Тесты `function proof images` и `function proof modules` в `core.unit`
+проверяют исходник, сохранённый образ, валидированный GBIN, новые VM,
+значения в массиве/методе, копии, вложенные захваты и старые артефакты.
+`integration.module_bytecode` покрывает несовпадение тел, неверные поля и
+флаги; `native.native_call` проверяет тот же положительный и отрицательный
+признак у объектов функций с нативными привязками.

@@ -23,6 +23,14 @@
 #define BYTECODE_VERSION 1u
 #define BYTECODE_HEADER_SIZE 64u
 
+/** @brief Compiler evidence on the exact FUNC instruction; zero is unproven.
+ * No other opcode accepts this bit. Unknown bits invalidate the image. The
+ * function-table reserved word remains zero.
+ */
+enum {
+    FUNC_FLAG_PARENT_INDEPENDENT = 1u
+};
+
 typedef struct {
     uint8_t opcode, flags;
     uint16_t arg0;

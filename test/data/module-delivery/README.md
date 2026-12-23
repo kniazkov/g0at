@@ -17,8 +17,23 @@ The producer checks explicitly use `--optimize none`, matching the original
 module compiler. Unified source compilation now defaults to optimization; its
 optimized bytecode is not expected to match these unoptimized frozen hashes:
 
-- Portable main hash: `59bb99cc5e4d7c5ffa26b79b685cb7d98c778da0ed01a99ac7ba06ec8d5ba40a`.
-- Bytecode SHA-256: `f797ece3896908d80566cf08c7ab39bd3d5f20509c6e71b14307d359d0a1293a`.
+- Portable main hash: `b28fefd36beffe46af6441799d3e0f21b96268ab629afdde7bc7f500ec4b0bad`.
+- Bytecode SHA-256: `913fe99eaabdbcd49b7c2d869813a3fb0139430ffffe9a741da5d6025ed31769`.
+
+Issue #1023 transports verified parent-independence proofs in both the FUNC
+flag and function metadata, even with `--optimize none`. These bytes and the
+recursively pinned dependency identities participate in `mainHash`. The new
+required/off/auto producer goldens match each other. Independently computing
+SHA-256 over the specified canonical metadata projection and exact bytecode
+reproduces the new identities for both leaf versions, middle and delivery.
+Removing only bit 0 from the proven FUNC instructions (leaf 1/2: 1, middle:
+15, delivery: 8), removing their matching `parentIndependent: true` members,
+and recomputing dependency pins in dependency order reproduces the old pair:
+main hash `59bb99cc5e4d7c5ffa26b79b685cb7d98c778da0ed01a99ac7ba06ec8d5ba40a`
+and bytecode SHA-256 `f797ece3896908d80566cf08c7ab39bd3d5f20509c6e71b14307d359d0a1293a`.
+This is a proof-bearing compiler-output change; original source/descriptor
+bytes, expected program output, and frozen independent format-v1 vectors are
+unchanged. The earlier pair remains historical producer identity evidence.
 
 Issue #1084 adds optional typed analysis evidence to newly built modules;
 portable metadata (including dependency pins) changes, but bytecode, the

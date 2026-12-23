@@ -708,8 +708,18 @@ object_t *create_function_object(process_t *process,
                                  native_function_descriptor_t *native_function,
                                  bool native_disabled);
 
-/** @brief Attach the separately assigned, module-local function code identity. */
-void set_function_code_identity(object_t *function, uint32_t function_id);
+/** @brief Attach the validated body identity and its compiler proof before publication.
+ * A zero identity cannot supply proof. Native specialization does not replace
+ * this body identity. Only FUNC construction and copying an existing identity
+ * may set positive evidence.
+ */
+void set_function_code_identity(object_t *function, uint32_t function_id, bool parent_independent);
+
+/** @brief Common fail-closed query for a function value (entry, method or argument).
+ * False for non-functions, lazy initializers, built-in values and old/unproved
+ * dynamic function metadata. This does not transfer or authorize execution.
+ */
+bool object_function_has_parent_independence(const object_t *function);
 
 /** @brief Macro to declare a getter function for a static object. */
 #define DECLARE_STATIC_OBJECT(name) object_t *get_##name();

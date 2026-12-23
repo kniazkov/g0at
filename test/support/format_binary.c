@@ -90,7 +90,7 @@ bool format_binary_check(const unsigned char *data, size_t size, char *error, si
         const unsigned char *p = data + oi + 8 * (size_t)i;
         unsigned op = p[0], a = p[2] | (unsigned)p[3] << 8;
         uint32_t b = u32(p + 4);
-        REQUIRE(op <= 76 && p[1] == 0, "opcode/flags");
+        REQUIRE(op <= 76 && (p[1] == 0 || (op == 47 && p[1] == 1)), "opcode/flags");
         if (op == 2 || op == 5 || op == 75 || op == 76)
             REQUIRE(a == 0 && b == 0, "unused operands");
         if (op == 3 || op == 4 || op == 28 || op == 29 || op == 54 || op == 61 || op == 65
@@ -313,6 +313,10 @@ static bool check_parts(yyjson_mut_val *v,
         REQUIRE(ins < ni && data[oi + 8 * (size_t)ins] == 47 && u32(p + 12) < ni
                     && u32(p + 28) == 0,
                 "function record");
+        yyjson_mut_val *proof = GET(f, "parentIndependent");
+        REQUIRE((!proof || yyjson_mut_is_true(proof))
+                    && (proof != NULL) == (data[oi + 8 * (size_t)ins + 1] == 1),
+                "binary/JSON parent independence");
     }
     for (uint32_t i = 0; i < ni; ++i) {
         const unsigned char *p = data + oi + 8 * (size_t)i;

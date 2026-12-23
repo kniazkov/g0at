@@ -195,6 +195,10 @@ static void check_module_dispatch_identity(unsigned receiver_case) {
         field_cell_t *function =
             get_own_field_cell(module_file_scope(module_files_main(modules[i])), function_name);
         assert(function);
+        // Native receiver independence and child-process capture independence
+        // are distinct: the helper in case 4 is a parent lexical dependency.
+        assert(object_function_has_parent_independence(function->object)
+               == (receiver_case == 1 || receiver_case == 3));
         context_t *caller = thread->context;
         size_t stack_size = thread->data_stack->size;
         push_object_onto_stack(thread->data_stack, get_static_integer_object(9));

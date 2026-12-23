@@ -1,0 +1,219 @@
+/** @file test_function_proof.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Compiler proof transport through legacy and packaged executable bodies.
+ */
+#include "test_function_proof.h"
+
+#include "analysis/analysis.h"
+#include "analysis_test_support.h"
+#include "cli/options.h"
+#include "codegen/linker.h"
+#define GOAT_NATIVE_OK GOAT_MODULE_NATIVE_OK
+#include "common/module_compilation.h"
+#include "module/module_hash.h"
+#include "vm/module_writer.h"
+#undef GOAT_NATIVE_OK
+#include "lib/memory/allocate.h"
+#include "model/context.h"
+#include "model/module_files.h"
+#include "model/process.h"
+#include "model/thread.h"
+#include "model/transfer.h"
+#include "test_macro.h"
+#include "vm/vm.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static void deferred(node_t *node, code_builder_t *code, data_builder_t *data) {
+    if (node->vtbl->type == NODE_FUNCTION_OBJECT)
+        generate_deferred_bytecode_from_node(node, code, data);
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        deferred(get_node_child(node, i), code, data);
+}
+
+/** Drop all AST storage before reading or executing the image. */
+static bytecode_t *compile_source(const gchar_t *source) {
+    arena_t *arena = create_arena(16);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root =
+        parse_analysis_test_program(&memory, (string_value_t){source, STRLEN(source), false});
+    options_t *options = create_options();
+    options->optimization_level = OPTIMIZATION_NONE;
+    bytecode_t *image = NULL;
+    if (root && !analyze(root, &memory, options, NULL)) {
+        code_builder_t *code = create_code_builder();
+        data_builder_t *data = create_data_builder();
+        generate_bytecode_from_node(root, code, data);
+        deferred(root, code, data);
+        image = link_code_and_data(code, data);
+        destroy_code_builder(code);
+        destroy_data_builder(data);
+    }
+    destroy_options(options);
+    destroy_arena(arena);
+    return image;
+}
+
+static object_t *property(process_t *process, object_t *scope, const gchar_t *name) {
+    object_t *key = create_string_object(process, (string_value_t){name, STRLEN(name), false});
+    object_t *result = get_object_property(scope, key);
+    DECREF(key);
+    return result;
+}
+
+/** Every value is borrowed from the live VM. No proof is inferred from a
+ * callable name, native descriptor, enclosing function or a previous object. */
+static bool check_values(process_t *process, object_t *scope, bool proved) {
+    object_t *safe = property(process, scope, U"safe");
+    object_t *make = property(process, scope, U"make");
+    object_t *values = property(process, scope, U"values");
+    ASSERT(safe && make && values);
+    ASSERT(object_function_has_parent_independence(safe) == proved);
+    ASSERT(object_function_has_parent_independence(make) == proved);
+    object_array_t items = get_array_elements(values);
+    ASSERT(items.size == 2 && items.items[0] == safe);
+    ASSERT(object_function_has_parent_independence(items.items[0]) == proved);
+    ASSERT(!object_function_has_parent_independence(items.items[1]));
+    ASSERT(object_function_has_parent_independence(property(process, scope, U"method")) == proved);
+    ASSERT(object_function_has_parent_independence(property(process, scope, U"copied")) == proved);
+    object_t *answer = property(process, scope, U"answer");
+    ASSERT(answer && is_integer_object(answer) && get_object_integer_value(answer).value == 5);
+    ASSERT(!object_function_has_parent_independence(answer));
+    ASSERT(!object_function_has_parent_independence(NULL));
+
+    // This existing same-VM transfer constructor clones code identity; it is
+    // not the future child copier and does not grant access to a parent VM.
+    object_t *safe_copy = create_transferred_function(process, safe);
+    object_t *captured_copy = create_transferred_function(process, items.items[1]);
+    ASSERT(safe_copy && captured_copy);
+    ASSERT(object_function_has_parent_independence(safe_copy) == proved);
+    ASSERT(!object_function_has_parent_independence(captured_copy));
+    DECREF(safe_copy);
+    DECREF(captured_copy);
+    return true;
+}
+
+static unsigned char *old_image(const bytecode_t *code) {
+    unsigned char *copy = ALLOC(code->buffer_size);
+    memcpy(copy, code->buffer, code->buffer_size);
+    size_t offset = (const unsigned char *)code->instructions - (const unsigned char *)code->buffer;
+    for (size_t i = 0; i < code->instructions_count; ++i)
+        if (code->instructions[i].opcode == FUNC)
+            copy[offset + i * sizeof(instruction_t) + 1] = 0;
+    return copy;
+}
+
+bool test_function_proof_images() {
+    bytecode_t *source =
+        compile_source(U"var make=func(x){return func(){return x;};};"
+                       U"var safe=func(x){return x;};var values=[safe,make(5)];"
+                       U"var holder={public method=safe;};var method=holder.method;"
+                       U"var copied=safe.clone();var answer=values[1]();");
+    ASSERT(source && source->function_count == 3);
+    size_t positive = 0;
+    for (size_t i = 0; i < source->function_count; ++i)
+        positive += source->instructions[source->functions[i].instruction].flags
+                    == FUNC_FLAG_PARENT_INDEPENDENT;
+    ASSERT(positive == 2);
+    string_value_t dump = bytecode_to_text(source);
+    ASSERT(STRSTR(dump.data, U"00000001") && STRSTR(dump.data, U"00000000"));
+    FREE_STRING(dump);
+    // Run compiler output, a serialized/reloaded copy and an old zero-flag image.
+    bytecode_t *reloaded = decode_bytecode_image(source->buffer, source->buffer_size);
+    unsigned char *legacy = old_image(source);
+    bytecode_t *old = decode_bytecode_image(legacy, source->buffer_size);
+    FREE(legacy);
+    ASSERT(reloaded && old);
+    bytecode_t *images[] = {source, reloaded, old};
+    for (size_t i = 0; i < sizeof(images) / sizeof(*images); ++i) {
+        process_t *process = create_process();
+        ASSERT(!run(process, images[i]));
+        ASSERT(check_values(process, process->main_thread->context->data, i != 2));
+        destroy_process(process);
+        free_bytecode(images[i]);
+    }
+    return true;
+}
+
+/* Strip the optional metadata and its corresponding flags together to construct
+ * the exact legacy representation, not a deliberately inconsistent module. */
+static yyjson_doc *legacy_metadata(const yyjson_doc *source, const void *image, size_t size) {
+    yyjson_mut_doc *doc = yyjson_doc_mut_copy((yyjson_doc *)source, NULL);
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(doc);
+    yyjson_mut_val *function;
+    size_t i, count;
+    yyjson_mut_arr_foreach(yyjson_mut_obj_get(root, "functions"), i, count, function)
+        yyjson_mut_obj_remove_key(function, "parentIndependent");
+    yyjson_doc *metadata = yyjson_mut_doc_imut_copy(doc, NULL);
+    char hash[GOAT_MODULE_HASH_HEX_SIZE];
+    bool success = metadata && !goat_module_main_hash(metadata, image, size, hash);
+    yyjson_doc_free(metadata);
+    if (success)
+        success =
+            yyjson_mut_obj_put(root, yyjson_mut_str(doc, "mainHash"), yyjson_mut_strcpy(doc, hash));
+    yyjson_doc *result = success ? yyjson_mut_doc_imut_copy(doc, NULL) : NULL;
+    yyjson_mut_doc_free(doc);
+    return result;
+}
+
+bool test_function_proof_modules() {
+    char text[] = "external make=func(x){return func(){return x;};};"
+                  "external safe=func(x){return x;};external values=[safe,make(5)];"
+                  "external holder={public method=safe;};external method=holder.method;"
+                  "external copied=safe.clone();external answer=values[1]();";
+    module_source_t file = {.path = "proof.goat",
+                            .name = "proof.goat",
+                            .source = text,
+                            .length = strlen(text)};
+    module_sources_t sources = {.files = &file, .count = 1};
+    module_compilation_t *module = NULL;
+    module_compilation_error_t error = {0};
+    ASSERT(compile_module_sources(&sources, &module, &error));
+    const yyjson_val *root = yyjson_doc_get_root(module->metadata);
+    yyjson_val *functions = yyjson_obj_get(root, "functions"), *function;
+    size_t i, count, positive = 0;
+    yyjson_arr_foreach(functions, i, count, function) positive +=
+        yyjson_is_true(yyjson_obj_get(function, "parentIndependent"));
+    ASSERT(count == 3 && positive == 2);
+
+    unsigned char *old = old_image(module->code);
+    yyjson_doc *older = legacy_metadata(module->metadata, old, module->code->buffer_size);
+    ASSERT(older);
+    for (size_t variant = 0; variant < 2; ++variant) {
+        module_writer_input_t input = {
+            .metadata = variant ? older : module->metadata,
+            .bytecode = {variant ? old : module->code->buffer, module->code->buffer_size}};
+        module_writer_error_t write_error = {0};
+        void *archive = NULL;
+        size_t size = 0;
+        ASSERT(!module_write_memory(&input, NULL, &archive, &size, &write_error));
+        clear_module_writer_error(&write_error);
+        // Reload an actual GBIN through the production validator independently
+        // of the compiler's in-memory image or native specialization state.
+        validated_module_t *validated = NULL;
+        module_validation_result_t status =
+            validate_module(archive, size, "proof.gbin", NULL, &validated);
+        free_module_writer_bytes(archive);
+        ASSERT(!status.status && validated);
+        const bytecode_t *image = validated_module_bytecode(validated);
+        const yyjson_doc *manifest =
+            goat_module_container_metadata(validated_module_container(validated));
+        // Two fresh VMs make the same decision from the immutable artifact.
+        for (size_t attempt = 0; attempt < 2; ++attempt) {
+            process_t *process = create_process();
+            module_files_t *files = NULL;
+            ASSERT(create_module_files_from_snapshot(process, manifest, image, &files));
+            module_file_t *entry = module_files_main(files);
+            ASSERT(!run_module_file(process, entry));
+            ASSERT(check_values(process, module_file_scope(entry), !variant));
+            destroy_process(process);
+        }
+        free_validated_module(validated);
+    }
+    yyjson_doc_free(older);
+    FREE(old);
+    free_module_compilation(module);
+    clear_module_compilation_error(&error);
+    return true;
+}

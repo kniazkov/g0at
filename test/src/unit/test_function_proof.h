@@ -1,0 +1,9 @@
+/** @file test_function_proof.h
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Tests for per-function proof metadata transport.
+ */
+#pragma once
+#include <stdbool.h>
+
+bool test_function_proof_images();
+bool test_function_proof_modules();

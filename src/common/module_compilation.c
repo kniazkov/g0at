@@ -761,6 +761,10 @@ static yyjson_doc *metadata(const module_sources_t *sources,
         yyjson_mut_obj_add_uint(doc, function, "functionId", f->id);
         yyjson_mut_obj_add_uint(doc, function, "file", f->file);
         yyjson_mut_obj_add_uint(doc, function, "instruction", f->instruction);
+        // The manifest mirrors exactly the proof bound to this FUNC instruction,
+        // not a name or an abstract value observed for a different body.
+        if (code->instructions[f->instruction].flags & FUNC_FLAG_PARENT_INDEPENDENT)
+            yyjson_mut_obj_add_bool(doc, function, "parentIndependent", true);
         yyjson_mut_obj_add_val(doc, function, "parameters", parameters);
         for (size_t j = 0; j < f->parameter_count; ++j) {
             const data_descriptor_t *vector = code->data_descriptors + f->parameters;
