@@ -49,9 +49,9 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
             free_module_graph(graph);
         return status;
     }
-    // Packaging-only v2 containers deliberately discard extension bytes.
-    // Refuse an entire reachable graph before creating any VM, even when
-    // native specializations are disabled or the extension is never called.
+    // V2 containers retain verified extension bytes, but the execution policy,
+    // binding and loader are not implemented yet. Refuse the entire reachable
+    // graph before creating a VM, even if no extension is called.
     for (size_t i = 0; i < module_graph_node_count(graph); ++i) {
         const validated_module_t *module = module_graph_node(graph, i)->snapshot;
         const yyjson_doc *metadata =

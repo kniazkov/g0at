@@ -255,10 +255,10 @@ pre-existing destination. Native specializations, when requested, retain their
 existing names and are compiled after the complete common identity is known.
 
 Both existing validation passes check the exact extension record names and
-stream CRC/SHA-256 for all declared payloads. At this packing stage extension
-bytes are not retained as accessible runtime data; hash reporting uses the
-native-payload check. Full snapshot retention, integrity diagnostics and
-runtime acceptance are later steps (#1134, #1136, #1138). There is no new
+stream CRC/SHA-256 for all declared payloads. The verified compressed snapshot now retains all extension payloads (#1134),
+without extracting or loading them. Hash reporting uses the native-payload
+check with the exact member path. Runtime acceptance remains later work
+(#1136, #1137, #1138). There is no new
 thread or ownership contract in the extension ABI here. The native-shared
 library variant hashes remain separate from the common mainHash.
 
@@ -270,3 +270,48 @@ variant-only changes versus shared effects, missing/colliding/invalid files,
 CRC-correct tampering and no initializer execution. On Linux the test also
 checks symlink and a sparse oversized file. Windows packaging is exercised by
 hosted CI; no Windows runtime load or cross execution is claimed.
+
+## Verified immutable extension snapshots (#1134)
+
+The container reads every declared library and bundled dependency, including
+variants unavailable on the current host. ZIP layout/type/name uniqueness,
+exact manifest correspondence, CRC and SHA-256 are checked before any
+successful container is exposed. A valid foreign-only archive can be verified
+without making it executable. An absent, extra, case-colliding, malformed or
+CRC-correct but SHA-invalid member is an archive error. The existing
+native-payload diagnostic records the precise extension member; a dedicated
+extension inspection presentation follows #1135.
+
+On successful validation a single owned compressed archive snapshot backs
+ordinary resources **and** extension files (also when there are no ordinary
+resources). The container's C API exposes count, exact full-name
+`goat_module_container_extension_info` and
+`goat_module_container_extension_visit` with bounded chunks. Names are
+case-sensitive, including the group and profile; a different spelling or
+resource namespace cannot resolve to an extension. The payload index uses
+folded order for efficient lookup but verifies exact spelling. An immutable
+container is kept alive by its owner; independent visits can be concurrent
+with separate callback state. Callbacks borrow bytes only during each call.
+There is no filesystem access, extraction, OS loader or executable address.
+The caller's original ZIP buffer is not retained; replacing the archive file
+after validation cannot change the bytes later visited.
+
+The graph validator checks every reachable archive before any executable
+snapshot. The execution guard still rejects extension-containing graphs before
+creating a VM because policy (`--extensions`, #1137), selection and runtime
+binding are not implemented. This issue does not promise execution even when
+extensions are disabled. It introduces no native lifecycle or cancellation
+behavior; verification never calls the extension.
+
+Regression `integration.module_container` creates extension-only and
+resource-coexisting ZIPs independently, tests missing/extra/duplicate/case/path
+and CRC/SHA errors including a large foreign transitive library changed in its
+last byte with CRC recomputed, and overwrites/frees the original buffer and
+replaces the archive before repeated bounded visits. The independent
+canonical identity digests for both metadata projections come from the
+existing empty bytecode vector and framed SHA-256, without changing v1
+vectors. `integration.module_cli.extensions` uses the real SDK stub and
+checks that a corrupted unused foreign-profile payload in a reachable
+dependency is reported before any consumer or initializer output; a load
+sentinel remains absent. Linux local tests verify this behavior; Windows
+hosted CI is required for its runtime-independent acceptance.
