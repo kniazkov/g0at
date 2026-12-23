@@ -31,9 +31,48 @@ enum {
     GOAT_NATIVE_STRING = 3,
     GOAT_NATIVE_BOOL = 4,
     GOAT_NATIVE_CHAR = 5,
-    GOAT_NATIVE_NULL = 6,          ///< Null slot or status-only result. Payload must be zero.
-    GOAT_NATIVE_NUMERIC_RESULT = 7 ///< Entry return contract only; value slots remain I64/F64.
+    GOAT_NATIVE_NULL = 6,           ///< Null slot or status-only result. Payload must be zero.
+    GOAT_NATIVE_NUMERIC_RESULT = 7, ///< Entry return contract only; value slots remain I64/F64.
+    /** @brief Nullable entry contracts, never actual value-slot tags. */
+    GOAT_NATIVE_NULLABLE_I64 = 8,
+    GOAT_NATIVE_NULLABLE_F64 = 9,
+    GOAT_NATIVE_NULLABLE_NUMERIC = 10,
+    GOAT_NATIVE_NULLABLE_BOOL = 11,
+    GOAT_NATIVE_NULLABLE_CHAR = 12,
+    GOAT_NATIVE_NULLABLE_STRING = 13
 };
+
+/** @brief True for one of the six nullable parameter/result contracts. */
+static inline bool goat_native_contract_nullable(uint32_t contract) {
+    return contract >= GOAT_NATIVE_NULLABLE_I64 && contract <= GOAT_NATIVE_NULLABLE_STRING;
+}
+
+/** @brief Checks a concrete slot tag against an entry contract, without reading any payload.
+ * Contract tags are never valid slot tags, even if two contract tags are equal.
+ */
+static inline bool goat_native_contract_accepts(uint32_t contract, uint32_t tag) {
+    if (tag < GOAT_NATIVE_I64 || tag > GOAT_NATIVE_NULL)
+        return false;
+    if (goat_native_contract_nullable(contract) && tag == GOAT_NATIVE_NULL)
+        return true;
+    switch (contract) {
+        case GOAT_NATIVE_NUMERIC_RESULT:
+        case GOAT_NATIVE_NULLABLE_NUMERIC:
+            return tag == GOAT_NATIVE_I64 || tag == GOAT_NATIVE_F64;
+        case GOAT_NATIVE_NULLABLE_I64:
+            return tag == GOAT_NATIVE_I64;
+        case GOAT_NATIVE_NULLABLE_F64:
+            return tag == GOAT_NATIVE_F64;
+        case GOAT_NATIVE_NULLABLE_BOOL:
+            return tag == GOAT_NATIVE_BOOL;
+        case GOAT_NATIVE_NULLABLE_CHAR:
+            return tag == GOAT_NATIVE_CHAR;
+        case GOAT_NATIVE_NULLABLE_STRING:
+            return tag == GOAT_NATIVE_STRING;
+        default:
+            return tag == contract;
+    }
+}
 
 enum {
     GOAT_NATIVE_OK = 0,
@@ -107,6 +146,32 @@ typedef struct goat_native_value_v2_t {
         const goat_native_string_view_v2_t *string;
     } value;
 } goat_native_value_v2_t;
+
+/** @brief Validates the shape of a concrete slot supplied by a trusted native provider.
+ * Borrowed string storage must be readable for its declared lifetime; no pointer ownership
+ * is inferred here. Null always has a canonical zero wire payload, independent of the
+ * inactive value field of a local nullable wrapper.
+ */
+static inline bool goat_native_value_valid(const goat_native_value_v2_t *value) {
+    if (!value || value->reserved)
+        return false;
+    switch (value->type) {
+        case GOAT_NATIVE_I64:
+        case GOAT_NATIVE_F64:
+        case GOAT_NATIVE_CHAR:
+            return true;
+        case GOAT_NATIVE_NULL:
+            return value->value.integer == 0;
+        case GOAT_NATIVE_BOOL:
+            return value->value.boolean <= 1;
+        case GOAT_NATIVE_STRING:
+            return value->value.string
+                   && (value->value.string->data || !value->value.string->length)
+                   && value->value.string->length <= SIZE_MAX / sizeof(gchar_t) - 1;
+        default:
+            return false;
+    }
+}
 
 /** @brief Interpreter service table. Append future services after this memory prefix.
  * struct_size is the size supplied by the host; consumers check the prefix they use.

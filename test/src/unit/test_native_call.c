@@ -151,6 +151,168 @@ static bool unproved_native_image(void) {
     return true;
 }
 
+/** @brief All six contracts accept only their concrete slot set; direct ABI calls also
+ * reject malformed payloads without publishing a result. */
+static bool nullable_direct(void) {
+    const goat_native_string_view_v2_t empty = {NULL, 0};
+    const goat_native_string_view_v2_t malformed_string = {NULL, 1};
+    const goat_native_value_v2_t present[] = {
+        {.type = GOAT_NATIVE_I64, .value.integer = 7},
+        {.type = GOAT_NATIVE_F64, .value.real = 2.5},
+        {.type = GOAT_NATIVE_I64, .value.integer = 9007199254740993LL},
+        {.type = GOAT_NATIVE_BOOL, .value.boolean = 1},
+        {.type = GOAT_NATIVE_CHAR, .value.character = 'A'},
+        {.type = GOAT_NATIVE_STRING, .value.string = &empty},
+    };
+    const uint32_t contracts[] = {
+        GOAT_NATIVE_NULLABLE_I64,
+        GOAT_NATIVE_NULLABLE_F64,
+        GOAT_NATIVE_NULLABLE_NUMERIC,
+        GOAT_NATIVE_NULLABLE_BOOL,
+        GOAT_NATIVE_NULLABLE_CHAR,
+        GOAT_NATIVE_NULLABLE_STRING,
+    };
+    const goat_native_value_v2_t absent = {.type = GOAT_NATIVE_NULL};
+    const goat_native_value_v2_t sentinel = {.type = GOAT_NATIVE_I64, .value.integer = -71};
+    int64_t before = calls();
+    for (size_t i = 0; i < sizeof(contracts) / sizeof(*contracts); ++i) {
+        const goat_native_entry_v2_t *entry = get_native_library_entry(library, 12 + i);
+        ASSERT(entry && entry->return_type == contracts[i]
+               && entry->parameter_types[0] == contracts[i]);
+        for (uint32_t tag = 0; tag <= GOAT_NATIVE_NULLABLE_STRING + 1; ++tag) {
+            bool expected = tag == GOAT_NATIVE_NULL || tag == present[i].type
+                            || (i == 2 && tag == GOAT_NATIVE_F64);
+            ASSERT(goat_native_contract_accepts(contracts[i], tag) == expected);
+        }
+        goat_native_value_v2_t result = sentinel;
+        ASSERT(test_invoke(entry->invoke, GOAT_NATIVE_ABI_VERSION, 1, &absent, &result)
+               == GOAT_NATIVE_OK);
+        ASSERT(result.type == GOAT_NATIVE_NULL && goat_native_value_valid(&result));
+        ASSERT(test_invoke(entry->invoke, GOAT_NATIVE_ABI_VERSION, 1, present + i, &result)
+               == GOAT_NATIVE_OK);
+        ASSERT(result.type == present[i].type && goat_native_value_valid(&result));
+        switch (result.type) {
+            case GOAT_NATIVE_I64:
+                ASSERT(result.value.integer == present[i].value.integer);
+                break;
+            case GOAT_NATIVE_F64:
+                ASSERT(result.value.real == 2.5);
+                break;
+            case GOAT_NATIVE_BOOL:
+                ASSERT(result.value.boolean == 1);
+                break;
+            case GOAT_NATIVE_CHAR:
+                ASSERT(result.value.character == 'A');
+                break;
+            case GOAT_NATIVE_STRING:
+                ASSERT(result.value.string == &empty);
+                break;
+            default:
+                return false;
+        }
+        const goat_native_value_v2_t invalid[] = {
+            {.type = GOAT_NATIVE_NULL, .reserved = 1},
+            {.type = GOAT_NATIVE_NULL, .value.integer = 1},
+            {.type = contracts[i]},
+        };
+        for (size_t j = 0; j < sizeof(invalid) / sizeof(*invalid); ++j) {
+            result = sentinel;
+            ASSERT(test_invoke(entry->invoke, GOAT_NATIVE_ABI_VERSION, 1, invalid + j, &result)
+                   != GOAT_NATIVE_OK);
+            ASSERT(result.type == sentinel.type && result.value.integer == -71);
+        }
+        if (i == 3 || i == 5) {
+            goat_native_value_v2_t bad =
+                i == 3 ? (goat_native_value_v2_t){.type = GOAT_NATIVE_BOOL, .value.boolean = 2}
+                       : (goat_native_value_v2_t){.type = GOAT_NATIVE_STRING,
+                                                  .value.string = &malformed_string};
+            ASSERT(test_invoke(entry->invoke, GOAT_NATIVE_ABI_VERSION, 1, &bad, &result)
+                   == GOAT_NATIVE_BAD_REQUEST);
+            ASSERT(result.type == sentinel.type && result.value.integer == -71);
+        }
+        if (i == 2) {
+            ASSERT(test_invoke(entry->invoke, GOAT_NATIVE_ABI_VERSION, 1, present + 1, &result)
+                   == GOAT_NATIVE_OK);
+            ASSERT(result.type == GOAT_NATIVE_F64 && result.value.real == 2.5);
+        }
+    }
+    ASSERT(calls() == before + 13);
+    return true;
+}
+
+/** @brief The same unoptimized bytecode is the oracle before manual legacy binding. */
+static bool nullable_vm(void) {
+    const gchar_t *source =
+        U"var i=func(x){return x;};var r=func(x){return x;};var n=func(x){return x;};"
+        U"var b=func(x){return x;};var c=func(x){return x;};var s=func(x){return x;};"
+        U"var a=func(x){return x;};"
+        U"var iv=i(7);var rv=r(2.5);var ni=n(9007199254740993);var nr=n(2.5);"
+        U"var bv=b(true);var cv=c('A');var sv=s(\"\");"
+        U"var iz=i(null);var rz=r(null);var nz=n(null);var bz=b(null);var cz=c(null);"
+        U"var sz=s(null);var mismatch=i(true);var ambiguous=a(null);var concrete=a(7);"
+        U"var unique=a(2.5);";
+    for (unsigned native = 0; native < 2; ++native) {
+        bytecode_t *code = compile(source);
+        ASSERT(code);
+        if (native)
+            for (size_t id = 0; id < 7; ++id)
+                ASSERT(bind_function(code, id, 10 + id));
+        process_t *proc = create_process();
+        int64_t before = calls();
+        ASSERT(!run(proc, code));
+        ASSERT(calls() == before + 14 * native);
+        ASSERT(proc->main_thread->native_attempts == 14 * native
+               && proc->main_thread->native_successes == 14 * native
+               && !proc->main_thread->native_retries);
+        ASSERT(integer_variable(proc, U"iv", 7) && integer_variable(proc, U"ni", 9007199254740993LL)
+               && integer_variable(proc, U"concrete", 7));
+        const gchar_t *const real_names[] = {U"rv", U"nr", U"unique"};
+        for (size_t i = 0; i < 3; ++i) {
+            object_t *value = variable(proc, real_names[i]);
+            ASSERT(is_real_object(value) && get_object_real_value(value).value == 2.5);
+        }
+        ASSERT(variable(proc, U"bv") == get_boolean_object(true)
+               && variable(proc, U"mismatch") == get_boolean_object(true));
+        object_t *character = variable(proc, U"cv");
+        ASSERT(is_character_object(character) && get_object_integer_value(character).value == 'A');
+        object_t *string = variable(proc, U"sv");
+        ASSERT(string && string->vtbl->type == TYPE_STRING
+               && convert_object_to_string(string).length == 0);
+        const gchar_t *const null_names[] =
+            {U"iz", U"rz", U"nz", U"bz", U"cz", U"sz", U"ambiguous"};
+        for (size_t i = 0; i < sizeof(null_names) / sizeof(*null_names); ++i)
+            ASSERT(variable(proc, null_names[i]) == get_null_object());
+        free_bytecode(code);
+        destroy_process(proc);
+    }
+    return true;
+}
+
+static bool nullable_failure_terminal(void) {
+    for (unsigned mode = 0; mode < 7; ++mode) {
+        gchar_t source[160];
+        SNPRINTF(source,
+                 160,
+                 U"var f=func(n){throw 123;};var caught=false;"
+                 U"try{f(%u);}catch(e){caught=true;}",
+                 mode);
+        bytecode_t *code = compile(source);
+        ASSERT(code && bind_function(code, 0, mode < 5 ? 17 : mode + 13));
+        process_t *proc = create_process();
+        int64_t before = calls();
+        ASSERT(run(proc, code) != 0 && calls() == before + 1);
+        thread_t *thread = proc->main_thread;
+        ASSERT(thread->native_attempts == 1 && !thread->native_successes
+               && !thread->native_retries);
+        ASSERT(thread->native_status
+               == (mode == 4 ? GOAT_NATIVE_EXTERNAL_ERROR : GOAT_NATIVE_BAD_REQUEST));
+        ASSERT(!thread->exception.value);
+        free_bytecode(code);
+        destroy_process(proc);
+    }
+    return true;
+}
+
 static bool exact_types(void) {
     bytecode_t *code =
         compile(U"var f=func(n){return n;};var g=func(a,b){return a-b;};"
@@ -865,6 +1027,9 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"FUNC metadata validation and unchanged serialized bytes", metadata},
         {"legacy image native binding never grants missing parent proof", unproved_native_image},
         {"exact numeric signatures and mixed argument order", exact_types},
+        {"all six nullable contracts and direct malformed slots", nullable_direct},
+        {"nullable legacy VM tags and ambiguous pre-entry fallback", nullable_vm},
+        {"nullable malformed result is terminal after effect", nullable_failure_terminal},
         {"missing, nonnumeric and unavailable signatures fall back", fallback},
         {"evaluation order, extras, aliases, rebinding and builtins", evaluation_and_identity},
         {"actual payload preserves extras and null; unsupported extras fall back",
