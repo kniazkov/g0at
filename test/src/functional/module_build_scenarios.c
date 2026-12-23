@@ -832,7 +832,17 @@ static void verify_nullable_summary_wire(scenario_run_t *r, configuration_t *c, 
     build(r, c, p, "auto", "descriptor", c->compiler, true);
     bytes_t candidate = read_bytes(r, p.output);
     yyjson_val *candidate_meta = metadata(r, candidate);
-    no_native(r, candidate_meta);
+    yyjson_val *variants = yyjson_obj_get(candidate_meta, "native");
+    REQUIRE(yyjson_arr_size(variants) == 1);
+    yyjson_val *specs = yyjson_obj_get(yyjson_arr_get(variants, 0), "specializations");
+    REQUIRE(yyjson_arr_size(specs) == 6);
+    /* The result contract is native metadata, not a change to ValueFacts. */
+    for (size_t i = 0; i < yyjson_arr_size(specs); ++i) {
+        yyjson_val *sig = yyjson_obj_get(yyjson_arr_get(specs, i), "signature");
+        REQUIRE(!strncmp(field(r, sig, "result"), "nullable", 8));
+    }
+    REQUIRE(yyjson_equals(yyjson_obj_get(meta, "functions"),
+                          yyjson_obj_get(candidate_meta, "functions")));
     REQUIRE(!strcmp(field(r, meta, "mainHash"), field(r, candidate_meta, "mainHash")));
     equal(r,
           "nullable analysis bytecode identity",

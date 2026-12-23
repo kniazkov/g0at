@@ -37,7 +37,8 @@ c_generated_expression_t c_comparison(const node_t *node, c_generation_context_t
     bool right_number = right.type == C_VALUE_INT64 || right.type == C_VALUE_DOUBLE;
     bool same_domain = (left_number && right_number) || left.type == right.type;
     bool equality = node->vtbl->type == NODE_EQUAL || node->vtbl->type == NODE_NOT_EQUAL;
-    if (!c_type_name(left.type) || !c_type_name(right.type)
+    if (!c_type_name(left.type) || !c_type_name(right.type) || c_is_nullable(left.type)
+        || c_is_nullable(right.type)
         || (same_domain && !numeric(left.type) && left.type != C_VALUE_BOOL)
         || (!same_domain && !equality)
         || c_generation_expression_type(context, node) != C_VALUE_BOOL) {

@@ -121,7 +121,7 @@ static function_summary_t *call_target(const node_t *site,
         while (i < s->parameter_count && s->parameter_types[i] == function_summary_type(args[i]))
             i++;
         if (i == s->parameter_count && s->status == FUNCTION_ANALYZED
-            && c_result_supported(classify_c_result_type(s->return_type->type)))
+            && c_result_supported(classify_c_result(s->return_type)))
             return s;
     }
     return NULL;
@@ -214,7 +214,7 @@ static bool refine_returns(function_call_graph_t *graph, size_t max_iterations) 
             bool incomplete = false;
             const lattice_element_t *value =
                 evaluate_function_c_signature(s, &context, &incomplete);
-            if (!incomplete && c_result_supported(classify_c_result_type(value->type))) {
+            if (!incomplete && c_result_supported(classify_c_result(value))) {
                 s->return_type = value;
                 s->status = FUNCTION_ANALYZED;
                 changed = true;
@@ -235,6 +235,7 @@ static bool check_body(function_call_graph_t *graph, function_summary_t *summary
     summary->c_expressions = context.head;
     summary->c_calls = context.calls;
     return !incomplete && result->type == summary->return_type->type
+           && classify_c_result(result) == classify_c_result(summary->return_type)
            && c_body_node_supported(get_node_child(summary->function, 1), &context);
 }
 

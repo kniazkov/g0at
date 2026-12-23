@@ -107,7 +107,7 @@ static void dependencies(c_module_t *module, arena_t *arena, c_module_function_t
         const c_module_function_t *target = c_module_find(module, call->target);
         /* A snapshot must agree with the selected definition before binding. */
         if (target
-            && (target->summary->return_type->type != call->target->return_type->type
+            && (!c_same_result(target->summary->return_type, call->target->return_type)
                 || target->summary->effects != call->target->effects
                 || (target->summary->effects & ~entry->summary->effects)))
             target = NULL;

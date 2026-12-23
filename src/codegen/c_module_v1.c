@@ -26,13 +26,19 @@
 #include <string.h>
 
 static const char *kind(c_value_type_t type) {
-    return type == C_VALUE_INT64     ? "integer"
-           : type == C_VALUE_BOOL    ? "boolean"
-           : type == C_VALUE_CHAR    ? "character"
-           : type == C_VALUE_NULL    ? "null"
-           : type == C_VALUE_NUMERIC ? "numeric"
-           : type == C_VALUE_STRING  ? "string"
-                                     : "real";
+    return type == C_VALUE_INT64              ? "integer"
+           : type == C_VALUE_BOOL             ? "boolean"
+           : type == C_VALUE_CHAR             ? "character"
+           : type == C_VALUE_NULL             ? "null"
+           : type == C_VALUE_NUMERIC          ? "numeric"
+           : type == C_VALUE_STRING           ? "string"
+           : type == C_VALUE_NULLABLE_INT64   ? "nullableInteger"
+           : type == C_VALUE_NULLABLE_DOUBLE  ? "nullableReal"
+           : type == C_VALUE_NULLABLE_NUMERIC ? "nullableNumeric"
+           : type == C_VALUE_NULLABLE_BOOL    ? "nullableBoolean"
+           : type == C_VALUE_NULLABLE_CHAR    ? "nullableCharacter"
+           : type == C_VALUE_NULLABLE_STRING  ? "nullableString"
+                                              : "real";
 }
 
 static bool emitted(const c_module_output_t *output, const c_module_function_t *entry) {

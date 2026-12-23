@@ -14,6 +14,7 @@
 #include "yyjson.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define REQUIRE(x) scenario_require(r, (x), #x)
@@ -280,12 +281,21 @@ static void verify_retry(scenario_run_t *r,
                          const char *archive,
                          const char *bound,
                          const char *attempts,
-                         const char *succeeded) {
+                         const char *succeeded,
+                         const char *expected) {
     const char *root = scenario_work_directory(scenario_run_context(r));
     size_t size;
     const char *reference[] = {c->goat, "--native", "off", "--optimize", "none", path, NULL};
     scenario_command_result_t vm = command(r, c->goat, reference);
     REQUIRE(vm.exit_code == 0 && vm.out_size);
+    if (expected)
+        scenario_require_bytes(r,
+                               "VM reference stdout",
+                               expected,
+                               strlen(expected),
+                               vm.out,
+                               vm.out_size,
+                               true);
     const char *compile[] = {c->goat, "--compile", "--native", "required", path, NULL};
     REQUIRE(command(r, c->goat, compile).exit_code == 0);
     const char *binary = language_join(r, root, archive);
@@ -325,9 +335,71 @@ static void null_result(scenario_run_t *r, void *arg) {
     REQUIRE(generated.exit_code == 0);
     const char *code = text(r, generated.out, generated.out_size);
     REQUIRE(strstr(code, "g_status = g_f1_(g_context, 0, 0);"));
-    REQUIRE(!strstr(code, "g_out") && !strstr(code, "&output"));
-    REQUIRE(!strstr(code, "g_f5_"));
-    verify_retry(r, c, path, "null.gbin", "bound=7", "attempts=6", "succeeded=5");
+    /* Pure-null functions still have a status-only signature and adapter call. */
+    const char *pure_null[] = {"g_f1_", "g_f2_", "g_f3_", "g_f4_", "g_f7_"};
+    for (size_t i = 0; i < sizeof(pure_null) / sizeof(*pure_null); i++) {
+        const char *signature = strstr(code, pure_null[i]);
+        REQUIRE(signature
+                && strstr(signature,
+                          "(const goat_native_context_v2_t *, uint32_t, "
+                          "const goat_native_value_v2_t *);")
+                       == signature + strlen(pure_null[i]));
+        char adapter[96];
+        int length = snprintf(adapter,
+                              sizeof(adapter),
+                              "uint32_t status = %s(g_context, count, args);",
+                              pure_null[i]);
+        REQUIRE(length > 0 && (size_t)length < sizeof(adapter) && strstr(code, adapter));
+    }
+    REQUIRE(strstr(code,
+                   "g_f6_i_(const goat_native_context_v2_t *, uint32_t, "
+                   "const goat_native_value_v2_t *, int64_t);"));
+    REQUIRE(strstr(code,
+                   "g_f8_i_(const goat_native_context_v2_t *, uint32_t, "
+                   "const goat_native_value_v2_t *, int64_t);"));
+    REQUIRE(
+        strstr(code, "uint32_t status = g_f6_i_(g_context, count, args, args[0].value.integer);"));
+    REQUIRE(
+        strstr(code, "uint32_t status = g_f8_i_(g_context, count, args, args[0].value.integer);"));
+
+    /* maybe() is not pure-null: it has exactly one nullable integer output slot. */
+    REQUIRE(strstr(code,
+                   "g_f5_b_(const goat_native_context_v2_t *, uint32_t, "
+                   "const goat_native_value_v2_t *, bool, native_nullable_integer_t *);"));
+    REQUIRE(
+        strstr(code,
+               "*g_out = (native_nullable_integer_t){.has_value = true, .value = INT64_C(7)};"));
+    REQUIRE(strstr(code, "*g_out = (native_nullable_integer_t){.has_value = false};"));
+    const char *nullable_body =
+        strstr(code, "uint32_t g_f5_b_(const goat_native_context_v2_t *g_context");
+    const char *next_body = nullable_body ? strstr(nullable_body, "uint32_t g_f6_i_") : NULL;
+    REQUIRE(nullable_body && next_body);
+    size_t slots = 0;
+    for (const char *slot = strstr(code, "g_out"); slot;
+         slot = strstr(slot + strlen("g_out"), "g_out")) {
+        REQUIRE(slot >= nullable_body && slot < next_body);
+        slots++;
+    }
+    REQUIRE(slots == 3); /* Declaration plus value and null stores, nowhere else. */
+    REQUIRE(strstr(code, "native_nullable_integer_t output;"));
+    REQUIRE(strstr(
+        code,
+        "uint32_t status = g_f5_b_(g_context, count, args, args[0].value.boolean, &output);"));
+    const char *output = strstr(code, "&output");
+    REQUIRE(output && !strstr(output + strlen("&output"), "&output"));
+    REQUIRE(strstr(code, "if (!output.has_value) {"));
+    REQUIRE(strstr(code, "value = (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};"));
+    REQUIRE(strstr(code, "value.type = GOAT_NATIVE_I64;"));
+    REQUIRE(strstr(code, "value.value.integer = output.value;"));
+    /* Both maybe branches now execute natively; the nested-limit retry remains exactly once. */
+    verify_retry(r,
+                 c,
+                 path,
+                 "null.gbin",
+                 "bound=8",
+                 "attempts=8",
+                 "succeeded=7",
+                 "null\nnull\nnull\nnull\n7\nnull\nnull\nnull\n");
 }
 
 /** A nested string failure after allocation reaches catch and leaves the next call clean. */
@@ -341,7 +413,7 @@ static void nested_range(scenario_run_t *r, void *arg) {
                       language_join(r, c->fixtures, "module-dispatch-consistency/range.goat"),
                       &size);
     language_write(r, path, source, size);
-    verify_retry(r, c, path, "range.gbin", "bound=3", "attempts=2", "succeeded=1");
+    verify_retry(r, c, path, "range.gbin", "bound=3", "attempts=2", "succeeded=1", NULL);
 }
 
 int main(int argc, char **argv) {

@@ -31,6 +31,64 @@ c_value_type_t classify_c_value_type(lattice_type_t type) {
     return C_VALUE_UNSUPPORTED;
 }
 
+c_value_type_t c_nullable_payload(c_value_type_t type) {
+    switch (type) {
+        case C_VALUE_NULLABLE_INT64:
+            return C_VALUE_INT64;
+        case C_VALUE_NULLABLE_DOUBLE:
+            return C_VALUE_DOUBLE;
+        case C_VALUE_NULLABLE_NUMERIC:
+            return C_VALUE_NUMERIC;
+        case C_VALUE_NULLABLE_BOOL:
+            return C_VALUE_BOOL;
+        case C_VALUE_NULLABLE_CHAR:
+            return C_VALUE_CHAR;
+        case C_VALUE_NULLABLE_STRING:
+            return C_VALUE_STRING;
+        default:
+            return C_VALUE_UNKNOWN;
+    }
+}
+
+c_value_type_t classify_c_result(const lattice_element_t *value) {
+    if (!value)
+        return C_VALUE_UNKNOWN;
+    if (value->type != LATTICE_NULLABLE)
+        return classify_c_result_type(value->type);
+    const nullable_element_t *nullable = (const nullable_element_t *)value;
+    switch (classify_c_value_type(nullable->non_null->type)) {
+        case C_VALUE_INT64:
+            return C_VALUE_NULLABLE_INT64;
+        case C_VALUE_DOUBLE:
+            return C_VALUE_NULLABLE_DOUBLE;
+        case C_VALUE_NUMERIC:
+            return C_VALUE_NULLABLE_NUMERIC;
+        case C_VALUE_BOOL:
+            return C_VALUE_NULLABLE_BOOL;
+        case C_VALUE_CHAR:
+            return C_VALUE_NULLABLE_CHAR;
+        case C_VALUE_STRING:
+            return C_VALUE_NULLABLE_STRING;
+        default:
+            return C_VALUE_UNKNOWN;
+    }
+}
+
+bool c_result_accepts(c_value_type_t result, c_value_type_t expression) {
+    if (!c_result_supported(result))
+        return false;
+    if (result == expression)
+        return true;
+    if (result == C_VALUE_NUMERIC)
+        return expression == C_VALUE_INT64 || expression == C_VALUE_DOUBLE;
+    c_value_type_t payload = c_nullable_payload(result);
+    /* A nullable-to-nullable conversion requires exact representation for now. */
+    return payload != C_VALUE_UNKNOWN
+           && (expression == C_VALUE_NULL || expression == payload
+               || (payload == C_VALUE_NUMERIC
+                   && (expression == C_VALUE_INT64 || expression == C_VALUE_DOUBLE)));
+}
+
 /** @brief A static function identity needs no captured data slot. */
 static bool static_function_capture(const function_capture_t *capture) {
     if (capture->access != FUNCTION_CAPTURE_READ || !capture->declarator
@@ -75,7 +133,7 @@ void check_function_c_contract(function_summary_t *summary) {
             blockers |= C_BLOCKER_PARAMETERS;
         unsupported |= type == C_VALUE_UNSUPPORTED;
     }
-    c_value_type_t result = classify_c_result_type(summary->return_type->type);
+    c_value_type_t result = classify_c_result(summary->return_type);
     if (result == C_VALUE_UNKNOWN || result == C_VALUE_UNSUPPORTED)
         blockers |= C_BLOCKER_RETURN;
     unsupported |= result == C_VALUE_UNSUPPORTED;
