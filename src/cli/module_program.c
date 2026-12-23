@@ -129,12 +129,26 @@ static bool output_in_resources(const char *output, const module_sources_t *sour
             break;
         }
         path_t *parts = create_path(cursor);
-        char *parent = parts->dir_name ? absolute_fs_path(parts->dir_name, NULL) : NULL;
-        free_path(parts);
-        if (!parent || !strcmp(cursor, parent)) {
-            FREE(parent);
-            break;
+        char *parent = NULL;
+        if (parts->dir_name) {
+            size_t length = strlen(parts->dir_name);
+#ifdef _WIN32
+            // Preserve the drive-root separator: D: denotes the current directory
+            // on drive D, not its root. Resolving D: would revisit descendants.
+            if (length && parts->dir_name[length - 1] == ':')
+                length++;
+#endif
+            // This is already an absolute path. Every step must strictly shorten
+            // it, including at the filesystem root, without resolving against CWD.
+            if (length < strlen(parts->full_path)) {
+                parent = ALLOC(length + 1);
+                memcpy(parent, parts->full_path, length);
+                parent[length] = 0;
+            }
         }
+        free_path(parts);
+        if (!parent)
+            break;
         FREE(cursor);
         cursor = parent;
     }

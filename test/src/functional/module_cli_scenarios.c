@@ -1256,6 +1256,15 @@ static void resources(suite_t *s) {
     archive_t original = archive(r, a.binary), copy = archive(r, b.binary);
     const char *hash = field(r, original.metadata, "mainHash");
     REQUIRE(!strcmp(hash, field(r, copy.metadata, "mainHash")));
+    // A drive-relative parent such as D: must not jump into the current
+    // resource directory when checking the ancestors of an outside output.
+    invoke(s,
+           ARGS("build", a.descriptor, "--native", "off"),
+           "",
+           false,
+           NULL,
+           language_join(r, a.dir, "assets/ui"));
+    REQUIRE(!strcmp(hash, field(r, archive(r, a.binary).metadata, "mainHash")));
     yyjson_val *items = yyjson_obj_get(original.metadata, "resources");
     REQUIRE(yyjson_arr_size(items) == 3);
     const char *names[] = {"empty", "nested/a.bin", "ui/title.txt"};
