@@ -14,6 +14,7 @@
 #    include <shellapi.h>
 #    include <string.h>
 #    include <sys/stat.h>
+#    include <wchar.h>
 #    include <windows.h>
 #    include <winternl.h>
 
@@ -252,6 +253,40 @@ char *canonical_fs_path(const char *path, fs_error_t *error) {
     return out;
 }
 
+static bool read_regular_handle(HANDLE handle,
+                                const char *path,
+                                size_t limit,
+                                void **data,
+                                size_t *size,
+                                fs_error_t *error) {
+    BY_HANDLE_FILE_INFORMATION info;
+    bool ok = GetFileInformationByHandle(handle, &info) != 0;
+    if (!ok)
+        fs_native_error(error, "stat opened regular file", path);
+    else if (GetFileType(handle) != FILE_TYPE_DISK
+             || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        ok = fs_fail(error, FS_INVALID, ERROR_INVALID_DATA, "require regular file", path);
+    else if ((((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow) > limit)
+        ok = fs_fail(error, FS_INVALID, ERROR_FILE_TOO_LARGE, "regular file size limit", path);
+    if (!ok) {
+        CloseHandle(handle);
+        return false;
+    }
+    int fd = _open_osfhandle((intptr_t)handle, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+    if (fd < 0) {
+        fs_fail(error, FS_IO, errno, "regular file descriptor", path);
+        CloseHandle(handle);
+        return false;
+    }
+    FILE *file = _fdopen(fd, "rb");
+    if (!file) {
+        fs_fail(error, FS_IO, errno, "regular file stream", path);
+        _close(fd);
+        return false;
+    }
+    return fs_read_regular_stream(file, path, limit, data, size, error);
+}
+
 bool read_fs_regular_file(const char *path,
                           size_t limit,
                           void **data,
@@ -278,32 +313,7 @@ bool read_fs_regular_file(const char *path,
                                     0);
     if (handle == INVALID_HANDLE_VALUE)
         return fs_native_error(error, "open regular file", path);
-    BY_HANDLE_FILE_INFORMATION info;
-    bool ok = GetFileInformationByHandle(handle, &info) != 0;
-    if (!ok)
-        fs_native_error(error, "stat opened regular file", path);
-    else if (GetFileType(handle) != FILE_TYPE_DISK
-             || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-        ok = fs_fail(error, FS_INVALID, ERROR_INVALID_DATA, "require regular file", path);
-    else if ((((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow) > limit)
-        ok = fs_fail(error, FS_INVALID, ERROR_FILE_TOO_LARGE, "regular file size limit", path);
-    if (!ok) {
-        CloseHandle(handle);
-        return false;
-    }
-    int fd = _open_osfhandle((intptr_t)handle, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
-    if (fd < 0) {
-        fs_fail(error, FS_IO, errno, "regular file descriptor", path);
-        CloseHandle(handle);
-        return false;
-    }
-    FILE *file = _fdopen(fd, "rb");
-    if (!file) {
-        fs_fail(error, FS_IO, errno, "regular file stream", path);
-        _close(fd);
-        return false;
-    }
-    return fs_read_regular_stream(file, path, limit, data, size, error);
+    return read_regular_handle(handle, path, limit, data, size, error);
 }
 
 bool inspect_fs_path(const char *path, bool follow_links, fs_info_t *info, fs_error_t *error) {
@@ -468,6 +478,73 @@ static HANDLE open_child(HANDLE parent, wchar_t *name, DWORD access) {
         return INVALID_HANDLE_VALUE;
     }
     return h;
+}
+
+bool read_fs_relative_regular_file(const char *directory,
+                                   const char *relative,
+                                   size_t limit,
+                                   void **data,
+                                   size_t *size,
+                                   fs_error_t *error) {
+    if (data)
+        *data = NULL;
+    if (size)
+        *size = 0;
+    if (!data || !size || limit == SIZE_MAX)
+        return fs_fail(error,
+                       FS_INVALID,
+                       ERROR_INVALID_PARAMETER,
+                       "regular file output/limit",
+                       relative);
+    if (!source_path_valid(directory, error) || !fs_valid_relative(relative, error))
+        return false;
+    HANDLE parent = open_path(directory,
+                              FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                              false,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    if (parent == INVALID_HANDLE_VALUE)
+        return fs_native_error(error, "open resource anchor", directory);
+    wchar_t *path = fs_wide(relative);
+    if (!path) {
+        fs_native_error(error, "encode resource path", relative);
+        CloseHandle(parent);
+        return false;
+    }
+    for (wchar_t *name = path;;) {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (!GetFileInformationByHandle(parent, &info)) {
+            fs_native_error(error, "stat resource directory", relative);
+            break;
+        }
+        if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            fs_fail(error,
+                    FS_INVALID,
+                    ERROR_DIRECTORY,
+                    "require an ordinary resource directory",
+                    relative);
+            break;
+        }
+        wchar_t *end = wcschr(name, L'/');
+        if (end)
+            *end = L'\0';
+        HANDLE child =
+            open_child(parent, name, end ? FILE_TRAVERSE | FILE_READ_ATTRIBUTES : GENERIC_READ);
+        if (child == INVALID_HANDLE_VALUE) {
+            fs_native_error(error, "open resource component", relative);
+            break;
+        }
+        CloseHandle(parent);
+        if (!end) {
+            FREE(path);
+            return read_regular_handle(child, relative, limit, data, size, error);
+        }
+        parent = child;
+        name = end + 1;
+    }
+    FREE(path);
+    CloseHandle(parent);
+    return false;
 }
 
 static bool mark_deleted(HANDLE h, const char *path, fs_error_t *error) {

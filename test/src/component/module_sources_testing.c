@@ -77,6 +77,18 @@ int main(int argc, char **argv) {
                 yyjson_mut_arr_add_uint(doc, targets, file->targets[j]);
             yyjson_mut_arr_add_val(files, item);
         }
+        yyjson_mut_val *resources = yyjson_mut_arr(doc);
+        yyjson_mut_obj_add_val(doc, root, "resources", resources);
+        bool exact = true;
+        for (size_t i = 0; i < graph->resource_count; i++) {
+            const char *name = graph->resources[i].name;
+            exact = exact && module_resource_find(graph, name) == &graph->resources[i];
+            yyjson_mut_arr_add_str(doc, resources, name);
+        }
+        if (module_resource_find(graph, "fonts/Bold.ttf"))
+            exact = exact && !module_resource_find(graph, "fonts/bold.ttf")
+                    && !module_resource_find(graph, "Fonts/Bold.ttf");
+        yyjson_mut_obj_add_bool(doc, root, "exactResourceLookup", exact);
         if (graph->descriptor) {
             yyjson_mut_obj_add_val(
                 doc,

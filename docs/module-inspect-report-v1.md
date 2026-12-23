@@ -106,7 +106,7 @@ check and not a success. Archive `CHECK_SKIPPED` diagnostics carry a
 without an archive `prerequisite` object. Check names are `input`, `container`,
 `bytecode`, `native`, and `references`; archive prerequisite checks use the
 first four names. Container checks are `layout`, `content`, `json`,
-`declarations`, `native_hash`, and `main_hash`.
+`declarations`, `native_hash`, `main_hash`, and `resource_hash`.
 
 Optional locations/details are `check`, `archive`, `entryBase64`, `field`,
 `index`, `reference`, `systemError`, `prerequisite`, `expectedHash`, and
@@ -139,6 +139,7 @@ only where prerequisites permit it, and skipped checks remain structural.
 | `JSON_INVALID` | Metadata JSON parsing, types, schema or normalization failed. |
 | `MAIN_HASH_MISMATCH` | Stored main hash differs from the recomputed main hash. |
 | `NATIVE_HASH_MISMATCH` | A native payload differs from its declared hash. |
+| `RESOURCE_HASH_MISMATCH` | A resource differs from its declared SHA-256. |
 | `BYTECODE_INVALID` | Bytecode image or its metadata cross-links are invalid. |
 | `NATIVE_INVALID` | Native metadata or internal consistency is invalid. |
 | `CHECK_SKIPPED` | A validation check could not run because its prerequisite failed. |
@@ -269,7 +270,7 @@ message}}`. Причины: `VALIDATION_FAILED` (нужна проверка в�
 но не архивный объект `prerequisite`. Проверки: `input`, `container`, `bytecode`,
 `native`, `references`; архивные предпосылки используют первые четыре имени.
 Контейнерные этапы: `layout`, `content`, `json`, `declarations`, `native_hash`,
-`main_hash`.
+`main_hash`, `resource_hash`.
 
 Необязательны `check`, `archive`, `entryBase64`, `field`, `index`, `reference`,
 `systemError`, `prerequisite`, `expectedHash`, `actualHash`. `entryBase64`
@@ -300,6 +301,7 @@ message}}`. Причины: `VALIDATION_FAILED` (нужна проверка в�
 | `JSON_INVALID` | Ошибка JSON, типов, схемы или нормализации метаданных. |
 | `MAIN_HASH_MISMATCH` | Основной хеш отличается от пересчитанного. |
 | `NATIVE_HASH_MISMATCH` | Native-данные отличаются от заявленного хеша. |
+| `RESOURCE_HASH_MISMATCH` | SHA-256 ресурса не совпадает с заявленным. |
 | `BYTECODE_INVALID` | Неверный байткод или его связи с метаданными. |
 | `NATIVE_INVALID` | Неверные native-метаданные или внутренняя согласованность. |
 | `CHECK_SKIPPED` | Проверка не выполнена из-за неуспешной предпосылки. |

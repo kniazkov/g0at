@@ -181,6 +181,7 @@ const char *zip_status_string(zip_status_t status) {
         [ZIP_CRC] = "CRC mismatch",
         [ZIP_DEFLATE] = "invalid Deflate stream",
         [ZIP_HEADER_MISMATCH] = "local/central header mismatch",
+        [ZIP_NOT_FOUND] = "entry not found",
     };
     return (unsigned)status < sizeof(messages) / sizeof(*messages) ? messages[status]
                                                                    : "unknown ZIP error";
@@ -389,7 +390,25 @@ zip_status_t zip_archive_local(const zip_archive_t *a, size_t index, zip_local_t
     return ZIP_SUCCESS;
 }
 
-static zip_status_t expand(zip_view_t input, void *output, size_t expected) {
+enum {
+    ZIP_STREAM_CHUNK_SIZE = 16 * 1024
+};
+
+typedef struct {
+    zip_chunk_fn chunk;
+    void *context;
+    uint32_t crc;
+} chunk_stream;
+
+static void consume(chunk_stream *stream, const void *bytes, size_t size) {
+    if (!size)
+        return;
+    stream->crc = (uint32_t)crc32_z(stream->crc, bytes, size);
+    stream->chunk(bytes, size, stream->context);
+}
+
+static zip_status_t
+expand(zip_view_t input, void *output, size_t expected, uint8_t *scratch, chunk_stream *stream) {
     z_stream z = {0};
     int r = inflateInit2(&z, -15);
     if (r != Z_OK)
@@ -401,11 +420,13 @@ static zip_status_t expand(zip_view_t input, void *output, size_t expected) {
         size_t in = input.size - consumed, out = expected - produced;
         if (in > UINT_MAX)
             in = UINT_MAX;
-        if (out > UINT_MAX)
-            out = UINT_MAX;
+        size_t out_limit = stream ? ZIP_STREAM_CHUNK_SIZE : UINT_MAX;
+        if (out > out_limit)
+            out = out_limit;
         z.next_in = (Bytef *)(input.data + consumed);
         z.avail_in = (uInt)in;
-        z.next_out = out ? (uint8_t *)output + produced : &overflow;
+        uint8_t *block = out ? (stream ? scratch : (uint8_t *)output + produced) : &overflow;
+        z.next_out = block;
         z.avail_out = out ? (uInt)out : 1;
         r = inflate(&z, Z_NO_FLUSH);
         size_t used = in - z.avail_in, made = (out ? out : 1) - z.avail_out;
@@ -414,6 +435,8 @@ static zip_status_t expand(zip_view_t input, void *output, size_t expected) {
             status = ZIP_SIZE;
             break;
         }
+        if (stream)
+            consume(stream, block, made);
         produced += made;
         if (r == Z_STREAM_END) {
             if (produced != expected)
@@ -431,18 +454,8 @@ static zip_status_t expand(zip_view_t input, void *output, size_t expected) {
     return status;
 }
 
-zip_status_t zip_archive_read(const zip_archive_t *a,
-                              size_t index,
-                              void *buffer,
-                              size_t capacity,
-                              size_t *written) {
-    if (written)
-        *written = 0;
-    if (!a || !written || (!buffer && capacity) || index >= a->layout.count)
-        return ZIP_INVALID;
+static zip_status_t entry_payload(const zip_archive_t *a, size_t index, zip_view_t *input) {
     const zip_entry_t *e = &a->entries[index];
-    if (e->size > capacity)
-        return ZIP_CAPACITY;
     if ((e->flags & ~0x080eu) || (e->method != 0 && e->method != 8))
         return ZIP_UNSUPPORTED;
     zip_local_t local;
@@ -458,20 +471,69 @@ zip_status_t zip_archive_read(const zip_archive_t *a,
         return ZIP_HEADER_MISMATCH;
     if (!span(local.data_offset, e->compressed_size, a->layout.central_offset))
         return ZIP_FORMAT;
-    zip_view_t input = view(a->layout.bytes.data + local.data_offset, e->compressed_size);
+    *input = view(a->layout.bytes.data + local.data_offset, e->compressed_size);
+    return ZIP_SUCCESS;
+}
+
+zip_status_t zip_archive_read(const zip_archive_t *a,
+                              size_t index,
+                              void *buffer,
+                              size_t capacity,
+                              size_t *written) {
+    if (written)
+        *written = 0;
+    if (!a || !written || (!buffer && capacity) || index >= a->layout.count)
+        return ZIP_INVALID;
+    const zip_entry_t *e = &a->entries[index];
+    if (e->size > capacity)
+        return ZIP_CAPACITY;
+    zip_view_t input;
+    zip_status_t status = entry_payload(a, index, &input);
+    if (status)
+        return status;
     if (e->method == 0) {
         if (e->compressed_size != e->size)
             return ZIP_SIZE;
         if (e->size)
             memcpy(buffer, input.data, e->size);
-    } else
-        status = expand(input, buffer, e->size);
+    } else {
+        status = expand(input, buffer, e->size, NULL, NULL);
+    }
     if (status)
         return status;
     if ((uint32_t)crc32_z(0, buffer, e->size) != e->crc32)
         return ZIP_CRC;
     *written = e->size;
     return ZIP_SUCCESS;
+}
+
+zip_status_t
+zip_archive_visit(const zip_archive_t *a, size_t index, zip_chunk_fn on_chunk, void *context) {
+    if (!a || !on_chunk || index >= a->layout.count)
+        return ZIP_INVALID;
+    const zip_entry_t *e = &a->entries[index];
+    zip_view_t input;
+    zip_status_t status = entry_payload(a, index, &input);
+    if (status)
+        return status;
+    chunk_stream stream = {.chunk = on_chunk, .context = context};
+    if (e->method == 0) {
+        if (e->compressed_size != e->size)
+            return ZIP_SIZE;
+        for (size_t offset = 0; offset < input.size;) {
+            size_t length = input.size - offset;
+            if (length > ZIP_STREAM_CHUNK_SIZE)
+                length = ZIP_STREAM_CHUNK_SIZE;
+            consume(&stream, input.data + offset, length);
+            offset += length;
+        }
+    } else {
+        uint8_t scratch[ZIP_STREAM_CHUNK_SIZE];
+        status = expand(input, NULL, e->size, scratch, &stream);
+    }
+    if (status)
+        return status;
+    return stream.crc == e->crc32 ? ZIP_SUCCESS : ZIP_CRC;
 }
 
 static bool valid_view(zip_view_t v, size_t max) {

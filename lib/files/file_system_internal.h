@@ -25,3 +25,5 @@ bool fs_read_regular_stream(FILE *file,
                             void **data,
                             size_t *size,
                             fs_error_t *error);
+
+bool fs_valid_relative(const char *path, fs_error_t *error);

@@ -554,7 +554,8 @@
                 "json",
                 "declarations",
                 "native_hash",
-                "main_hash"
+                "main_hash",
+                "resource_hash"
               ]
             }
           },

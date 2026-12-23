@@ -100,6 +100,49 @@ static bool directories(const char *path) {
     return ok;
 }
 
+/** Reject report/publication aliases without forbidding ordinary archive replacement. */
+static bool aliases(const char *left, const char *right) {
+    if (!left || !right)
+        return false;
+    path_t *a = create_path(left), *b = create_path(right);
+    bool same = paths_refer_to_same_file(a, b);
+    free_path(a);
+    free_path(b);
+    return same;
+}
+
+/* Compare ancestor identities, not path text: a new output beneath a symlink
+ * alias of the resource root is just as self-referential as a direct path. */
+static bool output_in_resources(const char *output, const module_sources_t *sources) {
+    if (!sources || !sources->descriptor)
+        return false;
+    const char *relative =
+        yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(sources->descriptor), "resources"));
+    if (!relative)
+        return false;
+    char *root = join_fs_path(sources->base_directory, relative, NULL);
+    char *cursor = absolute_fs_path(output, NULL);
+    bool inside = false;
+    while (root && cursor) {
+        if (aliases(cursor, root)) {
+            inside = true;
+            break;
+        }
+        path_t *parts = create_path(cursor);
+        char *parent = parts->dir_name ? absolute_fs_path(parts->dir_name, NULL) : NULL;
+        free_path(parts);
+        if (!parent || !strcmp(cursor, parent)) {
+            FREE(parent);
+            break;
+        }
+        FREE(cursor);
+        cursor = parent;
+    }
+    FREE(cursor);
+    FREE(root);
+    return inside;
+}
+
 static char *destination(const options_t *options, const module_sources_t *sources) {
     if (!sources->descriptor) {
         path_t *path = output_path(options->input_file, "gbin");
@@ -116,7 +159,9 @@ static char *destination(const options_t *options, const module_sources_t *sourc
     char *directory = root ? join_fs_path(root, name, NULL) : NULL;
     FREE(root);
     char *result = NULL;
-    if (directory && directories(directory)) {
+    if (directory && output_in_resources(directory, sources)) {
+        FPRINTF(stderr, "Module output cannot be placed inside its resource directory.\n");
+    } else if (directory && directories(directory)) {
         size_t size = strlen(version) + sizeof(".gbin");
         char *filename = ALLOC(size);
         snprintf(filename, size, "%s.gbin", version);
@@ -127,26 +172,18 @@ static char *destination(const options_t *options, const module_sources_t *sourc
     return result;
 }
 
-/** Reject report/publication aliases without forbidding ordinary archive replacement. */
-static bool aliases(const char *left, const char *right) {
-    if (!left || !right)
-        return false;
-    path_t *a = create_path(left), *b = create_path(right);
-    bool same = paths_refer_to_same_file(a, b);
-    free_path(a);
-    free_path(b);
-    return same;
-}
-
 static bool
 safe_output(const char *output, const module_sources_t *sources, const module_graph_t *graph) {
     if (!output)
         return true;
     if (sources) {
-        if (aliases(output, sources->descriptor_path))
+        if (output_in_resources(output, sources) || aliases(output, sources->descriptor_path))
             return false;
         for (size_t i = 0; i < sources->count; ++i)
             if (aliases(output, sources->files[i].path))
+                return false;
+        for (size_t i = 0; i < sources->resource_count; ++i)
+            if (aliases(output, sources->resources[i].path))
                 return false;
     }
     for (size_t i = 0; i < module_graph_node_count(graph); ++i)

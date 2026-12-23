@@ -16,8 +16,11 @@
 включая поля, исключённые из хеша. Обязательный mainHash должен содержать
 64 строчные hex-цифры; при создании модуля можно передать 64 нуля.
 Хешируемая проекция содержит ровно formatVersion, bytecodeVersion, name,
-version, main, files, dependencies, functions, externals. Отсутствующие поля
-опускаются. mainHash, native и информационные поля не участвуют.
+version, main, files, dependencies, functions, externals и resources.
+Отсутствующие поля опускаются. mainHash, native и информационные поля не
+участвуют. Для resources учитываются точное относительное имя и SHA-256
+исходных байтов, отсортированные по имени. Имя каталога на диске и способ
+упаковки ZIP в хеш не входят.
 
 Поток SHA-256: 18 байтов `GOAT-MODULE-MAIN\x00\x01`, длина канонического
 JSON как uint64 little-endian, канонические байты JSON, длина байткода как
@@ -54,8 +57,10 @@ The complete document is validated and normalized by the #178/#180 contract,
 including excluded fields. Required mainHash must be valid lowercase hex;
 use 64 zeros while constructing a new module. The projection includes exactly
 formatVersion, bytecodeVersion, name, version, main, files, dependencies,
-functions and externals, omitting absent fields. mainHash, native and all
-informational fields are excluded.
+functions, externals and resources, omitting absent fields. mainHash, native
+and all informational fields are excluded. Resource records contain the exact
+relative name and SHA-256 of the original bytes, sorted by name. The source
+directory and ZIP compression or entry order have no effect.
 
 SHA-256 input: 18 bytes `GOAT-MODULE-MAIN\x00\x01`, uint64-LE canonical JSON
 length, canonical JSON bytes, uint64-LE bytecode length, exact bytecode bytes.

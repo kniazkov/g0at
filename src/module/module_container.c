@@ -6,6 +6,8 @@
 
 #include "lib/hash/sha256.h"
 #include "module_hash.h"
+#include "module_json_internal.h"
+#include "module_resource_path.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -15,12 +17,17 @@ struct goat_module_container {
     zip_view_t bytecode;
     goat_container_native *native;
     size_t native_count;
+    void *resource_archive_bytes;
+    zip_archive_t *resource_archive;
+    size_t *resource_indices;
+    size_t resource_count;
 };
 
 typedef enum {
     PART_JSON,
     PART_BYTECODE,
     PART_NATIVE,
+    PART_RESOURCE,
     PART_DIRECTORY
 } part_kind;
 
@@ -30,6 +37,8 @@ typedef struct {
     size_t index;
     part_kind kind;
     zip_view_t bytes;
+    uint8_t digest[SHA256_SIZE];
+    size_t resource_index;
     bool readable;
 } record;
 
@@ -79,6 +88,7 @@ const char *goat_container_status_string(goat_container_status status) {
         [GOAT_CONTAINER_JSON] = "invalid metadata",
         [GOAT_CONTAINER_MAIN_HASH] = "main hash mismatch",
         [GOAT_CONTAINER_NATIVE_HASH] = "native hash mismatch",
+        [GOAT_CONTAINER_RESOURCE_HASH] = "resource hash mismatch",
     };
     return (unsigned)status < sizeof(text) / sizeof(*text) ? text[status]
                                                            : "unknown container error";
@@ -92,6 +102,9 @@ void goat_module_container_free(goat_module_container *c) {
     for (size_t i = 0; i < c->native_count; i++)
         free((void *)c->native[i].bytes.data);
     free(c->native);
+    zip_archive_close(c->resource_archive);
+    free(c->resource_archive_bytes);
+    free(c->resource_indices);
     free(c);
 }
 
@@ -141,6 +154,15 @@ static bool path_kind(zip_view_t name, part_kind *kind) {
     }
     if (equals(name, "native/")) {
         *kind = PART_DIRECTORY;
+        return true;
+    }
+    if (name.size > GOAT_RESOURCE_PREFIX_SIZE
+        && !memcmp(name.data, GOAT_RESOURCE_PREFIX, GOAT_RESOURCE_PREFIX_SIZE)) {
+        const char *path = (const char *)name.data + GOAT_RESOURCE_PREFIX_SIZE;
+        size_t length = name.size - GOAT_RESOURCE_PREFIX_SIZE;
+        if (!goat_resource_path(path, length) || goat_json_scalar_count(path, length) == SIZE_MAX)
+            return false;
+        *kind = PART_RESOURCE;
         return true;
     }
     if (name.size < 11 || memcmp(name.data, "native/", 7))
@@ -237,6 +259,61 @@ static record *find_record(record **names, size_t count, const char *name, size_
     return NULL;
 }
 
+/* Neighboring paths with the same folded directory prefix must spell that
+ * directory identically. Check file/parent collisions independently below. */
+static bool resource_directory_alias(zip_view_t a, zip_view_t b) {
+    bool different = false;
+    size_t size = a.size < b.size ? a.size : b.size;
+    for (size_t i = GOAT_RESOURCE_PREFIX_SIZE; i < size; ++i) {
+        if (goat_resource_fold(a.data[i]) != goat_resource_fold(b.data[i]))
+            return false;
+        different |= a.data[i] != b.data[i];
+        if (a.data[i] == '/' && different)
+            return true;
+    }
+    return false;
+}
+
+static size_t resource_index(yyjson_val *resources, zip_view_t key) {
+    size_t length = key.size;
+    size_t low = 0, high = yyjson_arr_size(resources);
+    /* Metadata normalization has sorted the unique names byte-for-byte. */
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        yyjson_val *name = yyjson_obj_get(yyjson_arr_get(resources, mid), "name");
+        size_t n = yyjson_get_len(name);
+        int cmp = memcmp(key.data, yyjson_get_str(name), n < length ? n : length);
+        if (!cmp)
+            cmp = (length > n) - (length < n);
+        if (!cmp)
+            return mid;
+        if (cmp < 0)
+            high = mid;
+        else
+            low = mid + 1;
+    }
+    return SIZE_MAX;
+}
+
+size_t goat_module_container_resource_count(const goat_module_container *c) {
+    return c ? c->resource_count : 0;
+}
+
+zip_status_t goat_module_container_resource_visit(const goat_module_container *c,
+                                                  zip_view_t name,
+                                                  zip_chunk_fn on_chunk,
+                                                  void *context) {
+    if (!c || !name.data || !name.size || !on_chunk)
+        return ZIP_INVALID;
+    if (!c->resource_archive)
+        return ZIP_NOT_FOUND;
+    yyjson_val *resources = yyjson_obj_get(yyjson_doc_get_root(c->metadata), "resources");
+    size_t index = resource_index(resources, name);
+    if (index == SIZE_MAX)
+        return ZIP_NOT_FOUND;
+    return zip_archive_visit(c->resource_archive, c->resource_indices[index], on_chunk, context);
+}
+
 static goat_container_status headers(zip_archive_t *zip, record *r, goat_container_error *error) {
     zip_entry_t *e = &r->central;
     zip_local_t *l = &r->local;
@@ -309,14 +386,22 @@ read_part(zip_archive_t *zip, record *r, zip_view_t *out, goat_container_error *
     return GOAT_CONTAINER_OK;
 }
 
-static bool native_hash(zip_view_t bytes, const char *expected) {
-    uint8_t hash[SHA256_SIZE];
-    sha256(bytes.data, bytes.size, hash);
+static bool digest_matches(const uint8_t hash[SHA256_SIZE], const char *expected) {
     static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < SHA256_SIZE; i++)
         if (expected[2 * i] != hex[hash[i] >> 4] || expected[2 * i + 1] != hex[hash[i] & 15])
             return false;
     return true;
+}
+
+static bool native_hash(zip_view_t bytes, const char *expected) {
+    uint8_t digest[SHA256_SIZE];
+    sha256(bytes.data, bytes.size, digest);
+    return digest_matches(digest, expected);
+}
+
+static void hash_chunk(const void *bytes, size_t size, void *context) {
+    sha256_update(context, bytes, size);
 }
 
 typedef struct {
@@ -455,6 +540,7 @@ goat_container_status goat_module_container_read_report(const void *data,
             goto done;
         }
     }
+    size_t resource_count = 0;
     for (size_t i = 0; i < layout.count; i++) {
         record *r = &records[i];
         if (!path_kind(r->central.name, &r->kind)) {
@@ -479,6 +565,33 @@ goat_container_status goat_module_container_read_report(const void *data,
             bytecode = r;
         if (r->kind == PART_NATIVE)
             native_count++;
+        if (r->kind == PART_RESOURCE) {
+            resource_count++;
+            if (!(r->central.flags & 0x0800u))
+                for (size_t j = GOAT_RESOURCE_PREFIX_SIZE; j < r->central.name.size; ++j)
+                    if (r->central.name.data[j] >= 0x80) {
+                        fail(&local, GOAT_CONTAINER_PATH, i, 0, 0);
+                        goto done;
+                    }
+        }
+    }
+    for (size_t i = 0; i < layout.count; ++i) {
+        record *r = order[i];
+        if (r->kind != PART_RESOURCE)
+            continue;
+        zip_view_t name = r->central.name;
+        if (i && order[i - 1]->kind == PART_RESOURCE
+            && resource_directory_alias(order[i - 1]->central.name, name)) {
+            fail(&local, GOAT_CONTAINER_DUPLICATE, r->index, 0, 0);
+            goto done;
+        }
+        for (size_t end = GOAT_RESOURCE_PREFIX_SIZE; end < name.size; ++end) {
+            if (name.data[end] == '/'
+                && find_record(order, layout.count, (const char *)name.data, end)) {
+                fail(&local, GOAT_CONTAINER_DUPLICATE, r->index, 0, 0);
+                goto done;
+            }
+        }
     }
     if (!json || !bytecode) {
         fail(&local, GOAT_CONTAINER_REQUIRED, SIZE_MAX, 0, 0);
@@ -493,7 +606,18 @@ goat_container_status goat_module_container_read_report(const void *data,
     for (size_t i = 0; i < layout.count; i++) {
         record *r = &records[i];
         local = (goat_container_error){.entry_index = SIZE_MAX};
-        r->readable = !read_part(zip, r, &r->bytes, &local);
+        if (r->kind == PART_RESOURCE) {
+            sha256_context hash;
+            sha256_init(&hash);
+            zip_status_t status = zip_archive_visit(zip, i, hash_chunk, &hash);
+            r->readable = !status;
+            if (r->readable)
+                sha256_finish(&hash, r->digest);
+            else
+                zip_failure(&local, status, i);
+        } else {
+            r->readable = !read_part(zip, r, &r->bytes, &local);
+        }
         checked(&rs, GOAT_CONTAINER_CHECK_CONTENT, &local, r);
         if (local.status == GOAT_CONTAINER_MEMORY)
             goto done;
@@ -526,6 +650,19 @@ goat_container_status goat_module_container_read_report(const void *data,
             if (!r || r->kind != PART_NATIVE || r->central.name.size != yyjson_get_len(v)
                 || memcmp(r->central.name.data, yyjson_get_str(v), yyjson_get_len(v)))
                 fail(&local, GOAT_CONTAINER_UNDECLARED, SIZE_MAX, 0, 0);
+        }
+        yyjson_val *resources = yyjson_obj_get(yyjson_doc_get_root(c->metadata), "resources");
+        if (yyjson_arr_size(resources) != resource_count)
+            fail(&local, GOAT_CONTAINER_UNDECLARED, SIZE_MAX, 0, 0);
+        for (size_t i = 0; i < layout.count && !local.status; ++i) {
+            record *r = &records[i];
+            if (r->kind != PART_RESOURCE)
+                continue;
+            zip_view_t key = {r->central.name.data + GOAT_RESOURCE_PREFIX_SIZE,
+                              r->central.name.size - GOAT_RESOURCE_PREFIX_SIZE};
+            r->resource_index = resource_index(resources, key);
+            if (r->resource_index == SIZE_MAX)
+                fail(&local, GOAT_CONTAINER_UNDECLARED, r->index, 0, 0);
         }
         checked(&rs, GOAT_CONTAINER_CHECK_DECLARATIONS, &local, NULL);
         bool declarations_ok = !local.status;
@@ -579,6 +716,31 @@ goat_container_status goat_module_container_read_report(const void *data,
             else
                 checked(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, NULL, NULL);
         }
+        if (resource_count && !declarations_ok) {
+            skipped(&rs,
+                    GOAT_CONTAINER_CHECK_RESOURCE_HASH,
+                    GOAT_CONTAINER_CHECK_DECLARATIONS,
+                    NULL);
+        } else if (resource_count) {
+            for (size_t i = 0; i < layout.count; ++i) {
+                record *r = records + i;
+                if (r->kind != PART_RESOURCE)
+                    continue;
+                if (!r->readable) {
+                    skipped(&rs,
+                            GOAT_CONTAINER_CHECK_RESOURCE_HASH,
+                            GOAT_CONTAINER_CHECK_CONTENT,
+                            r);
+                    continue;
+                }
+                yyjson_val *entry = yyjson_arr_get(resources, r->resource_index);
+                const char *expected = yyjson_get_str(yyjson_obj_get(entry, "hash"));
+                local = (goat_container_error){.entry_index = SIZE_MAX};
+                if (!digest_matches(r->digest, expected))
+                    fail(&local, GOAT_CONTAINER_RESOURCE_HASH, i, 0, 0);
+                checked(&rs, GOAT_CONTAINER_CHECK_RESOURCE_HASH, &local, r);
+            }
+        }
         if (bytecode->readable) {
             bool matches = false;
             goat_module_json_error je = goat_module_main_hash_verify(c->metadata,
@@ -606,6 +768,31 @@ goat_container_status goat_module_container_read_report(const void *data,
         skipped(&rs, GOAT_CONTAINER_CHECK_DECLARATIONS, GOAT_CONTAINER_CHECK_JSON, json);
         skipped(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, GOAT_CONTAINER_CHECK_JSON, json);
         skipped(&rs, GOAT_CONTAINER_CHECK_MAIN_HASH, GOAT_CONTAINER_CHECK_JSON, json);
+        if (resource_count)
+            skipped(&rs, GOAT_CONTAINER_CHECK_RESOURCE_HASH, GOAT_CONTAINER_CHECK_JSON, json);
+    }
+    if (!rs.first.status && resource_count) {
+        /* Retain only the original archive representation. Never retain the
+         * expanded resource chunks or borrow the caller's archive pointer. */
+        c->resource_indices = calloc(resource_count, sizeof(*c->resource_indices));
+        c->resource_archive_bytes = malloc(size);
+        if (!c->resource_indices || !c->resource_archive_bytes) {
+            fail(&local, GOAT_CONTAINER_MEMORY, SIZE_MAX, 0, 0);
+            checked(&rs, GOAT_CONTAINER_CHECK_RESOURCE_HASH, &local, NULL);
+            goto done;
+        }
+        memcpy(c->resource_archive_bytes, data, size);
+        zip_status_t status =
+            zip_archive_open(c->resource_archive_bytes, size, &c->resource_archive);
+        if (status) {
+            zip_failure(&local, status, SIZE_MAX);
+            checked(&rs, GOAT_CONTAINER_CHECK_RESOURCE_HASH, &local, NULL);
+            goto done;
+        }
+        c->resource_count = resource_count;
+        for (size_t i = 0; i < layout.count; ++i)
+            if (records[i].kind == PART_RESOURCE)
+                c->resource_indices[records[i].resource_index] = i;
     }
     if (inspect && c->metadata)
         inspect(c, context);

@@ -58,6 +58,24 @@ bool fs_valid(const char *path, fs_error_t *error) {
     return validate_fs_path(path, path ? strlen(path) : 0, error);
 }
 
+bool fs_valid_relative(const char *path, fs_error_t *error) {
+    if (!fs_valid(path, error))
+        return false;
+    for (const char *name = path, *p = path;; ++p) {
+        if (*p == '\\' || *p == ':')
+            break;
+        if (*p == '/' || !*p) {
+            size_t n = (size_t)(p - name);
+            if (!n || (n == 1 && name[0] == '.') || (n == 2 && !memcmp(name, "..", 2)))
+                break;
+            if (!*p)
+                return true;
+            name = p + 1;
+        }
+    }
+    return fs_fail(error, FS_INVALID, EINVAL, "relative path components", path);
+}
+
 char *join_fs_path(const char *directory, const char *name, fs_error_t *error) {
     if (!fs_valid(directory, error) || !fs_valid(name, error))
         return NULL;

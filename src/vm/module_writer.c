@@ -4,7 +4,9 @@
  */
 #include "module_writer.h"
 
+#include "lib/hash/sha256.h"
 #include "lib/memory/allocate.h"
+#include "module/module_resource_path.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -56,10 +58,12 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
         *size = 0;
     clear_module_writer_error(error);
     if (!out || !size || !input || !input->metadata || !bytes_valid(input->bytecode)
-        || (input->native_count && !input->native))
+        || (input->native_count && !input->native) || (input->resource_count && !input->resources))
         return fail(error, MODULE_WRITER_ARGUMENT);
     /* ZIP32 count and length sentinels are forbidden even on 64-bit processes. */
-    if (input->native_count >= UINT16_MAX - 2 || input->bytecode.size >= UINT32_MAX)
+    if (input->native_count >= UINT16_MAX - 2
+        || input->resource_count >= UINT16_MAX - 2 - input->native_count
+        || input->bytecode.size >= UINT32_MAX)
         return fail(error, MODULE_WRITER_LIMIT);
     size_t maximum = options ? options->max_archive : SIZE_MAX;
     size_t expanded_limit = options ? options->max_expanded : SIZE_MAX;
@@ -76,6 +80,17 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
             if (part->name_length == input->native[j].name_length
                 && !memcmp(part->name, input->native[j].name, part->name_length))
                 return fail(error, MODULE_WRITER_PARTS);
+    }
+    for (size_t i = 0; i < input->resource_count; ++i) {
+        const module_writer_resource_t *part = input->resources + i;
+        if (!part->name || part->name_length <= GOAT_RESOURCE_PREFIX_SIZE
+            || memchr(part->name, 0, part->name_length)
+            || memcmp(part->name, GOAT_RESOURCE_PREFIX, GOAT_RESOURCE_PREFIX_SIZE)
+            || !bytes_valid(part->bytes))
+            return fail(error, MODULE_WRITER_ARGUMENT);
+        if (part->bytes.size >= UINT32_MAX || part->bytes.size > SIZE_MAX - expanded)
+            return fail(error, MODULE_WRITER_LIMIT);
+        expanded += part->bytes.size;
     }
     if (expanded > expanded_limit)
         return fail(error, MODULE_WRITER_LIMIT);
@@ -105,17 +120,20 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
     yyjson_mut_val *root = yyjson_mut_doc_get_root(doc);
     yyjson_mut_val *variants = yyjson_mut_obj_get(root, "native");
     size_t count = yyjson_mut_arr_size(variants);
+    yyjson_mut_val *resources = yyjson_mut_obj_get(root, "resources");
+    size_t resource_count = yyjson_mut_arr_size(resources);
+    size_t entries_count = count + resource_count + 2;
     module_writer_status_t status = MODULE_WRITER_OK;
     zip_write_entry_t *entries = NULL;
     void *archive = NULL;
     size_t archive_size = 0;
     yyjson_doc *final_metadata = NULL;
     validated_module_t *validated = NULL;
-    if (count != input->native_count) {
+    if (count != input->native_count || resource_count != input->resource_count) {
         status = MODULE_WRITER_PARTS;
         goto done;
     }
-    entries = calloc(count + 2, sizeof(*entries));
+    entries = calloc(entries_count, sizeof(*entries));
     if (!entries) {
         status = MODULE_WRITER_MEMORY;
         goto done;
@@ -138,12 +156,47 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
         }
         entries[i + 2] = entry(yyjson_mut_get_str(library), part->bytes.data, part->bytes.size);
     }
+    zip_write_entry_t *resource_entries = entries + count + 2;
+    for (size_t i = 0; i < resource_count; ++i) {
+        const module_writer_resource_t *part = input->resources + i;
+        resource_entries[i] = entry("", part->bytes.data, part->bytes.size);
+        resource_entries[i].name = (zip_view_t){(const uint8_t *)part->name, part->name_length};
+    }
+    qsort(resource_entries, resource_count, sizeof(*entries), entry_compare);
+    /* Do not publish a file whose byte snapshot differs from its manifest. */
+    for (size_t i = 0; i < resource_count; ++i) {
+        yyjson_mut_val *record = yyjson_mut_arr_get(resources, i);
+        yyjson_mut_val *name = yyjson_mut_obj_get(record, "name");
+        const char *hash = yyjson_mut_get_str(yyjson_mut_obj_get(record, "hash"));
+        const zip_write_entry_t *part = resource_entries + i;
+        size_t name_len = part->name.size - GOAT_RESOURCE_PREFIX_SIZE;
+        if (name_len != yyjson_mut_get_len(name)
+            || memcmp(part->name.data + GOAT_RESOURCE_PREFIX_SIZE,
+                      yyjson_mut_get_str(name),
+                      name_len)) {
+            status = MODULE_WRITER_PARTS;
+            goto done;
+        }
+        uint8_t digest[SHA256_SIZE];
+        static const char hex[] = "0123456789abcdef";
+        sha256(part->data.data, part->data.size, digest);
+        for (size_t j = 0; j < SHA256_SIZE; ++j) {
+            if (hash[j * 2] != hex[digest[j] >> 4] || hash[j * 2 + 1] != hex[digest[j] & 15]) {
+                status = MODULE_WRITER_PARTS;
+                goto done;
+            }
+        }
+    }
     /* Validate the original parts before rewriting names. Otherwise a forbidden
      * path or a target/suffix mismatch could be laundered by renaming. */
     entries[0] = entry("module.json", canonical, length);
     entries[1] = entry("bytecode.bin", input->bytecode.data, input->bytecode.size);
-    zip_status_t original_zip =
-        zip_archive_write(entries, count + 2, (zip_view_t){0}, SIZE_MAX, &archive, &archive_size);
+    zip_status_t original_zip = zip_archive_write(entries,
+                                                  entries_count,
+                                                  (zip_view_t){0},
+                                                  SIZE_MAX,
+                                                  &archive,
+                                                  &archive_size);
     if (original_zip) {
         if (error)
             error->zip = original_zip;
@@ -203,9 +256,13 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
     }
     entries[0] = entry("module.json", canonical, length);
     entries[1] = entry("bytecode.bin", input->bytecode.data, input->bytecode.size);
-    qsort(entries + 2, count, sizeof(*entries), entry_compare);
-    zip_status_t zip =
-        zip_archive_write(entries, count + 2, (zip_view_t){0}, maximum, &archive, &archive_size);
+    qsort(entries + 2, entries_count - 2, sizeof(*entries), entry_compare);
+    zip_status_t zip = zip_archive_write(entries,
+                                         entries_count,
+                                         (zip_view_t){0},
+                                         maximum,
+                                         &archive,
+                                         &archive_size);
     if (zip) {
         if (error)
             error->zip = zip;

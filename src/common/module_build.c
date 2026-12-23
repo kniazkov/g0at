@@ -11,6 +11,7 @@
 #include "lib/memory/allocate.h"
 #include "module/module_hash.h"
 #include "module/module_native.h"
+#include "module/module_resource_path.h"
 #include "vm/binary.h"
 
 #include <goat/module_abi.h>
@@ -39,6 +40,11 @@ void free_module_build(module_build_t *build) {
     free_module_compilation(build->compilation);
     FREE(build->native_bytes);
     FREE(build->native_name);
+    for (size_t i = 0; i < build->resource_count; ++i) {
+        FREE((void *)build->resources[i].name);
+        FREE((void *)build->resources[i].bytes.data);
+    }
+    FREE(build->resources);
     FREE(build->warning);
     FREE(build);
 }
@@ -51,6 +57,8 @@ module_writer_input_t module_build_writer_input(const module_build_t *build,
     input.metadata = build->compilation->metadata;
     input.bytecode =
         (zip_view_t){build->compilation->code->buffer, build->compilation->code->buffer_size};
+    input.resources = build->resources;
+    input.resource_count = build->resource_count;
     if (build->native_size && native) {
         *native = (module_writer_native_t){build->native_name,
                                            strlen(build->native_name),
@@ -120,6 +128,7 @@ static yyjson_doc *target_document(const goat_native_environment *environment) {
 
 typedef struct {
     module_build_t *result;
+    const module_sources_t *sources;
     native_execution_mode_t mode;
     const char *target, *compiler;
     uint32_t timeout;
@@ -196,12 +205,112 @@ static bool same_target(const yyjson_doc *left, const yyjson_doc *right) {
     return same;
 }
 
+static yyjson_doc *read_build_metadata(yyjson_mut_doc *doc) {
+    size_t size = 0;
+    char *text = yyjson_mut_write(doc, 0, &size);
+    yyjson_doc *result = NULL;
+    if (text)
+        goat_module_json_read(text, size, GOAT_MODULE_METADATA, &result);
+    free(text);
+    return result;
+}
+
+static bool package_resources(const module_sources_t *sources,
+                              module_build_t *build,
+                              module_compilation_t *compilation,
+                              module_compilation_error_t *error) {
+    if (!sources->resource_count)
+        return true;
+    if (sources->resource_count >= UINT16_MAX - 3)
+        return fail(error, "too many module resource files for ZIP32");
+    const char *relative_root =
+        yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(sources->descriptor), "resources"));
+    yyjson_mut_doc *doc = yyjson_doc_mut_copy(compilation->metadata, NULL);
+    if (!doc)
+        return fail(error, "cannot allocate resource metadata");
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(doc);
+    yyjson_mut_val *metadata = yyjson_mut_obj_add_arr(doc, root, "resources");
+    build->resources = CALLOC(sources->resource_count * sizeof(*build->resources));
+    const size_t max_file = 64 * 1024 * 1024, max_total = 256 * 1024 * 1024;
+    size_t total = 0;
+    bool ok = metadata != NULL;
+    for (size_t i = 0; ok && i < sources->resource_count; ++i) {
+        const module_resource_t *resource = sources->resources + i;
+        size_t length = strlen(resource->name);
+        if (!goat_resource_path(resource->name, length)) {
+            ok = fail(error, "resource path is too long or invalid for ZIP32");
+            break;
+        }
+        char *relative = join_fs_path(relative_root, resource->name, NULL);
+        void *bytes = NULL;
+        size_t size = 0, limit = max_file < max_total - total ? max_file : max_total - total;
+        // Anchor each descent below the descriptor's directory, even if a link
+        // replaces an indexed path before the actual read.
+        ok = relative
+             && read_fs_relative_regular_file(sources->base_directory,
+                                              relative,
+                                              limit,
+                                              &bytes,
+                                              &size,
+                                              NULL);
+        FREE(relative);
+        if (!ok) {
+            fail(error, "cannot read ordinary resource file within the build limits");
+            break;
+        }
+        total += size;
+        char *archive_name = ALLOC(GOAT_RESOURCE_PREFIX_SIZE + length + 1);
+        memcpy(archive_name, GOAT_RESOURCE_PREFIX, GOAT_RESOURCE_PREFIX_SIZE);
+        memcpy(archive_name + GOAT_RESOURCE_PREFIX_SIZE, resource->name, length + 1);
+        build->resources[build->resource_count++] =
+            (module_writer_resource_t){archive_name,
+                                       GOAT_RESOURCE_PREFIX_SIZE + length,
+                                       {bytes, size}};
+        uint8_t digest[SHA256_SIZE];
+        char hash[GOAT_MODULE_HASH_HEX_SIZE];
+        sha256(bytes, size, digest);
+        for (size_t j = 0; j < SHA256_SIZE; ++j)
+            sprintf(hash + j * 2, "%02x", digest[j]);
+        yyjson_mut_val *entry = yyjson_mut_obj(doc);
+        ok = entry && yyjson_mut_obj_add_str(doc, entry, "name", resource->name)
+             && yyjson_mut_obj_add_strcpy(doc, entry, "hash", hash)
+             && yyjson_mut_arr_append(metadata, entry);
+    }
+    yyjson_doc *main = ok ? read_build_metadata(doc) : NULL;
+    char hash[GOAT_MODULE_HASH_HEX_SIZE];
+    if (main
+        && !goat_module_main_hash(main,
+                                  compilation->code->buffer,
+                                  compilation->code->buffer_size,
+                                  hash)
+        && yyjson_mut_obj_put(root,
+                              yyjson_mut_str(doc, "mainHash"),
+                              yyjson_mut_strcpy(doc, hash))) {
+        yyjson_doc *final = read_build_metadata(doc);
+        ok = final != NULL;
+        if (final) {
+            yyjson_doc_free(compilation->metadata);
+            compilation->metadata = final;
+        }
+    } else {
+        ok = false;
+    }
+    yyjson_doc_free(main);
+    yyjson_mut_doc_free(doc);
+    if (!ok && (!error || !error->message))
+        fail(error, "cannot create resource metadata");
+    return ok;
+}
+
 static bool build_native(const node_t *const *roots,
                          size_t count,
                          module_compilation_t *compilation,
                          void *opaque,
                          module_compilation_error_t *error) {
     build_context_t *context = opaque;
+    // The native descriptor embeds mainHash, so resource metadata comes first.
+    if (!package_resources(context->sources, context->result, compilation, error))
+        return false;
     if (context->mode == NATIVE_OFF)
         return true;
     goat_native_environment requested;
@@ -377,7 +486,8 @@ bool build_module(const module_sources_t *sources,
                              ? yyjson_obj_get(yyjson_doc_get_root(sources->descriptor), "native")
                              : NULL;
     const char *mode = yyjson_get_str(yyjson_obj_get(native, "mode"));
-    build_context_t context = {.mode = mode && !strcmp(mode, "off")        ? NATIVE_OFF
+    build_context_t context = {.sources = sources,
+                               .mode = mode && !strcmp(mode, "off")        ? NATIVE_OFF
                                        : mode && !strcmp(mode, "required") ? NATIVE_REQUIRED
                                                                            : NATIVE_AUTO,
                                .target = yyjson_get_str(yyjson_obj_get(native, "target")),

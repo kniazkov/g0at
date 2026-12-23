@@ -51,13 +51,14 @@ canonicalizes to `0`. No JSON floating-point numbers occur in v1.
 
 | Object | Required | Optional / absence |
 | --- | --- | --- |
-| `.gmod` | formatVersion=1, name, version, main:string | dependencies={} defaults; native={mode:auto,target:host}; description, license, homepage, authors absent |
-| `module.json` | formatVersion=1, bytecodeVersion=1, name, version, mainHash, main:uint32, files | dependencies=[], functions=[], externals={}, native=[], description, license, homepage, authors=[], producers=[] |
+| `.gmod` | formatVersion=1, name, version, main:string | dependencies={} defaults; native={mode:auto,target:host}; resources:relative directory; description, license, homepage, authors absent |
+| `module.json` | formatVersion=1, bytecodeVersion=1, name, version, mainHash, main:uint32, files | dependencies=[], functions=[], externals={}, native=[], description, license, homepage, authors=[], producers=[], resources=[] |
 | file | name, entry:uint32, external:boolean | none; identifier is array index |
 | function | functionId:uint32 nonzero, file:uint32, instruction:uint32, parameters | analysis absent |
 | parameter | name | none; position is significant |
 | external | mutable:boolean | type, value, functionId OR functionRef absent = unknown |
 | dependency | name, version, hash | none; hash pins the dependency's mainHash |
+| resource | name, hash | none; name is an exact relative UTF-8 path, hash is SHA-256 of the original bytes |
 | functionRef | module, version, functionId | no hash; resolve in the reachable pinned graph |
 | reexportHop | module, version, member | optional on immutable functionRef exports; an immediate declared dependency |
 | analysis | formatVersion=1, summaries | none |
@@ -139,7 +140,8 @@ Sort functions numerically by functionId and dependencies by unsigned ASCII
 (name,version). Sort producers by unsigned UTF-8 (name,version,buildId), reject
 duplicates. Authors preserve order, reject duplicate (name,email) after empty
 email removal. Empty description/license/homepage and empty authors/producers,
-dependencies/functions/externals/native are omitted. Empty program constants are
+dependencies/functions/externals/native/resources are omitted. Sort resource
+records by unsigned UTF-8 name; reject duplicate names. Empty program constants are
 never omitted. Other required arrays, including parameters and files, remain.
 Normalize targets by removing trailing zero version components (retain at least
 one), sorting unique CPU features; normalize native guard conditions by canonical
@@ -158,7 +160,7 @@ floating-point round trip is allowed.
 
 The main metadata projection is **exactly**:
 formatVersion, bytecodeVersion, name, version, main, files, dependencies,
-functions, externals (omit absent optional fields). No other field participates.
+functions, externals, resources (omit absent optional fields). No other field participates.
 Thus mainHash, native and all information fields are excluded. Do not omit
 analysis, mutable flags, function references or dependency hashes.
 
@@ -552,8 +554,8 @@ with Goat validation around it. Builds must not download it. References:
 [license](https://zlib.net/zlib_license.html). Packager upgrades require new
 writer-profile vectors; they do not change content hashes or reader format v1.
 
-Entry order: module.json, bytecode.bin, then native filenames in unsigned ASCII
-order. Writer uses canonical full normalized module JSON, with no newline.
+Entry order: module.json, bytecode.bin, then native and resource filenames in
+unsigned UTF-8 byte order. Writer uses canonical full normalized module JSON, with no newline.
 Native variants are sorted by the normalization key and renamed consecutively
 native/variant-1.dll or .so according to OS (library identity is external to main
 hash). No directory entries are written. ZIP time=0, DOS date=33 (1980-01-01),
@@ -569,10 +571,15 @@ different timestamps/attributes that still denote regular files/directories,
 and optional safe directory entries. Validate local/central agreement, CRC,
 declared/actual lengths, overflow, duplicate paths and ASCII case collisions;
 reject encryption, ZIP64, multi-disk, links, traversal, absolute paths and
-unrecognized file entries. File names are module.json, bytecode.bin and declared
-flat native paths. Directory entries may only be native/ and contain no data.
-Do not extract before these checks. Metadata and hashes validate every native
-part, including foreign targets. A valid hash never substitutes for structure
+unrecognized file entries. File names are module.json, bytecode.bin, declared
+flat native paths, and `resources/<name>` for each declared resource. Resource
+directories are implicit, use exact UTF-8 spelling, and have no ASCII-fold or
+file/directory collisions. A non-ASCII resource name requires the UTF-8 flag.
+Directory records may only be native/ and contain no data. Do not extract before
+these checks. Metadata and hashes validate every native part, including foreign
+targets. The loader verifies resource SHA-256 before initialization and keeps an
+immutable compressed copy of the archive for resource access (#1126).
+Legacy resource-less archives and frozen writer vectors are unchanged. A valid hash never substitutes for structure
 or graph checks. No author trust is implied by CRC/SHA-256.
 
 ## Verification and implementation handoff
