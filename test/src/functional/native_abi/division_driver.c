@@ -10,8 +10,13 @@
 #include <math.h>
 #include <string.h>
 
-#define I(n) {.type = GOAT_NATIVE_I64, .value.integer = (n)}
-#define R(n) {.type = GOAT_NATIVE_F64, .value.real = (n)}
+static goat_native_value_v2_t integer(int64_t value) {
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_I64, .value.integer = value};
+}
+
+static goat_native_value_v2_t real(double value) {
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_F64, .value.real = value};
+}
 
 typedef struct {
     goat_native_value_v2_t a, b, expected;
@@ -34,39 +39,42 @@ int main(void) {
     const goat_native_module_v2_t *module = goat_native_query_v2(GOAT_NATIVE_ABI_VERSION);
     assert(module);
     const division_case_t cases[] = {
-        {I(4), I(2), I(2), GOAT_NATIVE_OK},
-        {I(5), I(2), R(2.5), GOAT_NATIVE_OK},
-        {I(-5), I(2), R(-2.5), GOAT_NATIVE_OK},
-        {I(5), I(-2), R(-2.5), GOAT_NATIVE_OK},
-        {I(-4), I(-2), I(2), GOAT_NATIVE_OK},
-        {I(0), I(-1), I(0), GOAT_NATIVE_OK},
-        {I(INT64_MIN), I(-1), I(INT64_MAX), GOAT_NATIVE_OK},
-        {I(INT64_MIN), I(1), I(INT64_MIN), GOAT_NATIVE_OK},
-        {I(INT64_MIN), I(INT64_MIN), I(1), GOAT_NATIVE_OK},
-        {I(INT64_MAX), I(1), I(INT64_MAX), GOAT_NATIVE_OK},
-        {I(INT64_MAX), I(2), R(0x1p62), GOAT_NATIVE_OK},
-        {I(INT64_C(9007199254740993)), I(1), I(INT64_C(9007199254740993)), GOAT_NATIVE_OK},
-        {I(INT64_C(9007199254740993)), I(2), R(0x1p52), GOAT_NATIVE_OK},
-        {I(4), R(2.0), R(2.0), GOAT_NATIVE_OK},
-        {R(4.0), I(2), R(2.0), GOAT_NATIVE_OK},
-        {R(-4.0), R(-2.0), R(2.0), GOAT_NATIVE_OK},
-        {I(INT64_MAX), R(2.0), R(0x1p62), GOAT_NATIVE_OK},
-        {R(0x1p53), I(INT64_C(9007199254740993)), R(1.0), GOAT_NATIVE_OK},
-        {I(0), R(-1.0), R(-0.0), GOAT_NATIVE_OK},
-        {R(-0.0), I(1), R(-0.0), GOAT_NATIVE_OK},
-        {R(-0.0), R(-1.0), R(0.0), GOAT_NATIVE_OK},
-        {R(DBL_MAX), R(0.5), R(INFINITY), GOAT_NATIVE_OK},
-        {R(1.0), R(INFINITY), R(0.0), GOAT_NATIVE_OK},
-        {R(INFINITY), R(INFINITY), R(NAN), GOAT_NATIVE_OK},
-        {R(NAN), I(1), R(NAN), GOAT_NATIVE_OK},
-        {R(1.0), R(NAN), R(NAN), GOAT_NATIVE_OK},
-        {R(0x0.0000000000001p-1022), R(2.0), R(0.0), GOAT_NATIVE_OK},
-        {I(1), I(0), I(0), GOAT_NATIVE_DIVISION_BY_ZERO},
-        {I(1), R(0.0), I(0), GOAT_NATIVE_DIVISION_BY_ZERO},
-        {I(1), R(-0.0), I(0), GOAT_NATIVE_DIVISION_BY_ZERO},
-        {R(1.0), I(0), I(0), GOAT_NATIVE_DIVISION_BY_ZERO},
-        {R(1.0), R(0.0), I(0), GOAT_NATIVE_DIVISION_BY_ZERO},
-        {R(NAN), R(-0.0), I(0), GOAT_NATIVE_DIVISION_BY_ZERO},
+        {integer(4), integer(2), integer(2), GOAT_NATIVE_OK},
+        {integer(5), integer(2), real(2.5), GOAT_NATIVE_OK},
+        {integer(-5), integer(2), real(-2.5), GOAT_NATIVE_OK},
+        {integer(5), integer(-2), real(-2.5), GOAT_NATIVE_OK},
+        {integer(-4), integer(-2), integer(2), GOAT_NATIVE_OK},
+        {integer(0), integer(-1), integer(0), GOAT_NATIVE_OK},
+        {integer(INT64_MIN), integer(-1), integer(INT64_MAX), GOAT_NATIVE_OK},
+        {integer(INT64_MIN), integer(1), integer(INT64_MIN), GOAT_NATIVE_OK},
+        {integer(INT64_MIN), integer(INT64_MIN), integer(1), GOAT_NATIVE_OK},
+        {integer(INT64_MAX), integer(1), integer(INT64_MAX), GOAT_NATIVE_OK},
+        {integer(INT64_MAX), integer(2), real(0x1p62), GOAT_NATIVE_OK},
+        {integer(INT64_C(9007199254740993)),
+         integer(1),
+         integer(INT64_C(9007199254740993)),
+         GOAT_NATIVE_OK},
+        {integer(INT64_C(9007199254740993)), integer(2), real(0x1p52), GOAT_NATIVE_OK},
+        {integer(4), real(2.0), real(2.0), GOAT_NATIVE_OK},
+        {real(4.0), integer(2), real(2.0), GOAT_NATIVE_OK},
+        {real(-4.0), real(-2.0), real(2.0), GOAT_NATIVE_OK},
+        {integer(INT64_MAX), real(2.0), real(0x1p62), GOAT_NATIVE_OK},
+        {real(0x1p53), integer(INT64_C(9007199254740993)), real(1.0), GOAT_NATIVE_OK},
+        {integer(0), real(-1.0), real(-0.0), GOAT_NATIVE_OK},
+        {real(-0.0), integer(1), real(-0.0), GOAT_NATIVE_OK},
+        {real(-0.0), real(-1.0), real(0.0), GOAT_NATIVE_OK},
+        {real(DBL_MAX), real(0.5), real(INFINITY), GOAT_NATIVE_OK},
+        {real(1.0), real(INFINITY), real(0.0), GOAT_NATIVE_OK},
+        {real(INFINITY), real(INFINITY), real(NAN), GOAT_NATIVE_OK},
+        {real(NAN), integer(1), real(NAN), GOAT_NATIVE_OK},
+        {real(1.0), real(NAN), real(NAN), GOAT_NATIVE_OK},
+        {real(0x0.0000000000001p-1022), real(2.0), real(0.0), GOAT_NATIVE_OK},
+        {integer(1), integer(0), integer(0), GOAT_NATIVE_DIVISION_BY_ZERO},
+        {integer(1), real(0.0), integer(0), GOAT_NATIVE_DIVISION_BY_ZERO},
+        {integer(1), real(-0.0), integer(0), GOAT_NATIVE_DIVISION_BY_ZERO},
+        {real(1.0), integer(0), integer(0), GOAT_NATIVE_DIVISION_BY_ZERO},
+        {real(1.0), real(0.0), integer(0), GOAT_NATIVE_DIVISION_BY_ZERO},
+        {real(NAN), real(-0.0), integer(0), GOAT_NATIVE_DIVISION_BY_ZERO},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         const division_case_t *test = &cases[i];
