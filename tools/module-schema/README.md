@@ -3,7 +3,8 @@
 `module_schema_generator` replaces `scripts/generate_module_json_schema.py`
 (step #332 of the [migration checklist](../../docs/c-tooling-migration-checklist.md)).
 Its only input is `docs/module-format-v1/schema-source.json`. It emits the four unchanged v1 public schemas beside that source,
-`docs/module-format-v2/gmod.schema.json`, and
+`docs/module-format-v2/gmod.schema.json`,
+`docs/module-format-v2/module.schema.json`, and
 `src/module/module_json_schema.h`. The transitional Python `schema.py` reader
 and `reference.py` were retired in #394; neither is required by this generator.
 
@@ -33,7 +34,7 @@ that host executable. A normal target build never executes a generator.
 
 `--root PATH` selects a repository/output tree (default: the source checkout
 recorded at configure time). `--source PATH` selects another input JSON file.
-Neither option depends on the working directory. `--check` compares all six
+Neither option depends on the working directory. `--check` compares all seven
 outputs, fails on missing or stale files, and never writes them. Omit `--check`
 only to explicitly regenerate reviewed changes. Output is UTF-8/LF on all
 platforms; `--check` also accepts CRLF checkouts without rewriting them, matching
@@ -55,7 +56,7 @@ comparison. The independent C `format.reference` aggregate now preserves the
 
 | Old check / contract | Native CTest coverage |
 | --- | --- |
-| Python generator `--check` for the C header | `format.schema` (also checks all five public schemas) |
+| Python generator `--check` for the C header | `format.schema` (also checks all six public schemas) |
 | Public schema rendering against reviewed artifacts | `format.schema.roundtrip` |
 | Read-only check rejects stale/missing output | `format.schema.stale`, `format.schema.missing` |
 | Unsupported schema input must not be silently accepted | `format.schema.reject-keyword`, `format.schema.reject-pattern`, `format.schema.reject-type`, `format.schema.reject-ref`, `format.schema.reject-float`, `format.schema.reject-duplicate` |

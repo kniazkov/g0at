@@ -13,3 +13,13 @@ Guides: [EN](../../../../docs/module-format-v2/README.md), [RU](../../../../docs
 implemented by #1131. / Привязка и точка входа — заглушки; окна и вызова пока нет.
 
 #1132: descriptor-only. Linux verifies real stub library build and parsed metadata; Windows is covered by hosted CI, not a local runtime test. / Пока лишь метаданные; Linux — сборка заглушки, Windows — CI, без исполнения расширения.
+
+#1244: [§§8–9,65–66,107.2,108.1,108.3](https://github.com/kniazkov/g0at/issues/1010):
+[module.json v2](../../../../docs/module-format-v2/module.schema.json) retains
+journal declarations and exact profile facts; changing SO/DLL hash or
+minimum API does not change mainHash, changing the declared count result or
+effects does. `core.json` checks independent digests, unknown versions and
+container refusal; `format.schema.*` checks generated schema. Metadata only;
+no archive publication, loading or extension invocation. /
+Только метаданные: общие объявления определяют mainHash, сведения о вариантах
+не влияют на него; упаковка и проверка архивов — #1245/#1134.

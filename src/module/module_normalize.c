@@ -475,7 +475,8 @@ static void normalize_target(context *ctx, value *target) {
         || !require(ctx,
                     windows ? is(family, "msvcrt") || is(family, "ucrt")
                             : is(family, "glibc") || is(family, "musl"))
-        || !require(ctx, !windows || number(yyjson_mut_arr_get_first(os_version)) >= 10))
+        || !require(ctx,
+                    !windows || !os_version || number(yyjson_mut_arr_get_first(os_version)) >= 10))
         return;
     value *versions[] = {os_version, runtime_version};
     for (size_t i = 0; i < 2; i++)
@@ -573,5 +574,15 @@ goat_module_json_error goat_module_json_normalize(yyjson_mut_doc *doc, goat_modu
     externals(&ctx, root, functions);
     if (!ctx.error)
         native(&ctx, get(root, "native"), functions);
+    // Variant targets have the same canonical versions/features as native
+    // targets, but absent minima remain absent rather than being promoted.
+    value *group, *variant, *key, *profile;
+    yyjson_mut_obj_foreach(get(root, "extensions"), i, max, key, group) {
+        size_t j, count;
+        yyjson_mut_obj_foreach(get(group, "variants"), j, count, profile, variant) {
+            normalize_target(&ctx, get(variant, "target"));
+            sort(&ctx, get(variant, "bundledLibraries"), SORT_RESOURCE, true);
+        }
+    }
     return ctx.error;
 }

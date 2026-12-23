@@ -655,6 +655,15 @@ goat_container_status goat_module_container_read_report(const void *data,
                                               &c->metadata,
                                               json_report,
                                               &rs);
+        // The v2 metadata model is readable in isolation. Until the archive
+        // part verifier exists, even a declaration-only v2 archive must not
+        // be accepted by the executable container reader.
+        if (!je && yyjson_obj_get(yyjson_doc_get_root(c->metadata), "extensions")) {
+            je = GOAT_MODULE_JSON_UNSUPPORTED_VERSION;
+            json_report(je, "/formatVersion", sizeof("/formatVersion") - 1, &rs);
+            yyjson_doc_free(c->metadata);
+            c->metadata = NULL;
+        }
         if (!je)
             checked(&rs, GOAT_CONTAINER_CHECK_JSON, NULL, json);
         else if (je == GOAT_MODULE_JSON_MEMORY)
@@ -882,6 +891,11 @@ goat_container_status goat_module_container_from_parts(const yyjson_doc *metadat
     goat_module_json_free(json);
     if (je) {
         status = je == GOAT_MODULE_JSON_MEMORY ? GOAT_CONTAINER_MEMORY : GOAT_CONTAINER_JSON;
+        goto done;
+    }
+    // The in-memory constructor must enforce the same transitional gate.
+    if (yyjson_obj_get(yyjson_doc_get_root(c->metadata), "extensions")) {
+        status = GOAT_CONTAINER_JSON;
         goto done;
     }
     yyjson_val *variants = yyjson_obj_get(yyjson_doc_get_root(c->metadata), "native");
