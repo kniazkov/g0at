@@ -837,11 +837,14 @@ goat_scenario(integration.module_dependencies "integration;module-dependencies-m
 goat_scenario(integration.module_graph "integration;module-graph-migration" TIMEOUT 660 COMMAND
   "$<TARGET_FILE:module_graph_scenarios>" integration.module_graph "$<TARGET_FILE:module_graph_testing>"
   "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors")
-foreach(snapshot_case files replace delete corrupt diamond versions invalid throw deep)
+foreach(snapshot_case files replace delete corrupt diamond versions invalid throw deep resources)
   goat_scenario(integration.module_snapshot.${snapshot_case} "integration;module-snapshot-migration" TIMEOUT 360 COMMAND
     "$<TARGET_FILE:module_snapshot_scenarios>" integration.module_snapshot.${snapshot_case} "$<TARGET_FILE:module_snapshot_testing>"
     "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors")
 endforeach()
+if(GOAT_TEST_ALLOC_FAILURE)
+  set_property(TEST integration.module_snapshot.resources APPEND PROPERTY LABELS module-memory-migration)
+endif()
 foreach(identity_case
   identical
   information
@@ -1540,7 +1543,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1961 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1962 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

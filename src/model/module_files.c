@@ -9,6 +9,7 @@
 #include "module/module_json_internal.h"
 #include "module_file_declarations.h"
 #include "module_native.h"
+#include "module_resource_stream.h"
 #include "process.h"
 
 #include <assert.h>
@@ -41,6 +42,8 @@ struct module_files_t {
     module_file_t **imports;
     module_native_binding_t *native;
     yyjson_doc *analysis_metadata;
+    module_resource_cache_t *resources;
+    bool resources_bound;
 };
 
 /** Take ownership of the wrapper, borrowing parsed metadata only during construction. */
@@ -291,6 +294,22 @@ void visit_module_file_gc_roots(const process_t *process, gc_edge_visitor_t visi
     }
 }
 
+bool bind_module_files_resources(module_files_t *files, const goat_module_container *container) {
+    if (!files || !container || files->resources_bound)
+        return false;
+    if (goat_module_container_resource_count(container)) {
+        files->resources = create_module_resource_cache(container);
+        if (!files->resources)
+            return false;
+    }
+    files->resources_bound = true;
+    return true;
+}
+
+module_resource_cache_t *module_files_resources(module_files_t *files) {
+    return files ? files->resources : NULL;
+}
+
 void destroy_module_files(process_t *process) {
     /* Process teardown releases all managed objects without reference traversal.
        Keep image-backed strings alive until that sweep has finished. */
@@ -301,6 +320,7 @@ void destroy_module_files(process_t *process) {
             FREE_STRING(set->files[i].name);
             release_exception_trace(set->files[i].failure.trace);
         }
+        destroy_module_resource_cache(set->resources);
         destroy_module_native_binding(set->native);
         FREE_STRING(set->name);
         FREE_STRING(set->version);
