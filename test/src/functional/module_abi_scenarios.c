@@ -376,6 +376,94 @@ static void scalar(scenario_run_t *r, config_t *c) {
     }
 }
 
+static void nullable_descriptors(scenario_run_t *r, config_t *c) {
+    const char *kinds[] = {"nullableInteger",
+                           "nullableReal",
+                           "nullableNumeric",
+                           "nullableBoolean",
+                           "nullableCharacter",
+                           "nullableString"};
+    const char *concrete[] = {"integer", "real", "null", "boolean", "character", "string"};
+    for (size_t i = 0; i < N(kinds); ++i) {
+        yyjson_mut_doc *d = spec(r, c, kinds[i]);
+        check(r, c, d, 0);
+        yyjson_mut_doc *old = copy(r, d);
+        yyjson_mut_val *entry = A(G(R(old), "specializations"), 0);
+        set(old, R(old), "goatAbiVersion", yyjson_mut_uint(old, 1));
+        set(old, G(entry, "signature"), "id", yyjson_mut_str(old, "goat.adapter.v1"));
+        set(old, entry, "symbol", yyjson_mut_str(old, "goat_fn_1_v1"));
+        check(r, c, old, 4);
+        yyjson_mut_doc *mismatch = copy(r, d);
+        yyjson_mut_val *types =
+            G(G(A(G(R(mismatch), "specializations"), 0), "when"), "argumentTypes");
+        yyjson_mut_arr_replace(types, 0, yyjson_mut_str(mismatch, "null"));
+        check(r, c, mismatch, 2);
+        yyjson_mut_doc *predicate = copy(r, d);
+        const char cond[] = "[{\"argument\":0,\"operation\":\"equal\",\"constant\":{\"type\":"
+                            "\"null\",\"value\":null}}]";
+        yyjson_mut_doc *p = parse(r, cond, sizeof(cond) - 1);
+        set(predicate,
+            G(A(G(R(predicate), "specializations"), 0), "when"),
+            "conditions",
+            yyjson_mut_val_mut_copy(predicate, R(p)));
+        check(r, c, predicate, 2);
+        /* Both orders must reject overlap at null; a concrete value of a disjoint
+           type remains a legitimate separate specialization. */
+        const char *other_types[] = {kinds[(i + 1) % N(kinds)], "null", concrete[i], "character"};
+        for (size_t j = 0; j < N(other_types); ++j) {
+            yyjson_mut_doc *pair = copy(r, d);
+            yyjson_mut_doc *other = spec(r, c, other_types[j]);
+            yyjson_mut_val *first = A(G(R(pair), "specializations"), 0);
+            yyjson_mut_val *second =
+                yyjson_mut_val_mut_copy(pair, A(G(R(other), "specializations"), 0));
+            set(pair, second, "specializationId", yyjson_mut_uint(pair, 2));
+            set(pair, second, "symbol", yyjson_mut_str(pair, "goat_fn_2_v2"));
+            bool overlap = j < 3 || i == 4;
+            scenario_require(r,
+                             format_metadata_guards_overlap(G(first, "when"), G(second, "when"))
+                                 == overlap,
+                             "nullable independent overlap");
+            yyjson_mut_arr_append(G(R(pair), "specializations"), second);
+            check(r, c, pair, overlap ? 4 : 0);
+            /* Reassign domains to IDs rather than violating canonical order. */
+            yyjson_mut_val *first_sig = yyjson_mut_val_mut_copy(pair, G(first, "signature"));
+            yyjson_mut_val *first_guard = yyjson_mut_val_mut_copy(pair, G(first, "when"));
+            set(pair, first, "signature", yyjson_mut_val_mut_copy(pair, G(second, "signature")));
+            set(pair, first, "when", yyjson_mut_val_mut_copy(pair, G(second, "when")));
+            set(pair, second, "signature", first_sig);
+            set(pair, second, "when", first_guard);
+            check(r, c, pair, overlap ? 4 : 0);
+        }
+    }
+    /* A nullable contract does not make an impossible concrete guard applicable. */
+    yyjson_mut_doc *d = spec(r, c, "nullableInteger");
+    yyjson_mut_doc *concrete_spec = spec(r, c, "integer");
+    yyjson_mut_val *other =
+        yyjson_mut_val_mut_copy(d, A(G(R(concrete_spec), "specializations"), 0));
+    set(d, other, "specializationId", yyjson_mut_uint(d, 2));
+    set(d, other, "symbol", yyjson_mut_str(d, "goat_fn_2_v2"));
+    const char impossible[] =
+        "[{\"argument\":0,\"constant\":{\"type\":\"integer\",\"value\":1},\"operation\":\"equal\"},"
+        "{\"argument\":0,\"constant\":{\"type\":\"integer\",\"value\":1},\"operation\":"
+        "\"notEqual\"}]";
+    yyjson_mut_doc *p = parse(r, impossible, sizeof(impossible) - 1);
+    set(d, G(other, "when"), "conditions", yyjson_mut_val_mut_copy(d, R(p)));
+    yyjson_mut_arr_append(G(R(d), "specializations"), other);
+    check(r, c, d, 0);
+    yyjson_mut_arr_remove_last(G(G(other, "when"), "conditions"));
+    check(r, c, d, 4);
+
+    /* The old cross-image import signature vocabulary must not expand. */
+    const char import[] = "[{\"functionId\":1,\"argumentTypes\":[\"integer\"],\"slots\":[{"
+                          "\"slot\":0,\"module\":\"provider\",\"version\":\"1\",\"functionId\":1,"
+                          "\"specializationId\":1,\"serviceAbi\":2,\"signature\":{"
+                          "\"id\":\"goat.adapter.v2\",\"arguments\":[\"integer\"],\"result\":"
+                          "\"nullableInteger\"}}]}]";
+    yyjson_mut_doc *req = parse(r, import, sizeof(import) - 1), *imported = spec(r, c, "integer");
+    set(imported, R(imported), "importRequirements", yyjson_mut_val_mut_copy(imported, R(req)));
+    check(r, c, imported, 2);
+}
+
 static void overlaps(scenario_run_t *r, config_t *c) {
     size_t n;
     const char *s =
@@ -413,6 +501,7 @@ static void body(scenario_run_t *r, void *u) {
     descriptors(r, c);
     combinations(r, c);
     scalar(r, c);
+    nullable_descriptors(r, c);
     overlaps(r, c);
     module_abi_real(r, c->exe, c->vectors);
     printf("Module ABI checks passed: %zu commands plus real library\n", c->count);

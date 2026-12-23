@@ -264,9 +264,28 @@ static bool witness(const char *kind, scalar_t v, yyjson_mut_val **predicates, s
     return true;
 }
 
+/** Independent contract domains: each bit describes one existing scalar kind. */
+static unsigned guard_type_mask(const char *kind) {
+    static const char *const concrete[] =
+        {"null", "integer", "real", "string", "boolean", "character"};
+    static const char *const nullable[] = {"nullableInteger",
+                                           "nullableReal",
+                                           "nullableString",
+                                           "nullableBoolean",
+                                           "nullableCharacter"};
+    for (size_t i = 0; i < sizeof(concrete) / sizeof(*concrete); ++i)
+        if (!strcmp(kind, concrete[i]))
+            return 1u << i;
+    for (size_t i = 0; i < sizeof(nullable) / sizeof(*nullable); ++i)
+        if (!strcmp(kind, nullable[i]))
+            return 1u | (1u << (i + 1));
+    return !strcmp(kind, "nullableNumeric") ? 7u : 0u;
+}
+
 bool format_metadata_guards_overlap(yyjson_mut_val *a, yyjson_mut_val *b) {
     yyjson_mut_val *types = GET(a, "argumentTypes");
-    if (!format_json_equal(types, GET(b, "argumentTypes")))
+    yyjson_mut_val *other = GET(b, "argumentTypes");
+    if (yyjson_mut_arr_size(types) != yyjson_mut_arr_size(other))
         return false;
     size_t total =
         yyjson_mut_arr_size(GET(a, "conditions")) + yyjson_mut_arr_size(GET(b, "conditions"));
@@ -274,7 +293,22 @@ bool format_metadata_guards_overlap(yyjson_mut_val *a, yyjson_mut_val *b) {
     if (!predicates)
         abort();
     for (size_t index = 0; index < yyjson_mut_arr_size(types); ++index) {
-        const char *kind = yyjson_mut_get_str(yyjson_mut_arr_get(types, index));
+        const char *left = yyjson_mut_get_str(yyjson_mut_arr_get(types, index));
+        const char *right = yyjson_mut_get_str(yyjson_mut_arr_get(other, index));
+        unsigned common = guard_type_mask(left) & guard_type_mask(right);
+        if (!common) {
+            free(predicates);
+            return false;
+        }
+        static const char *const concrete[] =
+            {"null", "integer", "real", "string", "boolean", "character"};
+        size_t tag = 0;
+        while (!(common & (1u << tag)))
+            ++tag;
+        /* If both domains are nullable, null is always a witness: the validated
+           metadata forbids predicates on either nullable argument. Otherwise
+           at least one domain is concrete and the intersection is a singleton. */
+        const char *kind = concrete[tag];
         size_t count = 0;
         yyjson_mut_val *groups[] = {GET(a, "conditions"), GET(b, "conditions")};
         for (size_t g = 0; g < 2; ++g) {
@@ -388,6 +422,14 @@ guards(yyjson_mut_val *variant, yyjson_mut_val *functions, char *error, size_t e
         }
         bool v2 = is(GET(sig, "id"), "goat.adapter.v2");
         REQUIRE(abi > 2 || abi == (v2 ? 2u : 1u), "adapter version");
+        if (!v2) {
+            REQUIRE(strncmp(yyjson_mut_get_str(GET(sig, "result")), "nullable", 8),
+                    "nullable v1 result");
+            for (size_t k = 0; k < yyjson_mut_arr_size(arguments); ++k)
+                REQUIRE(
+                    strncmp(yyjson_mut_get_str(yyjson_mut_arr_get(arguments, k)), "nullable", 8),
+                    "nullable v1 parameter");
+        }
         char symbol[64];
         snprintf(symbol,
                  sizeof(symbol),

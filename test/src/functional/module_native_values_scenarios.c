@@ -4,6 +4,7 @@
  */
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "test/support/format_binary.h"
 #include "test/support/format_zip.h"
 #include "test/support/language_execution.h"
 #include "test/support/registry.h"
@@ -28,7 +29,7 @@ typedef struct {
 } bytes_t;
 
 typedef struct {
-    const char *builder, *runner, *compiler, *cwd, *fixtures, *kind;
+    const char *builder, *runner, *compiler, *cwd, *fixtures, *kind, *goat;
 } config_t;
 
 typedef struct {
@@ -302,6 +303,232 @@ static bool included(scenario_run_t *r, yyjson_val *variant, uint64_t id) {
     return found;
 }
 
+static bool free_mut_doc(void *p) {
+    yyjson_mut_doc_free(p);
+    return true;
+}
+
+static void put(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key, yyjson_mut_val *v) {
+    if (!yyjson_mut_obj_put(o, yyjson_mut_str(d, key), v))
+        abort();
+}
+
+/** Build a real, manually supplied native variant on the unchanged off-mode bytecode.
+ * The independent ZIP/hash oracle avoids relying on a generated nullable specialization. */
+static void nullable_module(scenario_run_t *r, config_t *c, yyjson_val *original_variant) {
+    const char *work = scenario_work_directory(scenario_run_context(r));
+    const char *source = copy_text(r, c, "nullable.goat", "nullable.goat");
+    const char *gmod = language_join(r, work, "nullable.gmod");
+    const char gmod_text[] = "{\"formatVersion\":1,\"name\":\"nullable\",\"version\":\"1\","
+                             "\"main\":\"nullable.goat\",\"native\":{\"mode\":\"off\"}}";
+    language_write(r, gmod, gmod_text, sizeof(gmod_text) - 1);
+    const char *off = language_join(r, work, "nullable-off.gbin");
+    scenario_command_result_t result = command(
+        r,
+        c,
+        ARGS(c->builder, "native-build", gmod, off, "off-no-opt", "descriptor", c->compiler),
+        120000);
+    REQUIRE(result.exit_code == 0);
+    bytes_t archive = read_bytes(r, off), manifest = part(r, archive, "module.json");
+    yyjson_mut_doc *metadata =
+        format_json_parse((const char *)manifest.data, manifest.size, NULL, 0);
+    REQUIRE(metadata);
+    scenario_defer(r, free_mut_doc, metadata);
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(metadata);
+    yyjson_val *original_metadata = parse(r, manifest);
+    yyjson_mut_val *variant = yyjson_mut_obj(metadata), *specs = yyjson_mut_arr(metadata);
+    REQUIRE(variant && specs);
+#ifdef _WIN32
+    const char *library_name = "native/nullable.dll",
+               *library_path = language_join(r, work, "nullable.dll");
+#else
+    const char *library_name = "native/nullable.so",
+               *library_path = language_join(r, work, "nullable.so");
+#endif
+    put(metadata, variant, "library", yyjson_mut_str(metadata, library_name));
+    put(metadata, variant, "goatAbiVersion", yyjson_mut_uint(metadata, 2));
+    put(metadata,
+        variant,
+        "target",
+        yyjson_val_mut_copy(metadata, yyjson_obj_get(original_variant, "target")));
+    const char *names[] = {"nullableInteger",
+                           "nullableReal",
+                           "nullableNumeric",
+                           "nullableBoolean",
+                           "nullableCharacter",
+                           "nullableString",
+                           "badNullable"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        const char *arg = i == 6 ? "integer" : names[i],
+                   *ret = i == 6 ? "nullableInteger" : names[i];
+        yyjson_mut_val *spec = yyjson_mut_obj(metadata), *signature = yyjson_mut_obj(metadata),
+                       *guard = yyjson_mut_obj(metadata), *arguments = yyjson_mut_arr(metadata),
+                       *types = yyjson_mut_arr(metadata);
+        REQUIRE(spec && signature && guard && arguments && types);
+        put(metadata, spec, "specializationId", yyjson_mut_uint(metadata, i + 1));
+        put(metadata,
+            spec,
+            "functionId",
+            yyjson_mut_uint(metadata, function_id(r, original_metadata, names[i])));
+        put(metadata,
+            spec,
+            "symbol",
+            yyjson_mut_strcpy(metadata, string(r, "goat_fn_%zu_v2", i + 1)));
+        put(metadata, signature, "id", yyjson_mut_str(metadata, "goat.adapter.v2"));
+        REQUIRE(yyjson_mut_arr_append(arguments, yyjson_mut_str(metadata, arg)));
+        REQUIRE(yyjson_mut_arr_append(types, yyjson_mut_str(metadata, arg)));
+        put(metadata, signature, "arguments", arguments);
+        put(metadata, signature, "result", yyjson_mut_str(metadata, ret));
+        put(metadata, guard, "argumentTypes", types);
+        put(metadata, spec, "signature", signature);
+        put(metadata, spec, "when", guard);
+        REQUIRE(yyjson_mut_arr_append(specs, spec));
+    }
+    put(metadata, variant, "specializations", specs);
+    yyjson_mut_doc *descriptor = yyjson_mut_doc_new(NULL);
+    REQUIRE(descriptor);
+    scenario_defer(r, free_mut_doc, descriptor);
+    yyjson_mut_val *d = yyjson_mut_obj(descriptor);
+    yyjson_mut_doc_set_root(descriptor, d);
+    put(descriptor, d, "formatVersion", yyjson_mut_uint(descriptor, 1));
+    put(descriptor, d, "module", yyjson_mut_str(descriptor, "nullable"));
+    put(descriptor, d, "version", yyjson_mut_str(descriptor, "1"));
+    put(descriptor,
+        d,
+        "mainHash",
+        yyjson_mut_strcpy(descriptor, field(r, original_metadata, "mainHash")));
+    const char *keys[] = {"target", "goatAbiVersion", "specializations"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
+        put(descriptor,
+            d,
+            keys[i],
+            yyjson_mut_val_mut_copy(descriptor, yyjson_mut_obj_get(variant, keys[i])));
+    size_t n;
+    char *json = format_json_canonical(d, &n);
+    REQUIRE(json);
+    scenario_defer(r, free_malloc, json);
+    unsigned char *envelope = language_owned(r, ALLOC(n + 17));
+    memcpy(envelope, "GOATND01", 8);
+    for (unsigned i = 0; i < 8; ++i)
+        envelope[8 + i] = (unsigned char)((uint64_t)n >> (8 * i));
+    memcpy(envelope + 16, json, n);
+    envelope[n + 16] = 0;
+    const char prefix[] = "#include <goat/module_abi.h>\nGOAT_MODULE_EXPORT const unsigned char "
+                          "goat_module_descriptor_v1[]={";
+    size_t capacity = sizeof(prefix) + 4 * (n + 17) + 8;
+    char *code = language_owned(r, ALLOC(capacity));
+    size_t pos = strlen(prefix);
+    memcpy(code, prefix, pos);
+    for (size_t i = 0; i < n + 17; ++i)
+        pos += (size_t)snprintf(code + pos, capacity - pos, "%s%u", i ? "," : "", envelope[i]);
+    memcpy(code + pos, "};\n", 4);
+    pos += 3;
+    const char *descriptor_path = language_join(r, work, "nullable-descriptor.c");
+    language_write(r, descriptor_path, code, pos);
+    const char *implementation =
+        language_join(r, c->cwd, "test/src/functional/native_abi/module_nullable_adapter.c");
+    const char *include = language_join(r, c->cwd, "include");
+    result = command(r,
+                     c,
+                     ARGS(c->compiler,
+                          "-std=c11",
+                          "-O2",
+                          "-Wall",
+                          "-Wextra",
+                          "-Werror",
+                          "-shared",
+#ifndef _WIN32
+                          "-fPIC",
+#endif
+                          "-I",
+                          include,
+                          descriptor_path,
+                          implementation,
+                          "-o",
+                          library_path),
+                     30000);
+    REQUIRE(result.exit_code == 0);
+    bytes_t image = read_bytes(r, library_path);
+    char hash[65];
+    format_binary_sha256(image.data, image.size, hash);
+    put(metadata, variant, "hash", yyjson_mut_strcpy(metadata, hash));
+    yyjson_mut_val *variants = yyjson_mut_arr(metadata);
+    REQUIRE(yyjson_mut_arr_append(variants, variant));
+    put(metadata, root, "native", variants);
+    char *updated = format_json_canonical(root, &n);
+    REQUIRE(updated);
+    scenario_defer(r, free_malloc, updated);
+    format_zip_info_t info;
+    char error[256];
+    REQUIRE(format_zip_inspect(archive.data, archive.size, SIZE_MAX, &info, error, sizeof(error)));
+    size_t entry_count = info.count;
+    format_zip_entry_t *entries = language_owned(r, ALLOC((entry_count + 1) * sizeof(*entries)));
+    for (size_t i = 0; i < entry_count; ++i) {
+        REQUIRE(format_zip_inspect(archive.data, archive.size, i, &info, error, sizeof(error)));
+        char *name = language_owned(r, ALLOC(info.name_size + 1));
+        memcpy(name, info.name, info.name_size);
+        name[info.name_size] = 0;
+        bytes_t content = !strcmp(name, "module.json")
+                              ? (bytes_t){(const unsigned char *)updated, n}
+                              : part(r, archive, name);
+        format_zip_entry_init(entries + i, name, content.data, content.size, false);
+    }
+    format_zip_entry_init(entries + entry_count, library_name, image.data, image.size, false);
+    size_t packed_size;
+    unsigned char *packed = format_zip_build(entries,
+                                             entry_count + 1,
+                                             NULL,
+                                             0,
+                                             false,
+                                             &packed_size,
+                                             error,
+                                             sizeof(error));
+    REQUIRE(packed);
+    scenario_defer(r, free_malloc, packed);
+    const char *native = language_join(r, work, "nullable-native.gbin");
+    language_write(r, native, packed, packed_size);
+    scenario_command_result_t oracle =
+        command(r, c, ARGS(c->goat, "--native", "off", "--optimize", "none", source), 30000);
+    REQUIRE(oracle.exit_code == 0);
+    const char *report = language_join(r, work, "nullable.report");
+    result =
+        command(r,
+                c,
+                ARGS(c->goat, "--run", "--native", "required", "--save-native", report, native),
+                30000);
+    REQUIRE(result.exit_code == 0);
+    scenario_require_bytes(r,
+                           "nullable module VM parity",
+                           oracle.out,
+                           oracle.out_size,
+                           result.out,
+                           result.out_size,
+                           true);
+    bytes_t stats = read_bytes(r, report);
+    REQUIRE(contains(stats, "attempts=13") && contains(stats, "succeeded=13")
+            && contains(stats, "retries=0"));
+    result = command(
+        r,
+        c,
+        ARGS(c->goat, "--run", "--native", "required", "--save-native", report, native, "bad"),
+        30000);
+    REQUIRE(result.exit_code != 0);
+    /* Exact prefix plus one visible native effect, without replaying println(900). */
+    unsigned char *expected = language_owned(r, ALLOC(oracle.out_size + 3));
+    memcpy(expected, oracle.out, oracle.out_size);
+    memcpy(expected + oracle.out_size, "77\n", 3);
+    scenario_require_bytes(r,
+                           "nullable terminal effect occurs once",
+                           expected,
+                           oracle.out_size + 3,
+                           result.out,
+                           result.out_size,
+                           true);
+    stats = read_bytes(r, report);
+    REQUIRE(contains(stats, "attempts=14") && contains(stats, "succeeded=13")
+            && contains(stats, "retries=0"));
+}
+
 static void body(scenario_run_t *r, void *user) {
     config_t local = *(config_t *)user;
     config_t *c = &local;
@@ -354,6 +581,7 @@ static void body(scenario_run_t *r, void *user) {
         REQUIRE(result.exit_code == 0);
         REQUIRE(utf8(result.out, result.out_size));
         /* Python printed decoded stdout.strip(); no output-content or stderr assertion. */
+        nullable_module(r, c, variant);
     } else {
         REQUIRE(included(r, variant, function_id(r, metadata, "square")));
         REQUIRE(!included(r, variant, function_id(r, metadata, "convert")));
@@ -391,14 +619,25 @@ int main(int argc, char **argv) {
         clear_fs_error(&e);
         char *cwd = absolute_fs_path(".", &e);
         clear_fs_error(&e);
-        if (builder && runner && cwd) {
+        const char *goat_name =
+#ifdef _WIN32
+            "/goat.exe";
+#else
+            "/goat";
+#endif
+        char *goat = malloc(strlen(argv[5]) + strlen(goat_name) + 1);
+        if (goat) {
+            strcpy(goat, argv[5]);
+            strcat(goat, goat_name);
+        }
+        if (builder && runner && cwd && goat) {
             const char *kinds[] = {"abi-values", "unsafe-character-vm", "required-unsafe-only"};
             config_t configs[3];
             scenario_definition_t defs[3];
             char ids[3][128];
             for (size_t i = 0; i < 3; i++) {
                 snprintf(ids[i], sizeof(ids[i]), "integration.module_native_values.%s", kinds[i]);
-                configs[i] = (config_t){builder, runner, argv[4], cwd, argv[7], kinds[i]};
+                configs[i] = (config_t){builder, runner, argv[4], cwd, argv[7], kinds[i], goat};
                 defs[i] = (scenario_definition_t){ids[i], 300000, body, configs + i, NULL};
             }
             scenario_options_t options = {.build_directory = argv[5], .data_directory = argv[6]};
@@ -408,6 +647,7 @@ int main(int argc, char **argv) {
         FREE(builder);
         FREE(runner);
         FREE(cwd);
+        free(goat);
     } else
         fputs("usage: module_native_values_scenarios ID BUILDER RUNNER CC BUILD DATA FIXTURES "
               "[--keep-work]\n",

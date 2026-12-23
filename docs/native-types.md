@@ -21,9 +21,8 @@ Generated local call chains may keep an integer-or-real result tagged through
 locals, arithmetic and nested calls. Concrete specializations keep ordinary C
 integer or double slots. At the VM boundary a numeric result contract accepts
 only an actual integer or real slot; a concrete result contract still requires
-an exact tag. Module ABI 2 spells this result contract `numeric`. ABI 1,
-external module import signatures and exported parameter guards remain
-concrete. No adapter value struct changed size or layout.
+an exact tag. Module ABI 2 spells this result contract `numeric`. ABI 1 and external module import signatures remain concrete. Compiler-generated
+parameter guards stay concrete until nullable-body lowering is enabled. No adapter value struct changed size or layout.
 A tagged parameter is allowed only for an internal C callee with a matching
 proven numeric specialization. The compiler does not synthesize it by
 combining separately observed integer and real specializations. With only
@@ -54,4 +53,13 @@ and unsupported extras retain the existing fallback rules.
 No ABI version, layout or actual tag changed. Older hosts reject a library
 with the new contract tags during metadata validation, before any adapter
 runs. Previously valid scalar entries retain their behavior. This step
-does not enable generated nullable C bodies or change module JSON signatures.
+does not enable generated nullable C bodies.
+
+
+For manually supplied module ABI 2 entries the same six contracts are spelled
+`nullableInteger`, `nullableReal`, `nullableNumeric`, `nullableBoolean`,
+`nullableCharacter`, and `nullableString` in the native signature and guard.
+`goat_module_contract_accepts` matches a concrete slot tag; the module host
+validates the actual scalar payload separately. See the native variant
+section of the module format guide for guard intersection and compatibility
+rules. This adds no new wire slots or generated nullable bodies.

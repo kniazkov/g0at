@@ -322,9 +322,9 @@ library extraction. With only an ABI 1 variant, `auto` runs the bytecode and
 `required` rejects the module. The archive and bytecode versions stay at 1.
 
 `signature.arguments` and `when.argumentTypes` must match and
-have the function's formal arity; result is a scalar ABI type. Missing actual
+have the function's formal arity; result is a scalar ABI contract. Missing actual
 arguments are null; extra actual arguments are evaluated normally and do not add
-formal slots. Guards are a conjunction of exact type checks and conditions.
+formal slots. Guards are a conjunction of type-contract checks and concrete conditions.
 Predicate argument is a zero-based formal index; its constant has the same
 scalar type. equal/notEqual use scalar language equality (not bit equality for
 reals); ordered comparisons are allowed only for integer/real/character. Real
@@ -340,6 +340,21 @@ specialization. These guards do not promise capture values: compiler eligibility
 must be safe for all admissible captures, or use supported host-mediated reads
 without assuming their value. Native code is never re-executed on the VM after
 entry. ABI result-type violations are errors.
+
+ABI 2 also allows the signature/guard contracts `nullableInteger`,
+`nullableReal`, `nullableNumeric`, `nullableBoolean`,
+`nullableCharacter` and `nullableString`. These are metadata contract names,
+never concrete value tags. The actual slot is either canonical null or the
+corresponding scalar (integer or real for nullableNumeric). A present empty
+string has a valid zero-length descriptor. A nullable argument cannot carry
+a scalar predicate, since its value type is not guaranteed; predicates on
+other concrete arguments remain valid. Guards intersect when a witness
+exists in their common concrete domains, including null for every nullable
+pair. Overlapping signatures are rejected before any adapter is invoked,
+regardless of order. ABI 1 cannot use these contracts and older hosts fail
+closed on the new names. The cross-module import signature schema remains
+unchanged; nullable import signatures require a separate call proof. The
+bytecode, mainHash projection and concrete adapter slot layout are unchanged.
 
 An ABI 2 variant and its library descriptor may include the same
 `importRequirements` array. The compiler records observed exact imported
