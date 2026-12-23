@@ -786,6 +786,108 @@ verify_facade_forwarder(scenario_run_t *r, configuration_t *c, module_execution_
                            true);
 }
 
+/** Nullable type-only keys are local analysis evidence, not new ValueFacts wire forms. */
+static void verify_nullable_summary_wire(scenario_run_t *r, configuration_t *c, project_t p) {
+    module_execution_put(p.project,
+                         "main.goat",
+                         "var k=Process.current().arguments.length>0;"
+                         "external f=func(k,x){if(k)return x;return null;};"
+                         "external id=func(x){return x;};"
+                         "external divide=func(a,b){if(b==0)return null;return a/b;};"
+                         "println(id(f(k,7))==null);println(id(f(k,2.5))==null);"
+                         "println(id(f(k,true))==null);println(id(f(k,'A'))==null);"
+                         "println(id(f(k,\"\"))==null);"
+                         "println(id(divide(k?4:5,k?2:0))==null);"
+                         "println(divide(4,2));println(divide(5,2));println(divide(1,0)==null);");
+    build(r, c, p, "off", "descriptor", c->compiler, true);
+    bytes_t off = read_bytes(r, p.output);
+    yyjson_val *meta = metadata(r, off);
+    const char *names[] = {"f", "id", "divide"};
+    const size_t expected_counts[] = {5, 0, 1};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        yyjson_val *record = yyjson_obj_get(yyjson_obj_get(meta, "externals"), names[i]);
+        yyjson_val *id = yyjson_obj_get(record, "functionId"),
+                   *functions = yyjson_obj_get(meta, "functions");
+        yyjson_val *function = NULL;
+        for (size_t j = 0; j < yyjson_arr_size(functions); ++j) {
+            yyjson_val *candidate = yyjson_arr_get(functions, j);
+            if (yyjson_equals(id, yyjson_obj_get(candidate, "functionId")))
+                function = candidate;
+        }
+        REQUIRE(function);
+        yyjson_val *summaries = yyjson_obj_get(yyjson_obj_get(function, "analysis"), "summaries");
+        REQUIRE(yyjson_arr_size(summaries) == expected_counts[i]);
+        if (expected_counts[i])
+            REQUIRE(yyjson_is_arr(summaries));
+        for (size_t j = 0; j < yyjson_arr_size(summaries); ++j) {
+            yyjson_val *summary = yyjson_arr_get(summaries, j),
+                       *result = yyjson_obj_get(summary, "result");
+            /* A nullable result has no scalar ValueFacts encoding. Do not invent a
+               non-null proof, nor publish the nullable id arguments as universal {}. */
+            REQUIRE(!result || (yyjson_is_obj(result) && !yyjson_obj_size(result)));
+            REQUIRE(!yyjson_obj_get(summary, "normalReturn"));
+            REQUIRE(!yyjson_obj_get(summary, "receiverIndependent"));
+        }
+    }
+    build(r, c, p, "auto", "descriptor", c->compiler, true);
+    bytes_t candidate = read_bytes(r, p.output);
+    yyjson_val *candidate_meta = metadata(r, candidate);
+    no_native(r, candidate_meta);
+    REQUIRE(!strcmp(field(r, meta, "mainHash"), field(r, candidate_meta, "mainHash")));
+    equal(r,
+          "nullable analysis bytecode identity",
+          part(r, off, "bytecode.bin"),
+          part(r, candidate, "bytecode.bin"));
+    const char *runner = language_join(r,
+                                       c->directory,
+#ifdef _WIN32
+                                       "goat.exe"
+#else
+                                       "goat"
+#endif
+    );
+    scenario_command_result_t vm = run_goat(r, runner, p.descriptor, "off", NULL);
+    scenario_command_result_t binary_vm = run_goat(r, runner, p.output, "off", NULL);
+    REQUIRE(!vm.exit_code && !binary_vm.exit_code);
+    const char expected[] = "true\ntrue\ntrue\ntrue\ntrue\ntrue\n2\n2.5\ntrue\n";
+    scenario_require_bytes(r,
+                           "nullable source VM",
+                           expected,
+                           sizeof(expected) - 1,
+                           vm.out,
+                           vm.out_size,
+                           true);
+    scenario_require_bytes(r,
+                           "nullable GBIN VM parity",
+                           vm.out,
+                           vm.out_size,
+                           binary_vm.out,
+                           binary_vm.out_size,
+                           true);
+    const char *source_args[] =
+        {runner, "--native", "off", "--optimize", "none", p.descriptor, "present", NULL};
+    const char *image_args[] =
+        {runner, "--native", "off", "--optimize", "none", p.output, "present", NULL};
+    vm = language_command(r, runner, source_args, NULL);
+    binary_vm = language_command(r, runner, image_args, NULL);
+    REQUIRE(!vm.exit_code && !binary_vm.exit_code);
+    const char present[] = "false\nfalse\nfalse\nfalse\nfalse\nfalse\n2\n2.5\ntrue\n";
+    scenario_require_bytes(r,
+                           "present nullable source VM",
+                           present,
+                           sizeof(present) - 1,
+                           vm.out,
+                           vm.out_size,
+                           true);
+    scenario_require_bytes(r,
+                           "present nullable GBIN VM parity",
+                           vm.out,
+                           vm.out_size,
+                           binary_vm.out,
+                           binary_vm.out_size,
+                           true);
+}
+
 static void verify_receiver_proof_bytecode(scenario_run_t *r,
                                            configuration_t *c,
                                            module_execution_suite_t *suite) {
@@ -841,6 +943,7 @@ static void verify_receiver_proof_bytecode(scenario_run_t *r,
           "repeat canonical receiver evidence",
           part(r, archive, "module.json"),
           part(r, read_bytes(r, p.output), "module.json"));
+    verify_nullable_summary_wire(r, c, p);
 }
 
 static void verify_file_alias_forwarder(scenario_run_t *r,

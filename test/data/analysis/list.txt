@@ -267,6 +267,8 @@ mutual_capture_write
 mutual_reverse_order
 mutual_alias
 mutual_nullable
+nullable_signature
+nullable_recursive
 effects_locals
 effects_captures
 effects_write_only

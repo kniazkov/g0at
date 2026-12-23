@@ -6,3 +6,5 @@
 #include <stdbool.h>
 
 bool test_function_return_isolation();
+
+bool test_nullable_recursive_returns(void);

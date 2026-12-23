@@ -82,7 +82,7 @@ static const lattice_element_t *element_domain(const lattice_element_t *value) {
         case LATTICE_BYTE_ARRAY:
             return value;
         default:
-            return function_summary_type(value);
+            return lattice_widen_nullable(function_summary_type(value));
     }
 }
 

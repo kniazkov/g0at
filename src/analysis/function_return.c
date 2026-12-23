@@ -71,7 +71,7 @@ static const lattice_element_t *evaluate_signature(function_summary_set_t *set,
     for (size_t i = 0; i < get_node_child_count(body) && state->control_flow == FLOW_NORMAL; i++)
         state = execute_node(get_node_child(body, i), state, set->arena);
     if (state->control_flow == FLOW_NORMAL)
-        result = lattice_join_coarse(set->arena, result, make_null_element());
+        result = lattice_join(set->arena, result, make_null_element());
     destroy_abstract_state(state);
     return function_summary_type(result);
 }
@@ -106,38 +106,6 @@ void inspect_function_calls(function_call_graph_node_t *node) {
                        NULL);
 }
 
-/** @brief Coverage between normalized type domains, not concrete argument values. */
-static bool covers_type(lattice_type_t domain, lattice_type_t value) {
-    return domain == value || domain == LATTICE_TOP
-           || (domain == LATTICE_NOT_NULL && value != LATTICE_TOP && value != LATTICE_NULL)
-           || (domain == LATTICE_NUMERIC && (value == LATTICE_INTEGER || value == LATTICE_REAL));
-}
-
-/** @brief Prefer an exact key; a broader existing signature is a safe fallback. */
-static function_summary_t *find_signature(function_summary_set_t *set,
-                                          const lattice_element_t *const *args,
-                                          size_t count,
-                                          bool *matched_exactly) {
-    function_summary_t *fallback = NULL;
-    for (function_summary_t *s = set->head; s; s = s->next) {
-        bool exact = true, covers = true;
-        for (size_t i = 0; i < s->parameter_count; i++) {
-            lattice_type_t value =
-                function_summary_type(i < count ? args[i] : make_null_element())->type;
-            lattice_type_t domain = s->parameter_types[i]->type;
-            exact &= domain == value;
-            covers &= covers_type(domain, value);
-        }
-        if (exact) {
-            *matched_exactly = true;
-            return s;
-        }
-        if (covers && !fallback)
-            fallback = s;
-    }
-    return fallback;
-}
-
 const lattice_element_t *interpret_recursive_call(const node_t *site,
                                                   const lattice_element_t *callee,
                                                   const lattice_element_t *const *args,
@@ -159,7 +127,9 @@ const lattice_element_t *interpret_recursive_call(const node_t *site,
     recursive_type_group_t *group = state->recursive_group;
     bool exact = false;
     function_summary_t *target =
-        function ? find_signature(get_function_summaries(function), args, count, &exact) : NULL;
+        function
+            ? find_function_specialization(get_function_summaries(function), args, count, &exact)
+            : NULL;
     bool admitted = false;
     for (size_t i = 0; i < group->count; i++)
         admitted |= group->members[i]->summary == target;
@@ -223,8 +193,8 @@ static void solve_group(recursive_type_group_t *group, size_t max_iterations) {
                 changed = true;
             } else {
                 const lattice_element_t *joined =
-                    function_summary_type(lattice_join_coarse(set->arena, s->return_type, result));
-                changed |= joined->type != s->return_type->type;
+                    function_summary_type(lattice_join(set->arena, s->return_type, result));
+                changed |= joined != s->return_type;
                 s->return_type = joined;
             }
         }
@@ -301,9 +271,8 @@ bool analyze_function_operator_expressions(function_call_graph_t *graph) {
                                &group,
                                &incomplete,
                                &context);
-        if (!incomplete && summary->return_type->type != result->type
-            && lattice_join_coarse(graph->arena, summary->return_type, result)->type
-                   == summary->return_type->type) {
+        if (!incomplete && summary->return_type != result
+            && function_summary_type_covers(summary->return_type, result)) {
             summary->return_type = result;
             summary->status = FUNCTION_ANALYZED;
             changed = true;

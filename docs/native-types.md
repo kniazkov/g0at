@@ -63,3 +63,27 @@ For manually supplied module ABI 2 entries the same six contracts are spelled
 validates the actual scalar payload separately. See the native variant
 section of the module format guide for guard intersection and compatibility
 rules. This adds no new wire slots or generated nullable bodies.
+
+## Canonical nullable analysis domains
+
+Function-specialization keys and return summaries now retain a nullable
+scalar's non-null type. The six type-only keys are immutable shared lattice
+elements, independent of the arena that supplied a constant or range.
+For example, `nullable(7)` and `nullable(8)` both normalize to
+`nullable(integer)`, distinct from `nullable(real)` and
+`nullable(numeric)`. Joining nullable integer and nullable real results
+gives nullable numeric; arbitrary objects, arrays or incompatible
+heterogeneous scalar unions remain TOP in function signatures.
+
+Recursive summary convergence considers the complete domain, including
+its non-null arm. An exact key wins; a broader profile may be reused only
+if it is the unique most specific applicable domain. NOT_NULL does not
+cover a nullable key. Analysis limits still give inconclusive TOP rather
+than a speculative native proof.
+
+These local facts do not enlarge the existing module ValueFacts grammar:
+unrepresentable nullable parameter summaries are omitted, nullable return
+facts are conservatively unspecified, and imported/array domains keep
+their previous coarse representation. There is no change to wire schema,
+mainHash projection, or ABI. The C backend still refuses nullable function
+signatures until nullable-body lowering is implemented.

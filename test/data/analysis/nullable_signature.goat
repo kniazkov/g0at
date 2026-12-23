@@ -1,0 +1,14 @@
+var k=input()=="x";
+const f=func(k,x){if(k)return x;return null;};
+const wrap=func(k,x){return f(k,x);};
+const id=func(x){return x;};
+const divide=func(a,b){if(b==0)return null;return a/b;};
+wrap(k,7);wrap(k,2.5);wrap(k,true);wrap(k,'A');wrap(k,"");
+id(f(k,7));id(f(k,2.5));id(f(k,true));id(f(k,'A'));id(f(k,""));
+id(divide(k?4:5,k?2:0));
+id(f(k,8));id(f(k,3.5));id(f(k,false));id(f(k,'B'));id(f(k,"text"));
+divide(4,2);divide(5,2);divide(1,0);
+const unsupported=func(k,x){if(k)return x;return null;};
+unsupported(k,{});unsupported(k,[1]);
+const mixed=func(k,l){if(k)return 1;if(l)return "text";return null;};
+mixed(k,k);
