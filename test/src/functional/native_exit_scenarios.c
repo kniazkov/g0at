@@ -363,6 +363,70 @@ static void body(scenario_run_t *r, void *user) {
                     !strcmp(name, "invalid-then-valid") ? "\"attempts\":2" : "\"attempts\":1"));
         REQUIRE(has(local.err, local.err_size, "\"retries\":0"));
     }
+    if (!strncmp(name, "division-zero-", 14)) {
+        REQUIRE(has(result.err, result.err_size, "\"attempts\":1"));
+        REQUIRE(has(result.err, result.err_size, "\"successes\":0"));
+        REQUIRE(has(result.err, result.err_size, "\"retries\":0"));
+        static const char input[] = "const stop = func(x) { print(\"VM_REPLAY\"); return 100; };\n"
+                                    "const inner = func() { return 99; };\n"
+                                    "stop(265); println(\"UNREACHABLE\");\n";
+        const char *uncaught = language_join(r, root, "uncaught.goat");
+        write_text(r, uncaught, input, sizeof(input) - 1);
+        scenario_command_result_t rejected = command(r,
+                                                     c,
+                                                     ARGS(c->host,
+                                                          uncaught,
+                                                          language_join(r, root, "config.json"),
+                                                          "required",
+                                                          "vm-local-exit"),
+                                                     15000);
+        REQUIRE(rejected.exit_code == 1);
+        scenario_require_bytes(r,
+                               "output before uncaught division",
+                               "-37\n",
+                               4,
+                               rejected.out,
+                               rejected.out_size,
+                               true);
+        REQUIRE(has(rejected.err, rejected.err_size, "DIVISION_BY_ZERO"));
+        REQUIRE(has(rejected.err, rejected.err_size, "NATIVE ORIGIN"));
+        REQUIRE(has(rejected.err, rejected.err_size, "stop [native entry]"));
+        REQUIRE(has(rejected.err, rejected.err_size, "uncaught.goat:2:"));
+        REQUIRE(has(rejected.err, rejected.err_size, "uncaught.goat:3:"));
+        REQUIRE(has(rejected.err, rejected.err_size, "NEIGHBOR OK"));
+        REQUIRE(has(rejected.err, rejected.err_size, "\"attempts\":1"));
+        REQUIRE(has(rejected.err, rejected.err_size, "\"retries\":0"));
+        static const char unknown_input[] =
+            "const stop = func(x) { print(\"VM_REPLAY\"); return 100; };\n"
+            "try { stop(266); } catch(e) { print(\"caught\"); }\n";
+        write_text(r, uncaught, unknown_input, sizeof(unknown_input) - 1);
+        scenario_command_result_t unknown =
+            command(r,
+                    c,
+                    ARGS(c->host, uncaught, language_join(r, root, "config.json"), "required"),
+                    15000);
+        REQUIRE(unknown.exit_code != 0 && unknown.out_size == 0);
+        REQUIRE(!has(unknown.err, unknown.err_size, "DIVISION_BY_ZERO"));
+        REQUIRE(has(unknown.err, unknown.err_size, "\"attempts\":1"));
+        REQUIRE(has(unknown.err, unknown.err_size, "\"retries\":0"));
+        static const char stop_input[] =
+            "const stop = func(x) { print(\"VM_REPLAY\"); return 100; };\n"
+            "try { stop(267); } catch(e) { print(\"caught\"); }\n";
+        write_text(r, uncaught, stop_input, sizeof(stop_input) - 1);
+        scenario_command_result_t stopped = command(r,
+                                                    c,
+                                                    ARGS(c->host,
+                                                         uncaught,
+                                                         language_join(r, root, "config.json"),
+                                                         "required",
+                                                         "vm-local-exit"),
+                                                    15000);
+        REQUIRE(stopped.exit_code == 7 && stopped.out_size == 0);
+        REQUIRE(!has(stopped.err, stopped.err_size, "DIVISION_BY_ZERO"));
+        REQUIRE(has(stopped.err, stopped.err_size, "NEIGHBOR OK"));
+        REQUIRE(has(stopped.err, stopped.err_size, "\"attempts\":1"));
+        REQUIRE(has(stopped.err, stopped.err_size, "\"retries\":0"));
+    }
     if (!strcmp(name, "invalid-0") || !strcmp(name, "legacy-invalid")) {
         static const char input[] = "const stop = func(x) { return 100; };\n"
                                     "stop(256);\n"
@@ -472,7 +536,7 @@ int main(int argc, char **argv) {
         yyjson_doc *doc = read ? yyjson_read_opts(bytes, size, 0, NULL, &error) : NULL;
         yyjson_val *records = yyjson_doc_get_root(doc);
         size_t count = yyjson_arr_size(records);
-        if (host && repository && cwd && yyjson_is_arr(records) && count == 27) {
+        if (host && repository && cwd && yyjson_is_arr(records) && count == 29) {
             const size_t research_count = sizeof(research_cases) / sizeof(*research_cases);
             const size_t total = count + 1 + research_count;
             config_t *configs = CALLOC(total * sizeof(*configs));

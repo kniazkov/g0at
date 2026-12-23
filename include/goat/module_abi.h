@@ -44,7 +44,9 @@ enum {
     /** Pure adapter exhausted resources without observable effects. Host must
      * independently require a complete purity proof before replaying in the VM. */
     GOAT_MODULE_PURE_RETRY = 7,
-    GOAT_MODULE_STOPPED = 8
+    GOAT_MODULE_STOPPED = 8,
+    /** @brief Terminal language exception; no result or VM replay. Older hosts fail closed. */
+    GOAT_MODULE_DIVISION_BY_ZERO = 9
 };
 
 /** Borrowed Unicode scalars, no terminator required. All padding must be zero.

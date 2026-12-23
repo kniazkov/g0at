@@ -351,5 +351,31 @@
     "terminal": false,
     "exited": false,
     "legacy": false
+  },
+  {
+    "id": "integration.native_exit.division-zero-module",
+    "name": "division-zero-module",
+    "files": [
+      "main.goat",
+      "config.json"
+    ],
+    "expected": "-37\ntrue\nfinally\nafter\n",
+    "status": 0,
+    "terminal": false,
+    "exited": false,
+    "legacy": false
+  },
+  {
+    "id": "integration.native_exit.division-zero-legacy",
+    "name": "division-zero-legacy",
+    "files": [
+      "main.goat",
+      "config.json"
+    ],
+    "expected": "-37\ntrue\nfinally\nafter\n",
+    "status": 0,
+    "terminal": false,
+    "exited": false,
+    "legacy": true
   }
 ]

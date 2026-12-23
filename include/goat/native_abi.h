@@ -43,7 +43,9 @@ enum {
     GOAT_NATIVE_RESOURCE_LIMIT = 4,
     GOAT_NATIVE_EXTERNAL_ERROR = 5,
     GOAT_NATIVE_HOST_EXCEPTION = 6,
-    GOAT_NATIVE_STOPPED = 8
+    GOAT_NATIVE_STOPPED = 8,
+    /** @brief Terminal language exception; no result or VM replay. Older hosts fail closed. */
+    GOAT_NATIVE_DIVISION_BY_ZERO = 9
 };
 
 enum {

@@ -215,6 +215,24 @@ static void api_checks(void) {
         assert(state.calls == before + 1 && native_status == status);
         assert(!memcmp(&result, &sentinel, sizeof(result)));
     }
+    /* The short mandatory table is sufficient for a terminal arithmetic status.
+       No result, including a malformed pointer payload, is inspected or published. */
+    state.adapter_status = GOAT_MODULE_DIVISION_BY_ZERO;
+    state.output = (goat_module_value_v1){GOAT_MODULE_STRING, 1, 1};
+    unsigned before_division = state.calls;
+    assert(goat_module_abi_invoke(adapter,
+                                  GOAT_MODULE_INTEGER,
+                                  &context,
+                                  1,
+                                  &argument,
+                                  &result,
+                                  NULL,
+                                  NULL,
+                                  &native_status)
+           == GOAT_ABI_CALL_FAILED);
+    assert(state.calls == before_division + 1 && native_status == GOAT_MODULE_DIVISION_BY_ZERO);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
+    state.output = argument;
     state.adapter_status = UINT32_MAX;
     assert(goat_module_abi_invoke(adapter,
                                   GOAT_MODULE_INTEGER,

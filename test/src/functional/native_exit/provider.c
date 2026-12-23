@@ -92,6 +92,13 @@ static bool research_probe(int64_t selector) {
     return true;
 }
 
+static uint32_t division_failure_inner(const goat_native_context_v2_t *context) {
+    goat_native_report_frame(context, 2);
+    if (!goat_native_allocate(context, 127))
+        abort();
+    return GOAT_NATIVE_DIVISION_BY_ZERO;
+}
+
 static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_context_v2_t *context,
                                         uint32_t version,
                                         uint32_t count,
@@ -100,6 +107,18 @@ static uint32_t GOAT_NATIVE_CALL invoke(const goat_native_context_v2_t *context,
     (void)result;
     if (version != GOAT_NATIVE_ABI_VERSION)
         return GOAT_NATIVE_ABI_MISMATCH;
+    if (count == 1 && args[0].value.integer == 266)
+        return UINT32_MAX;
+    if (count == 1 && args[0].value.integer == 267) {
+        (void)goat_native_request_exit(context, 1, GOAT_NATIVE_I64, 7);
+        return GOAT_NATIVE_DIVISION_BY_ZERO;
+    }
+    if (count == 1 && args[0].value.integer == 265) {
+        uint32_t status = goat_native_println_int(context, -37);
+        if (status != GOAT_NATIVE_OK)
+            return status;
+        return division_failure_inner(context);
+    }
     if (count == 1 && args[0].value.integer == 257)
         return GOAT_NATIVE_HOST_EXCEPTION;
     if (count == 1 && args[0].value.integer == 258) {
