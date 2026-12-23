@@ -14,6 +14,7 @@
 
 #include "exit_request.h"
 #include "lib/files/file_backend.h"
+#include "lib/process/exit_flush.h"
 #include "lib/process/process_completion.h"
 #include "lib/resources/resource_cleanup.h"
 #include "lib/threads/os_thread.h"
@@ -80,6 +81,9 @@ struct process_t {
     bool native_quarantined;    /**< Last host may exit; this VM has not completed. */
     bool native_poll_required;  /**< Reject artifacts without verified backedge checkpoints. */
     bool native_vm_exit;        /**< Fixed before execution; legacy hosts leave it disabled. */
+    bool exit_flush_dispatched;
+    exit_flush_t *exit_flush;
+    uint64_t (*exit_clock)(void);
     struct process_stop_wait_t *stop_waits; /**< Scoped native stop notification hooks. */
     atomic_uint stop_status;                /**< Zero until accepted, then code + 1. */
     /** @brief Terminal backend contract failure; stops all further Goat execution. */
@@ -208,6 +212,10 @@ void publish_exit_error(thread_t *thread, exit_request_error_t error);
  */
 /** Select VM-local native request_exit before starting this VM. */
 bool configure_native_vm_exit(process_t *process);
+/** Internal clock/launcher injection for deterministic exit lifecycle acceptance. */
+bool configure_native_vm_exit_platform(process_t *process, const exit_flush_platform_t *platform);
+/** Await the bounded stage before publishing the result of the active VM run. */
+void settle_process_exit_output(process_t *process);
 bool configure_native_poll_required(process_t *process);
 /** Attach a live host-owned registration before the VM's first instruction. */
 bool configure_process_host_registration(process_t *process,

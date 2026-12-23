@@ -9,11 +9,13 @@
 #include "access.h"
 #include "context.h"
 #include "lib/memory/allocate.h"
+#include "lib/process/child_process.h"
 #include "lib/process/process_exit.h"
 #include "lib/process/process_registry.h"
 #include "lib/resources/io_queue.h"
 #include "module_files.h"
 #include "object_list.h"
+#include "standard_stream.h"
 #include "thread.h"
 #include "vm/gc.h"
 #include "vm/gc_protocol.h"
@@ -129,6 +131,7 @@ void destroy_process(process_t *process) {
     resource_cleanup_batch_t cleanup = {0};
     process->destruction_batch = &cleanup;
     process->destroying = true;
+    release_exit_flush(process->exit_flush);
     while (process->main_thread) {
         destroy_thread(process->main_thread);
     }
@@ -375,13 +378,25 @@ bool submit_process_io(thread_t *thread,
     return completed;
 }
 
-bool configure_native_vm_exit(process_t *process) {
+bool configure_native_vm_exit_platform(process_t *process, const exit_flush_platform_t *platform) {
     if (!process || !os_mutex_depth(process->execution_mutex) || process->execution
         || process->gc_session || process->launch_module || process->destroying
         || process_stop_requested(process))
         return false;
-    process->native_vm_exit = true;
+    if (!process->native_vm_exit) {
+        // Only explicitly opted-in VMs create native lanes. Do not duplicate
+        // handles or start threads on the already-accepted exit path.
+        (void)get_standard_stream(process, STANDARD_OUTPUT);
+        (void)get_standard_stream(process, STANDARD_ERROR);
+        process->exit_clock = platform && platform->now ? platform->now : child_monotonic_ms;
+        process->exit_flush = arm_exit_flush(platform);
+        process->native_vm_exit = true;
+    }
     return true;
+}
+
+bool configure_native_vm_exit(process_t *process) {
+    return configure_native_vm_exit_platform(process, NULL);
 }
 
 bool configure_native_poll_required(process_t *process) {
@@ -435,24 +450,109 @@ void leave_process_foreign_activation(process_t *process) {
     refresh_process_native_quarantine(process);
 }
 
-void commit_native_vm_exit(process_t *process, uint8_t code) {
-    assert(process->native_vm_exit && os_mutex_depth(process->execution_mutex));
-    if (request_process_stop(process, code))
-        process->native_terminal_stop = true;
+typedef struct {
+    resource_control_t *control;
+    int (*flush)(void *);
+} native_exit_output_t;
+
+static exit_flush_result_t flush_exit_output(void *data, const exit_flush_gate_t *gate) {
+    native_exit_output_t *output = data;
+    resource_operation_t lease = {0};
+    if (!begin_resource_operation(output->control, &lease))
+        return EXIT_FLUSH_CLOSED;
+    // A prior writer may have held this lease past the shared deadline.
+    exit_flush_result_t result = EXIT_FLUSH_TIMEOUT;
+    if (admit_exit_flush_io(gate))
+        result = output->flush(lease.payload) ? EXIT_FLUSH_ERROR : EXIT_FLUSH_OK;
+    end_resource_operation(&lease, NULL);
+    return result;
 }
 
-bool request_process_stop(process_t *process, uint8_t code) {
+static void dispose_exit_output(void *data) {
+    native_exit_output_t *output = data;
+    resource_cleanup_batch_t cleanup = {0};
+    release_resource_control(output->control, &cleanup);
+    FREE(output);
+    drain_resource_cleanup_batch(&cleanup);
+}
+
+static void dispatch_process_exit_output(process_t *process, uint64_t selected) {
+    if (!process->exit_flush)
+        return;
+    exit_flush_receiver_t receivers[2] = {0};
+    native_exit_output_t *owners[2] = {0};
+    for (unsigned i = 0; i < 2; ++i) {
+        const stream_object_t *stream =
+            (const stream_object_t *)
+                process->standard_streams[i ? STANDARD_ERROR : STANDARD_OUTPUT];
+        if (!stream || !stream->control || !stream->bytes || !stream->bytes->flush
+            || (i && owners[0] && owners[0]->control == stream->control))
+            continue;
+        native_exit_output_t *owner = ALLOC(sizeof(*owner));
+        *owner = (native_exit_output_t){stream->control, stream->bytes->flush};
+        retain_resource_control(owner->control);
+        owners[i] = owner;
+        receivers[i] = (exit_flush_receiver_t){flush_exit_output, dispose_exit_output, owner};
+    }
+    unsigned moved = dispatch_exit_flush(process->exit_flush, selected, receivers);
+    process->exit_flush_dispatched = moved != 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        if (owners[i] && !(moved & (1u << i))) {
+            // The locked standard-stream slot still owns this control. A
+            // rejected lane cannot trigger model-thread close or fallback I/O.
+            release_resource_control(owners[i]->control, NULL);
+            FREE(owners[i]);
+        }
+    }
+}
+
+void settle_process_exit_output(process_t *process) {
+    assert(os_mutex_depth(process->execution_mutex));
+    if (!process->exit_flush_dispatched)
+        return;
+    assert(!os_mutex_depth(process->initialization_mutex));
+    exit_flush_t *flush = process->exit_flush;
+    // The active VM runner pins the process and its execution frame. Lanes
+    // refer only to native snapshots, even after this wait times out.
+    size_t depth = process_execution_suspend(process);
+    exit_flush_result_t ignored[2];
+    wait_exit_flush(flush, ignored);
+    process_execution_resume(process, depth);
+    process->exit_flush = NULL;
+    process->exit_flush_dispatched = false;
+    release_exit_flush(flush);
+}
+
+static bool claim_process_stop(process_t *process, uint8_t code) {
     unsigned pending = 0;
-    /* The bytecode loop can hold the execution lock indefinitely. Publish before
-       acquiring that lock; then notify under it so join cannot miss the wakeup. */
-    if (!atomic_compare_exchange_strong(&process->stop_status, &pending, (unsigned)code + 1))
-        return false;
-    process_execution_enter(process);
+    return atomic_compare_exchange_strong(&process->stop_status, &pending, (unsigned)code + 1);
+}
+
+static void notify_process_stop(process_t *process) {
     for (process_stop_wait_t *wait = process->stop_waits; wait; wait = wait->next)
         wait->cancel(wait->data);
     refresh_process_native_quarantine(process);
     if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
         abort();
+}
+
+void commit_native_vm_exit(process_t *process, uint8_t code) {
+    assert(process->native_vm_exit && os_mutex_depth(process->execution_mutex));
+    uint64_t selected = process->exit_clock();
+    if (claim_process_stop(process, code)) {
+        process->native_terminal_stop = true;
+        dispatch_process_exit_output(process, selected);
+        notify_process_stop(process);
+    }
+}
+
+bool request_process_stop(process_t *process, uint8_t code) {
+    /* The bytecode loop can hold the execution lock indefinitely. Publish before
+       acquiring that lock; then notify under it so join cannot miss the wakeup. */
+    if (!claim_process_stop(process, code))
+        return false;
+    process_execution_enter(process);
+    notify_process_stop(process);
     process_execution_leave(process);
     return true;
 }
