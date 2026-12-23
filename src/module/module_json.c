@@ -1,5 +1,5 @@
 /** @file module_json.c
- * @brief Strict descriptor parsing against the frozen module v1 schema.
+ * @brief Strict descriptor parsing against the frozen v1 and extension descriptor v2 schemas.
  */
 #include "module_json_internal.h"
 #include "module_resource_path.h"
@@ -28,7 +28,8 @@ typedef enum json_pattern {
     PATTERN_HASH,
     PATTERN_TARGET,
     PATTERN_LIBRARY,
-    PATTERN_SYMBOL
+    PATTERN_SYMBOL,
+    PATTERN_EXTENSION_SYMBOL
 } json_pattern;
 typedef struct json_schema json_schema;
 
@@ -156,6 +157,12 @@ static bool pattern_valid(yyjson_val *v, const json_schema *s) {
                     return false;
             return true;
         }
+        case PATTERN_EXTENSION_SYMBOL:
+            for (size_t i = 0; i < n; ++i)
+                if (!(p[i] == '_' || (p[i] >= 'A' && p[i] <= 'Z') || (p[i] >= 'a' && p[i] <= 'z')
+                      || (i && p[i] >= '0' && p[i] <= '9')))
+                    return false;
+            return n != 0;
         case PATTERN_SYMBOL:
             if (n < 12 || memcmp(p, "goat_fn_", 8) || memcmp(p + n - 3, "_v", 2)
                 || (p[n - 1] != '1' && p[n - 1] != '2') || p[8] < '1' || p[8] > '9')
@@ -349,6 +356,63 @@ static bool no_nul(yyjson_val *v) {
     return !memchr(yyjson_get_str(v), 0, yyjson_get_len(v));
 }
 
+/* Function keys are shared by all groups of one module. Check globally, not
+ * merely within each JSON object (already handled by duplicate-key preflight). */
+static goat_module_json_error validate_extension_records(yyjson_val *groups) {
+    if (!groups)
+        return GOAT_MODULE_JSON_OK;
+    size_t count = 0;
+    yyjson_val *group_key, *group;
+    size_t i, n;
+    yyjson_obj_foreach(groups, i, n, group_key, group) {
+        yyjson_val *functions = yyjson_obj_get(group, "functions");
+        size_t size = yyjson_obj_size(functions);
+        if (size > SIZE_MAX - count)
+            return GOAT_MODULE_JSON_LIMIT;
+        count += size;
+    }
+    if (count > SIZE_MAX / sizeof(yyjson_val *))
+        return GOAT_MODULE_JSON_LIMIT;
+    yyjson_val **keys = count ? malloc(count * sizeof(*keys)) : NULL;
+    if (count && !keys)
+        return GOAT_MODULE_JSON_MEMORY;
+    size_t used = 0;
+    bool valid = true;
+    yyjson_obj_foreach(groups, i, n, group_key, group) {
+        yyjson_val *functions = yyjson_obj_get(group, "functions"), *key, *symbol;
+        size_t j, m;
+        yyjson_obj_foreach(functions, j, m, key, symbol) {
+            valid = valid && no_nul(key);
+            keys[used++] = key;
+        }
+        yyjson_val *variants = yyjson_obj_get(group, "variants"), *variant;
+        yyjson_obj_foreach(variants, j, m, key, variant) {
+            yyjson_val *library = yyjson_obj_get(variant, "library");
+            valid = valid && goat_resource_path(yyjson_get_str(library), yyjson_get_len(library));
+            yyjson_val *bundled = yyjson_obj_get(variant, "bundledLibraries"), *item;
+            size_t k, total;
+            yyjson_arr_foreach(bundled, k, total, item) {
+                valid = valid && goat_resource_path(yyjson_get_str(item), yyjson_get_len(item))
+                        && !equal_text(library, item);
+            }
+        }
+    }
+    if (count > 1)
+        qsort(keys, count, sizeof(*keys), compare_keys);
+    for (size_t k = 1; k < count; ++k)
+        valid = valid && compare_keys(keys + k - 1, keys + k) != 0;
+    free(keys);
+    return valid ? GOAT_MODULE_JSON_OK : GOAT_MODULE_JSON_INVALID_FIELD;
+}
+
+uint32_t goat_module_extension_min_revision(const yyjson_val *variant) {
+    int64_t revision;
+    return goat_json_integer(yyjson_obj_get(variant, "minApiRevision"), &revision) && revision > 0
+                   && revision <= UINT32_MAX
+               ? (uint32_t)revision
+               : 1;
+}
+
 /* Descriptor-local invariants. Binary/graph/native ABI checks belong to their loaders. */
 static bool records_valid(yyjson_val *root, goat_module_json_kind kind) {
     if (kind == GOAT_MODULE_TARGET || kind == GOAT_MODULE_NATIVE)
@@ -469,6 +533,15 @@ normalize(yyjson_doc *doc, goat_module_json_kind kind, goat_module_json_error *e
     return result;
 }
 
+/* Dispatch only on the exact integer 2; v1 reports all other unsupported versions
+ * with its established diagnostic and rejects extensions as unknown fields. */
+static const json_schema *gmod_schema(yyjson_val *root) {
+    int64_t version;
+    return goat_json_integer(yyjson_obj_get(root, "formatVersion"), &version) && version == 2
+               ? GMOD_V2_SCHEMA
+               : GMOD_SCHEMA;
+}
+
 goat_module_json_error goat_module_json_read_diagnostics(const char *data,
                                                          size_t length,
                                                          goat_module_json_kind kind,
@@ -500,13 +573,18 @@ goat_module_json_error goat_module_json_read_diagnostics(const char *data,
         report(&d, err, "", 0);
     if (err == GOAT_MODULE_JSON_OK)
         err = shape(root,
-                    kind == GOAT_MODULE_GMOD       ? GMOD_SCHEMA
+                    kind == GOAT_MODULE_GMOD       ? gmod_schema(root)
                     : kind == GOAT_MODULE_METADATA ? METADATA_SCHEMA
                     : kind == GOAT_MODULE_TARGET   ? TARGET_SCHEMA
                                                    : NATIVE_SCHEMA,
                     &d,
                     "",
                     0);
+    if (err == GOAT_MODULE_JSON_OK && kind == GOAT_MODULE_GMOD) {
+        err = validate_extension_records(yyjson_obj_get(root, "extensions"));
+        if (err)
+            report(&d, err, "/extensions", sizeof("/extensions") - 1);
+    }
     if (err == GOAT_MODULE_JSON_OK && !records_valid(root, kind))
         err = report(&d, GOAT_MODULE_JSON_INVALID_FIELD, "", 0);
     if (err == GOAT_MODULE_JSON_OK) {

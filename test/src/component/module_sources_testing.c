@@ -89,6 +89,21 @@ int main(int argc, char **argv) {
             exact = exact && !module_resource_find(graph, "fonts/bold.ttf")
                     && !module_resource_find(graph, "Fonts/Bold.ttf");
         yyjson_mut_obj_add_bool(doc, root, "exactResourceLookup", exact);
+        if (graph->extension_file_count) {
+            yyjson_mut_val *extensions = yyjson_mut_arr(doc);
+            yyjson_mut_obj_add_val(doc, root, "extensionFiles", extensions);
+            for (size_t i = 0; i < graph->extension_file_count; ++i) {
+                module_extension_file_t *file = &graph->extension_files[i];
+                yyjson_mut_val *item = yyjson_mut_obj(doc);
+                yyjson_mut_obj_add_str(doc, item, "group", file->group);
+                yyjson_mut_obj_add_str(doc, item, "profile", file->profile);
+                yyjson_mut_obj_add_str(doc, item, "path", file->relative);
+                yyjson_mut_obj_add_str(doc, item, "resolved", file->path);
+                yyjson_mut_obj_add_uint(doc, item, "revision", file->min_api_revision);
+                yyjson_mut_obj_add_bool(doc, item, "bundled", file->bundled);
+                yyjson_mut_arr_add_val(extensions, item);
+            }
+        }
         if (graph->descriptor) {
             yyjson_mut_obj_add_val(
                 doc,

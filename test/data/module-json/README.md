@@ -29,3 +29,8 @@ and original assertions to pass before accepting the corpus. The temporary
 capture utility is not a runtime/build dependency and is not committed.
 
 See [scenario mapping and commands](../../src/functional/README.md#metadata-json-342).
+
+#1131 preserves all 440 original requests. The previously unsupported `.gmod`
+version 2 row now expects success under its new schema; a version 3 request
+retains the unsupported-version test. The corpus now runs 441 cases (94 accepted,
+347 rejected). Metadata/archive version 2 remains unsupported.

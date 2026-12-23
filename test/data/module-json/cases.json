@@ -3022,8 +3022,18 @@
     "sourceLine": 152,
     "kind": "gmod",
     "inputHex": "7b22666f726d617456657273696f6e223a20322c20226e616d65223a202267656f6d65747279222c202276657273696f6e223a2022312e322e30222c20226d61696e223a20227372632f6d61696e2e676f6174227d",
-    "exitCode": 1,
-    "error": "unsupported format version"
+    "exitCode": 0,
+    "expected": {
+      "formatVersion": 2,
+      "name": "geometry",
+      "version": "1.2.0",
+      "main": "src/main.goat",
+      "dependencies": {},
+      "native": {
+        "mode": "auto",
+        "target": "host"
+      }
+    }
   },
   {
     "sourceLine": 158,
@@ -5994,5 +6004,12 @@
         }
       ]
     }
+  },
+  {
+    "sourceLine": 152,
+    "kind": "gmod",
+    "inputHex": "7b22666f726d617456657273696f6e223a20332c20226e616d65223a202267656f6d65747279222c202276657273696f6e223a2022312e322e30222c20226d61696e223a20227372632f6d61696e2e676f6174227d",
+    "exitCode": 1,
+    "error": "unsupported format version"
   }
 ]

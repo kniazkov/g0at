@@ -43,6 +43,9 @@ void free_module_sources(module_sources_t *sources) {
         FREE(sources->resources[i].name);
     }
     FREE(sources->resources);
+    for (size_t i = 0; i < sources->extension_file_count; ++i)
+        FREE(sources->extension_files[i].path);
+    FREE(sources->extension_files);
     FREE(sources->descriptor_path);
     FREE(sources->base_directory);
     yyjson_doc_free(sources->descriptor);
@@ -318,6 +321,113 @@ static module_sources_status_t index_resources(module_sources_t *graph,
     return status;
 }
 
+/** Resolve a declared portable relative filename from the .gmod directory.
+ * Reject all link/reparse components, so the ready-file inventory cannot escape
+ * the project. We deliberately inspect only metadata, never load the library. */
+static module_sources_status_t index_extension_file(module_sources_t *graph,
+                                                    const char *group,
+                                                    const char *profile,
+                                                    const char *relative,
+                                                    uint32_t revision,
+                                                    bool bundled,
+                                                    size_t limit,
+                                                    size_t *capacity,
+                                                    module_sources_error_t *error) {
+    if (graph->extension_file_count >= limit)
+        return fail(error,
+                    MODULE_SOURCES_LIMIT,
+                    graph->descriptor_path,
+                    NULL,
+                    "extension file limit exceeded");
+    fs_error_t *fs = error ? &error->filesystem : NULL;
+    char *directory = copy_text(graph->base_directory);
+    for (const char *p = relative;;) {
+        const char *end = strchr(p, '/');
+        size_t length = end ? (size_t)(end - p) : strlen(p);
+        char *component = ALLOC(length + 1);
+        memcpy(component, p, length);
+        component[length] = 0;
+        char *path = join_fs_path(directory, component, fs);
+        FREE(component);
+        FREE(directory);
+        directory = path;
+        fs_info_t info;
+        if (!path || !inspect_fs_path(path, false, &info, fs)
+            || info.kind != (end ? FS_DIRECTORY : FS_FILE)) {
+            module_sources_status_t status =
+                fail(error,
+                     MODULE_SOURCES_IO,
+                     path,
+                     NULL,
+                     "extension library must be an existing regular file without links");
+            FREE(directory);
+            return status;
+        }
+        if (!end)
+            break;
+        p = end + 1;
+    }
+    if (graph->extension_file_count == *capacity) {
+        size_t next = *capacity > limit / 2 ? limit : (*capacity ? *capacity * 2 : 16);
+        if (next > limit)
+            next = limit;
+        module_extension_file_t *files = ALLOC(allocation_size_multiply(next, sizeof(*files)));
+        if (graph->extension_file_count)
+            memcpy(files, graph->extension_files, graph->extension_file_count * sizeof(*files));
+        FREE(graph->extension_files);
+        graph->extension_files = files;
+        *capacity = next;
+    }
+    graph->extension_files[graph->extension_file_count++] =
+        (module_extension_file_t){directory, group, profile, relative, revision, bundled};
+    return MODULE_SOURCES_OK;
+}
+
+static module_sources_status_t index_extensions(module_sources_t *graph,
+                                                yyjson_val *groups,
+                                                size_t limit,
+                                                module_sources_error_t *error) {
+    size_t capacity = 0, i, n;
+    yyjson_val *group_key, *group;
+    yyjson_obj_foreach(groups, i, n, group_key, group) {
+        yyjson_val *variants = yyjson_obj_get(group, "variants"), *profile_key, *variant;
+        size_t j, m;
+        yyjson_obj_foreach(variants, j, m, profile_key, variant) {
+            const char *group_name = yyjson_get_str(group_key),
+                       *profile = yyjson_get_str(profile_key);
+            uint32_t revision = goat_module_extension_min_revision(variant);
+            module_sources_status_t status =
+                index_extension_file(graph,
+                                     group_name,
+                                     profile,
+                                     yyjson_get_str(yyjson_obj_get(variant, "library")),
+                                     revision,
+                                     false,
+                                     limit,
+                                     &capacity,
+                                     error);
+            if (status)
+                return status;
+            yyjson_val *bundled = yyjson_obj_get(variant, "bundledLibraries"), *file;
+            size_t k, total;
+            yyjson_arr_foreach(bundled, k, total, file) {
+                status = index_extension_file(graph,
+                                              group_name,
+                                              profile,
+                                              yyjson_get_str(file),
+                                              revision,
+                                              true,
+                                              limit,
+                                              &capacity,
+                                              error);
+                if (status)
+                    return status;
+            }
+        }
+    }
+    return MODULE_SOURCES_OK;
+}
+
 module_sources_status_t module_sources_read(const char *input,
                                             bool descriptor,
                                             const module_sources_options_t *options,
@@ -370,6 +480,13 @@ module_sources_status_t module_sources_read(const char *input,
                                      yyjson_get_len(resources),
                                      limits.max_files,
                                      error);
+            if (status)
+                goto done;
+        }
+        yyjson_val *extensions =
+            yyjson_obj_get(yyjson_doc_get_root(graph->descriptor), "extensions");
+        if (extensions) {
+            status = index_extensions(graph, extensions, limits.max_files, error);
             if (status)
                 goto done;
         }

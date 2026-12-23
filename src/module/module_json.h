@@ -7,8 +7,9 @@
 #include "yyjson.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
-/* Strict UTF-8 reader for v1 descriptors, maximum nesting depth 256.
+/* Strict UTF-8 reader for v1/v2 .gmod and v1 module metadata, maximum nesting depth 256.
  * Validates the complete schema before normalization/defaults. Returned numbers
  * remain RAW decimal tokens (including -0), never doubles. The caller owns the
  * normalized document and frees it with yyjson_doc_free. On failure *out is NULL.
@@ -56,6 +57,8 @@ goat_module_json_error goat_module_json_read_diagnostics(const char *data,
                                                          goat_module_json_diagnostic callback,
                                                          void *context);
 const char *goat_module_json_error_string(goat_module_json_error error);
+/** Minimum API revision of a validated v2 extension variant; omitted means 1. */
+uint32_t goat_module_extension_min_revision(const yyjson_val *variant);
 
 /** Canonical JSON syntax only: UTF-8 key order, exact int64, no array reordering.
  * Rejects duplicate keys, malformed UTF-8, real numbers and non-integer RAW.

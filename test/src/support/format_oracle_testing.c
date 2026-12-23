@@ -292,14 +292,14 @@ reference_artifacts(scenario_run_t *run, const test_options *options, yyjson_mut
     }
     scenario_require(run, yyjson_mut_obj_size(root) == count, "no additional opcode entries");
     static const char *top_keys[] = {"DEFS", "ROOTS"};
-    static const char *root_keys[] = {"gmod", "module", "native", "target"};
+    static const char *root_keys[] = {"gmod", "module", "native", "target", "gmod-v2"};
     yyjson_mut_val *roots = yyjson_mut_obj_get(source, "ROOTS");
     yyjson_mut_val *objects[] = {source, roots};
     for (size_t group = 0; group < 2; ++group) {
         size_t index, max;
         yyjson_mut_val *key, *value;
         scenario_require(run,
-                         yyjson_mut_obj_size(objects[group]) == (group ? 4 : 2),
+                         yyjson_mut_obj_size(objects[group]) == (group ? 5 : 2),
                          "declarative schema object size");
         yyjson_mut_obj_foreach(objects[group], index, max, key, value) {
             (void)value;
@@ -309,6 +309,17 @@ reference_artifacts(scenario_run_t *run, const test_options *options, yyjson_mut
                 "declarative schema insertion order");
         }
     }
+    yyjson_mut_val *v1 = yyjson_mut_obj_get(yyjson_mut_obj_get(roots, "gmod"), "properties");
+    yyjson_mut_val *v2 = yyjson_mut_obj_get(yyjson_mut_obj_get(roots, "gmod-v2"), "properties");
+    scenario_require(
+        run,
+        yyjson_mut_get_uint(yyjson_mut_obj_get(yyjson_mut_obj_get(v1, "formatVersion"), "const"))
+                == 1
+            && yyjson_mut_get_uint(
+                   yyjson_mut_obj_get(yyjson_mut_obj_get(v2, "formatVersion"), "const"))
+                   == 2
+            && !yyjson_mut_obj_get(v1, "extensions") && yyjson_mut_obj_get(v2, "extensions"),
+        "extensions belong exclusively to the new descriptor schema");
     yyjson_mut_val *defs = yyjson_mut_obj_get(source, "DEFS");
     yyjson_mut_val *facts = yyjson_mut_obj_get(defs, "facts");
     yyjson_mut_val *properties = yyjson_mut_obj_get(facts, "properties");

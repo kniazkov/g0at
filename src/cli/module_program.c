@@ -399,6 +399,15 @@ int try_module_program(const options_t *options,
                     goat_module_json_error_string(source_error.json));
             goto done;
         }
+        // #1133 introduces archive packing. Until then never discard a valid
+        // extension declaration when translating a v2 descriptor to v1 metadata.
+        if (sources->descriptor
+            && yyjson_obj_size(
+                yyjson_obj_get(yyjson_doc_get_root(sources->descriptor), "extensions"))) {
+            *handled = true;
+            FPRINTF(stderr, "Extension packaging is not yet supported.\n");
+            goto done;
+        }
         if (module_imports_collect(sources, 0, &imports, &import_error)) {
             *handled = true;
             FPRINTF(stderr,
