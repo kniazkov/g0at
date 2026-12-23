@@ -137,7 +137,9 @@ static void exports(yyjson_val *metadata) {
     size_t count = yyjson_obj_size(object), index = 0, maximum;
     yyjson_val *key, *entry;
     yyjson_val **keys = ALLOC(allocation_size_multiply(count, sizeof(*keys)));
-    yyjson_obj_foreach(object, index, maximum, key, entry) keys[index] = key;
+    // yyjson_obj_foreach computes key + 1 even when the optional object is absent.
+    if (count)
+        yyjson_obj_foreach(object, index, maximum, key, entry) keys[index] = key;
     qsort(keys, count, sizeof(*keys), key_compare);
     fputs("  Exports:\n", stdout);
     if (!count)
@@ -242,6 +244,20 @@ static void module_text(const module_graph_node_t *node,
     else
         fputs("[]", stdout);
     putchar('\n');
+    yyjson_val *resources = yyjson_obj_get(metadata, "resources"), *resource;
+    size_t index, maximum;
+    fputs("  Resources:\n", stdout);
+    if (!yyjson_arr_size(resources))
+        fputs("    (none)\n", stdout);
+    // These are declared digests; the archive validation result above tells
+    // whether the bytes actually match them.
+    yyjson_arr_foreach(resources, index, maximum, resource) {
+        fputs("    ", stdout);
+        field(resource, "name");
+        fputs(" SHA-256: ", stdout);
+        field(resource, "hash");
+        putchar('\n');
+    }
     exports(metadata);
     variants(metadata, target, node->snapshot != NULL);
 }

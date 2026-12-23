@@ -4827,3 +4827,23 @@ bounded blocks, discards them, and retains an immutable compressed archive
 snapshot. Replacing the GBIN on disk does not change the loaded snapshot.
 The resource visitor in C reads that snapshot by exact name without reopening
 the original file. The Goat `resource(name)` API is a later checklist item.
+
+### Merging resources (Goat #1127)
+
+`goat-merge combined.gbin linux.gbin windows.gbin` keeps one common resource
+set from the verified input archives. For example, `fonts/Bold.ttf` is stored
+once, even if both native variants contain the same font. The common
+`mainHash` covers each resource name and SHA-256; a changed name, added or
+removed file, or different byte rejects the merge before publication. The
+result is independent of input order for equal common metadata. Existing
+modules without resources retain their previous identity and merge behavior.
+
+`goat-inspect combined.gbin` lists resource names and declared SHA-256 hashes;
+`--json` exposes the same records in `modules[].metadata.resources`. A failed
+validation means those declarations are not verified. A dependency pinned to
+the original `mainHash` rejects replacement by a resource-modified module,
+even if the bytecode is identical. The merger reads only validated immutable
+snapshots, does not run module code, and temporarily materializes one expanded
+resource set for the existing ZIP32 writer. On failure, the previous output
+remains unchanged. The caller must serialize writes to the destination.
+`resource(name)` remains future work.

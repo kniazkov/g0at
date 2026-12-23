@@ -6,6 +6,8 @@
 | [§§10, 14–15](https://github.com/kniazkov/g0at/issues/1010), [#1125](https://github.com/kniazkov/g0at/issues/1125) | ZIP packaging and identity / Упаковка и идентичность | [EN](../../../../docs/book/en/modules.md#resource-archives-goat-1125), [RU](../../../../docs/book/ru/modules.md#ресурсы-в-архиве-goat-1125), `integration.module_cli.resources`: `assets/ui/title.txt` and `data/ui/title.txt` hash alike if they contain identical bytes. |
 | [§§15–17](https://github.com/kniazkov/g0at/issues/1010), [#1126](https://github.com/kniazkov/g0at/issues/1126) | Verification and compressed snapshot / Проверка и сжатый снимок | [EN](../../../../docs/book/en/modules.md#verified-resource-snapshots-goat-1126), [RU](../../../../docs/book/ru/modules.md#проверенный-снимок-ресурсов-goat-1126), `integration.module_container`, `integration.module_cli.resources`: a stale resource digest rejects load before any initializer output, and a validated snapshot survives replacement of the ZIP file. |
 
+| [§§14–16, 65](https://github.com/kniazkov/g0at/issues/1010), [#1127](https://github.com/kniazkov/g0at/issues/1127) | Merge and pinned dependencies / Объединение и закреплённые зависимости | [EN](../../../../docs/book/en/modules.md#merging-resources-goat-1127), [RU](../../../../docs/book/ru/modules.md#объединение-ресурсов-goat-1127), `integration.module_cli.resources`: merge native and Stored archives in both orders, inspect name/digest pairs, reject changed names/bytes and a stale pinned dependency, retain old resource-less modules. |
+
 Runtime `resource(name)` is not part of this step.
 Вызов `resource(name)` здесь не реализован.
 
