@@ -502,6 +502,14 @@ static void verify_neighbor_vm(process_t *peer) {
     clear_module_compilation_error(&error);
 }
 
+static os_thread_t *exit_lanes[2];
+static unsigned exit_lane_count;
+
+static os_thread_status_t track_exit_lane(os_thread_function_t fn, void *state) {
+    assert(exit_lane_count < 2);
+    return create_os_thread(&exit_lanes[exit_lane_count++], fn, state, 0);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--exit-prefixes")) {
         exit_service_prefixes();
@@ -543,7 +551,9 @@ int main(int argc, char **argv) {
     process_t *process = create_process();
     if (vm_local) {
         process_execution_enter(process);
-        assert(configure_native_vm_exit(process));
+        // Track the prearmed workers for the allocator assertion below.
+        exit_flush_platform_t platform = {.launch = track_exit_lane};
+        assert(configure_native_vm_exit_platform(process, &platform));
         process_execution_leave(process);
     }
     module_files_t *files = NULL;
@@ -648,6 +658,10 @@ int main(int argc, char **argv) {
         assert(calls == before_calls && resolutions == before_resolutions);
     }
     destroy_process(process);
+    for (unsigned i = 0; i < exit_lane_count; ++i) {
+        assert(join_os_thread(exit_lanes[i], NULL) == OS_THREAD_OK);
+        assert(destroy_os_thread(exit_lanes[i]) == OS_THREAD_OK);
+    }
     destroy_native_library_result(&legacy);
     assert(cleanups == (unsigned)bound);
     yyjson_doc_free(configuration);

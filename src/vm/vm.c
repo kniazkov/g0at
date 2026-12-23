@@ -2693,6 +2693,8 @@ static int finish_program_threads(process_t *process, thread_t *entry, int statu
         abort();
     while (process->active_threads)
         wait_os_condition(process->threads_changed, process->execution_mutex);
+    // Keep the active-run guard and the published GC state until output settles.
+    settle_process_exit_output(process);
     if (participant && !gc_participant_withdraw(participant))
         abort();
     if (entry->failure_observed && entry->exception.value && !entry->native_status)
@@ -2815,12 +2817,17 @@ int run(process_t *proc, bytecode_t *code) {
 int run_module_file(process_t *proc, module_file_t *file) {
     if (!proc || !file || module_file_process(file) != proc || proc->native_failed)
         return 1;
-    if (process_stop_requested(proc))
+    if (!proc->native_vm_exit && process_stop_requested(proc))
         return process_stop_code(proc);
     process_execution_enter(proc);
     if (proc->execution || proc->gc_session || proc->native_failed) {
         process_execution_leave(proc);
         return 1;
+    }
+    if (proc->native_vm_exit && process_stop_requested(proc)) {
+        int stopped = process_stop_code(proc);
+        process_execution_leave(proc);
+        return stopped;
     }
     bytecode_t *code = module_file_bytecode(file);
     struct vm_execution_t program = {.entry_code = code,
