@@ -186,6 +186,8 @@ bool test_function_parent_independence() {
         {U"const f=func(){return 1;};const g=func(){return 2;};", "11"}};
 
     ASSERT(!function_has_parent_independence(NULL));
+    node_t empty = {0};
+    ASSERT(!function_has_parent_independence(&empty));
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         for (size_t optimized = 0; optimized < 2; ++optimized) {
             arena_t *arena = create_arena(8);
@@ -215,6 +217,9 @@ bool test_function_parent_independence() {
                             optimized,
                             expected);
                 ASSERT(function_has_parent_independence(functions[j]) == expected);
+                // Lexical proof must not change generic analysis flag events.
+                ASSERT(!(functions[j]->flags
+                         & ~(NODE_FLAG_UNREACHABLE | NODE_FLAG_PURE | NODE_FLAG_C_COMPATIBLE)));
             }
             destroy_options(options);
             destroy_arena(arena);

@@ -84,10 +84,11 @@ static void assign_node_indexes_and_scopes(node_t *node,
                                            unsigned int *next_id) {
     node->parent = parent;
     node->scope = scope;
-    if (node->vtbl->type == NODE_FUNCTION_OBJECT)
+    if (node->vtbl->type == NODE_FUNCTION_OBJECT) {
         reset_function_summary_set(get_function_summaries(node));
-    node->flags &= ~(NODE_FLAG_UNREACHABLE | NODE_FLAG_PURE | NODE_FLAG_C_COMPATIBLE
-                     | NODE_FLAG_PARENT_INDEPENDENT);
+        set_function_parent_independence(node, false);
+    }
+    node->flags &= ~(NODE_FLAG_UNREACHABLE | NODE_FLAG_PURE | NODE_FLAG_C_COMPATIBLE);
     if (is_expression(node->vtbl->type))
         ((expression_t *)node)->immediate_value = NULL;
     if (node->vtbl->type == NODE_IF_ELSE)
@@ -535,7 +536,7 @@ static void invalidate_parent_captures(const variable_t *variable) {
     for (node_t *ancestor = node->parent; ancestor && ancestor != owner;
          ancestor = ancestor->parent) {
         if (ancestor->vtbl->type == NODE_FUNCTION_OBJECT)
-            ancestor->flags &= ~NODE_FLAG_PARENT_INDEPENDENT;
+            set_function_parent_independence(ancestor, false);
     }
 }
 
@@ -544,16 +545,11 @@ static void invalidate_parent_captures(const variable_t *variable) {
  * constant folding and dead-code elimination must not erase a capture. */
 static void prove_parent_independence(node_t *node) {
     if (node->vtbl->type == NODE_FUNCTION_OBJECT)
-        node->flags |= NODE_FLAG_PARENT_INDEPENDENT;
+        set_function_parent_independence(node, true);
     else if (node->vtbl->type == NODE_VARIABLE)
         invalidate_parent_captures((const variable_t *)node);
     for (size_t i = 0; i < get_node_child_count(node); ++i)
         prove_parent_independence(get_node_child(node, i));
-}
-
-bool function_has_parent_independence(const node_t *node) {
-    return node && node->vtbl->type == NODE_FUNCTION_OBJECT
-           && node_has_flag(node, NODE_FLAG_PARENT_INDEPENDENT);
 }
 
 compilation_error_t *analyze(node_t *root_node,
