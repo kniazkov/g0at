@@ -367,7 +367,7 @@ static uint32_t native_argument_type(const object_t *argument) {
                                                   : GOAT_NATIVE_INVALID;
 }
 
-/** @brief Selects an exact formal-parameter signature without consuming arguments. */
+/** @brief Selects a unique applicable formal-parameter signature without consuming arguments. */
 static const goat_native_entry_v2_t *select_native_entry(const object_dynamic_function_t *function,
                                                          uint16_t count,
                                                          object_stack_t *stack) {
@@ -380,6 +380,7 @@ static const goat_native_entry_v2_t *select_native_entry(const object_dynamic_fu
             == GOAT_NATIVE_INVALID)
             return NULL;
     }
+    const goat_native_entry_v2_t *selected = NULL;
     for (uint32_t i = 0; i < get_native_function_entry_count(function->native_function); i++) {
         const goat_native_entry_v2_t *entry =
             get_native_function_entry(function->native_function, i);
@@ -389,13 +390,18 @@ static const goat_native_entry_v2_t *select_native_entry(const object_dynamic_fu
         for (; j < function->arg_count; j++) {
             object_t *arg = peek_object_from_stack(stack, count - 1 - j);
             uint32_t type = native_argument_type(arg);
-            if (entry->parameter_types[j] != type)
+            if (!goat_native_contract_accepts(entry->parameter_types[j], type))
                 break;
         }
-        if (j == function->arg_count)
-            return entry;
+        if (j == function->arg_count) {
+            /* Nullable contracts can intersect at null or a concrete slot.
+               Never make the observable dispatch depend on table order. */
+            if (selected)
+                return NULL;
+            selected = entry;
+        }
     }
-    return NULL;
+    return selected;
 }
 
 /** @brief VM-owned optional service; memory-only native hosts remain independent. */
@@ -480,20 +486,10 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
     }
     if (native_service_failed(call))
         status = GOAT_NATIVE_BAD_REQUEST;
-    /* Only an explicitly tagged numeric contract admits either concrete result tag. */
-    bool result_type_matches =
-        entry->return_type == GOAT_NATIVE_NUMERIC_RESULT
-            ? result.type == GOAT_NATIVE_I64 || result.type == GOAT_NATIVE_F64
-            : result.type == entry->return_type;
-    if (status == GOAT_NATIVE_OK && (!result_type_matches || result.reserved))
-        status = GOAT_NATIVE_BAD_REQUEST;
-    if (status == GOAT_NATIVE_OK && result.type == GOAT_NATIVE_STRING
-        && (!result.value.string || (!result.value.string->data && result.value.string->length)
-            || result.value.string->length > SIZE_MAX / sizeof(gchar_t) - 1))
-        status = GOAT_NATIVE_BAD_REQUEST;
-    if (status == GOAT_NATIVE_OK && result.type == GOAT_NATIVE_NULL && result.value.integer)
-        status = GOAT_NATIVE_BAD_REQUEST;
-    if (status == GOAT_NATIVE_OK && result.type == GOAT_NATIVE_BOOL && result.value.boolean > 1)
+    /* Failure leaves the output unspecified. Never inspect it unless the call succeeded. */
+    if (status == GOAT_NATIVE_OK
+        && (!goat_native_contract_accepts(entry->return_type, result.type)
+            || !goat_native_value_valid(&result)))
         status = GOAT_NATIVE_BAD_REQUEST;
     thread->native_status = status;
     if (status != GOAT_NATIVE_OK) {

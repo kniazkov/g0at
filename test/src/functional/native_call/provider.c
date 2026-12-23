@@ -195,11 +195,173 @@ static uint32_t GOAT_NATIVE_CALL print_integer(const goat_native_context_v2_t *c
     return status;
 }
 
+/** The inactive wrapper payload is deliberately not initialized or copied. */
+#define NULLABLE_IDENTITY(name, wrapper, contract, tag, field)                                     \
+    static uint32_t GOAT_NATIVE_CALL name(const goat_native_context_v2_t *context,                 \
+                                          uint32_t version,                                        \
+                                          uint32_t count,                                          \
+                                          const goat_native_value_v2_t *args,                      \
+                                          goat_native_value_v2_t *result) {                        \
+        (void)context;                                                                             \
+        if (version != GOAT_NATIVE_ABI_VERSION || !args || !count || !result)                      \
+            return GOAT_NATIVE_BAD_REQUEST;                                                        \
+        if (!goat_native_contract_accepts(contract, args[0].type))                                 \
+            return GOAT_NATIVE_TYPE_MISMATCH;                                                      \
+        if (!goat_native_value_valid(args))                                                        \
+            return GOAT_NATIVE_BAD_REQUEST;                                                        \
+        wrapper value;                                                                             \
+        value.has_value = args[0].type != GOAT_NATIVE_NULL;                                        \
+        if (value.has_value)                                                                       \
+            value.value = args[0].value.field;                                                     \
+        goat_native_value_v2_t output = {.type = GOAT_NATIVE_NULL};                                \
+        if (value.has_value) {                                                                     \
+            output.type = tag;                                                                     \
+            output.value.field = value.value;                                                      \
+        }                                                                                          \
+        ++calls;                                                                                   \
+        *result = output;                                                                          \
+        return GOAT_NATIVE_OK;                                                                     \
+    }
+
+NULLABLE_IDENTITY(nullable_i64,
+                  native_nullable_integer_t,
+                  GOAT_NATIVE_NULLABLE_I64,
+                  GOAT_NATIVE_I64,
+                  integer)
+NULLABLE_IDENTITY(nullable_f64,
+                  native_nullable_real_t,
+                  GOAT_NATIVE_NULLABLE_F64,
+                  GOAT_NATIVE_F64,
+                  real)
+NULLABLE_IDENTITY(nullable_bool,
+                  native_nullable_bool_t,
+                  GOAT_NATIVE_NULLABLE_BOOL,
+                  GOAT_NATIVE_BOOL,
+                  boolean)
+NULLABLE_IDENTITY(nullable_char,
+                  native_nullable_char_t,
+                  GOAT_NATIVE_NULLABLE_CHAR,
+                  GOAT_NATIVE_CHAR,
+                  character)
+#undef NULLABLE_IDENTITY
+
+static uint32_t GOAT_NATIVE_CALL nullable_numeric(const goat_native_context_v2_t *context,
+                                                  uint32_t version,
+                                                  uint32_t count,
+                                                  const goat_native_value_v2_t *args,
+                                                  goat_native_value_v2_t *result) {
+    (void)context;
+    if (version != GOAT_NATIVE_ABI_VERSION || !args || !count || !result)
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (!goat_native_contract_accepts(GOAT_NATIVE_NULLABLE_NUMERIC, args[0].type))
+        return GOAT_NATIVE_TYPE_MISMATCH;
+    if (!goat_native_value_valid(args))
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_numeric_t value;
+    value.has_value = args[0].type != GOAT_NATIVE_NULL;
+    if (value.has_value) {
+        if (args[0].type == GOAT_NATIVE_I64) {
+            value.value.kind = NATIVE_NUMERIC_INTEGER;
+            value.value.value.integer = args[0].value.integer;
+        } else {
+            value.value.kind = NATIVE_NUMERIC_REAL;
+            value.value.value.real = args[0].value.real;
+        }
+    }
+    goat_native_value_v2_t output = {.type = GOAT_NATIVE_NULL};
+    if (value.has_value) {
+        if (value.value.kind == NATIVE_NUMERIC_INTEGER) {
+            output.type = GOAT_NATIVE_I64;
+            output.value.integer = value.value.value.integer;
+        } else {
+            output.type = GOAT_NATIVE_F64;
+            output.value.real = value.value.value.real;
+        }
+    }
+    ++calls;
+    *result = output;
+    return GOAT_NATIVE_OK;
+}
+
+static uint32_t GOAT_NATIVE_CALL nullable_string(const goat_native_context_v2_t *context,
+                                                 uint32_t version,
+                                                 uint32_t count,
+                                                 const goat_native_value_v2_t *args,
+                                                 goat_native_value_v2_t *result) {
+    (void)context;
+    if (version != GOAT_NATIVE_ABI_VERSION || !args || !count || !result)
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (!goat_native_contract_accepts(GOAT_NATIVE_NULLABLE_STRING, args[0].type))
+        return GOAT_NATIVE_TYPE_MISMATCH;
+    if (!goat_native_value_valid(args))
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_string_t value;
+    value.has_value = args[0].type != GOAT_NATIVE_NULL;
+    if (value.has_value)
+        value.value =
+            (native_string_t){args[0].value.string->data, args[0].value.string->length, NULL};
+    goat_native_value_v2_t output = {.type = GOAT_NATIVE_NULL};
+    if (value.has_value) {
+        /* Identity returns the already-live borrowed descriptor, never a local pointer. */
+        if (value.value.data != args[0].value.string->data
+            || value.value.length != args[0].value.string->length)
+            return GOAT_NATIVE_BAD_REQUEST;
+        output.type = GOAT_NATIVE_STRING;
+        output.value.string = args[0].value.string;
+    }
+    ++calls;
+    *result = output;
+    return GOAT_NATIVE_OK;
+}
+
+/** Simulates observable work followed by malformed success or partial failure output. */
+static uint32_t GOAT_NATIVE_CALL nullable_failure(const goat_native_context_v2_t *context,
+                                                  uint32_t version,
+                                                  uint32_t count,
+                                                  const goat_native_value_v2_t *args,
+                                                  goat_native_value_v2_t *result) {
+    if (version != GOAT_NATIVE_ABI_VERSION || !args || !count || !result)
+        return GOAT_NATIVE_BAD_REQUEST;
+    uint32_t status = nested_effect(context);
+    if (status != GOAT_NATIVE_OK)
+        return status;
+    switch (args[0].value.integer) {
+        case 0:
+            *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL, .value.integer = 1};
+            break;
+        case 1:
+            *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL, .reserved = 1};
+            break;
+        case 2:
+            *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_NULLABLE_I64};
+            break;
+        case 3:
+            *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_F64};
+            break;
+        case 5:
+            *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_BOOL, .value.boolean = 2};
+            break;
+        case 6:
+            *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_STRING, .value.string = NULL};
+            break;
+        default:
+            *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_STRING};
+            return GOAT_NATIVE_EXTERNAL_ERROR;
+    }
+    return GOAT_NATIVE_OK;
+}
+
 static const uint32_t boolean_args[] = {GOAT_NATIVE_BOOL};
 static const uint32_t integer[] = {GOAT_NATIVE_I64};
 static const uint32_t real[] = {GOAT_NATIVE_F64};
 static const uint32_t ir[] = {GOAT_NATIVE_I64, GOAT_NATIVE_F64};
 static const uint32_t ri[] = {GOAT_NATIVE_F64, GOAT_NATIVE_I64};
+static const uint32_t nullable_i64_args[] = {GOAT_NATIVE_NULLABLE_I64};
+static const uint32_t nullable_f64_args[] = {GOAT_NATIVE_NULLABLE_F64};
+static const uint32_t nullable_numeric_args[] = {GOAT_NATIVE_NULLABLE_NUMERIC};
+static const uint32_t nullable_bool_args[] = {GOAT_NATIVE_NULLABLE_BOOL};
+static const uint32_t nullable_char_args[] = {GOAT_NATIVE_NULLABLE_CHAR};
+static const uint32_t nullable_string_args[] = {GOAT_NATIVE_NULLABLE_STRING};
 static const goat_native_entry_v2_t entries[] = {
     {0, 1, 1, GOAT_NATIVE_I64, integer, identity, NULL, GOAT_NATIVE_PURE},
     {1, 1, 1, GOAT_NATIVE_F64, real, identity, NULL, GOAT_NATIVE_PURE},
@@ -212,7 +374,19 @@ static const goat_native_entry_v2_t entries[] = {
     {8, 6, 1, GOAT_NATIVE_I64, integer, limited, NULL, GOAT_NATIVE_PURE},
     {9, 7, 1, GOAT_NATIVE_BOOL, boolean_args, malformed_boolean, NULL, GOAT_NATIVE_PURE},
     {10, 8, 1, GOAT_NATIVE_I64, integer, actual_payload, NULL, GOAT_NATIVE_PURE},
-    {11, 9, 1, GOAT_NATIVE_I64, integer, print_integer, NULL, 0}};
+    {11, 9, 1, GOAT_NATIVE_I64, integer, print_integer, NULL, 0},
+    {12, 10, 1, GOAT_NATIVE_NULLABLE_I64, nullable_i64_args, nullable_i64, NULL, 0},
+    {13, 11, 1, GOAT_NATIVE_NULLABLE_F64, nullable_f64_args, nullable_f64, NULL, 0},
+    {14, 12, 1, GOAT_NATIVE_NULLABLE_NUMERIC, nullable_numeric_args, nullable_numeric, NULL, 0},
+    {15, 13, 1, GOAT_NATIVE_NULLABLE_BOOL, nullable_bool_args, nullable_bool, NULL, 0},
+    {16, 14, 1, GOAT_NATIVE_NULLABLE_CHAR, nullable_char_args, nullable_char, NULL, 0},
+    {17, 15, 1, GOAT_NATIVE_NULLABLE_STRING, nullable_string_args, nullable_string, NULL, 0},
+    {18, 16, 1, GOAT_NATIVE_NULLABLE_I64, nullable_i64_args, nullable_i64, NULL, 0},
+    {19, 16, 1, GOAT_NATIVE_NULLABLE_F64, nullable_f64_args, nullable_f64, NULL, 0},
+    {20, 16, 1, GOAT_NATIVE_I64, integer, identity, NULL, 0},
+    {21, 17, 1, GOAT_NATIVE_NULLABLE_I64, integer, nullable_failure, NULL, GOAT_NATIVE_PURE},
+    {22, 18, 1, GOAT_NATIVE_NULLABLE_BOOL, integer, nullable_failure, NULL, GOAT_NATIVE_PURE},
+    {23, 19, 1, GOAT_NATIVE_NULLABLE_STRING, integer, nullable_failure, NULL, GOAT_NATIVE_PURE}};
 static const goat_native_module_v2_t module = {GOAT_NATIVE_ABI_VERSION,
                                                sizeof(goat_native_module_v2_t),
                                                sizeof(goat_native_value_v2_t),

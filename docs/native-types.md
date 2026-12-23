@@ -28,3 +28,30 @@ A tagged parameter is allowed only for an internal C callee with a matching
 proven numeric specialization. The compiler does not synthesize it by
 combining separately observed integer and real specializations. With only
 those concrete observations, the unresolved caller remains in the VM.
+
+
+## Legacy library nullable contracts
+
+A manually supplied native ABI v2 entry may use `GOAT_NATIVE_NULLABLE_I64`,
+`GOAT_NATIVE_NULLABLE_F64`, `GOAT_NATIVE_NULLABLE_NUMERIC`,
+`GOAT_NATIVE_NULLABLE_BOOL`, `GOAT_NATIVE_NULLABLE_CHAR` or
+`GOAT_NATIVE_NULLABLE_STRING` for a parameter or result. These are **entry
+contracts**, not value tags. A slot contains the corresponding concrete
+value (either integer or real for numeric), or a canonical null slot with a
+zero wire payload. The native wrapper's inactive payload need not be
+initialized and must not be inspected. A present empty string still has a
+valid descriptor and zero length; it is not null.
+
+`goat_native_contract_accepts` checks only the actual tag;
+`goat_native_value_valid` checks the slot shape, including reserved bits,
+canonical null/boolean payloads and borrowed string descriptor validity.
+As before, trusted providers must supply readable storage for its lifetime.
+The host reads output only after successful return and rejects malformed
+results without replaying the function. Two applicable signatures cause
+fallback before entry, independent of descriptor order; missing arguments
+and unsupported extras retain the existing fallback rules.
+
+No ABI version, layout or actual tag changed. Older hosts reject a library
+with the new contract tags during metadata validation, before any adapter
+runs. Previously valid scalar entries retain their behavior. This step
+does not enable generated nullable C bodies or change module JSON signatures.

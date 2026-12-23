@@ -109,6 +109,7 @@ static bool write_bytes(void *state, FILE *file, const void *data, size_t size) 
 
 typedef struct {
     process_t *target;
+    module_snapshot_t *target_snapshot;
     module_snapshot_t *peer;
     size_t peer_successes;
     process_registry_t *registry;
@@ -179,6 +180,10 @@ static void await_parked_native(void) {
 static void *stop_parked_native(void *opaque) {
     stop_fixture_t *fixture = opaque;
     await_parked_native();
+    // Capture the exact extraction identities while both snapshots are still owned.
+    const char *target_directory = module_snapshot_native_directory(fixture->target_snapshot);
+    assert(target_directory);
+    marker("target.directory.log", target_directory);
     assert(request_process_stop(fixture->target, 9));
     assert(!request_process_stop(fixture->target, 77));
     assert(!process_registry_host_ready(fixture->registry));
@@ -186,6 +191,9 @@ static void *stop_parked_native(void *opaque) {
     assert(!process_stop_requested(peer));
     assert(run_module_file(peer, module_files_main(module_snapshot_files(fixture->peer, 0))) == 0);
     fixture->peer_successes = peer->main_thread->native_successes;
+    const char *peer_directory = module_snapshot_native_directory(fixture->peer);
+    assert(peer_directory && strcmp(target_directory, peer_directory));
+    marker("peer.directory.log", peer_directory);
     free_module_snapshot(fixture->peer);
     fixture->peer = NULL;
     assert(retire_process_registration(&fixture->peer_registration, 0));
@@ -370,6 +378,7 @@ static int execute(int argc, char **argv) {
     }
     os_thread_t *observer = NULL;
     stop_fixture_t stop_fixture = {.target = process,
+                                   .target_snapshot = snapshot,
                                    .peer = has_peer ? load_poll_peer(argv[1]) : NULL};
     process_registration_t registration = {0};
     if (late_stop) {

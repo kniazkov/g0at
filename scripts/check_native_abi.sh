@@ -216,4 +216,10 @@ for mode in source persisted; do
     grep -q '^retries=0' "$output_dir/uncaught.report"
 done
 ok
+current='six nullable wrappers leave absent fields unread'
+compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
+    "$repo_root/test/src/functional/native_call/nullable_driver.c" \
+    -o "$output_dir/nullable.exe"
+"$output_dir/nullable.exe"
+ok
 printf 'Native ABI testing done; total: %d, passed: %d, failed: 0\n' "$passed" "$passed"
