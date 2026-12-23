@@ -40,6 +40,10 @@ uint32_t goat_module_scalar_tag(const yyjson_val *type) {
     return UINT32_MAX;
 }
 
+uint32_t goat_module_result_tag(const yyjson_val *type, bool v2) {
+    return v2 && is(type, "numeric") ? GOAT_MODULE_NUMERIC_RESULT : goat_module_scalar_tag(type);
+}
+
 static uint32_t number(const yyjson_val *value) {
     int64_t result = 0;
     goat_json_integer(value, &result);
@@ -286,7 +290,7 @@ bool goat_module_guards_validate(const yyjson_val *specializations, uint32_t abi
         const yyjson_val *id = yyjson_obj_get(signature, "id");
         bool v2 = is(id, "goat.adapter.v2");
         if ((!v2 && !is(id, "goat.adapter.v1")) || (abi == 1 && v2) || (abi == 2 && !v2)
-            || goat_module_scalar_tag(yyjson_obj_get(signature, "result")) == UINT32_MAX
+            || goat_module_result_tag(yyjson_obj_get(signature, "result"), v2) == UINT32_MAX
             || !yyjson_is_arr(arguments) || !yyjson_is_arr(types)
             || yyjson_arr_size(arguments) != yyjson_arr_size(types))
             return false;

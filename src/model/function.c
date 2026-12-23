@@ -464,7 +464,12 @@ static bool invoke_native_entry(const goat_native_entry_v2_t *entry,
     }
     if (native_service_failed(call))
         status = GOAT_NATIVE_BAD_REQUEST;
-    if (status == GOAT_NATIVE_OK && (result.type != entry->return_type || result.reserved))
+    /* Only an explicitly tagged numeric contract admits either concrete result tag. */
+    bool result_type_matches =
+        entry->return_type == GOAT_NATIVE_NUMERIC_RESULT
+            ? result.type == GOAT_NATIVE_I64 || result.type == GOAT_NATIVE_F64
+            : result.type == entry->return_type;
+    if (status == GOAT_NATIVE_OK && (!result_type_matches || result.reserved))
         status = GOAT_NATIVE_BAD_REQUEST;
     if (status == GOAT_NATIVE_OK && result.type == GOAT_NATIVE_STRING
         && (!result.value.string || (!result.value.string->data && result.value.string->length)

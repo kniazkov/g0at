@@ -9,12 +9,13 @@
 #include "lib/strings/string_ext.h"
 
 static const gchar_t *type_tag(c_value_type_t type) {
-    return type == C_VALUE_INT64    ? U"GOAT_NATIVE_I64"
-           : type == C_VALUE_BOOL   ? U"GOAT_NATIVE_BOOL"
-           : type == C_VALUE_CHAR   ? U"GOAT_NATIVE_CHAR"
-           : type == C_VALUE_NULL   ? U"GOAT_NATIVE_NULL"
-           : type == C_VALUE_STRING ? U"GOAT_NATIVE_STRING"
-                                    : U"GOAT_NATIVE_F64";
+    return type == C_VALUE_INT64     ? U"GOAT_NATIVE_I64"
+           : type == C_VALUE_BOOL    ? U"GOAT_NATIVE_BOOL"
+           : type == C_VALUE_CHAR    ? U"GOAT_NATIVE_CHAR"
+           : type == C_VALUE_NULL    ? U"GOAT_NATIVE_NULL"
+           : type == C_VALUE_NUMERIC ? U"GOAT_NATIVE_NUMERIC_RESULT"
+           : type == C_VALUE_STRING  ? U"GOAT_NATIVE_STRING"
+                                     : U"GOAT_NATIVE_F64";
 }
 
 static const gchar_t *value_field(c_value_type_t type) {
@@ -149,6 +150,8 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
                           U"goat_native_allocate(g_context, sizeof(*string_result));");
         add_static_source(builder, 1, U"*string_result = output;");
         add_static_source(builder, 1, U"value.value.string = string_result;");
+    } else if (result_type == C_VALUE_NUMERIC) {
+        add_static_source(builder, 1, U"value = g_numeric_box(output);");
     } else if (result_type != C_VALUE_NULL) {
         add_source(builder, 1, U"value.value.%s = output;", value_field(result_type));
     }
@@ -170,6 +173,8 @@ void c_emit_native_module(source_builder_t *builder,
             if (results[entry->id].status != C_GENERATION_OK)
                 continue;
             c_generation_context_t context = {.summary = entry->summary};
+            if (!c_has_only_concrete_parameters(&context))
+                continue;
             string_value_t parameters = entry->summary->parameter_count
                                             ? format_string(U"g_params_%zu", entry->id)
                                             : STATIC_STRING(U"0");

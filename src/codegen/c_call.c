@@ -129,19 +129,23 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
         return (c_generated_expression_t){0};
     }
     string_value_t *arguments = count ? CALLOC(count * sizeof(*arguments)) : NULL;
+    c_value_type_t *actuals = count ? CALLOC(count * sizeof(*actuals)) : NULL;
     source_builder_t *prelude = create_source_builder();
     bool success = true;
     for (size_t i = 0; i < count && success; i++) {
         c_generated_expression_t argument =
             generate_c_code_from_node(get_node_child(node, i + 1), context);
+        c_value_type_t formal =
+            i < parameters ? c_generation_parameter_type(&target, i) : argument.type;
+        bool widen = formal == C_VALUE_NUMERIC
+                     && (argument.type == C_VALUE_INT64 || argument.type == C_VALUE_DOUBLE);
         success = argument.success;
-        if (success
-            && (!c_type_name(argument.type)
-                || (i < parameters && argument.type != c_generation_parameter_type(&target, i)))) {
+        if (success && (!c_type_name(argument.type) || (!widen && argument.type != formal))) {
             success = fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
         }
         if (success) {
-            arguments[i] = c_capture_operand(prelude, context, &argument, argument.type);
+            actuals[i] = formal;
+            arguments[i] = c_capture_operand(prelude, context, &argument, formal);
             if (i >= parameters && !context->module_definition)
                 add_source(prelude, 0, U"(void)%s;", arguments[i].data);
         }
@@ -156,10 +160,28 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
         if (context->module_definition) {
             string_value_t vector = format_string(U"g_args%zu", context->temporary_count++);
             if (count) {
-                add_source(prelude, 0, U"const goat_native_value_v2_t %s[] = {", vector.data);
+                bool tagged = false;
+                for (size_t i = 0; i < count; i++)
+                    tagged |= actuals[i] == C_VALUE_NUMERIC;
+                if (tagged)
+                    add_source(prelude,
+                               0,
+                               U"goat_native_value_v2_t %s[%zu] = {0};",
+                               vector.data,
+                               count);
+                else
+                    add_source(prelude, 0, U"const goat_native_value_v2_t %s[] = {", vector.data);
                 for (size_t i = 0; i < count; i++) {
-                    c_value_type_t argument_type =
-                        c_generation_expression_type(context, get_node_child(node, i + 1));
+                    c_value_type_t argument_type = actuals[i];
+                    if (argument_type == C_VALUE_NUMERIC) {
+                        add_source(prelude,
+                                   0,
+                                   U"%s[%zu] = g_numeric_box(%s);",
+                                   vector.data,
+                                   i,
+                                   arguments[i].data);
+                        continue;
+                    }
                     const gchar_t *tag = argument_type == C_VALUE_INT64    ? U"GOAT_NATIVE_I64"
                                          : argument_type == C_VALUE_DOUBLE ? U"GOAT_NATIVE_F64"
                                          : argument_type == C_VALUE_BOOL   ? U"GOAT_NATIVE_BOOL"
@@ -170,15 +192,28 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
                                            : argument_type == C_VALUE_BOOL   ? U"boolean"
                                            : argument_type == C_VALUE_CHAR   ? U"character"
                                                                              : U"string";
-                    add_source(prelude,
-                               1,
-                               U"{.type = %s, .value.%s = %s%s},",
-                               tag,
-                               field,
-                               argument_type == C_VALUE_STRING ? U"&" : U"",
-                               arguments[i].data);
+                    if (tagged)
+                        add_source(
+                            prelude,
+                            0,
+                            U"%s[%zu] = (goat_native_value_v2_t){.type = %s, .value.%s = %s%s};",
+                            vector.data,
+                            i,
+                            tag,
+                            field,
+                            argument_type == C_VALUE_STRING ? U"&" : U"",
+                            arguments[i].data);
+                    else
+                        add_source(prelude,
+                                   1,
+                                   U"{.type = %s, .value.%s = %s%s},",
+                                   tag,
+                                   field,
+                                   argument_type == C_VALUE_STRING ? U"&" : U"",
+                                   arguments[i].data);
                 }
-                add_static_source(prelude, 0, U"};");
+                if (!tagged)
+                    add_static_source(prelude, 0, U"};");
             }
             string_value_t hidden =
                 format_string(U"g_context, %zu, %s", count, count ? vector.data : U"0");
@@ -219,6 +254,7 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
     for (size_t i = 0; i < count; i++)
         FREE_STRING(arguments[i]);
     FREE(arguments);
+    FREE(actuals);
     if (!success) {
         destroy_source_builder(prelude);
         return (c_generated_expression_t){0};

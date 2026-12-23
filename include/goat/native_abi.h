@@ -31,7 +31,8 @@ enum {
     GOAT_NATIVE_STRING = 3,
     GOAT_NATIVE_BOOL = 4,
     GOAT_NATIVE_CHAR = 5,
-    GOAT_NATIVE_NULL = 6 ///< Null slot or status-only result. Payload must be zero.
+    GOAT_NATIVE_NULL = 6,          ///< Null slot or status-only result. Payload must be zero.
+    GOAT_NATIVE_NUMERIC_RESULT = 7 ///< Entry return contract only; value slots remain I64/F64.
 };
 
 enum {

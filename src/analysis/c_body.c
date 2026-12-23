@@ -87,7 +87,7 @@ bool c_local_binding(const c_expression_context_t *context,
                      c_value_type_t type) {
     if (!context || !context->graph || !declaration || declaration == get_builtin_declarator()
         || (type != C_VALUE_INT64 && type != C_VALUE_DOUBLE && type != C_VALUE_BOOL
-            && type != C_VALUE_STRING && type != C_VALUE_CHAR))
+            && type != C_VALUE_STRING && type != C_VALUE_CHAR && type != C_VALUE_NUMERIC))
         return false;
     const node_t *owner = declaration->base.parent;
     while (owner && owner->vtbl->type != NODE_FUNCTION_OBJECT)

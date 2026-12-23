@@ -31,7 +31,9 @@ static bool can_generate_c_code(const node_t *node,
     c_value_type_t type = classify_c_result_type(context->summary->return_type->type);
     if (!child || replacement_original(child)->vtbl->type == NODE_NULL)
         return type == C_VALUE_NULL;
-    return c_expression_type(context, child) == type;
+    c_value_type_t actual = c_expression_type(context, child);
+    return actual == type
+           || (type == C_VALUE_NUMERIC && (actual == C_VALUE_INT64 || actual == C_VALUE_DOUBLE));
 }
 
 /** @brief AST node representing a return statement. */

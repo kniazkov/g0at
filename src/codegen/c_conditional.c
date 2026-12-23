@@ -29,12 +29,28 @@ c_generated_expression_t c_conditional(const node_t *node, c_generation_context_
         }
     }
     source_builder_t *prelude = create_source_builder();
+    if (type == C_VALUE_NUMERIC) {
+        for (size_t i = 1; i < 3; i++) {
+            string_value_t tagged = c_wrap_numeric(parts[i].type, parts[i].value.data);
+            if (!tagged.data) {
+                for (size_t j = 0; j < 3; j++)
+                    destroy_c_expression(&parts[j]);
+                destroy_source_builder(prelude);
+                fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+                return (c_generated_expression_t){0};
+            }
+            FREE_STRING(parts[i].value);
+            parts[i].value = tagged;
+        }
+    }
     c_emit_prelude(parts[0].prelude, prelude, 0);
     string_value_t value = format_string(U"g_t%zu", context->temporary_count++);
     add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
     add_source(prelude,
                0,
-               parts[0].type == C_VALUE_STRING ? U"if ((%s).length != 0) {" : U"if ((%s) != 0) {",
+               parts[0].type == C_VALUE_STRING    ? U"if ((%s).length != 0) {"
+               : parts[0].type == C_VALUE_NUMERIC ? U"if (g_numeric_truth(%s)) {"
+                                                  : U"if ((%s) != 0) {",
                parts[0].value.data);
     c_emit_prelude(parts[1].prelude, prelude, 1);
     add_source(prelude, 1, U"%s = %s;", value.data, parts[1].value.data);

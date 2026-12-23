@@ -172,7 +172,7 @@ goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v2 adapter,
         *native_status = UINT32_MAX;
     if (!result)
         return GOAT_ABI_ARGUMENT;
-    if (!adapter || expected_result > GOAT_MODULE_CHARACTER || (count && !arguments))
+    if (!adapter || expected_result > GOAT_MODULE_NUMERIC_RESULT || (count && !arguments))
         return GOAT_ABI_ARGUMENT;
 #if SIZE_MAX <= UINT32_MAX
     if (count > SIZE_MAX / sizeof(*arguments))
@@ -190,7 +190,10 @@ goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v2 adapter,
         *native_status = status;
     if (status != GOAT_MODULE_SUCCESS)
         return GOAT_ABI_CALL_FAILED;
-    if (output.tag != expected_result || !goat_module_value_valid(&output, readable, state))
+    bool matching = expected_result == GOAT_MODULE_NUMERIC_RESULT
+                        ? output.tag == GOAT_MODULE_INTEGER || output.tag == GOAT_MODULE_REAL
+                        : output.tag == expected_result;
+    if (!matching || !goat_module_value_valid(&output, readable, state))
         return GOAT_ABI_VALUE;
     *result = output;
     return GOAT_ABI_OK;
