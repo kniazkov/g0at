@@ -1,0 +1,8 @@
+const discard = func(a,b) { a/b; return 7; };
+println(discard(4,2));
+try { println(discard(5,0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); }
+// A discarded excess argument still has to be evaluated before entering the callee.
+const leaf = func(n) { println(-77); return n; };
+const invoke = func(n) { return leaf(n, 1/n); };
+println(invoke(1));
+try { println(invoke(0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); }

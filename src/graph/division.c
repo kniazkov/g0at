@@ -9,6 +9,7 @@
 #include "analysis/reachability.h"
 #include "analysis/simplification.h"
 #include "binary_operation.h"
+#include "codegen/c_arithmetic.h"
 #include "codegen/code_builder.h"
 #include "codegen/data_builder.h"
 #include "codegen/source_builder.h"
@@ -68,6 +69,19 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
     return visit_reachable_binary(node, state, collector, lattice_divide);
 }
 
+/** @brief Only the proven, non-dispatching numeric subset can use native division. */
+static bool can_generate_c_code(const node_t *node,
+                                const lattice_element_t *value,
+                                const c_expression_context_t *context) {
+    return is_numeric_lattice_element(value) && c_numeric_operands(node, context);
+}
+
+/** @brief Implements @ref node_vtbl_t::generate_c_code. */
+static c_generated_expression_t generate_c_code(const node_t *node,
+                                                c_generation_context_t *context) {
+    return c_binary_division(node, context);
+}
+
 /** @brief Virtual table for division operations. */
 static node_vtbl_t division_vtbl = {
     .type = NODE_DIVISION,
@@ -92,8 +106,8 @@ static node_vtbl_t division_vtbl = {
     .generate_goat_code = generate_goat_code,
     .generate_indented_goat_code = generate_indented_goat_code,
     .generate_bytecode = generate_bytecode,
-    .can_generate_c_code = cannot_generate_c_code,
-    .generate_c_code = no_c_code,
+    .can_generate_c_code = can_generate_c_code,
+    .generate_c_code = generate_c_code,
     .generate_indented_c_code = no_indented_c_code,
     .generate_bytecode_assign = no_bytecode_assignment,
     .generate_bytecode_deferred = no_deferred_bytecode,

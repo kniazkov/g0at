@@ -1,0 +1,36 @@
+const divide = func(a,b) { return a / b; };
+const left = func(n) { println(-11); return n; };
+const right = func(n) { println(-22); return n; };
+const ordered = func(a,b) { return left(a) / right(b); };
+const nested = func(a,b) { return ordered(a,b)+1; };
+const choose = func(flag) { if(flag) return 9007199254740993; return 3.0; };
+const tagged = func(a,b) { return a/b; };
+const taggedOuter = func(flag,b) { return tagged(choose(flag),b); };
+const byOne = func(a) { return a / 1; };
+const printResult = func(x) { println(x.instanceOf(Integer)); println(x); };
+printResult(divide(4,2));
+printResult(divide(5,2));
+printResult(divide(4,2.0));
+printResult(divide(4.0,2));
+printResult(divide(-5.0,2.0));
+printResult(divide(-9223372036854775808,-1));
+printResult(divide(9007199254740993,1));
+printResult(divide(-9,3));
+printResult(divide(9,-2));
+printResult(divide(9223372036854775807,2.0));
+printResult(byOne(9007199254740993));
+// A genuine joined numeric parameter enables a tagged internal C specialization.
+tagged(Process.current().arguments.length ? 7 : 1.0, 1);
+printResult(taggedOuter(true,1));
+printResult(taggedOuter(false,2));
+printResult(nested(6,3));
+try { printResult(nested(5,0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); } finally { println("finally"); }
+try { printResult(divide(5,-0.0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); }
+try { printResult(divide(5.0,0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); }
+try { printResult(divide(5.0,-0.0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); }
+println("after");
+// This receiver has a user-defined division, so the same function must use the VM.
+const receiver = {};
+receiver["/"] = func(n) { println(-33); return n+7; };
+println(divide(receiver,2));
+try { divide(7,"bad"); } catch(e) { println(e==Exceptions.INVALID_ARGUMENT); }
