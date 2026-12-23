@@ -18,7 +18,9 @@
 #include "lib/files/io.h"
 #include "lib/memory/allocate.h"
 #include "lib/memory/arena.h"
+#include "lib/process/process_registry.h"
 #include "lib/strings/string_ext.h"
+#include "lib/threads/os_thread.h"
 #include "model/context.h"
 #include "model/object.h"
 #include "model/process.h"
@@ -88,9 +90,10 @@ static string_value_t read_command(thread_t *thread) {
  * between lines. Compilation or execution errors in one line are reported without resetting the
  * session context.
  */
-static int run_interactive(options_t *opt) {
+static int
+run_interactive(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
     process_t *process = create_process();
-    if (!configure_cli_execution(process, opt->script_args)) {
+    if (!configure_cli_execution(process, opt->script_args, registration)) {
         FPRINTF(stderr, "Could not initialize the interactive session.\n");
         destroy_process(process);
         return -1;
@@ -104,7 +107,7 @@ static int run_interactive(options_t *opt) {
     unsigned int line_counter = 0;
     interactive_session_t session = {0};
 
-    while (!process->exit_requested) {
+    while (!process_stop_requested(process)) {
         if (!stdout_at_line_start()) {
             print_utf8(U"\n");
         }
@@ -256,7 +259,7 @@ static int run_interactive(options_t *opt) {
 
             prepare_interactive_line(process, &session, entry);
             run(process, bytecode);
-            if (thread->exception.value) {
+            if (!process_stop_requested(process) && thread->exception.value) {
                 function_access_t observer;
                 init_function_access(&observer, process->module);
                 string_value_t text =
@@ -291,21 +294,22 @@ static int run_interactive(options_t *opt) {
 
     destroy_code_builder(session_code);
     destroy_data_builder(session_data);
-    int status = process->exit_requested ? process->exit_code : 0;
+    *explicit_exit = process->explicit_vm_exit;
+    int status = process_stop_requested(process) ? process_stop_code(process) : 0;
     destroy_process(process);
     return status;
 }
 
 /** @brief Compile/execute with an already fixed canonical launch path. */
-static int go_prepared(options_t *opt) {
+static int go_prepared(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
     long previously_allocated = get_allocated_memory_size();
     if (opt->language) {
         set_language(opt->language);
     }
 
     if (opt->interactive) {
-        int status = run_interactive(opt);
-        if (get_allocated_memory_size() != previously_allocated) {
+        int status = run_interactive(opt, registration, explicit_exit);
+        if (!*explicit_exit && get_allocated_memory_size() != previously_allocated) {
             FPRINTF(stderr, "Memory leak after interactive execution.\n");
             return -1;
         }
@@ -313,22 +317,22 @@ static int go_prepared(options_t *opt) {
     }
 
     bool handled = false;
-    int status = try_module_program(opt, &handled);
-    if (get_allocated_memory_size() != previously_allocated) {
+    int status = try_module_program(opt, &handled, registration, explicit_exit);
+    if (!*explicit_exit && get_allocated_memory_size() != previously_allocated) {
         FPRINTF(stderr, "Memory leak after module execution.\n");
         return -1;
     }
     return status;
 }
 
-int go(options_t *opt) {
+static int execute_cli(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
     if (opt->list_native_targets) {
         if (opt->language)
             set_language(opt->language);
         return list_native_targets(opt);
     }
     if (opt->interactive)
-        return go_prepared(opt);
+        return go_prepared(opt, registration, explicit_exit);
     char *canonical = canonical_fs_path(opt->input_file->full_path, NULL);
     if (!canonical) {
         FPRINTF(stderr, "Could not resolve program launch path.\n");
@@ -336,7 +340,51 @@ int go(options_t *opt) {
     }
     options_t prepared = *opt;
     prepared.launch_path = canonical;
-    int result = go_prepared(&prepared);
+    int result = go_prepared(&prepared, registration, explicit_exit);
     FREE(canonical);
     return result;
+}
+
+typedef struct {
+    options_t *options;
+    process_registration_t registration;
+    bool explicit_exit;
+} initial_execution_t;
+
+/** The executor retires only after actual VM teardown. The native host remains
+ * outside the registry and can observe the last stopped/pinned boundary. */
+static void *execute_initial_process(void *argument) {
+    initial_execution_t *execution = argument;
+    int status =
+        execute_cli(execution->options, &execution->registration, &execution->explicit_exit);
+    uint8_t code = status >= 0 && status <= 255 ? (uint8_t)status : EXIT_FAILURE;
+    if (!retire_process_registration(&execution->registration, code))
+        abort();
+    return NULL;
+}
+
+int go_with_exit(options_t *opt, bool *explicit_exit) {
+    initial_execution_t execution = {.options = opt};
+    process_registry_t *registry = create_process_registry(&execution.registration);
+    *explicit_exit = false;
+    if (!registry)
+        return EXIT_FAILURE;
+    os_thread_t *runner = NULL;
+    if (create_os_thread(&runner, execute_initial_process, &execution, 0) != OS_THREAD_OK) {
+        if (!retire_process_registration(&execution.registration, EXIT_FAILURE))
+            abort();
+    }
+    uint8_t code = finish_process_registry_host(registry);
+    if (runner
+        && (join_os_thread(runner, NULL) != OS_THREAD_OK
+            || destroy_os_thread(runner) != OS_THREAD_OK))
+        abort();
+    *explicit_exit = execution.explicit_exit;
+    destroy_process_registry(registry);
+    return code;
+}
+
+int go(options_t *opt) {
+    bool explicit_exit;
+    return go_with_exit(opt, &explicit_exit);
 }

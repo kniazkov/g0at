@@ -84,8 +84,10 @@ static void assign_node_indexes_and_scopes(node_t *node,
                                            unsigned int *next_id) {
     node->parent = parent;
     node->scope = scope;
-    if (node->vtbl->type == NODE_FUNCTION_OBJECT)
+    if (node->vtbl->type == NODE_FUNCTION_OBJECT) {
         reset_function_summary_set(get_function_summaries(node));
+        set_function_parent_independence(node, false);
+    }
     node->flags &= ~(NODE_FLAG_UNREACHABLE | NODE_FLAG_PURE | NODE_FLAG_C_COMPATIBLE);
     if (is_expression(node->vtbl->type))
         ((expression_t *)node)->immediate_value = NULL;
@@ -515,6 +517,41 @@ static void bind_variables_in_functions(queue_t *functions,
     }
 }
 
+/* A reference crosses a function boundary when its declaration lives outside
+ * that function. For a deeply nested closure, invalidate every crossed function,
+ * not just the innermost one: creating the nested closure also needs the cell.
+ * A declaration inside an outer function stops the invalidation at that boundary.
+ * Unknown/dynamic names cannot provide positive evidence at any boundary. */
+static void invalidate_parent_captures(const variable_t *variable) {
+    const declarator_t *decl = variable->declarator;
+    if (!variable->dynamic_lookup && decl == get_builtin_declarator())
+        return;
+    const node_t *owner = NULL;
+    if (decl && !variable->dynamic_lookup) {
+        owner = decl->base.parent;
+        while (owner && owner->vtbl->type != NODE_FUNCTION_OBJECT)
+            owner = owner->parent;
+    }
+    const node_t *node = &variable->base.base.base;
+    for (node_t *ancestor = node->parent; ancestor && ancestor != owner;
+         ancestor = ancestor->parent) {
+        if (ancestor->vtbl->type == NODE_FUNCTION_OBJECT)
+            set_function_parent_independence(ancestor, false);
+    }
+}
+
+/* This pass visits the bound, unoptimized syntax, including code unreachable
+ * in this VM. It deliberately does not consult abstract values or call graphs:
+ * constant folding and dead-code elimination must not erase a capture. */
+static void prove_parent_independence(node_t *node) {
+    if (node->vtbl->type == NODE_FUNCTION_OBJECT)
+        set_function_parent_independence(node, true);
+    else if (node->vtbl->type == NODE_VARIABLE)
+        invalidate_parent_captures((const variable_t *)node);
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        prove_parent_independence(get_node_child(node, i));
+}
+
 compilation_error_t *analyze(node_t *root_node,
                              parser_memory_t *memory,
                              options_t *options,
@@ -559,9 +596,10 @@ compilation_error_t *analyze(node_t *root_node,
     if (options->enable_warnings)
         warn_duplicate_cases(root_node, memory->graph, memory->errors, &errors);
 
-    if (options->optimization_level == OPTIMIZATION_NONE)
-        return errors;
     if (get_most_severe_compilation_error(errors) > WARNING)
+        return errors;
+    prove_parent_independence(root_node);
+    if (options->optimization_level == OPTIMIZATION_NONE)
         return errors;
 
     if (options->module_source)

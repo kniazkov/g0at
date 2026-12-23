@@ -147,4 +147,73 @@ grep -q '^retries=0' "$output_dir/numeric.unproven.report"
 "$interpreter" --save-c "$negative"
 if grep -Eq 'Goat function: outer[(]|uint32_t g_f3_n_[(]' "${negative%.goat}.c"; then false; fi
 ok
+current='guarded native division preserves tags, effects and failures'
+division="$output_dir/division.goat"
+cp "$repo_root/test/data/functional/native_abi/division.goat" "$division"
+"$interpreter" --native off --optimize none "$division" > "$output_dir/division.vm"
+diff -b --strip-trailing-cr "$repo_root/test/data/functional/native_abi/division.expected" "$output_dir/division.vm"
+"$interpreter" --native required --save-native "$output_dir/division.report" "$division" > "$output_dir/division.native"
+diff -b --strip-trailing-cr "$output_dir/division.vm" "$output_dir/division.native"
+division_report() {
+    tr -d '\r' < "$1" | grep -qx 'bound=9'
+    tr -d '\r' < "$1" | grep -qx 'attempts=19'
+    tr -d '\r' < "$1" | grep -qx 'succeeded=15'
+    tr -d '\r' < "$1" | grep -qx 'retries=0'
+}
+division_report "$output_dir/division.report"
+"$interpreter" --native off --save-analysis "$output_dir/division.analysis" "$division" > "$output_dir/division.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/division.vm" "$output_dir/division.analysis.out"
+grep -q 'c-expression (integer, integer) division = numeric' "$output_dir/division.analysis"
+grep -q 'c-expression (integer, real) division = double' "$output_dir/division.analysis"
+grep -q 'c-expression (integer) division = int64' "$output_dir/division.analysis"
+"$interpreter" --save-c "$division"
+grep -q 'g_numeric_div(' "${division%.goat}.c"
+grep -q 'Goat function: ordered(' "${division%.goat}.c"
+grep -q 'Goat function: taggedOuter(' "${division%.goat}.c"
+# These flags include UBSan and x87 in the corresponding CI jobs.
+compile "${division%.goat}.c" "$repo_root/test/src/functional/native_abi/division_driver.c" -lm -o "$output_dir/division.exe"
+"$output_dir/division.exe"
+"$interpreter" --compile --native required "$division"
+mv "$division" "$output_dir/division.source.saved"
+"$interpreter" --run --native required --cc goat-missing-compiler-for-test --save-native "$output_dir/division.gbin.report" "${division%.goat}.gbin" > "$output_dir/division.gbin.out"
+diff -b --strip-trailing-cr "$output_dir/division.vm" "$output_dir/division.gbin.out"
+division_report "$output_dir/division.gbin.report"
+mkdir -p "$output_dir/division-module"
+cp "$output_dir/division.source.saved" "$output_dir/division-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"division","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/division-module/division.gmod"
+"$interpreter" --native required --save-native "$output_dir/division.module.report" "$output_dir/division-module/division.gmod" > "$output_dir/division.module.out"
+diff -b --strip-trailing-cr "$output_dir/division.vm" "$output_dir/division.module.out"
+division_report "$output_dir/division.module.report"
+ok
+current='native division preserves an unused exception and the nested native trace'
+discarded="$output_dir/division_discarded.goat"
+cp "$repo_root/test/data/functional/native_abi/division_discarded.goat" "$discarded"
+"$interpreter" --native required --save-native "$output_dir/discarded.report" "$discarded" > "$output_dir/discarded.out"
+printf '7\ntrue\n-77\n1\ntrue\n' > "$output_dir/discarded.expected"
+diff -b --strip-trailing-cr "$output_dir/discarded.expected" "$output_dir/discarded.out"
+grep -q '^attempts=4' "$output_dir/discarded.report"
+grep -q '^succeeded=2' "$output_dir/discarded.report"
+grep -q '^retries=0' "$output_dir/discarded.report"
+uncaught="$output_dir/division_uncaught.goat"
+cp "$repo_root/test/data/functional/native_abi/division_uncaught.goat" "$uncaught"
+printf '%s\n' -17 3 -17 > "$output_dir/uncaught.expected"
+"$interpreter" --compile --native required "$uncaught"
+for mode in source persisted; do
+    if [[ $mode == source ]]; then
+        args=("$uncaught")
+    else
+        args=(--run "${uncaught%.goat}.gbin")
+    fi
+    status=0
+    "$interpreter" --lang en --native required --save-native "$output_dir/uncaught.report" "${args[@]}" > "$output_dir/uncaught.out" 2> "$output_dir/uncaught.err" || status=$?
+    test "$status" -eq 1
+    diff -b --strip-trailing-cr "$output_dir/uncaught.expected" "$output_dir/uncaught.out"
+    grep -q '^Uncaught exception: DIVISION_BY_ZERO' "$output_dir/uncaught.err"
+    grep -Fq 'inner [native entry]' "$output_dir/uncaught.err"
+    grep -Fq 'outer [native entry]' "$output_dir/uncaught.err"
+    grep -q '^attempts=2' "$output_dir/uncaught.report"
+    grep -q '^succeeded=1' "$output_dir/uncaught.report"
+    grep -q '^retries=0' "$output_dir/uncaught.report"
+done
+ok
 printf 'Native ABI testing done; total: %d, passed: %d, failed: 0\n' "$passed" "$passed"

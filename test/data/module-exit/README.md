@@ -22,6 +22,8 @@ from those read-only source/expected inputs during each scenario.
 | `status-255` | compile app; component binary→255; CLI archive→255; CLI descriptor→255; source none/off→255; source all/off→255 |
 | `normal-no-unwind` | compile app; component binary→7; CLI archive→7; CLI descriptor→7; source none/off→7; source all/off→7; source all/auto→7 |
 | `exit-in-finally` | compile app; component binary→9; CLI archive→9; CLI descriptor→9; source none/off→9; source all/off→9 |
+| `thread-zero-first` | compile app; component binary→0; CLI archive/descriptor/source→0; worker has entered before parent exit and no catch/finally output |
+| `thread-seven-first` | compile app; component binary→7; CLI archive/descriptor/source→7; join is interrupted and no catch/finally output |
 | `exit-indirect-expression` | compile app; component binary→17; CLI archive→17; CLI descriptor→17; source none/off→17; source all/off→17; source all/auto→17 |
 | `exit-method` | compile app; component binary→19; CLI archive→19; CLI descriptor→19; source none/off→19; source all/off→19 |
 | `exit-shadowing` | compile app; component binary→0; CLI archive→0; CLI descriptor→0; source none/off→0; source all/off→0 |

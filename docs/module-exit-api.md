@@ -1,4 +1,4 @@
-# Process exit and cleanup / Завершение процесса и очистка (#207, #230)
+# Process exit and cleanup / Завершение процесса и очистка (#207, #230, #1021)
 
 ## Language boundary / Граница языка
 
@@ -12,7 +12,7 @@
   including indirect calls and native host callbacks. A valid exit in that
   context throws `Exceptions.EXIT_DURING_INITIALIZATION`; ordinary catch/finally
   and cached initialization failures still apply. The same ready library
-  function called outside initialization can terminate the whole process.
+  function called outside initialization can terminate its owning Goat VM.
 - The directly launched entry file is ordinary execution, not an imported
   initializer. Its completion leaves other program threads alive; descendants
   may create more threads and make their first native calls. Snapshots, ready
@@ -20,57 +20,60 @@
 
 ## Explicit termination / Явное завершение
 
-`submit_exit_request` checks the argument and initialization state, then calls
-`process_exit_request` (`lib/process/process_exit.h`), which never returns. Its
-`process_exit_select`/`process_exit_selected` arbiter uses one atomic encoded
-state/status, independently testable without terminating a process.
+The public CLI selects local VM termination before the first instruction.
+`submit_exit_request` validates the argument and initialization context; the
+first successful request commits one encoded atomic status in its owning
+`process_t` (including zero). Another VM has an independent status, resources,
+and threads. Rejected calls are ordinary catchable exceptions and reserve no
+status. Neither a repeated request nor a late backend failure can replace the
+winner, replay code, or restart its cleanup.
 
-After successful language checks, one atomic transition selects the process exit
-code. Its winner owns termination; other callers cannot overwrite the code,
-restart cleanup, extend the deadline or return to user code. Both zero and 255
-are ordinary valid statuses; a race between zero and seven allows either, never
-a third result. Rejected calls do not reserve a status.
+Once accepted, language execution stops without catch/finally. The native
+call may unwind, and the VM runner returns the selected status after its
+thread and resource boundary. Ordinary completion returns zero, uncaught
+exception returns one. A nonreturning foreign activation prevents VM teardown
+but can be quarantined, never pretending completion. The CLI supervisor lives
+outside the registered executor and preserves the initial VM's result until
+all admitted processes retire, or only quarantined activations remain. The
+latter case uses the existing process-wide watchdog at the OS boundary, not
+to implement a local request. Embedded legacy hosts that do not select local
+mode retain the old process-wide path. See the quarantine rules below.
 
-A valid exit never returns through `run`, `run_module_file` or their host. It does
-not unwind user catch/finally, wait for worker/native completion, free VM objects,
-unload DLL/SO, invoke C `atexit` handlers or write a deferred native report.
-Nonreturning native loops and blocked native calls cannot retain the process.
-Already performed effects are not rolled back or replayed on the VM.
+Публичный CLI заранее включает локальное завершение VM. После проверки
+аргумента и контекста первый допустимый запрос атомарно выбирает код именно
+своей VM (в том числе ноль). У соседней VM независимые код, ресурсы и треды.
+Отказы остаются исключениями и не резервируют код. Повторный запрос или
+поздняя ошибка не меняют результат и не повторяют исполнение/очистку.
 
-`process_t.exit_requested` and `exit_code` remain a separate host-cancellation
-mechanism used by embedding/testing code. They are not the atomic arbiter for a
-language exit and do not provide its OS-wide termination guarantee.
-
-После проверки языка единственный атомарный переход фиксирует код завершения.
-Повторные вызовы не возвращаются в пользовательский код, не меняют код и не
-запускают завершение повторно. Ошибочный вызов и вызов из инициализатора остаются
-обычными исключениями и не резервируют код. Допустимый exit завершает весь
-процесс, не дожидаясь других потоков или возврата из native. Он не возвращается
-к хосту: нет последующей записи native-отчёта, пользовательских finally,
-деструкторов VM или ручной выгрузки библиотек из-под работающего кода.
+Принятый exit не выполняет catch/finally. Треды и ресурсы завершаются согласно
+границе владения VM, её раннер возвращает выбранный код. Штатный результат
+равен 0, необработанное исключение — 1. Невозвращающийся внешний вызов
+остаётся в карантине без ложной публикации завершения. Нативный наблюдатель
+CLI находится вне зарегистрированного исполнителя и сохраняет исходный
+код пока другие процессы не завершатся либо не останутся только карантинные
+вызовы. Старый watchdog используется лишь на границе процесса ОС, а не для
+локального запроса. У встраивающего хоста без локального режима сохраняется
+старое поведение.
 
 ## Output deadline / Срок сброса вывода
 
-The winner attempts to flush stdout and stderr with **one common one-second
-monotonic budget**. Lock acquisition, writes and both streams share that budget.
-An independent watchdog is prearmed by `process_exit_prepare` during process
-creation, with bounded readiness before native code can hold the Windows loader
-lock. Exit creates no
-thread. The watchdog enforces the deadline even if the flushing thread is blocked
-inside the C library or OS. Early completion terminates immediately, without waiting out the second. Errors or incomplete output retain
-the selected code; no potentially blocking warning is emitted to stderr. If
-watchdog preparation failed or was omitted, exit immediately terminates with the
-selected code rather than risking an unbounded flush. POSIX flushing blocks
-SIGPIPE on that thread so a closed output pipe cannot replace the selected status.
+The accepted code and actual output backends share one absolute one-second
+monotonic deadline, independently of other VMs. See
+[bounded native output flush](process-exit-flush.md). The host does not seal
+a quarantined VM's OS boundary before that output stage settles. No deferred
+native report, language exception diagnostic or allocator leak dump is emitted
+after an explicit exit: a late detached native operation is not a VM leak.
+Idle prearmed lanes have no physical I/O and are retired on ordinary teardown.
+The old process-wide watchdog remains available to legacy hosts and the final
+host boundary.
 
-Сброс stdout и stderr ограничен одной общей секундой монотонного времени,
-включая ожидание блокировок и запись. Сторожевой поток заранее запускается при
-создании процесса, до входа в native; в самом exit поток не создаётся. Он прерывает процесс даже при зависшем сбросе.
-Если подготовка сторожевого потока не удалась, exit завершается сразу с выбранным
-кодом без попытки потенциально неограниченного сброса. При быстром сбросе остаток
-секунды не выжидается. Потеря части вывода при таймауте допустима; ошибка или таймаут не
-меняет выбранный код. Дополнительное предупреждение в заблокированный stderr
-не записывается.
+Принятый код и фактические выходы VM используют единственный абсолютный
+секундный дедлайн, независимо от других VM. Граница карантина не закрывается
+до завершения стадии сброса. После явного exit нет отложенного native-отчёта,
+диагностики исключений и отчёта об утечке: поздняя нативная операция владеет
+своими ресурсами и может оставаться живой. Неиспользованные исполнители не
+выполняют физический I/O и завершаются при обычной очистке. Старый watchdog
+действует для прежних хостов и на границе процесса ОС.
 
 ## Native boundary / Нативная граница
 
@@ -109,8 +112,8 @@ is not the output-flush budget.
 The independent cleaner already observes the actual owner process identity.
 Neither normal completion nor exit sends it a second shutdown request or waits
 for it. Only after owner death does it stop any owned compiler descendants and
-remove temporary files. On explicit exit the OS owns loaded-library release;
-normal host destruction occurs only after all program threads finish. Saved
+remove temporary files. On normal and local explicit exit the VM releases loaded libraries only after all
+program threads finish; at the last-host quarantine boundary the OS owns release. Saved
 `.gbin`/libraries are not cleanup-owned. Cleaner failure never changes the
 selected exit code; after a confirmed cleaner dies, the program continues and
 removal is no longer guaranteed. No compensating deletion under running code is
@@ -151,16 +154,16 @@ or process-inspection limitations do not weaken CI checks.
 ### VM-local native admission / Нативный выход из отдельной VM
 
 An internal pre-launch host setting selects VM-local `request_exit` for both
-adapter generations. The default keeps the documented process-wide behavior;
-the public builtin `exit` does not change here. Each invocation records only its
+adapter generations. The public CLI selects that setting for its builtin and both native adapter
+generations; older embedded hosts keep the process-wide behavior. Each invocation records only its
 first accepted code or first rejection. After the adapter unwinds to the host,
 the accepted code is committed to the owning VM with no language exception or
 replay. No native headers or table layouts change. Generated native propagation
-and the general public exit switch are separate steps.
+is described below.
 
 Внутренний параметр хоста до запуска выбирает локальный режим `request_exit`
-для обоих адаптеров. По умолчанию остаётся прежнее завершение процесса ОС;
-встроенный `exit` здесь не переключается. Первый принятый код или первый отказ
+для обоих адаптеров. Публичный CLI включает этот режим для builtin и обоих адаптеров;
+прежние встраивающие хосты сохраняют завершение процесса ОС. Первый принятый код или первый отказ
 фиксируется в вызове. После возврата адаптера принятый код останавливает только
 свою VM, без исключения языка и повторного исполнения. Раскладка таблиц ABI
 не меняется; распространение остановки в генерируемом коде относится к отдельной
@@ -245,7 +248,7 @@ wins, the host uses the existing whole-process terminator, preserving the
 original VM's retired result (including zero), or its accepted stop code when
 the original VM itself is pinned. The OS reclaims the active image without
 in-process unloading; the external cleaner removes extraction files after
-owner death. Output-flush rules are unchanged.
+owner death. The host boundary also waits for the owning VM output-flush stage to settle.
 
 После принятия stop VM попадает в карантин хоста, только когда все оставшиеся
 активные треды находятся в нативных вызовах без доказанных точек остановки.
@@ -261,4 +264,4 @@ owner death. Output-flush rules are unchanged.
 ОС с сохранённым кодом исходной VM (включая ноль) либо с её принятым stop-кодом,
 если исходная VM осталась в C. Образ не выгружается под живым тредом;
 временную распаковку удаляет внешний уборщик после смерти владельца.
-Правила сброса вывода не меняются.
+Перед закрытием границы завершается стадия сброса вывода VM.

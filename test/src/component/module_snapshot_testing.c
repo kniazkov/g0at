@@ -5,10 +5,17 @@
 #include "lib/files/file_system.h"
 #include "lib/hash/sha256.h"
 #include "lib/memory/allocate.h"
+#include "model/module_resource_stream.h"
+#include "model/resource_release.h"
 #include "model/thread.h"
 #include "vm/gc.h"
+#include "vm/gc_protocol.h"
 #include "vm/module_snapshot.h"
 #include "vm/vm.h"
+
+#ifdef GOAT_TEST_ALLOC_FAILURE
+#    include "allocation_fault.h"
+#endif
 
 #ifdef NDEBUG
 #    undef NDEBUG /* Contract checks and fixture calls stay active in Release. */
@@ -101,12 +108,258 @@ static void arguments(void) {
     assert(!borrow_bytecode_image(NULL));
 }
 
+typedef struct {
+    module_resource_cache_t *cache;
+    os_mutex_t *mutex;
+    os_condition_t *condition;
+    unsigned ready;
+    bool start;
+} resource_gate_t;
+
+typedef struct {
+    resource_gate_t *gate;
+    resource_control_t *control;
+} resource_open_t;
+
+static zip_view_t name_view(const char *name) {
+    return (zip_view_t){(const uint8_t *)name, strlen(name)};
+}
+
+static void *open_resource(void *opaque) {
+    resource_open_t *op = opaque;
+    resource_gate_t *gate = op->gate;
+    assert(lock_os_mutex(gate->mutex) == OS_THREAD_OK);
+    gate->ready++;
+    assert(broadcast_os_condition(gate->condition) == OS_THREAD_OK);
+    while (!gate->start)
+        assert(wait_os_condition(gate->condition, gate->mutex) == OS_THREAD_OK);
+    assert(unlock_os_mutex(gate->mutex) == OS_THREAD_OK);
+    assert(open_module_resource_control(gate->cache, name_view("ui/title.txt"), &op->control)
+           == ZIP_SUCCESS);
+    return NULL;
+}
+
+typedef struct {
+    os_mutex_t *mutex;
+    os_condition_t *condition;
+    resource_cleanup_batch_t batch;
+    bool started, finished;
+} resource_close_t;
+
+static void *close_resource(void *opaque) {
+    resource_close_t *close = opaque;
+    assert(lock_os_mutex(close->mutex) == OS_THREAD_OK);
+    close->started = true;
+    assert(broadcast_os_condition(close->condition) == OS_THREAD_OK);
+    assert(unlock_os_mutex(close->mutex) == OS_THREAD_OK);
+    drain_resource_cleanup_batch(&close->batch);
+    assert(lock_os_mutex(close->mutex) == OS_THREAD_OK);
+    close->finished = true;
+    assert(unlock_os_mutex(close->mutex) == OS_THREAD_OK);
+    return NULL;
+}
+
+static void expect_resource(module_resource_cache_t *cache,
+                            size_t decompressions,
+                            size_t releases,
+                            size_t readers,
+                            size_t bytes) {
+    module_resource_statistics_t stats;
+    assert(module_resource_statistics(cache, &stats));
+    assert(stats.decompressions == decompressions && stats.releases == releases
+           && stats.readers == readers && stats.bytes == bytes);
+}
+
+static void read_resource(stream_object_t *stream,
+                          resource_operation_t *lease,
+                          const char *want,
+                          size_t capacity) {
+    uint8_t data[8];
+    size_t used = 99;
+    assert(capacity <= sizeof(data));
+    assert(!stream->bytes->read(lease->payload, data, capacity, &used));
+    assert(used == strlen(want) && !memcmp(data, want, used));
+}
+
+static int resource_test(const char *path) {
+    module_search_t *search = NULL;
+    module_search_error_t error = {0};
+    assert(!prepare_module_search(path, NULL, NULL, &search, &error));
+    module_snapshot_t *snapshot = NULL;
+    assert(!load_module_snapshot(path, search, NULL, &snapshot, NULL));
+    module_snapshot_t *other = NULL;
+    assert(!load_module_snapshot(path, search, NULL, &other, NULL));
+    free_module_search(search);
+    clear_module_search_error(&error);
+    fs_error_t fs = {0};
+    assert(remove_fs_entry(path, &fs));
+    clear_fs_error(&fs); /* Reopens must use the verified memory snapshot. */
+    module_resource_cache_t *cache = module_files_resources(module_snapshot_files(snapshot, 0));
+    module_resource_cache_t *independent = module_files_resources(module_snapshot_files(other, 0));
+    assert(cache && independent && cache != independent);
+    expect_resource(cache, 0, 0, 0, 0);
+    resource_control_t *none = (void *)(uintptr_t)1;
+    assert(open_module_resource_control(cache, name_view("UI/title.txt"), &none) == ZIP_NOT_FOUND);
+    assert(!none);
+#ifdef GOAT_TEST_ALLOC_FAILURE
+    /* Two recoverable allocations: independent cursor, then expanded bytes. */
+    for (size_t fail = 1; fail <= 2; ++fail) {
+        allocation_fault_start(fail);
+        assert(open_module_resource_control(cache, name_view("ui/title.txt"), &none) == ZIP_MEMORY);
+        assert(allocation_fault_triggered());
+        allocation_fault_stop();
+        assert(!none);
+        expect_resource(cache, 0, 0, 0, 0);
+    }
+#endif
+    resource_gate_t gate = {.cache = cache};
+    assert(create_os_mutex(&gate.mutex) == OS_THREAD_OK);
+    assert(create_os_condition(&gate.condition) == OS_THREAD_OK);
+    resource_open_t opens[] = {{.gate = &gate}, {.gate = &gate}};
+    os_thread_t *workers[2];
+    for (size_t i = 0; i < 2; i++)
+        assert(create_os_thread(&workers[i], open_resource, &opens[i], 0) == OS_THREAD_OK);
+    assert(lock_os_mutex(gate.mutex) == OS_THREAD_OK);
+    while (gate.ready != 2)
+        assert(wait_os_condition(gate.condition, gate.mutex) == OS_THREAD_OK);
+    gate.start = true;
+    assert(broadcast_os_condition(gate.condition) == OS_THREAD_OK);
+    assert(unlock_os_mutex(gate.mutex) == OS_THREAD_OK);
+    for (size_t i = 0; i < 2; i++) {
+        assert(join_os_thread(workers[i], NULL) == OS_THREAD_OK);
+        assert(destroy_os_thread(workers[i]) == OS_THREAD_OK);
+    }
+    assert(destroy_os_condition(gate.condition) == OS_THREAD_OK);
+    assert(destroy_os_mutex(gate.mutex) == OS_THREAD_OK);
+    expect_resource(cache, 1, 0, 2, 4);
+    expect_resource(independent, 0, 0, 0, 0);
+    process_t *p = module_snapshot_process(snapshot);
+    process_execution_enter(p);
+    assert(configure_resource_cleanup(p, true, true));
+    stream_object_t *first = (stream_object_t *)wrap_module_resource_control(p, opens[0].control);
+    stream_object_t *second = (stream_object_t *)wrap_module_resource_control(p, opens[1].control);
+    assert(first->capabilities == (STREAM_READABLE | STREAM_SEEKABLE));
+    assert(!first->bytes->write);
+    process_execution_leave(p);
+    resource_operation_t lease = {0};
+    assert(begin_resource_operation(first->control, &lease));
+    read_resource(first, &lease, "G", 1);
+    resource_close_t close = {0};
+    assert(create_os_mutex(&close.mutex) == OS_THREAD_OK);
+    assert(create_os_condition(&close.condition) == OS_THREAD_OK);
+    /* A distinct OS thread drains close while this cursor owns a lease. Its
+       completion cannot pass the lease until the accepted read finishes. */
+    assert(request_resource_close(first->control, &close.batch));
+    os_thread_t *closer = NULL;
+    assert(create_os_thread(&closer, close_resource, &close, 0) == OS_THREAD_OK);
+    assert(lock_os_mutex(close.mutex) == OS_THREAD_OK);
+    while (!close.started)
+        assert(wait_os_condition(close.condition, close.mutex) == OS_THREAD_OK);
+    assert(!close.finished);
+    assert(unlock_os_mutex(close.mutex) == OS_THREAD_OK);
+    expect_resource(cache, 1, 0, 2, 4);
+    read_resource(first, &lease, "oat", 3);
+    end_resource_operation(&lease, NULL);
+    assert(join_os_thread(closer, NULL) == OS_THREAD_OK && close.finished);
+    assert(destroy_os_thread(closer) == OS_THREAD_OK);
+    assert(destroy_os_condition(close.condition) == OS_THREAD_OK);
+    assert(destroy_os_mutex(close.mutex) == OS_THREAD_OK);
+    expect_resource(cache, 1, 0, 1, 4);
+    assert(!begin_resource_operation(first->control, &lease));
+    assert(begin_resource_operation(second->control, &lease));
+    read_resource(second, &lease, "Goat", 4);
+    read_resource(second, &lease, "", 1);
+    end_resource_operation(&lease, NULL);
+    /* Last live reader is swept even though its native close was not requested.
+       Cleanup must not double-release the explicitly closed first cursor. */
+    process_execution_enter(p);
+    collect_garbage(p);
+    process_execution_leave(p);
+    expect_resource(cache, 1, 1, 0, 0);
+    resource_control_t *stored = NULL, *empty = NULL, *separate = NULL;
+    assert(!open_module_resource_control(cache, name_view("stored"), &stored));
+    assert(!open_module_resource_control(cache, name_view("empty"), &empty));
+    assert(!open_module_resource_control(independent, name_view("ui/title.txt"), &separate));
+    expect_resource(independent, 1, 0, 1, 4);
+    process_execution_enter(p);
+    /* Exercise the internal model-facing open under the same protected call
+       boundary that the future #1129 builtin will use. */
+    resource_release_scope_t scope = {0};
+    enter_resource_release_scope(&scope, p, true);
+    gc_session_t session = {0};
+    gc_participant_t participant = {0};
+    thread_t *thread = p->main_thread;
+    assert(gc_session_begin(&session, p, true));
+    assert(gc_participant_enter(&session, thread, &participant));
+    assert(gc_participant_block(&participant));
+    thread->gc_call_participant = &participant;
+    operation_result_t opened =
+        open_module_resource_stream(cache, name_view("ui/title.txt"), thread);
+    assert(!opened.is_exception);
+    first = (stream_object_t *)opened.value;
+    gc_root_handle_t root = register_gc_root(p, &first->base);
+    assert(root.serial);
+    operation_result_t byte = perform_byte_stream_io(first, STREAM_READ_BYTE, NULL, 0, thread);
+    assert(!byte.is_exception && get_object_integer_value(byte.value).value == 'G');
+    DECREF(byte.value);
+    object_t *offset = create_integer_object(p, 0);
+    operation_result_t seek = first->perform(&first->base, STREAM_SEEK, &offset, 1, thread);
+    assert(!seek.is_exception);
+    DECREF(seek.value);
+    DECREF(offset);
+    assert(unregister_gc_root(p, root));
+    thread->gc_call_participant = NULL;
+    assert(gc_participant_unblock(&participant));
+    assert(gc_participant_leave(&participant));
+    assert(gc_session_end(&session));
+    resource_cleanup_batch_t model_cleanup = leave_resource_release_scope(&scope);
+    assert(!model_cleanup.head);
+    expect_resource(cache, 2, 1, 3, 8);
+    second = (stream_object_t *)wrap_module_resource_control(p, stored);
+    stream_object_t *third = (stream_object_t *)wrap_module_resource_control(p, empty);
+    process_execution_leave(p);
+    assert(begin_resource_operation(first->control, &lease));
+    read_resource(first, &lease, "G", 1);
+    resource_cleanup_batch_t final_close = {0};
+    assert(request_resource_close(first->control, &final_close));
+    expect_resource(cache, 2, 1, 3, 8);
+    read_resource(first, &lease, "oat", 8);
+    end_resource_operation(&lease, NULL);
+    drain_resource_cleanup_batch(&final_close);
+    expect_resource(cache, 2, 2, 2, 4);
+    assert(begin_resource_operation(second->control, &lease));
+    read_resource(second, &lease, "data", 8);
+    end_resource_operation(&lease, NULL);
+    assert(begin_resource_operation(third->control, &lease));
+    read_resource(third, &lease, "", 8);
+    end_resource_operation(&lease, NULL);
+    /* Snapshot teardown closes managed streams; an external native reader may
+       release its own independent copied buffer even after its owner was freed. */
+    const byte_stream_backend_t *reader_backend = first->bytes;
+    free_module_snapshot(other);
+    assert(begin_resource_operation(separate, &lease));
+    uint8_t retained[4];
+    size_t retained_size = 0;
+    assert(!reader_backend->read(lease.payload, retained, sizeof(retained), &retained_size));
+    assert(retained_size == 4 && !memcmp(retained, "Goat", 4));
+    end_resource_operation(&lease, NULL);
+    resource_cleanup_batch_t cleanup = {0};
+    release_resource_control(separate, &cleanup);
+    drain_resource_cleanup_batch(&cleanup);
+    free_module_snapshot(snapshot);
+    assert(!get_allocated_memory_size());
+    puts("Resource stream checks passed");
+    return 0;
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
     arguments();
+    if (argc == 3 && !strcmp(argv[2], "resources"))
+        return resource_test(argv[1]);
     if (argc == 1) {
         assert(!get_allocated_memory_size());
         return 0;

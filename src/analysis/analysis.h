@@ -28,3 +28,16 @@ compilation_error_t *analyze(node_t *root_node,
                              parser_memory_t *memory,
                              options_t *options,
                              analysis_collector_t *collector);
+
+/** @brief True only for a function body with proven absence of external lexical captures.
+ * Includes all nested bodies, regardless of execution or optimization. Unknown
+ * bindings and dynamic lookup are conservative failures. This is an AST proof,
+ * not runtime permission for Process.create; metadata transport is a later step.
+ */
+bool function_has_parent_independence(const node_t *node);
+
+/** @brief Update the function-specific proof during binding/analysis only.
+ * This evidence is not an optimization flag: do not change the existing
+ * ANALYSIS_NODE_FLAGS observations for purity, reachability or C eligibility.
+ */
+void set_function_parent_independence(node_t *node, bool proved);

@@ -143,6 +143,80 @@ merged_metadata(const yyjson_doc *base, const yyjson_doc *information, const yyj
     return out;
 }
 
+/* The writer requires borrowed contiguous bytes. Materialize only the common
+ * resource set from one verified immutable snapshot, never from source paths.
+ * Different resource names or digests already imply different mainHash values. */
+typedef struct {
+    uint8_t *data;
+    size_t size, capacity;
+    bool failed;
+} resource_buffer;
+
+static void append_resource(const void *bytes, size_t size, void *context) {
+    resource_buffer *buffer = context;
+    if (buffer->failed || size > SIZE_MAX - buffer->size) {
+        buffer->failed = true;
+        return;
+    }
+    size_t needed = buffer->size + size;
+    if (needed > buffer->capacity) {
+        size_t capacity = buffer->capacity <= SIZE_MAX / 2 ? buffer->capacity * 2 : needed;
+        if (capacity < needed)
+            capacity = needed;
+        uint8_t *data = realloc(buffer->data, capacity);
+        if (!data) {
+            buffer->failed = true;
+            return;
+        }
+        buffer->data = data;
+        buffer->capacity = capacity;
+    }
+    if (size)
+        memcpy(buffer->data + buffer->size, bytes, size);
+    buffer->size = needed;
+}
+
+static bool merge_resources(const goat_module_container *container,
+                            module_writer_resource_t *parts,
+                            size_t count) {
+    yyjson_val *resources =
+        yyjson_obj_get(yyjson_doc_get_root((yyjson_doc *)goat_module_container_metadata(container)),
+                       "resources");
+    if (yyjson_arr_size(resources) != count)
+        return false;
+    for (size_t i = 0; i < count; ++i) {
+        yyjson_val *name = yyjson_obj_get(yyjson_arr_get(resources, i), "name");
+        size_t length = yyjson_get_len(name);
+        const char prefix[] = "resources/";
+        char *path = malloc(sizeof(prefix) + length);
+        if (!path) {
+            fputs("goat-merge: out of memory copying resource name.\n", stderr);
+            return false;
+        }
+        memcpy(path, prefix, sizeof(prefix) - 1);
+        memcpy(path + sizeof(prefix) - 1, yyjson_get_str(name), length);
+        path[sizeof(prefix) - 1 + length] = 0;
+        resource_buffer buffer = {0};
+        zip_status_t status = goat_module_container_resource_visit(
+            container,
+            (zip_view_t){(const uint8_t *)yyjson_get_str(name), length},
+            append_resource,
+            &buffer);
+        parts[i] = (module_writer_resource_t){path,
+                                              sizeof(prefix) - 1 + length,
+                                              {buffer.data, buffer.size}};
+        if (status || buffer.failed) {
+            fprintf(stderr,
+                    "goat-merge: resource copy failed (%s): ",
+                    buffer.failed ? "out of memory" : zip_status_string(status));
+            quoted(stderr, path, parts[i].name_length);
+            fputc('\n', stderr);
+            return false;
+        }
+    }
+    return true;
+}
+
 static int merge_sources(const char *destination, const char **sources, size_t count) {
     int result = 1;
     validated_module_t **snapshots = calloc(count, sizeof(*snapshots));
@@ -152,6 +226,8 @@ static int merge_sources(const char *destination, const char **sources, size_t c
     goat_native_merge_result native = {0};
     yyjson_doc *information = NULL, *output = NULL;
     module_writer_native_t *parts = NULL;
+    module_writer_resource_t *resources = NULL;
+    size_t resource_count = 0;
     module_writer_error_t write_error = {0};
     if (!snapshots || !containers || !metadata)
         goto memory;
@@ -221,10 +297,20 @@ static int merge_sources(const char *destination, const char **sources, size_t c
                                                 native.payloads[i].name_length,
                                                 native.payloads[i].bytes};
     }
+    resource_count = goat_module_container_resource_count(containers[0]);
+    if (resource_count) {
+        resources = calloc(resource_count, sizeof(*resources));
+        if (!resources)
+            goto memory;
+        if (!merge_resources(containers[0], resources, resource_count))
+            goto done;
+    }
     module_writer_input_t input = {.metadata = output,
                                    .bytecode = goat_module_container_bytecode(containers[0]),
                                    .native = parts,
-                                   .native_count = native.count};
+                                   .native_count = native.count,
+                                   .resources = resources,
+                                   .resource_count = resource_count};
     if (module_write_file(destination, &input, NULL, &write_error)) {
         fprintf(stderr,
                 "goat-merge: publication failed (writer %d, JSON %d, ZIP %d).\n",
@@ -250,6 +336,12 @@ static int merge_sources(const char *destination, const char **sources, size_t c
 memory:
     fputs("goat-merge: out of memory.\n", stderr);
 done:
+    if (resources)
+        for (size_t i = 0; i < resource_count; ++i) {
+            free((void *)resources[i].name);
+            free((void *)resources[i].bytes.data);
+        }
+    free(resources);
     free(parts);
     clear_module_writer_error(&write_error);
     yyjson_doc_free(output);

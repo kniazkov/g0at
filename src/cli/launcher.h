@@ -21,3 +21,5 @@
  * value if an error occurred (e.g., invalid input file or execution failure).
  */
 int go(options_t *opt);
+/** As go(), also report explicit termination (including code zero). */
+int go_with_exit(options_t *opt, bool *explicit_exit);

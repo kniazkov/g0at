@@ -100,6 +100,10 @@ static bool reviewed_cleanup_depth(thread_t *thread, size_t extra) {
 
 static bool dispatch_exception(runtime_t *runtime, thread_t *thread, exception_t exception);
 static void execute_instructions(runtime_t *runtime, thread_t *thread, bool schedule);
+static void finish_resource_cleanup(runtime_t *runtime,
+                                    thread_t *thread,
+                                    resource_cleanup_batch_t *cleanup,
+                                    bool admitted);
 
 /** @brief Loads a string from the bytecode or retrieves it from the cache. */
 static object_t *load_string(runtime_t *runtime, process_t *process, uint32_t string_id) {
@@ -831,6 +835,8 @@ static bool exec_SETINDEX(runtime_t *runtime, instruction_t instr, thread_t *thr
 
 /** @brief Handles ordinary and operator call failures without hiding backend or language errors. */
 static bool finish_call(runtime_t *runtime, thread_t *thread, bool result) {
+    if (thread->process->explicit_vm_exit)
+        return false;
     if (thread->native_status) {
         thread->process->native_failed = true;
         broadcast_os_condition(thread->process->threads_changed);
@@ -1471,6 +1477,29 @@ static void trim_to_context(thread_t *thread, context_t *ctx) {
     }
 }
 
+/** Termination discards suspended frames without executing Goat catch/finally code.
+ * Local native resources must still release exactly once using the reviewed batch.
+ * Keep the GC participant until this batch finishes, including worker teardown. */
+static void
+unwind_explicit_exit(runtime_t *runtime, thread_t *thread, context_t *boundary, size_t stack_size) {
+    gc_participant_t *participant = runtime->gc_participant;
+    resource_release_scope_t scope = {0};
+    enter_resource_release_scope(&scope, thread->process, true);
+    if (!gc_participant_block(participant))
+        abort();
+    while (thread->context && thread->context != boundary)
+        thread->context = destroy_context(thread->context);
+    while (thread->data_stack->size > stack_size) {
+        object_t *value = pop_object_from_stack(thread->data_stack);
+        DECREF(value);
+    }
+    clear_exception(&thread->exception);
+    resource_cleanup_batch_t cleanup = leave_resource_release_scope(&scope);
+    if (!gc_participant_unblock(participant))
+        abort();
+    finish_resource_cleanup(runtime, thread, &cleanup, true);
+}
+
 /** @brief Takes ownership of a transfer value until cleanup finishes or replaces it. */
 static bool start_cleanup(thread_t *thread,
                           context_t *ctx,
@@ -2058,6 +2087,8 @@ execute_module_file(module_file_t *file, context_t *frame, void *data, exception
                                      && os_mutex_depth(thread->process->execution_mutex) == 2
                                      && !os_mutex_depth(thread->process->initialization_mutex);
     execute_instructions(runtime, thread, false);
+    if (direct_cleanup && thread->process->explicit_vm_exit)
+        unwind_explicit_exit(runtime, thread, frame, stack_size);
     thread->direct_host_input_wait = saved_direct_input;
     resume_resource_release_scope(outer_cleanup);
     if (direct_cleanup) {
@@ -2576,8 +2607,14 @@ static void *program_thread_entry(void *data) {
             thread->exception.value = get_exception_invalid_operation();
         runtime.status = 1;
     }
+    if (cleanup_admitted && process->explicit_vm_exit)
+        unwind_explicit_exit(&runtime, thread, get_root_context(), 0);
     if (participant.session && !gc_participant_leave(&participant))
         abort();
+    // If this is the last runnable thread, settle before allowing a pinned
+    // foreign activation to become the host's only remaining work.
+    if (process->active_threads == process->foreign_activations + 1)
+        settle_process_exit_output(process);
     complete_program_thread(thread, runtime.status);
     process_execution_leave(process);
     return NULL;
@@ -2691,8 +2728,15 @@ static int finish_program_threads(process_t *process, thread_t *entry, int statu
             : NULL;
     if (participant && !gc_participant_publish(participant))
         abort();
-    while (process->active_threads)
-        wait_os_condition(process->threads_changed, process->execution_mutex);
+    while (process->active_threads) {
+        // Entry may be the last runnable thread before an uncancellable host
+        // activation. Publishing GC roots above permits a lock-free wait.
+        if (process->active_threads == process->foreign_activations)
+            settle_process_exit_output(process);
+        // Settlement releases the lock: a late adapter can complete meanwhile.
+        if (process->active_threads)
+            wait_os_condition(process->threads_changed, process->execution_mutex);
+    }
     // Keep the active-run guard and the published GC state until output settles.
     settle_process_exit_output(process);
     if (participant && !gc_participant_withdraw(participant))
@@ -2797,7 +2841,12 @@ int run(process_t *proc, bytecode_t *code) {
                 abort();
         }
     }
+    context_t *entry_context = thread->context;
+    size_t entry_stack_size = thread->data_stack->size;
     execute_instructions(&runtime, thread, true);
+    if (proc->explicit_vm_exit && proc->resource_cleanup_enabled && runtime.gc_participant
+        && reviewed_cleanup_depth(thread, runtime.gc_extra_lock_depth))
+        unwind_explicit_exit(&runtime, thread, entry_context, entry_stack_size);
     int status = finish_program_threads(proc, thread, runtime.status);
     if (execution.gc_session.process) {
 #ifdef GOAT_TEST_GC_DISPATCH
@@ -2807,7 +2856,8 @@ int run(process_t *proc, bytecode_t *code) {
             abort();
     }
     finish_string_cache(proc);
-    int result = proc->native_failed            ? 1
+    int result = proc->explicit_vm_exit         ? process_stop_code(proc)
+                 : proc->native_failed          ? 1
                  : process_stop_requested(proc) ? process_stop_code(proc)
                                                 : status;
     process_execution_leave(proc);
@@ -2892,7 +2942,9 @@ int run_module_file(process_t *proc, module_file_t *file) {
         && (!gc_participant_leave(&program.gc_main) || !gc_session_end(&program.gc_session)))
         abort();
     finish_string_cache(proc);
-    if (proc->native_failed)
+    if (proc->explicit_vm_exit)
+        result = process_stop_code(proc);
+    else if (proc->native_failed)
         result = 1;
     else if (process_stop_requested(proc))
         result = process_stop_code(proc);

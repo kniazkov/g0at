@@ -131,7 +131,18 @@ VM. Вложенные нативные вызовы возвращают ста
 он не повторяет тело. Для перехвата требуется новая версия интерпретатора.
 Новых полей таблицы сервисов, форматов значений и дополнительных callback нет.
 Модули, собранные со старыми заголовками, не меняют поведения.
-Генерация деления в C будет добавлена отдельно.
+Генератор C использует этот статус для доказанных числовых операндов `/`.
+Оба операнда вычисляются один раз слева направо до проверки делителя. Ноль
+любого знака вызывает исключение; случай `INT64_MIN / -1` насыщается до
+`INT64_MAX` до вычисления остатка или частного на C. Два целых дают целый
+результат при нулевом остатке, иначе вещественный; при вещественном
+операнде результат всегда вещественный. Преобразование целых к binary64
+округляется до деления, в том числе на x87. Доказанный узкий тип результата
+использует обычный слот C, а объединённый `numeric` сохраняет фактический
+тег. Недоказанные контракты, в том числе пользовательская перегрузка
+оператора, остаются в VM до входа в нативное тело. Внутренний генератор
+C-функции без возвращаемого статуса не поддерживает потенциально
+исключительное деление.
 
 Status 9 (`GOAT_NATIVE_DIVISION_BY_ZERO` in legacy v2 and
 `GOAT_MODULE_DIVISION_BY_ZERO` in module ABI v1) completes the invocation
@@ -147,4 +158,14 @@ recognize 9 terminates the invocation as a native adapter failure rather than
 a catchable exception; it does not replay the body. Catching the exception
 requires an updated interpreter. No service fields, value layouts or callbacks
 are added, and modules built against older headers retain their behavior.
-Generating C division is a separate step.
+The C generator uses this status for proven numeric operands of `/`. Both
+operands are evaluated once from left to right before checking the divisor.
+Zero of either sign raises the exception; `INT64_MIN / -1` saturates to
+`INT64_MAX` before evaluating either C remainder or quotient. Two integer
+operands yield an integer when the remainder is zero, otherwise a real;
+a real operand always yields a real. Integer-to-binary64 conversions are
+rounded before dividing, including on x87. A proven narrow result can use a
+plain C slot, while a joined `numeric` preserves the actual tag. Unproven
+contracts, including user-defined operator dispatch, remain in the VM before
+native entry. The internal status-less C function generator does not support
+potentially exceptional division.
