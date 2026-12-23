@@ -4827,3 +4827,28 @@ bounded blocks, discards them, and retains an immutable compressed archive
 snapshot. Replacing the GBIN on disk does not change the loaded snapshot.
 The resource visitor in C reads that snapshot by exact name without reopening
 the original file. The Goat `resource(name)` API is a later checklist item.
+
+### Shared open resource data (Goat #1128)
+
+A validated module instance now owns an internal resource cache. The first
+open allocates one immutable buffer of the resource's expanded size and reads
+from its verified archive snapshot. Concurrent opens of the same exact name
+share that buffer; each read-only, seekable ByteStream has a private cursor.
+Stored and empty entries use the same lifetime (stored data does not require
+Deflate). No file is reopened. Other module instances never share the cache.
+
+A native read lease pins the cursor while a transfer is active. Explicit close
+rejects further reads, lets admitted operations finish, and releases the
+cursor's buffer reference once. Unreachable streams are closed by GC using
+the existing resource cleanup protocol. The last close frees the buffer;
+a later open reads the snapshot anew. A failed resource-buffer or cursor
+allocation does not publish partial data or poison subsequent opens. Core
+runtime allocations retain their existing fatal allocation policy. The native
+buffer is not a managed object or a mutable ByteArray.
+
+The internal component scenario `integration.module_snapshot.resources`
+opens `ui/title.txt` concurrently twice, reads `G` then closes the first
+cursor, and reads `Goat` from the second. It checks cache counts and snapshot
+deletion, empty/stored entries, separate instances, close during an active
+lease, GC cleanup, and allocation failures in the instrumented build.
+Language-side access and the public `resource(name)` binding remain #1129.

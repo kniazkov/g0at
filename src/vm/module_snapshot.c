@@ -91,7 +91,9 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
             goat_module_container_metadata(validated_module_container(module)),
             validated_module_bytecode(module),
             snapshot->files + i);
-        if (!created) {
+        if (!created
+            || !bind_module_files_resources(snapshot->files[i],
+                                            validated_module_container(module))) {
             free_module_snapshot(snapshot);
             return MODULE_GRAPH_MEMORY;
         }
