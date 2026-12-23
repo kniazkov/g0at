@@ -13,3 +13,19 @@ GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_journal_line_v1(const goat_ext
     (void)call;
     return GOAT_EXT_EXTERNAL_ERROR;
 }
+
+/** @brief Placeholder for the journal write function; no effect is actually attempted. */
+GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_journal_write_v1(const goat_extension_api_v1 *api,
+                                                                   goat_extension_call_v1 *call) {
+    (void)api;
+    (void)call;
+    return GOAT_EXT_EXTERNAL_ERROR;
+}
+
+/** @brief Placeholder for the journal count function; no successful result yet. */
+GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL goat_journal_count_v1(const goat_extension_api_v1 *api,
+                                                                   goat_extension_call_v1 *call) {
+    (void)api;
+    (void)call;
+    return GOAT_EXT_EXTERNAL_ERROR;
+}

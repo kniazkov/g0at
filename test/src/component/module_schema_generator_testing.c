@@ -256,6 +256,10 @@ static void test(scenario_run_t *run, void *user) {
             else if (!strcmp(settings->mode, "reject-unique-nonstrings"))
                 replacement = "\"DEFS\": {\"negative\": {\"type\": \"array\", \"items\": "
                               "{\"type\": \"integer\"}, \"uniqueItems\": true},";
+            else if (!strcmp(settings->mode, "reject-dependent-required"))
+                replacement = "\"DEFS\": {\"negative\": {\"type\": \"object\", \"properties\": "
+                              "{\"a\": {\"type\": \"string\"}}, \"dependentRequired\": "
+                              "{\"a\": [\"unknown\"]}},";
             else if (!strcmp(settings->mode, "reject-ref-cycle"))
                 replacement = "\"DEFS\": {\"negative\": {\"$ref\": \"#/$defs/negative2\"}, "
                               "\"negative2\": {\"$ref\": \"#/$defs/negative\"},";
@@ -305,6 +309,7 @@ int main(int argc, char **argv) {
                          "reject-zero-length",
                          "reject-unique-nonstrings",
                          "reject-ref-cycle",
+                         "reject-dependent-required",
                          "reject-lossy-source"};
     scenario_definition_t definitions[sizeof(ids) / sizeof(*ids)];
     for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); ++i)

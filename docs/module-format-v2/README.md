@@ -1,4 +1,4 @@
-# Goat build descriptor v2 (#1131)
+# Goat build descriptor v2 (#1131, #1132)
 
 [Schema](gmod.schema.json) extends the **source** descriptor only. The reader
 still uses the unchanged [v1 schema](../module-format-v1/gmod.schema.json) for
@@ -40,8 +40,8 @@ bytecode and specialization ABI versions have not changed in this step.
 - A group name is a portable module-style identifier. `functions` maps local
   keys to exact C symbol names (ASCII C identifiers). Keys are case sensitive
   and unique across the entire module, not just a group. ABI names, structure
-  and unknown fields are checked before any file discovery. Signatures and
-  effects in object form belong to #1132 and are not yet accepted.
+  and unknown fields are checked before any file discovery. Both shorthand
+  symbols and the optional signature/effect declarations below are accepted.
 - `variants` uses the seven concrete base target identifiers established in
   [v1](../module-format-v1/README.md#targets-and-native-guards),
   with its implemented `+avx2` (x86-64) or `+sha2` (AArch64) suffixes.
@@ -74,6 +74,70 @@ archive or executing the source. It cannot silently discard the declarations.
 An explicitly missing library produces an earlier path error. Ordinary v1 and
 extension-free v2 modules still build. No command is taken from the descriptor.
 
+## Extension function signatures and effects (#1132)
+
+The descriptor is the common declaration for all platform variants. The
+following map mixes the shorthand (unknown contract), effects without a
+signature, and a complete signature:
+
+```json
+{
+  "line": {"symbol": "goat_journal_line_v1", "effects": ["callback"]},
+  "write": {"symbol": "goat_journal_write_v1", "effects": ["writeState", "output"]},
+  "count": {
+    "symbol": "goat_journal_count_v1",
+    "arguments": [],
+    "returns": "Integer",
+    "effects": ["readState"]
+  },
+  "create": "goat_console_create_v1"
+}
+```
+
+Every object record requires the exact C export `symbol`. The optional
+`arguments` and `returns` must occur together; `arguments: []` means zero
+explicit Goat arguments, not an unknown signature. Argument order matters.
+The finite case-sensitive vocabulary of this descriptor revision is the
+built-in prototype names: Array, Boolean, ByteArray, ByteStream, Character,
+Closeable, Function, Integer, Null, Number, Object, Real, Stream, String,
+StringBuilder, StringStream. Unknown names, union/nullable expressions and
+non-string types are rejected rather than silently interpreted. The C ABI's
+`api`, `call`, and returned status code are not Goat argument/result types.
+The contract describes only the normal Goat result, not exceptional exits.
+
+Effects are independent of signatures:
+
+| Declaration | Meaning |
+| --- | --- |
+| absent (including string shorthand) | Unknown, conservative: any effect is possible |
+| `[]` | Explicitly no body effects or hidden mutable-state dependence |
+| `["readState"]` | May read state changed by another call/thread or callback |
+| `["writeState"]` | May change state, including read-modify-write |
+| `["output"]` | Observable output and its ordering |
+| `["callback"]` | May enter Goat; an unknown callback can have any effects |
+
+Multiple effects can be combined; these names are case-sensitive and duplicate
+or unknown entries are invalid. Reading and canonical writing preserve array
+order and, separately, omission versus explicit emptiness. Authors are
+responsible for complete declarations across **all branches**, including
+actions before errors, exceptions and cancellation, calls into third-party
+libraries, and every platform variant. Misdeclaring `count` as `effects: []`
+could allow a future optimizer to reuse an old count after a write. Unknown
+effects must be left unspecified, not claimed absent. A valid declaration
+does not guarantee initialization succeeds, that a call cannot throw, that
+arguments have no effects, or that an extension will complete. It grants no
+thread-safety, lifetime or ownership privileges and does not permit retaining
+the borrowed call frame. The descriptor reader neither loads code nor checks
+the author's behavioral claims.
+
+The common descriptor view borrows strings and arrays from its immutable
+normalized JSON document; the owner frees that document, and consumers must
+not retain pointers beyond its lifetime. The emitted schema and reader reject
+incomplete pairs, invalid fields and unknown effects before inspecting any
+library. Packaging into `module.json` and `mainHash` is #1133, run-time boundary
+checks #1148, abstract return types #1152, and effect-based analysis #1160.
+No such runtime functionality is implemented here.
+
 ## Copyable descriptor prototype
 
 ```sh
@@ -84,9 +148,12 @@ cmake --build build/journal
 The single cache variable `GOAT_EXTENSION_MIN_API_REVISION` populates both the
 C descriptor macro and `build/journal/journal.gmod`. The output library path
 matches the generated descriptor. On Windows use the matching MinGW profile,
-not a host alias. The Goat binding and C entry are marked prototypes; the
-entry intentionally returns `GOAT_EXT_EXTERNAL_ERROR`. Do not expect a
-journal window or call it in Goat yet.
+not a host alias. The Goat bindings and C entries are prototypes; the entries intentionally
+return `GOAT_EXT_EXTERNAL_ERROR`. The generated descriptor contains the
+planned line/write/count contracts. The future `count(); write("Hello"); count()`
+example (0, then output, then 1) is not executable yet. The current acceptance
+is descriptor validation and explicit refusal to pack; no journal window or
+Goat call is supported.
 
 Verification: `core.json`, `integration.module_sources`, `integration.module_cli.basic`,
 `format.schema.*`. Linux checks exercise source graph inventory, ready paths,

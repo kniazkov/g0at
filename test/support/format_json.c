@@ -366,7 +366,7 @@ static bool name_char(char c) {
     return ascii_alnum(c) || c == '_' || c == '-';
 }
 
-/* These are the five regular languages in the authoritative source, implemented
+/* These are the regular languages in the authoritative source, implemented
  * independently of the production pattern compiler. Unknown patterns fail closed. */
 static bool pattern(const char *p, const char *s, size_t n) {
     if (!strcmp(p, "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$")) {
@@ -382,6 +382,14 @@ static bool pattern(const char *p, const char *s, size_t n) {
             return false;
         for (size_t i = 0; i < n; i++)
             if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
+                return false;
+        return true;
+    }
+    if (!strcmp(p, "^[A-Za-z_][A-Za-z0-9_]*$")) {
+        if (!n || (s[0] >= '0' && s[0] <= '9'))
+            return false;
+        for (size_t i = 0; i < n; ++i)
+            if (!ascii_alnum(s[i]) && !(s[i] >= 'A' && s[i] <= 'Z') && s[i] != '_')
                 return false;
         return true;
     }
@@ -487,6 +495,21 @@ bool format_json_shape(yyjson_mut_val *value,
         yyjson_mut_arr_foreach(required, i, n, item) {
             if (!yyjson_mut_obj_getn(value, yyjson_mut_get_str(item), yyjson_mut_get_len(item)))
                 return fail(error, error_size, "missing field");
+        }
+        yyjson_mut_val *dependencies = yyjson_mut_obj_get(schema, "dependentRequired");
+        if (dependencies) {
+            yyjson_mut_obj_foreach(dependencies, i, n, key, item) {
+                if (!yyjson_mut_obj_getn(value, yyjson_mut_get_str(key), yyjson_mut_get_len(key)))
+                    continue;
+                size_t j, count;
+                yyjson_mut_val *name;
+                yyjson_mut_arr_foreach(item, j, count, name) {
+                    if (!yyjson_mut_obj_getn(value,
+                                             yyjson_mut_get_str(name),
+                                             yyjson_mut_get_len(name)))
+                        return fail(error, error_size, "missing dependent field");
+                }
+            }
         }
         yyjson_mut_obj_foreach(value, i, n, key, item) {
             if (names && !format_json_shape(key, names, defs, error, error_size))

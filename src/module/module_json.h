@@ -40,8 +40,8 @@ goat_module_json_error goat_module_json_read(const char *data,
 /** Diagnostic paths are RFC 6901 JSON pointers, root is empty. The path is
  * borrowed only during the callback and length-delimited (keys may contain NUL).
  * Independent schema errors are reported in document order, followed by missing
- * required fields in schema order. Malformed syntax/duplicate keys prevent schema
- * checks; record invariants and normalization run only after the schema succeeds.
+ * required fields in schema order and missing dependent fields. Malformed syntax/duplicate keys
+ * prevent schema checks; record invariants and normalization run only after the schema succeeds.
  */
 typedef void (*goat_module_json_diagnostic)(goat_module_json_error error,
                                             const char *path,
@@ -57,6 +57,23 @@ goat_module_json_error goat_module_json_read_diagnostics(const char *data,
                                                          goat_module_json_diagnostic callback,
                                                          void *context);
 const char *goat_module_json_error_string(goat_module_json_error error);
+
+/** Common function declaration from a validated extension descriptor.
+ * The borrowed symbol is the C export; the optional argument array and return
+ * type describe Goat values, not the underlying C ABI. NULL means unspecified;
+ * an empty array is still an explicit declaration. All pointers are valid only
+ * while the owning immutable descriptor is alive. No allocation or execution.
+ */
+typedef struct {
+    const char *symbol;
+    const yyjson_val *arguments;
+    const char *returns;
+    const yyjson_val *effects;
+} goat_module_extension_function_t;
+
+/** Return a borrowed view of either validated shorthand or object form. */
+goat_module_extension_function_t goat_module_extension_function(const yyjson_val *record);
+
 /** Minimum API revision of a validated v2 extension variant; omitted means 1. */
 uint32_t goat_module_extension_min_revision(const yyjson_val *variant);
 

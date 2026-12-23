@@ -281,6 +281,28 @@ static void validate_schema(yyjson_val *n) {
                     || !yyjson_obj_get(yyjson_obj_get(n, "properties"), yyjson_get_str(t)))
                     fail("required names an unknown property");
             }
+        } else if (!strcmp(k, "dependentRequired")) {
+            // Only named, explicitly described object properties are accepted.
+            if (!yyjson_is_obj(v) || !yyjson_obj_size(v) || !has_type(n, "object"))
+                fail("dependentRequired must be a nonempty object on an object schema");
+            yyjson_val *properties = yyjson_obj_get(n, "properties");
+            size_t j, len;
+            yyjson_val *trigger, *requirements;
+            yyjson_obj_foreach(v, j, len, trigger, requirements) {
+                if (!yyjson_obj_get(properties, yyjson_get_str(trigger))
+                    || !yyjson_is_arr(requirements) || !yyjson_arr_size(requirements))
+                    fail("invalid dependentRequired trigger or array");
+                size_t k, count;
+                yyjson_val *name;
+                yyjson_arr_foreach(requirements, k, count, name) {
+                    if (!yyjson_is_str(name) || !yyjson_obj_get(properties, yyjson_get_str(name)))
+                        fail("dependentRequired names an unknown property");
+                    for (size_t l = 0; l < k; ++l)
+                        if (!strcmp(yyjson_get_str(name),
+                                    yyjson_get_str(yyjson_arr_get(requirements, l))))
+                            fail("duplicate dependentRequired property");
+                }
+            }
         } else if (!strcmp(k, "items") || !strcmp(k, "propertyNames")) {
             if (!yyjson_is_obj(v))
                 fail("child schema must be an object");
@@ -430,6 +452,24 @@ static void header(buffer *out, const size_t roots[5]) {
             }
             append(out, "};\n");
         }
+        yyjson_val *dependencies = yyjson_obj_get(n, "dependentRequired");
+        if (dependencies) {
+            append(out, "static const json_dependency dependencies_%zu[] = {\n", i);
+            size_t j, count;
+            yyjson_val *trigger, *requirements;
+            yyjson_obj_foreach(dependencies, j, count, trigger, requirements) {
+                size_t k, len;
+                yyjson_val *name;
+                yyjson_arr_foreach(requirements, k, len, name) {
+                    append(out, "    {");
+                    quote(out, yyjson_get_str(trigger), true);
+                    append(out, ", ");
+                    quote(out, yyjson_get_str(name), true);
+                    append(out, "},\n");
+                }
+            }
+            append(out, "};\n");
+        }
         yyjson_val *e = yyjson_obj_get(n, "enum"), *c = yyjson_obj_get(n, "const");
         if (e || c) {
             append(out, "static const json_literal literals_%zu[] = {\n", i);
@@ -469,6 +509,17 @@ static void header(buffer *out, const size_t roots[5]) {
         if (v) {
             field(out, &first, ".fields = fields_%zu", i);
             field(out, &first, ".field_count = %zu", yyjson_obj_size(v));
+        }
+        v = yyjson_obj_get(n, "dependentRequired");
+        if (v) {
+            size_t j, count, total = 0;
+            yyjson_val *trigger, *requirements;
+            yyjson_obj_foreach(v, j, count, trigger, requirements) {
+                (void)trigger;
+                total += yyjson_arr_size(requirements);
+            }
+            field(out, &first, ".dependencies = dependencies_%zu", i);
+            field(out, &first, ".dependency_count = %zu", total);
         }
         const char *keys[] = {"items", "propertyNames", "additionalProperties"};
         const char *names[] = {"items", "keys", "extra"};

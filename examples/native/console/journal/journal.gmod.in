@@ -7,7 +7,20 @@
     "journal": {
       "abi": "goat.extension.v1",
       "functions": {
-        "line": "goat_journal_line_v1"
+        "line": {
+          "symbol": "goat_journal_line_v1",
+          "effects": ["callback"]
+        },
+        "write": {
+          "symbol": "goat_journal_write_v1",
+          "effects": ["writeState", "output"]
+        },
+        "count": {
+          "symbol": "goat_journal_count_v1",
+          "arguments": [],
+          "returns": "Integer",
+          "effects": ["readState"]
+        }
       },
       "variants": {
         "@GOAT_EXTENSION_PROFILE@": {

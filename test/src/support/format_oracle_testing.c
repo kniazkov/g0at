@@ -321,6 +321,31 @@ reference_artifacts(scenario_run_t *run, const test_options *options, yyjson_mut
             && !yyjson_mut_obj_get(v1, "extensions") && yyjson_mut_obj_get(v2, "extensions"),
         "extensions belong exclusively to the new descriptor schema");
     yyjson_mut_val *defs = yyjson_mut_obj_get(source, "DEFS");
+    yyjson_mut_val *group =
+        yyjson_mut_obj_get(yyjson_mut_obj_get(v2, "extensions"), "additionalProperties");
+    yyjson_mut_val *functions =
+        yyjson_mut_obj_get(yyjson_mut_obj_get(group, "properties"), "functions");
+    yyjson_mut_val *record = yyjson_mut_obj_get(functions, "additionalProperties");
+    const char *signature_cases[] = {"\"func\"",
+                                     "{\"symbol\":\"f\",\"arguments\":[],\"returns\":\"Integer\"}",
+                                     "{\"symbol\":\"f\",\"effects\":[]}",
+                                     "{\"symbol\":\"f\",\"effects\":[\"readState\"]}",
+                                     "{\"symbol\":\"f\",\"arguments\":[]}",
+                                     "{\"symbol\":\"f\",\"returns\":\"Integer\"}",
+                                     "{\"symbol\":\"f\",\"effects\":[\"unknown\"]}",
+                                     "{\"symbol\":\"f\",\"arguments\":[],\"returns\":\"integer\"}",
+                                     "{\"symbol\":\"f\",\"effects\":[\"readState\",\"readState\"]}",
+                                     "{\"symbol\":\"bad symbol\"}"};
+    for (size_t j = 0; j < sizeof(signature_cases) / sizeof(*signature_cases); ++j) {
+        char error[256];
+        yyjson_mut_doc *sample =
+            format_json_parse(signature_cases[j], strlen(signature_cases[j]), error, sizeof(error));
+        scenario_require(run, sample != NULL, "parse signature sample");
+        bool accepted =
+            format_json_shape(yyjson_mut_doc_get_root(sample), record, defs, error, sizeof(error));
+        yyjson_mut_doc_free(sample);
+        scenario_require(run, accepted == (j < 4), "independent extension declaration schema");
+    }
     yyjson_mut_val *facts = yyjson_mut_obj_get(defs, "facts");
     yyjson_mut_val *properties = yyjson_mut_obj_get(facts, "properties");
     yyjson_mut_val *range = yyjson_mut_obj_get(properties, "range");

@@ -506,13 +506,26 @@ static void body(scenario_run_t *r, void *user) {
         "\"resources\":\"assets\",\"dependencies\":{\"console\":\"1\"},\"native\":{\"mode\":"
         "\"off\"},"
         "\"extensions\":{\"gui\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"create\":\"goat_"
-        "console_create_v1\"},"
+        "console_create_v1\",\"count\":{\"symbol\":\"goat_journal_count_v1\",\"arguments\":[],"
+        "\"returns\":\"Integer\",\"effects\":[\"readState\"]},"
+        "\"pure\":{\"symbol\":\"goat_pure\",\"effects\":[]}},"
         "\"variants\":{\"windows-x86_64-mingw64\":{\"library\":\"bin/"
         "gui.dll\",\"bundledLibraries\":[],\"minApiRevision\":2},"
         "\"linux-x86_64-gnu\":{\"library\":\"lib/gui.so\",\"bundledLibraries\":[\"lib/"
         "libSDL3.so.0\"]}}}}}");
     v = execute(r, c, extension_desc, true, 0, PATH("extensions/assets"), NULL, NULL, NULL);
     yyjson_val *extension_files = get(v, "extensionFiles");
+    yyjson_val *functions = get(get(get(get(v, "descriptor"), "extensions"), "gui"), "functions");
+    yyjson_val *count = get(functions, "count"), *pure = get(functions, "pure");
+    scenario_require(
+        r,
+        yyjson_is_str(get(functions, "create")) && yyjson_is_arr(get(count, "arguments"))
+            && !yyjson_arr_size(get(count, "arguments"))
+            && yyjson_equals_str(get(count, "returns"), "Integer")
+            && yyjson_equals_str(yyjson_arr_get(get(count, "effects"), 0), "readState")
+            && yyjson_is_arr(get(pure, "effects")) && !yyjson_arr_size(get(pure, "effects"))
+            && !yyjson_obj_get(pure, "arguments") && !yyjson_obj_get(pure, "returns"),
+        "source descriptor retains explicit empty effects and arguments versus absent fields");
     scenario_require(r,
                      yyjson_arr_size(extension_files) == 3
                          && yyjson_arr_size(get(v, "resources")) == 1,
