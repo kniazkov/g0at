@@ -4815,8 +4815,7 @@ For example, identical bytes in `assets/ui/title.txt` and `data/ui/title.txt`
 give the same `mainHash` for otherwise identical modules. Changing `Goat` to
 `goat`, renaming it or adding or deleting a file changes that hash. ZIP entry
 order and compression do not. New archives with resources require a reader
-that accepts resource entries. The merge tool cannot yet carry these resources
-forward; that is #1127.
+that accepts resource entries. Resource merging is described below in #1127.
 
 ### Verified resource snapshots (Goat #1126)
 
@@ -4826,7 +4825,7 @@ this check; mismatched bytes reject the whole module. Verification uses
 bounded blocks, discards them, and retains an immutable compressed archive
 snapshot. Replacing the GBIN on disk does not change the loaded snapshot.
 The resource visitor in C reads that snapshot by exact name without reopening
-the original file. The Goat `resource(name)` API is a later checklist item.
+the original file. The Goat `resource(name)` API is described below.
 
 ### Merging resources (Goat #1127)
 
@@ -4846,7 +4845,7 @@ even if the bytecode is identical. The merger reads only validated immutable
 snapshots, does not run module code, and temporarily materializes one expanded
 resource set for the existing ZIP32 writer. On failure, the previous output
 remains unchanged. The caller must serialize writes to the destination.
-`resource(name)` remains future work.
+The language-side `resource(name)` API is described below.
 
 ### Shared open resource data (Goat #1128)
 
@@ -4871,4 +4870,44 @@ opens `ui/title.txt` concurrently twice, reads `G` then closes the first
 cursor, and reads `Goat` from the second. It checks cache counts and snapshot
 deletion, empty/stored entries, separate instances, close during an active
 lease, GC cleanup, and allocation failures in the instrumented build.
-Language-side access and the public `resource(name)` binding remain #1129.
+
+### Opening module resources (Goat #1129)
+
+`resource(name)` accepts exactly one String and opens an independent,
+read-only, seekable ByteStream from the executing function's declaring module
+(or the module of top-level code). A normal Goat module needs no native library.
+Saved, passed and re-exported Goat functions retain their declaring module;
+a callback invoked by a library reads the callback's module. Resources are
+not searched in imports, the caller, the working directory or `__dir__`.
+Privacy here is a runtime lookup rule, not encryption of the archive.
+
+Use the exact portable UTF-8 resource name, with forward slashes and case
+sensitive matching on every OS. Empty names, absolute paths, dot and parent
+components, backslashes and other invalid portable components, embedded
+NUL, non-String arguments and extra arguments throw `INVALID_ARGUMENT`.
+A missing resource, a module without packaged resources, an unavailable
+runtime or a failed open throws `INVALID_OPERATION`. Failed opens publish
+no stream or partial resource; no operating-system file is created or read.
+
+```goat
+const s = resource("ui/title.txt");
+try {
+    println(s.encodedAs("utf-8").readAll());
+} finally {
+    s.close();
+}
+```
+
+If the resource contains `Journal`, the output is `Journal`. Calling the
+same code in a library whose resource contains `Goat` prints `Goat`.
+The stream uses the common ByteStream contract: writing is forbidden,
+each cursor can seek and read independently, and close (including automatic
+cleanup) follows the shared buffer lifetime above. Threads can use separate
+streams concurrently; closing one cannot invalidate another. The validated
+GBIN format is unchanged.
+
+`integration.module_cli.resource-api` exercises these rules using real
+application, library and facade archives built with native support disabled.
+It also runs the same archives with automatic native selection. The cache,
+release and allocation failure details are independently checked by
+`integration.module_snapshot.resources`.

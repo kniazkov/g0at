@@ -1559,6 +1559,57 @@ static void resources(suite_t *s) {
     run_binary(s, merged_legacy, "off", "3\n");
 }
 
+/* Real archives, built without a native library. The app and library have
+ * the same key and deliberately different contents. Files outside the archives
+ * are decoys, not fallback sources. */
+static void resource_api(suite_t *s) {
+    scenario_run_t *r = s->r;
+    project_t lib =
+        project(s, "resource-lib", "resource-lib", "resource-lib", ",\"resources\":\"assets\"");
+    project_t facade = project(s,
+                               "resource-facade",
+                               "resource-facade",
+                               "resource-facade",
+                               ",\"dependencies\":{\"resource-lib\":\"1\"}");
+    project_t app = project(s,
+                            "resource-app",
+                            "resource-app",
+                            "resource-app",
+                            ",\"resources\":\"assets\",\"dependencies\":{"
+                            "\"resource-lib\":\"1\",\"resource-facade\":\"1\"}");
+    const char *modules = language_join(r, app.dir, "modules");
+    text_file(r, language_join(r, lib.dir, "assets/ui/title.txt"), "Goat");
+    text_file(r, language_join(r, lib.dir, "assets/private.txt"), "private");
+    text_file(r, language_join(r, app.dir, "assets/ui/title.txt"), "Journal");
+    text_file(r, language_join(r, app.dir, "assets/app.txt"), "app");
+    text_file(r, language_join(r, app.dir, "assets/empty"), "");
+    text_file(r, language_join(r, app.dir, "only-on-disk.txt"), "decoy");
+    text_file(r, language_join(r, s->cwd, "only-on-disk.txt"), "decoy");
+    const char *library = build(s, lib, modules, "off", false, NULL);
+    const char *forwarder = build(s, facade, modules, "off", false, NULL);
+    const char *application = build(s, app, modules, "off", false, NULL);
+    text_file(r, language_join(r, modules, "resource-app/only-on-disk.txt"), "decoy");
+    REQUIRE(!native(r, archive(r, library)) && !native(r, archive(r, forwarder))
+            && !native(r, archive(r, application)));
+    invoke(s,
+           ARGS(application, "--native", "off", "--module-dir", modules),
+           "Journal Goat\n",
+           false,
+           NULL,
+           s->cwd);
+    invoke(s,
+           ARGS(application, "--native", "auto", "--module-dir", modules),
+           "Journal Goat\n",
+           false,
+           NULL,
+           s->cwd);
+    const char *direct =
+        text_file(r,
+                  path(s, "resource-less.goat"),
+                  "try { resource(\"only-on-disk.txt\"); } catch(e) { println(e); }");
+    invoke(s, ARGS(direct, "--native", "off"), "INVALID_OPERATION\n", false, NULL, s->cwd);
+}
+
 static void uppercase(suite_t *s) {
     scenario_run_t *r = s->r;
     project_t p = default_auto(s);
@@ -1724,6 +1775,8 @@ static void body(scenario_run_t *r, void *user) {
         reports(&s);
     else if (!strcmp(kind, "resources"))
         resources(&s);
+    else if (!strcmp(kind, "resource-api"))
+        resource_api(&s);
     else if (!strcmp(kind, "uppercase"))
         uppercase(&s);
     else if (!strcmp(kind, "source-collision"))
@@ -1794,6 +1847,7 @@ int main(int argc, char **argv) {
                                    "dependency-native-required",
                                    "reports",
                                    "resources",
+                                   "resource-api",
                                    "uppercase",
                                    "source-collision",
                                    "hardlink-output",

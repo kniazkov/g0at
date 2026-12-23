@@ -1,0 +1,70 @@
+const check = func(ok) { if (!ok) throw "resource assertion"; };
+const denied = func(f, error) {
+    try { f(); } catch(e) { if (e == error) return; throw e; }
+    throw "expected exception";
+};
+const lib = import "resource-lib@1";
+const facade = import "resource-facade@1";
+const text = func() {
+    const s = resource("ui/title.txt");
+    try { return s.encodedAs("utf-8").readAll(); }
+    finally { s.close(); }
+};
+check(text() == "Journal" && lib.initialized == "Goat");
+const saved = lib.read;
+check(saved() == "Goat" && facade.read() == "Goat");
+check(lib.callBack(text) == "Journal");
+denied(func() { resource("private.txt"); }, "INVALID_OPERATION");
+denied(func() { lib.openPrivate("app.txt"); }, "INVALID_OPERATION");
+denied(func() { resource("ui/Title.txt"); }, "INVALID_OPERATION");
+denied(func() { resource("Ui/title.txt"); }, "INVALID_OPERATION");
+const decoy = open(__dir__ + "/only-on-disk.txt", "r");
+check(decoy.encodedAs("utf-8").readAll() == "decoy");
+decoy.close();
+denied(func() { resource("only-on-disk.txt"); }, "INVALID_OPERATION");
+denied(func() { resource(); }, "INVALID_ARGUMENT");
+denied(func() { resource(42); }, "INVALID_ARGUMENT");
+denied(func() { resource("ui/title.txt", "r"); }, "INVALID_ARGUMENT");
+for (name in ["", "/ui/title.txt", "C:/ui/title.txt", "ui/../ui/title.txt",
+             "ui//title.txt", "ui/./title.txt", "ui\\title.txt", "ui/title.txt/",
+             "ui/title.txt" + chr(0)]) {
+    denied(func() { resource(name); }, "INVALID_ARGUMENT");
+}
+const first = resource("ui/title.txt");
+const second = resource("ui/title.txt");
+check(first.instanceOf(ByteStream) && first.canRead && first.canSeek && !first.canWrite);
+check(first.readByte() == 74 && second.tell() == 0);
+denied(func() { first.writeByte(1); }, "INVALID_OPERATION");
+denied(func() { second.write(#ff); }, "INVALID_OPERATION");
+check(first.close() == null && first.close() == null && first.closed);
+denied(func() { first.readByte(); }, "INVALID_OPERATION");
+check(second.readAll() == #4a6f75726e616c);
+second.close();
+check(text() == "Journal");
+var ready = false;
+var finish = false;
+const worker = spawn(func() {
+    const cursor = lib.openPrivate("ui/title.txt");
+    check(cursor.readByte() == 71);
+    ready = true;
+    while (!finish) {}
+    const result = cursor.readAll();
+    cursor.close();
+    return result;
+});
+while (!ready) {}
+const other = lib.openPrivate("ui/title.txt");
+check(other.readAll() == #476f6174);
+other.close();
+finish = true;
+check(join(worker) == #6f6174);
+const borrowed = lib.openPrivate("ui/title.txt");
+check(borrowed.readAll() == #476f6174);
+borrowed.close();
+const empty = resource("empty");
+check(empty.readByte() == null && empty.readAll().length == 0);
+empty.close();
+const abandon = func() { const unused = resource("ui/title.txt"); };
+abandon();
+check(text() == "Journal");
+println("Journal Goat");
