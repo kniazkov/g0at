@@ -1,0 +1,5 @@
+const inner = func(a,b) { println(-17); return a/b; };
+const outer = func(a,b) { return inner(a,b)+1; };
+println(outer(4,2));
+println(outer(5,0));
+println("must not execute");

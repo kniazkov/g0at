@@ -299,6 +299,30 @@ size_t goat_module_container_resource_count(const goat_module_container *c) {
     return c ? c->resource_count : 0;
 }
 
+zip_status_t goat_module_container_resource_info(const goat_module_container *c,
+                                                 zip_view_t name,
+                                                 size_t *index,
+                                                 size_t *size,
+                                                 uint16_t *method) {
+    if (!c || !name.data || !name.size || !index || !size || !method)
+        return ZIP_INVALID;
+    if (!c->resource_archive)
+        return ZIP_NOT_FOUND;
+    yyjson_val *resources = yyjson_obj_get(yyjson_doc_get_root(c->metadata), "resources");
+    size_t found = resource_index(resources, name);
+    if (found == SIZE_MAX)
+        return ZIP_NOT_FOUND;
+    zip_entry_t entry;
+    zip_status_t status =
+        zip_archive_entry(c->resource_archive, c->resource_indices[found], &entry);
+    if (!status) {
+        *index = found;
+        *size = entry.size;
+        *method = entry.method;
+    }
+    return status;
+}
+
 zip_status_t goat_module_container_resource_visit(const goat_module_container *c,
                                                   zip_view_t name,
                                                   zip_chunk_fn on_chunk,

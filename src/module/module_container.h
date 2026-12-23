@@ -118,6 +118,13 @@ bool goat_module_container_native_at(const goat_module_container *container,
  * This is zero for a compiler container produced directly from parts.
  */
 size_t goat_module_container_resource_count(const goat_module_container *container);
+/** Resolve a verified resource's stable index, expanded size and ZIP method.
+ * Exact case-sensitive name; no allocation or decompression. */
+zip_status_t goat_module_container_resource_info(const goat_module_container *container,
+                                                 zip_view_t name,
+                                                 size_t *index,
+                                                 size_t *size,
+                                                 uint16_t *method);
 /** Visit verified resource bytes by exact case-sensitive UTF-8 name. The
  * callback borrows fixed-size chunks only during the call. Independent visits
  * can run concurrently with separate callback state; keep container alive.

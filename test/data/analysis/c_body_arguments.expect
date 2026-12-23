@@ -1,8 +1,13 @@
 one c-support 2 0 integer supported
-one c-support 4 0 integer unknown
+one c-support 4 0 integer supported
+one c-expression 4 0 integer/division numeric
 # The result is null, but the missing argument prevents a typed call.
 one c-support 6 0 integer unknown
 one c-blockers 6 0 integer body
 one c-support 1 0 null unsupported
 one c-blockers 1 0 null parameters|body
 one c-support 8 0 integer supported
+# Modulo remains unsupported, even when its extra argument value is unused.
+one c-support 10 0 integer unknown
+one c-expression 10 0 integer/modulo unknown
+one c-blockers 10 0 integer body

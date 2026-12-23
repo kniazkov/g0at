@@ -32,6 +32,17 @@ native checks; all main hashes must match. Dependencies remain pinned as recorde
 merge neither resolves their versions again nor needs dependency archives.
 No bytecode, native library constructors or exported functions are executed.
 
+Since #1127, the common main build includes the resource name/digest list.
+Each input is independently verified, including its resource bytes. The
+merger copies one expanded resource set from the first verified snapshot into
+the writer; identical resources are not repeated per native variant. Changes
+to names, presence or contents change mainHash and reject the merge even when
+bytecode matches. This operation temporarily owns the expanded resource set,
+not an independent copy per source. The archive writer rechecks the bytes
+before publication. Modules lacking resources retain their original hash and
+output format. An existing consumer's pinned mainHash also rejects a
+resource-only replacement, when validated by the loader or inspector.
+
 This archive-local check validates the shape and constraints of `functionRef`,
 not the existence of an external target function or its reachability. Those are
 full-graph checks performed by the compiler, loader and `goat-inspect`. Missing
@@ -116,6 +127,17 @@ source**, с сохранением первого вхождения. Разн�
 и native; основные хеши должны совпасть. Зависимости остаются закреплёнными:
 утилита не выбирает версии заново и не требует архивов зависимостей.
 Байткод, конструкторы DLL/SO и экспортируемые функции не исполняются.
+
+Начиная с #1127, основная сборка включает список имён и хешей ресурсов.
+Каждый вход проверяется независимо, включая байты ресурсов. Утилита
+передаёт writer один распакованный набор из первого проверенного снимка,
+не дублируя его для каждого нативного варианта. Изменение имён, состава или
+содержимого меняет mainHash и запрещает объединение даже при совпадающем
+байткоде. Временно в памяти хранится один распакованный набор, а не отдельная
+копия на каждый источник. Writer повторно проверяет байты перед публикацией.
+Модули без ресурсов сохраняют прежние хеш и формат результата. При проверке
+загрузчиком или инспектором закреплённый mainHash зависимого модуля также
+запрещает замену с изменёнными только ресурсами.
 
 Локальная проверка архива проверяет форму и ограничения `functionRef`, но не
 существование внешней функции и не достижимость её модуля. Это обязанности

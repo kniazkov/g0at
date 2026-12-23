@@ -191,6 +191,31 @@ static inline native_numeric_t g_numeric_mul(native_numeric_t a, native_numeric_
     return g_numeric_real(g_numeric_as_real(a) * g_numeric_as_real(b));
 }
 
+/** @brief Divide with the Goat result kind and publish nothing upon a zero-divisor exception. */
+static inline uint32_t
+g_numeric_div(native_numeric_t a, native_numeric_t b, native_numeric_t *result) {
+    if (b.kind == NATIVE_NUMERIC_INTEGER ? b.value.integer == 0 : b.value.real == 0.0)
+        return GOAT_NATIVE_DIVISION_BY_ZERO;
+    if (a.kind == NATIVE_NUMERIC_INTEGER && b.kind == NATIVE_NUMERIC_INTEGER) {
+        int64_t dividend = a.value.integer;
+        int64_t divisor = b.value.integer;
+        /* In C both remainder and quotient would overflow for this exact pair. */
+        if (dividend == INT64_MIN && divisor == -1) {
+            *result = g_numeric_integer(INT64_MAX);
+            return GOAT_NATIVE_OK;
+        }
+        if (dividend % divisor == 0) {
+            *result = g_numeric_integer(dividend / divisor);
+            return GOAT_NATIVE_OK;
+        }
+    }
+    /* Force binary64 operand conversions before division, even on x87. */
+    volatile double left = g_numeric_as_real(a);
+    volatile double right = g_numeric_as_real(b);
+    *result = g_numeric_real(left / right);
+    return GOAT_NATIVE_OK;
+}
+
 static inline native_numeric_t g_numeric_neg(native_numeric_t value) {
     return value.kind == NATIVE_NUMERIC_INTEGER ? g_numeric_integer(g_i64_neg(value.value.integer))
                                                 : g_numeric_real(-value.value.real);
