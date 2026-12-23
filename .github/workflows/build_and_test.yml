@@ -305,7 +305,7 @@ jobs:
           CC: ${{ matrix.compiler }}
       - name: Run Debug native correctness and performance controls
         run: |
-          ctest --test-dir build/${{ matrix.compiler }} --output-on-failure -L "native-runner-migration|native-access-libm-migration|native-strings-migration|native-saturation-migration|native-performance-controls|init-snapshot|vm-frame|native-operators"
+          ctest --test-dir build/${{ matrix.compiler }} --output-on-failure --parallel 2 -L "native-runner-migration|native-access-libm-migration|native-strings-migration|native-saturation-migration|native-performance-controls|init-snapshot|vm-frame|native-operators"
         env:
           CC: ${{ matrix.compiler }}
       - name: Check interactive sessions
@@ -725,7 +725,7 @@ jobs:
         if: matrix.lane == 'Debug'
         shell: msys2 {0}
         run: |
-          ctest --test-dir build --output-on-failure -L "native-runner-migration|native-access-libm-migration|native-strings-migration|native-saturation-migration|native-performance-controls|init-snapshot|vm-frame|native-operators"
+          ctest --test-dir build --output-on-failure --parallel 2 -L "native-runner-migration|native-access-libm-migration|native-strings-migration|native-saturation-migration|native-performance-controls|init-snapshot|vm-frame|native-operators"
       - name: Check interactive sessions
         if: matrix.lane == 'Debug'
         shell: msys2 {0}
