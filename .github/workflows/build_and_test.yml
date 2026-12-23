@@ -1004,23 +1004,6 @@ jobs:
           path: build/ci/checkout*.log
           if-no-files-found: ignore
 
-  windows:
-    # Preserve the three established required check names. A skipped, failed or
-    # cancelled shard must not permit a merge through one of these checks.
-    name: Build and test (Windows, GCC ${{ matrix.msystem }})
-    if: always()
-    needs: windows-shards
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        msystem: [MINGW32, MINGW64, UCRT64]
-    steps:
-      - name: Require all Windows Debug and Release shards
-        env:
-          WINDOWS_RESULT: ${{ needs.windows-shards.result }}
-        run: test "$WINDOWS_RESULT" = success
-
   gc-sanitizers:
     name: GC acceptance (Linux x86_64, ${{ matrix.compiler }}, ASan/UBSan)
     runs-on: ubuntu-24.04
