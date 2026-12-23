@@ -155,6 +155,50 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
                                       .prelude = prelude};
 }
 
+c_generated_expression_t c_binary_division(const node_t *node, c_generation_context_t *context) {
+    /* Raw, status-less C definitions cannot represent a Goat language exception. */
+    c_value_type_t type = c_generation_expression_type(context, node);
+    if (!context->module_definition || !numeric(type)) {
+        fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+        return (c_generated_expression_t){0};
+    }
+    c_generated_expression_t left = generate_c_code_from_node(get_node_child(node, 0), context);
+    if (!left.success)
+        return left;
+    c_generated_expression_t right = generate_c_code_from_node(get_node_child(node, 1), context);
+    if (!right.success) {
+        destroy_c_expression(&left);
+        return right;
+    }
+    if (!numeric(left.type) || !numeric(right.type)) {
+        destroy_c_expression(&left);
+        destroy_c_expression(&right);
+        fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+        return (c_generated_expression_t){0};
+    }
+    source_builder_t *prelude = create_source_builder();
+    /* Capture both operands in Goat order before inspecting either tag or divisor. */
+    string_value_t a = c_capture_operand(prelude, context, &left, C_VALUE_NUMERIC);
+    string_value_t b = c_capture_operand(prelude, context, &right, C_VALUE_NUMERIC);
+    string_value_t result = format_string(U"g_t%zu", context->temporary_count++);
+    add_source(prelude, 0, U"native_numeric_t %s = {0};", result.data);
+    add_source(prelude, 0, U"g_status = g_numeric_div(%s, %s, &%s);", a.data, b.data, result.data);
+    c_emit_status_check(prelude, 0);
+    /* The result proof can be narrower than the helper's tagged normal-result domain. */
+    string_value_t value = type == C_VALUE_INT64 ? format_string(U"%s.value.integer", result.data)
+                           : type == C_VALUE_DOUBLE ? format_string(U"%s.value.real", result.data)
+                                                    : format_string(U"%s", result.data);
+    FREE_STRING(result);
+    FREE_STRING(a);
+    FREE_STRING(b);
+    destroy_c_expression(&left);
+    destroy_c_expression(&right);
+    return (c_generated_expression_t){.success = true,
+                                      .type = type,
+                                      .value = value,
+                                      .prelude = prelude};
+}
+
 c_generated_expression_t
 c_unary_arithmetic(const node_t *node, c_generation_context_t *context, bool negative) {
     c_generated_expression_t operand = generate_c_code_from_node(get_node_child(node, 0), context);

@@ -308,7 +308,7 @@ bool test_c_call_rejections(void) {
     const gchar_t *unsupported[] = {
         U"var leaf=func(n){return n;};const f=func(n){return leaf(n);};f(1);",
         U"const leaf=func(a,b){return a+b;};const f=func(n){return leaf(n);};f(1);",
-        U"const leaf=func(n){return n;};const f=func(n){return leaf(n,1/n);};f(1);",
+        U"const leaf=func(n){return n;};const f=func(n){return leaf(n,1%n);};f(1);",
         U"const f=func(n){return min(n,\"x\");};f(1);",
         U"const f=func(n){return atan(n,\"x\");};f(1);"};
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(*unsupported); i++) {
