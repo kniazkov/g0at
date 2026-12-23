@@ -1154,9 +1154,86 @@
                   "maxLength": 255
                 },
                 "additionalProperties": {
-                  "type": "string",
+                  "type": [
+                    "string",
+                    "object"
+                  ],
                   "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-                  "maxLength": 255
+                  "maxLength": 255,
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "maxLength": 255
+                    },
+                    "arguments": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "Array",
+                          "Boolean",
+                          "ByteArray",
+                          "ByteStream",
+                          "Character",
+                          "Closeable",
+                          "Function",
+                          "Integer",
+                          "Null",
+                          "Number",
+                          "Object",
+                          "Real",
+                          "Stream",
+                          "String",
+                          "StringBuilder",
+                          "StringStream"
+                        ]
+                      }
+                    },
+                    "returns": {
+                      "enum": [
+                        "Array",
+                        "Boolean",
+                        "ByteArray",
+                        "ByteStream",
+                        "Character",
+                        "Closeable",
+                        "Function",
+                        "Integer",
+                        "Null",
+                        "Number",
+                        "Object",
+                        "Real",
+                        "Stream",
+                        "String",
+                        "StringBuilder",
+                        "StringStream"
+                      ]
+                    },
+                    "effects": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "readState",
+                          "writeState",
+                          "output",
+                          "callback"
+                        ]
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "symbol"
+                  ],
+                  "dependentRequired": {
+                    "arguments": [
+                      "returns"
+                    ],
+                    "returns": [
+                      "arguments"
+                    ]
+                  },
+                  "additionalProperties": false
                 }
               },
               "variants": {

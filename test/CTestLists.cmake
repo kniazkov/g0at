@@ -1155,6 +1155,7 @@ foreach(scenario
   reject-zero-items
   reject-zero-length
   reject-unique-nonstrings
+  reject-dependent-required
   reject-ref-cycle
   reject-lossy-source
 )

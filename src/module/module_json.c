@@ -39,6 +39,10 @@ typedef struct json_field {
     bool required;
 } json_field;
 
+typedef struct json_dependency {
+    const char *trigger, *required;
+} json_dependency;
+
 typedef struct json_literal {
     unsigned type;
     const char *text;
@@ -48,6 +52,8 @@ struct json_schema {
     const json_schema *reference, *items, *keys, *extra;
     const json_field *fields;
     const json_literal *literals;
+    const json_dependency *dependencies;
+    size_t dependency_count;
     size_t field_count, literal_count, min_count, max_count, min_length, max_length;
     unsigned types;
     json_pattern pattern;
@@ -311,6 +317,21 @@ shape(yyjson_val *v, const json_schema *s, diagnostics *d, const char *path, siz
                     first = err;
             }
         }
+        // Dependencies are triggered by the field's presence, not its value.
+        // Thus an explicitly empty arguments array still requires returns.
+        for (size_t i = 0; i < s->dependency_count; ++i) {
+            const json_dependency *dep = s->dependencies + i;
+            if (!yyjson_obj_get(v, dep->trigger) || yyjson_obj_get(v, dep->required))
+                continue;
+            size_t length = 0;
+            char *p = child_path(path, path_length, dep->required, strlen(dep->required), &length);
+            if (!p)
+                return report(d, GOAT_MODULE_JSON_MEMORY, path, path_length);
+            goat_module_json_error err = report(d, GOAT_MODULE_JSON_INVALID_FIELD, p, length);
+            free(p);
+            if (!first)
+                first = err;
+        }
     }
     if (type == JSON_ARRAY) {
         size_t n = yyjson_arr_size(v);
@@ -403,6 +424,16 @@ static goat_module_json_error validate_extension_records(yyjson_val *groups) {
         valid = valid && compare_keys(keys + k - 1, keys + k) != 0;
     free(keys);
     return valid ? GOAT_MODULE_JSON_OK : GOAT_MODULE_JSON_INVALID_FIELD;
+}
+
+goat_module_extension_function_t goat_module_extension_function(const yyjson_val *record) {
+    if (yyjson_is_str(record))
+        return (goat_module_extension_function_t){.symbol = yyjson_get_str(record)};
+    return (goat_module_extension_function_t){
+        .symbol = yyjson_get_str(yyjson_obj_get(record, "symbol")),
+        .arguments = yyjson_obj_get(record, "arguments"),
+        .returns = yyjson_get_str(yyjson_obj_get(record, "returns")),
+        .effects = yyjson_obj_get(record, "effects")};
 }
 
 uint32_t goat_module_extension_min_revision(const yyjson_val *variant) {

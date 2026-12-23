@@ -38,7 +38,7 @@ outputs, fails on missing or stale files, and never writes them. Omit `--check`
 only to explicitly regenerate reviewed changes. Output is UTF-8/LF on all
 platforms; `--check` also accepts CRLF checkouts without rewriting them, matching
 the old Python text-read behavior. Unknown keywords, types, references or patterns are errors, not
-silently ignored extensions. Duplicate decoded keys and non-integer numeric
+silently ignored extensions. The `dependentRequired` object maps existing named properties to nonempty lists of distinct named dependencies; presence, including an empty array, triggers the requirement. Duplicate decoded keys and non-integer numeric
 tokens are rejected before writing any output.
 
 The historical generated-header banner is retained to make this migration
@@ -59,7 +59,7 @@ comparison. The independent C `format.reference` aggregate now preserves the
 | Public schema rendering against reviewed artifacts | `format.schema.roundtrip` |
 | Read-only check rejects stale/missing output | `format.schema.stale`, `format.schema.missing` |
 | Unsupported schema input must not be silently accepted | `format.schema.reject-keyword`, `format.schema.reject-pattern`, `format.schema.reject-type`, `format.schema.reject-ref`, `format.schema.reject-float`, `format.schema.reject-duplicate` |
-| Production table constraints must not silently lose semantics | `format.schema.reject-array-items`, `format.schema.reject-ref-siblings`, `format.schema.reject-zero-items`, `format.schema.reject-zero-length`, `format.schema.reject-unique-nonstrings`, `format.schema.reject-ref-cycle` |
+| Production table constraints must not silently lose semantics | `format.schema.reject-array-items`, `format.schema.reject-ref-siblings`, `format.schema.reject-zero-items`, `format.schema.reject-zero-length`, `format.schema.reject-unique-nonstrings`, `format.schema.reject-ref-cycle`, `format.schema.reject-dependent-required` |
 
 Run the regression scenarios with:
 

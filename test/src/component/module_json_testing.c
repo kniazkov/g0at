@@ -555,6 +555,162 @@ static void extension_descriptors(void) {
           GOAT_MODULE_JSON_UNSUPPORTED_VERSION);
 }
 
+static void extension_signatures(void) {
+    const char *format =
+        "{\"formatVersion\":2,\"name\":\"journal\",\"version\":\"1\",\"main\":\"main.goat\","
+        "\"extensions\":{\"journal\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"count\":%s},"
+        "\"variants\":{}}}}";
+
+    struct {
+        const char *record;
+        int arguments, effects; // -1 means absent; zero is an explicit empty array.
+        const char *returns;
+    } valid[] = {{"\"goat_journal_count_v1\"", -1, -1, NULL},
+                 {"{\"symbol\":\"goat_journal_count_v1\"}", -1, -1, NULL},
+                 {"{\"symbol\":\"goat_journal_count_v1\",\"arguments\":[],\"returns\":\"Integer\","
+                  "\"effects\":[\"readState\"]}",
+                  0,
+                  1,
+                  "Integer"},
+                 {"{\"symbol\":\"goat_journal_count_v1\",\"effects\":[\"writeState\",\"output\","
+                  "\"callback\"]}",
+                  -1,
+                  3,
+                  NULL},
+                 {"{\"symbol\":\"goat_journal_count_v1\",\"effects\":[]}", -1, 0, NULL},
+                 {"{\"symbol\":\"goat_journal_count_v1\",\"arguments\":[\"Real\",\"Real\"],"
+                  "\"returns\":\"Real\"}",
+                  2,
+                  -1,
+                  "Real"}};
+
+    char json[4096];
+    for (size_t i = 0; i < sizeof(valid) / sizeof(*valid); ++i) {
+        assert(snprintf(json, sizeof(json), format, valid[i].record) > 0);
+        yyjson_doc *doc = NULL, *again = NULL;
+        assert(!goat_module_json_read(json, strlen(json), GOAT_MODULE_GMOD, &doc));
+        char *canonical = NULL, *second = NULL;
+        size_t length = 0, second_length = 0;
+        assert(!goat_module_json_write(doc, GOAT_MODULE_GMOD, false, &canonical, &length));
+        assert(!goat_module_json_read(canonical, length, GOAT_MODULE_GMOD, &again));
+        assert(!goat_module_json_write(again, GOAT_MODULE_GMOD, false, &second, &second_length));
+        assert(length == second_length && !memcmp(canonical, second, length));
+        yyjson_doc *copies[] = {doc, again};
+        for (size_t j = 0; j < 2; ++j) {
+            yyjson_val *group =
+                yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(copies[j]), "extensions"),
+                               "journal");
+            yyjson_val *record = yyjson_obj_get(yyjson_obj_get(group, "functions"), "count");
+            goat_module_extension_function_t view = goat_module_extension_function(record);
+            assert(!strcmp(view.symbol, "goat_journal_count_v1"));
+            assert(valid[i].arguments < 0
+                       ? !view.arguments
+                       : yyjson_arr_size(view.arguments) == (size_t)valid[i].arguments
+                             && view.arguments);
+            assert(valid[i].effects < 0
+                       ? !view.effects
+                       : yyjson_arr_size(view.effects) == (size_t)valid[i].effects && view.effects);
+            assert(valid[i].returns ? view.returns && !strcmp(view.returns, valid[i].returns)
+                                    : !view.returns);
+            assert(yyjson_is_str(record) == (i == 0));
+            if (i == 2)
+                assert(yyjson_equals_str(yyjson_arr_get(view.effects, 0), "readState"));
+            if (i == 3)
+                assert(yyjson_equals_str(yyjson_arr_get(view.effects, 0), "writeState")
+                       && yyjson_equals_str(yyjson_arr_get(view.effects, 1), "output")
+                       && yyjson_equals_str(yyjson_arr_get(view.effects, 2), "callback"));
+        }
+        goat_module_json_free(canonical);
+        goat_module_json_free(second);
+        yyjson_doc_free(doc);
+        yyjson_doc_free(again);
+    }
+    const char *invalid[] = {
+        "null",
+        "[]",
+        "{}",
+        "{\"symbol\":null}",
+        "{\"symbol\":\"bad symbol\"}",
+        "{\"symbol\":\"f\",\"arguments\":[]}",
+        "{\"symbol\":\"f\",\"returns\":\"Integer\"}",
+        "{\"symbol\":\"f\",\"arguments\":null,\"returns\":\"Integer\"}",
+        "{\"symbol\":\"f\",\"arguments\":[\"integer\"],\"returns\":\"Integer\"}",
+        "{\"symbol\":\"f\",\"arguments\":[null],\"returns\":\"Integer\"}",
+        "{\"symbol\":\"f\",\"arguments\":[],\"returns\":\"Unknown\"}",
+        "{\"symbol\":\"f\",\"arguments\":[],\"returns\":null}",
+        "{\"symbol\":\"f\",\"arguments\":[],\"returns\":[\"Integer\"]}",
+        "{\"symbol\":\"f\",\"effects\":null}",
+        "{\"symbol\":\"f\",\"effects\":\"readState\"}",
+        "{\"symbol\":\"f\",\"effects\":[\"unknown\"]}",
+        "{\"symbol\":\"f\",\"effects\":[\"readState\",\"readState\"]}",
+        "{\"symbol\":\"f\",\"effects\":[\"readState\\u0000\"]}",
+        "{\"symbol\":\"f\",\"effects\":[null]}"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        assert(snprintf(json, sizeof(json), format, invalid[i]) > 0);
+        check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_INVALID_FIELD);
+    }
+    assert(snprintf(json, sizeof(json), format, "{\"symbol\":\"f\",\"effect\":[]}") > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_UNKNOWN_FIELD);
+    assert(snprintf(json,
+                    sizeof(json),
+                    format,
+                    "{\"symbol\":\"f\",\"effects\":[],\"effe\\u0063ts\":[]}")
+           > 0);
+    check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_DUPLICATE_KEY);
+    // The error identifies the missing counterpart, not an unrelated library.
+    assert(snprintf(json, sizeof(json), format, "{\"symbol\":\"f\",\"arguments\":[]}") > 0);
+    json_diagnostics diagnostic = {0};
+    yyjson_doc *doc = NULL;
+    assert(goat_module_json_read_diagnostics(json,
+                                             strlen(json),
+                                             GOAT_MODULE_GMOD,
+                                             &doc,
+                                             collect_diagnostic,
+                                             &diagnostic)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    assert(!doc && diagnostic.count == 1
+           && !strcmp(diagnostic.paths[0], "/extensions/journal/functions/count/returns"));
+    assert(snprintf(json, sizeof(json), format, "{\"symbol\":\"f\",\"returns\":\"Integer\"}") > 0);
+    memset(&diagnostic, 0, sizeof(diagnostic));
+    assert(goat_module_json_read_diagnostics(json,
+                                             strlen(json),
+                                             GOAT_MODULE_GMOD,
+                                             &doc,
+                                             collect_diagnostic,
+                                             &diagnostic)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    assert(!doc && diagnostic.count == 1
+           && !strcmp(diagnostic.paths[0], "/extensions/journal/functions/count/arguments"));
+    static const char *types[] = {"Array",
+                                  "Boolean",
+                                  "ByteArray",
+                                  "ByteStream",
+                                  "Character",
+                                  "Closeable",
+                                  "Function",
+                                  "Integer",
+                                  "Null",
+                                  "Number",
+                                  "Object",
+                                  "Real",
+                                  "Stream",
+                                  "String",
+                                  "StringBuilder",
+                                  "StringStream"};
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); ++i) {
+        char record[256];
+        assert(snprintf(record,
+                        sizeof(record),
+                        "{\"symbol\":\"f\",\"arguments\":[\"%s\"],\"returns\":\"%s\"}",
+                        types[i],
+                        types[i])
+               > 0);
+        assert(snprintf(json, sizeof(json), format, record) > 0);
+        check(json, GOAT_MODULE_GMOD, GOAT_MODULE_JSON_OK);
+    }
+    puts("[ ok ] extension signatures and effects");
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--information-merge"))
         return merge_stdin();
@@ -679,6 +835,7 @@ int main(int argc, char **argv) {
     assert(goat_module_json_read(invalid, sizeof(invalid) - 1, GOAT_MODULE_METADATA, &doc)
            == GOAT_MODULE_JSON_SYNTAX);
     extension_descriptors();
+    extension_signatures();
     printf("Module JSON testing done; total: %d, passed: %d, failed: 0\n", total, total);
     return 0;
 }

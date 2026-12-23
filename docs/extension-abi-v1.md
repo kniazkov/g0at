@@ -71,3 +71,5 @@ production compatibility and lifecycle are separate checklist items. See the
 
 See [the v2 build descriptor](module-format-v2/README.md) for the per-variant
 `minApiRevision` and a single build setting shared by the SDK and `.gmod`.
+
+The [signature/effect declarations](module-format-v2/README.md#extension-function-signatures-and-effects-1132) describe Goat values and the author’s complete effect contract, not C ABI parameters. The descriptor does not enforce behavior; all branches and dependent libraries must be declared.

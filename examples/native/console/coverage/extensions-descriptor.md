@@ -6,6 +6,10 @@
 | [§107.2](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7947251497) | `journal/CMakeLists.txt`: one setting feeds the C descriptor and generated `.gmod`; variant revisions 1/2 preserved. / Единый источник ревизии SDK и описания. | `core.json`, `integration.module_sources` |
 | [§66](https://github.com/kniazkov/g0at/issues/1010) | Existing files preflight; missing path fails; packing is explicitly refused until #1133. / Готовые файлы проверяются, неполная публикация запрещена. | `integration.module_sources`, `integration.module_cli.basic`, `format.schema.*` |
 
+| [§§108.1,108.3](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7947423509), [#1132](https://github.com/kniazkov/g0at/issues/1132) | `journal.gmod.in`: count has zero arguments, Integer result and readState effect; line/write have effects only; shorthand and explicit empty vs absent round-trip. Incomplete pair, invalid types/effects rejected. / Сохранены формы, различия, неполные и неизвестные отклонены. | `core.json`, `integration.module_sources`, `format.oracle.reference-artifacts`, `format.schema.*` |
+
 Guides: [EN](../../../../docs/module-format-v2/README.md), [RU](../../../../docs/module-format-v2/README.ru.md).
 `journal.goat` and `native/entry.c` are prototypes. No Goat call or window is
 implemented by #1131. / Привязка и точка входа — заглушки; окна и вызова пока нет.
+
+#1132: descriptor-only. Linux verifies real stub library build and parsed metadata; Windows is covered by hosted CI, not a local runtime test. / Пока лишь метаданные; Linux — сборка заглушки, Windows — CI, без исполнения расширения.

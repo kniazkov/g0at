@@ -1,2 +1,4 @@
 // Copyright 2026 Ivan Kniazkov. Binding sketch; native() is not yet implemented.
 external line = native("line");
+external write = native("write");
+external count = native("count");
