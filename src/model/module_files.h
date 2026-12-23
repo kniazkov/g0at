@@ -10,6 +10,9 @@
 #include "lib/strings/string_ext.h"
 #include "vm/module_bytecode.h"
 
+/* Opaque resource types keep platform headers independent of stream internals. */
+typedef struct module_resource_cache module_resource_cache_t;
+typedef struct goat_module_container goat_module_container;
 typedef struct module_files_t module_files_t;
 typedef struct module_file_t module_file_t;
 
@@ -41,6 +44,11 @@ bool create_module_files_from_snapshot(process_t *process,
                                        const yyjson_doc *metadata,
                                        const bytecode_t *code,
                                        module_files_t **out);
+/** Bind verified resource ownership once, before execution. Cache remains valid
+ * for the process lifetime and deferred reader cleanup. */
+bool bind_module_files_resources(module_files_t *files, const goat_module_container *container);
+module_resource_cache_t *module_files_resources(module_files_t *files);
+
 /** Borrowed process-lifetime views. NULL sets have zero files/no members. */
 size_t module_files_count(const module_files_t *files);
 module_file_t *module_files_get(module_files_t *files, uint32_t id);

@@ -369,6 +369,72 @@ static void deep(scenario_run_t *r, void *arg) {
     values(r, v, "m511", "1", 511, 1);
 }
 
+static void resource_streams(scenario_run_t *r, void *arg) {
+    configuration_t *c = arg;
+    module_t base = MOD("resources", NULL, 1);
+    size_t metadata_size, code_size;
+    char error[256] = {0};
+    char *metadata = owned(r,
+                           format_zip_extract(base.data,
+                                              base.size,
+                                              0,
+                                              SIZE_MAX,
+                                              &metadata_size,
+                                              error,
+                                              sizeof(error)));
+    void *code = owned(
+        r,
+        format_zip_extract(base.data, base.size, 1, SIZE_MAX, &code_size, error, sizeof(error)));
+    yyjson_doc *parsed = yyjson_read(metadata, metadata_size, 0);
+    REQUIRE(parsed);
+    scenario_defer(r, free_doc, parsed);
+    yyjson_mut_doc *doc = yyjson_doc_mut_copy(parsed, NULL);
+    REQUIRE(doc);
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(doc), *resources = yyjson_mut_arr(doc);
+    REQUIRE(yyjson_mut_obj_put(root, yyjson_mut_str(doc, "resources"), resources));
+    const char *names[] = {"ui/title.txt", "stored", "empty"};
+    const char *contents[] = {"Goat", "data", ""};
+    const char *entries[] = {"resources/ui/title.txt", "resources/stored", "resources/empty"};
+    format_zip_entry_t archive[5];
+    for (size_t i = 0; i < N(names); ++i) {
+        char hash[65];
+        format_binary_sha256(contents[i], strlen(contents[i]), hash);
+        yyjson_mut_val *entry = yyjson_mut_obj(doc);
+        REQUIRE(yyjson_mut_obj_add_str(doc, entry, "name", names[i]));
+        REQUIRE(yyjson_mut_obj_add_strcpy(doc, entry, "hash", hash));
+        REQUIRE(yyjson_mut_arr_append(resources, entry));
+        format_zip_entry_init(archive + i + 2,
+                              entries[i],
+                              contents[i],
+                              strlen(contents[i]),
+                              i == 0);
+    }
+    char hash[65];
+    REQUIRE(format_binary_main_hash(root,
+                                    yyjson_mut_doc_get_root(c->schema),
+                                    code,
+                                    code_size,
+                                    hash,
+                                    error,
+                                    sizeof(error)));
+    REQUIRE(
+        yyjson_mut_obj_put(root, yyjson_mut_str(doc, "mainHash"), yyjson_mut_strcpy(doc, hash)));
+    char *json = owned(r, yyjson_mut_write(doc, 0, &metadata_size));
+    yyjson_mut_doc_free(doc);
+    format_zip_entry_init(archive, "module.json", json, metadata_size, false);
+    format_zip_entry_init(archive + 1, "bytecode.bin", code, code_size, false);
+    size_t size;
+    void *data =
+        owned(r,
+              format_zip_build(archive, N(archive), NULL, 0, false, &size, error, sizeof(error)));
+    const char *file = put(r, path(r, "resources.gbin"), data, size);
+    const char *args[] = {c->exe, file, "resources", NULL};
+    child_options_t options = {.executable = c->exe, .arguments = args};
+    scenario_command_result_t result = scenario_command_capture(r, &options);
+    REQUIRE(!result.exit_code && strstr(result.out, "Resource stream checks passed"));
+    REQUIRE(!language_exists(r, file));
+}
+
 int main(int argc, char **argv) {
 #ifndef _WIN32
     if (argc >= 4 && !strcmp(argv[1], "--small-stack")) {
@@ -396,7 +462,8 @@ int main(int argc, char **argv) {
                          "integration.module_snapshot.versions",
                          "integration.module_snapshot.invalid",
                          "integration.module_snapshot.throw",
-                         "integration.module_snapshot.deep"};
+                         "integration.module_snapshot.deep",
+                         "integration.module_snapshot.resources"};
     scenario_body_t bodies[] = {files,
                                 replace_case,
                                 delete_case,
@@ -405,7 +472,8 @@ int main(int argc, char **argv) {
                                 versions,
                                 invalid,
                                 throwing,
-                                deep};
+                                deep,
+                                resource_streams};
     int result = 1;
     if (argc == 2 && !strcmp(argv[1], "--list")) {
         for (size_t j = 0; j < N(ids); j++)

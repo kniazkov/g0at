@@ -8,3 +8,5 @@
 bool test_function_lattice();
 bool test_function_call_budget();
 bool test_function_call_state();
+
+bool test_function_parent_independence();

@@ -161,6 +161,7 @@ static test_description_t test_list[] = {
     {"function lattice", test_function_lattice},
     {"function call budget", test_function_call_budget},
     {"function call state", test_function_call_state},
+    {"function parent independence", test_function_parent_independence},
     {"bitwise values", test_bitwise_values},
     {"bitwise errors", test_bitwise_errors},
     {"bitwise domains", test_bitwise_domains},

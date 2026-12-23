@@ -281,7 +281,9 @@ static yyjson_mut_val *exports_json(report_t *r, yyjson_val *metadata) {
     yyjson_val *source = yyjson_obj_get(metadata, "externals"), *key, *entry;
     size_t count = yyjson_obj_size(source), index, maximum;
     yyjson_val **keys = ALLOC(allocation_size_multiply(count, sizeof(*keys)));
-    yyjson_obj_foreach(source, index, maximum, key, entry) keys[index] = key;
+    // yyjson_obj_foreach computes key + 1 even when the optional object is absent.
+    if (count)
+        yyjson_obj_foreach(source, index, maximum, key, entry) keys[index] = key;
     qsort(keys, count, sizeof(*keys), key_compare);
     yyjson_mut_val *a = array(r);
     for (index = 0; index < count; ++index) {
