@@ -9,6 +9,7 @@
 #include "module/module_json_internal.h"
 #include "module_file_declarations.h"
 #include "module_native.h"
+#include "module_resource_stream.h"
 #include "process.h"
 
 #include <assert.h>

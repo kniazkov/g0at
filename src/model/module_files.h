@@ -8,9 +8,11 @@
 #include "exception.h"
 #include "goat/module_abi.h"
 #include "lib/strings/string_ext.h"
-#include "module_resource_stream.h"
 #include "vm/module_bytecode.h"
 
+/* Opaque resource types keep platform headers independent of stream internals. */
+typedef struct module_resource_cache module_resource_cache_t;
+typedef struct goat_module_container goat_module_container;
 typedef struct module_files_t module_files_t;
 typedef struct module_file_t module_file_t;
 
