@@ -250,6 +250,9 @@ test_quarantine_host(module_snapshot_t *target, const char *path, bool target_is
     os_thread_t *worker = NULL;
     assert(create_os_thread(&worker, run_forever_snapshot, &task, 0) == OS_THREAD_OK);
     await_parked_native();
+    const char *directory = module_snapshot_native_directory(target);
+    assert(directory);
+    marker("target.directory", directory);
     int code = target_is_initial ? 37 : 9;
     assert(request_process_stop(target_process, (uint8_t)code));
     process_execution_enter(target_process);
@@ -268,6 +271,9 @@ test_quarantine_host(module_snapshot_t *target, const char *path, bool target_is
     assert(!process_stop_requested(peer_process));
     assert(run_module_file(peer_process, module_files_main(module_snapshot_files(peer, 0))) == 0);
     assert(peer_process->main_thread->native_successes == 1);
+    const char *peer_directory = module_snapshot_native_directory(peer);
+    assert(peer_directory && strcmp(directory, peer_directory));
+    marker("peer.directory", peer_directory);
     free_module_snapshot(peer);
     assert(retire_process_registration(peer_registration, 0));
     assert(!process_registry_host_ready(registry) && !read_process_registry_code(registry, NULL)
