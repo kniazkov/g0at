@@ -14,6 +14,7 @@ static const char *outputs[] = {"docs/module-format-v1/gmod.schema.json",
                                 "docs/module-format-v1/target.schema.json",
                                 "docs/module-format-v1/native.schema.json",
                                 "docs/module-format-v2/gmod.schema.json",
+                                "docs/module-format-v2/module.schema.json",
                                 "src/module/module_json_schema.h"};
 #define OUTPUT_COUNT (sizeof(outputs) / sizeof(*outputs))
 

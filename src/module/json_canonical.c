@@ -161,7 +161,8 @@ static bool main_key(yyjson_val *key) {
                             "dependencies",
                             "functions",
                             "externals",
-                            "resources"};
+                            "resources",
+                            "extensions"};
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); i++)
         if (yyjson_get_len(key) == strlen(fields[i])
             && !memcmp(yyjson_get_str(key), fields[i], strlen(fields[i])))
@@ -293,7 +294,26 @@ goat_module_json_error goat_module_json_write(const yyjson_doc *doc,
     error = goat_module_json_read(input, input_length, kind, &normalized);
     free(input);
     if (!error) {
-        error = write_value(yyjson_doc_get_root(normalized), main_metadata, out, length);
+        // Only the common declarations belong to mainHash. Strip variants
+        // from a private copy, leaving the validated metadata and its exact
+        // absent/empty function records unchanged.
+        if (main_metadata && yyjson_obj_get(yyjson_doc_get_root(normalized), "extensions")) {
+            yyjson_mut_doc *projection = yyjson_doc_mut_copy(normalized, NULL);
+            yyjson_mut_val *group, *key;
+            size_t i, n;
+            if (projection) {
+                yyjson_mut_val *groups =
+                    yyjson_mut_obj_get(yyjson_mut_doc_get_root(projection), "extensions");
+                yyjson_mut_obj_foreach(groups, i, n, key, group)
+                    yyjson_mut_obj_remove_key(group, "variants");
+            }
+            yyjson_doc *common = projection ? yyjson_mut_doc_imut_copy(projection, NULL) : NULL;
+            yyjson_mut_doc_free(projection);
+            error = common ? write_value(yyjson_doc_get_root(common), true, out, length)
+                           : GOAT_MODULE_JSON_MEMORY;
+            yyjson_doc_free(common);
+        } else
+            error = write_value(yyjson_doc_get_root(normalized), main_metadata, out, length);
         yyjson_doc_free(normalized);
     }
     return error;

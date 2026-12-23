@@ -1361,6 +1361,366 @@
         "main"
       ],
       "additionalProperties": false
+    },
+    "module-v2": {
+      "type": "object",
+      "properties": {
+        "formatVersion": {
+          "const": 2
+        },
+        "bytecodeVersion": {
+          "const": 1
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+          "maxLength": 255
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+          "maxLength": 250
+        },
+        "mainHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "main": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
+          },
+          "minItems": 1
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dependency"
+          }
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/function"
+          }
+        },
+        "externals": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/external"
+          }
+        },
+        "native": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/variant"
+          }
+        },
+        "description": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "homepage": {
+          "type": "string"
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/author"
+          }
+        },
+        "producers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/producer"
+          }
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resource"
+          }
+        },
+        "extensions": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$",
+            "maxLength": 255
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "abi": {
+                "const": "goat.extension.v1"
+              },
+              "functions": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "object"
+                  ],
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "maxLength": 255,
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "maxLength": 255
+                    },
+                    "arguments": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "Array",
+                          "Boolean",
+                          "ByteArray",
+                          "ByteStream",
+                          "Character",
+                          "Closeable",
+                          "Function",
+                          "Integer",
+                          "Null",
+                          "Number",
+                          "Object",
+                          "Real",
+                          "Stream",
+                          "String",
+                          "StringBuilder",
+                          "StringStream"
+                        ]
+                      }
+                    },
+                    "returns": {
+                      "enum": [
+                        "Array",
+                        "Boolean",
+                        "ByteArray",
+                        "ByteStream",
+                        "Character",
+                        "Closeable",
+                        "Function",
+                        "Integer",
+                        "Null",
+                        "Number",
+                        "Object",
+                        "Real",
+                        "Stream",
+                        "String",
+                        "StringBuilder",
+                        "StringStream"
+                      ]
+                    },
+                    "effects": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "readState",
+                          "writeState",
+                          "output",
+                          "callback"
+                        ]
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "symbol"
+                  ],
+                  "dependentRequired": {
+                    "arguments": [
+                      "returns"
+                    ],
+                    "returns": [
+                      "arguments"
+                    ]
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "variants": {
+                "type": "object",
+                "propertyNames": {
+                  "enum": [
+                    "linux-x86_64-gnu",
+                    "linux-aarch64-gnu",
+                    "windows-x86_64-mingw64",
+                    "windows-x86_64-ucrt64",
+                    "windows-x86-mingw32",
+                    "linux-x86_64-musl",
+                    "linux-aarch64-musl",
+                    "linux-x86_64-gnu+avx2",
+                    "windows-x86_64-mingw64+avx2",
+                    "windows-x86_64-ucrt64+avx2",
+                    "linux-x86_64-musl+avx2",
+                    "linux-aarch64-gnu+sha2",
+                    "linux-aarch64-musl+sha2"
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "library": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 65535
+                        },
+                        "hash": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "hash"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "bundledLibraries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 65535
+                          },
+                          "hash": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "hash"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "minApiRevision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4294967295
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "os": {
+                          "enum": [
+                            "linux",
+                            "windows"
+                          ]
+                        },
+                        "minimumOs": {
+                          "$ref": "#/$defs/versionTuple"
+                        },
+                        "architecture": {
+                          "enum": [
+                            "x86",
+                            "x86_64",
+                            "aarch64"
+                          ]
+                        },
+                        "bits": {
+                          "enum": [
+                            32,
+                            64
+                          ]
+                        },
+                        "endian": {
+                          "const": "little"
+                        },
+                        "cpuFeatures": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "uniqueItems": true
+                        },
+                        "runtime": {
+                          "type": "object",
+                          "properties": {
+                            "family": {
+                              "enum": [
+                                "glibc",
+                                "musl",
+                                "msvcrt",
+                                "ucrt"
+                              ]
+                            },
+                            "minimumVersion": {
+                              "$ref": "#/$defs/versionTuple"
+                            }
+                          },
+                          "required": [
+                            "family"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "os",
+                        "architecture",
+                        "bits",
+                        "endian",
+                        "cpuFeatures",
+                        "runtime"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "library",
+                    "bundledLibraries",
+                    "minApiRevision",
+                    "target"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "abi",
+              "functions",
+              "variants"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "formatVersion",
+        "bytecodeVersion",
+        "name",
+        "version",
+        "mainHash",
+        "main",
+        "files",
+        "extensions"
+      ],
+      "additionalProperties": false
     }
   }
 }

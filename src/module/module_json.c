@@ -377,9 +377,174 @@ static bool no_nul(yyjson_val *v) {
     return !memchr(yyjson_get_str(v), 0, yyjson_get_len(v));
 }
 
+/* The seven concrete profile identifiers and two supported CPU suffixes use
+ * the same baseline as native_toolchain_target(). Never query the build host. */
+typedef struct {
+    const char *os, *architecture, *runtime;
+    unsigned bits;
+    const char *features[8];
+    size_t feature_count;
+} extension_profile;
+
+static bool read_extension_profile(const char *name, extension_profile *out) {
+    if (!name || !out)
+        return false;
+    const char *suffix = strchr(name, '+');
+    size_t base = suffix ? (size_t)(suffix - name) : strlen(name);
+
+    const struct {
+        const char *name, *os, *architecture, *runtime;
+        unsigned bits;
+    } profiles[] = {
+        {"linux-x86_64-gnu", "linux", "x86_64", "glibc", 64},
+        {"linux-aarch64-gnu", "linux", "aarch64", "glibc", 64},
+        {"linux-x86_64-musl", "linux", "x86_64", "musl", 64},
+        {"linux-aarch64-musl", "linux", "aarch64", "musl", 64},
+        {"windows-x86_64-mingw64", "windows", "x86_64", "msvcrt", 64},
+        {"windows-x86_64-ucrt64", "windows", "x86_64", "ucrt", 64},
+        {"windows-x86-mingw32", "windows", "x86", "msvcrt", 32},
+    };
+
+    for (size_t i = 0; i < sizeof(profiles) / sizeof(*profiles); ++i) {
+        if (strlen(profiles[i].name) != base || memcmp(name, profiles[i].name, base))
+            continue;
+        *out = (extension_profile){.os = profiles[i].os,
+                                   .architecture = profiles[i].architecture,
+                                   .runtime = profiles[i].runtime,
+                                   .bits = profiles[i].bits};
+        bool arm = !strcmp(out->architecture, "aarch64");
+        if (arm) {
+            out->features[out->feature_count++] = "fp";
+            out->features[out->feature_count++] = "neon";
+        } else
+            out->features[out->feature_count++] = out->bits == 32 ? "i686" : "sse2";
+        if (!suffix)
+            return true;
+        if (arm && !strcmp(suffix, "+sha2")) {
+            out->features[out->feature_count++] = "sha1";
+            out->features[out->feature_count++] = "sha2";
+            return true;
+        }
+        if (!arm && out->bits == 64 && !strcmp(suffix, "+avx2")) {
+            const char *extras[] = {"sse3", "ssse3", "sse4_1", "sse4_2", "avx", "avx2"};
+            for (size_t j = 0; j < sizeof(extras) / sizeof(*extras); ++j)
+                out->features[out->feature_count++] = extras[j];
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+yyjson_mut_val *goat_module_extension_target(yyjson_mut_doc *doc, const char *profile) {
+    extension_profile facts;
+    if (!doc || !read_extension_profile(profile, &facts))
+        return NULL;
+    yyjson_mut_val *target = yyjson_mut_obj(doc);
+    if (!target || !yyjson_mut_obj_add_str(doc, target, "os", facts.os)
+        || !yyjson_mut_obj_add_str(doc, target, "architecture", facts.architecture)
+        || !yyjson_mut_obj_add_uint(doc, target, "bits", facts.bits)
+        || !yyjson_mut_obj_add_str(doc, target, "endian", "little"))
+        return NULL;
+    yyjson_mut_val *features = yyjson_mut_obj_add_arr(doc, target, "cpuFeatures"),
+                   *runtime = yyjson_mut_obj_add_obj(doc, target, "runtime");
+    if (!features || !runtime || !yyjson_mut_obj_add_str(doc, runtime, "family", facts.runtime))
+        return NULL;
+    for (size_t i = 0; i < facts.feature_count; ++i)
+        if (!yyjson_mut_arr_add_str(doc, features, facts.features[i]))
+            return NULL;
+    // Windows 10 is the established platform floor. Linux kernel and system
+    // library version requirements cannot be inferred from an alias.
+    if (!strcmp(facts.os, "windows")) {
+        yyjson_mut_val *version = yyjson_mut_obj_add_arr(doc, target, "minimumOs");
+        if (!version || !yyjson_mut_arr_add_uint(doc, version, 10))
+            return NULL;
+    }
+    return target;
+}
+
+static bool extension_target_valid(const char *profile, yyjson_val *target) {
+    extension_profile facts;
+    int64_t bits;
+    if (!read_extension_profile(profile, &facts) || !text_is(yyjson_obj_get(target, "os"), facts.os)
+        || !text_is(yyjson_obj_get(target, "architecture"), facts.architecture)
+        || !goat_json_integer(yyjson_obj_get(target, "bits"), &bits) || bits != facts.bits
+        || !text_is(yyjson_obj_get(yyjson_obj_get(target, "runtime"), "family"), facts.runtime))
+        return false;
+    yyjson_val *features = yyjson_obj_get(target, "cpuFeatures");
+    if (yyjson_arr_size(features) != facts.feature_count)
+        return false;
+    for (size_t i = 0; i < facts.feature_count; ++i) {
+        bool found = false;
+        for (size_t j = 0; j < yyjson_arr_size(features); ++j)
+            found |= text_is(yyjson_arr_get(features, j), facts.features[i]);
+        if (!found)
+            return false;
+    }
+    return true;
+}
+
+/* Exactly one load-name component under the declared group and profile.
+ * Preserve spelling; case-fold only for detecting portable loader collisions. */
+static bool extension_archive_name(yyjson_val *record, const char *group, const char *profile) {
+    yyjson_val *name = yyjson_obj_get(record, "name");
+    const char *path = yyjson_get_str(name);
+    size_t length = yyjson_get_len(name), g = strlen(group), p = strlen(profile);
+    const size_t prefix = sizeof("extensions/") - 1;
+    size_t start = prefix + g + p + 2;
+    if (length <= start || length > UINT16_MAX || memcmp(path, "extensions/", prefix)
+        || memcmp(path + prefix, group, g) || path[prefix + g] != '/'
+        || memcmp(path + prefix + g + 1, profile, p) || path[start - 1] != '/'
+        || !goat_resource_component(path + start, length - start))
+        return false;
+    // Windows loading is case-insensitive; Linux SONAME versions must survive
+    // exactly, including the version suffix of bundled libraries.
+    const char *base = path + start;
+    size_t n = length - start;
+    if (!strncmp(profile, "windows-", 8))
+        return n > 4 && base[n - 4] == '.' && goat_resource_fold((unsigned char)base[n - 3]) == 'd'
+               && goat_resource_fold((unsigned char)base[n - 2]) == 'l'
+               && goat_resource_fold((unsigned char)base[n - 1]) == 'l';
+    for (size_t i = 1; i + 3 <= n; ++i)
+        if (!memcmp(base + i, ".so", 3) && (i + 3 == n || base[i + 3] == '.'))
+            return true;
+    return false;
+}
+
+static bool extension_name_collision(yyjson_val *a, yyjson_val *b) {
+    a = yyjson_obj_get(a, "name");
+    b = yyjson_obj_get(b, "name");
+    size_t length = yyjson_get_len(a);
+    if (length != yyjson_get_len(b))
+        return false;
+    const char *x = yyjson_get_str(a), *y = yyjson_get_str(b);
+    for (size_t i = 0; i < length; ++i)
+        if (goat_resource_fold((unsigned char)x[i]) != goat_resource_fold((unsigned char)y[i]))
+            return false;
+    return true;
+}
+
+static bool extension_archive_variant(yyjson_val *variant, const char *group, const char *profile) {
+    yyjson_val *library = yyjson_obj_get(variant, "library"),
+               *bundled = yyjson_obj_get(variant, "bundledLibraries");
+    if (!extension_target_valid(profile, yyjson_obj_get(variant, "target"))
+        || !extension_archive_name(library, group, profile))
+        return false;
+    for (size_t i = 0; i < yyjson_arr_size(bundled); ++i) {
+        yyjson_val *file = yyjson_arr_get(bundled, i);
+        if (!extension_archive_name(file, group, profile)
+            || extension_name_collision(library, file))
+            return false;
+        for (size_t j = 0; j < i; ++j)
+            if (extension_name_collision(yyjson_arr_get(bundled, j), file))
+                return false;
+    }
+    return true;
+}
+
 /* Function keys are shared by all groups of one module. Check globally, not
  * merely within each JSON object (already handled by duplicate-key preflight). */
-static goat_module_json_error validate_extension_records(yyjson_val *groups) {
+static goat_module_json_error validate_extension_records(yyjson_val *groups, bool archive) {
     if (!groups)
         return GOAT_MODULE_JSON_OK;
     size_t count = 0;
@@ -406,8 +571,19 @@ static goat_module_json_error validate_extension_records(yyjson_val *groups) {
             valid = valid && no_nul(key);
             keys[used++] = key;
         }
+        if (archive)
+            valid =
+                valid
+                && goat_resource_component(yyjson_get_str(group_key), yyjson_get_len(group_key));
         yyjson_val *variants = yyjson_obj_get(group, "variants"), *variant;
         yyjson_obj_foreach(variants, j, m, key, variant) {
+            if (archive) {
+                valid = valid
+                        && extension_archive_variant(variant,
+                                                     yyjson_get_str(group_key),
+                                                     yyjson_get_str(key));
+                continue;
+            }
             yyjson_val *library = yyjson_obj_get(variant, "library");
             valid = valid && goat_resource_path(yyjson_get_str(library), yyjson_get_len(library));
             yyjson_val *bundled = yyjson_obj_get(variant, "bundledLibraries"), *item;
@@ -564,13 +740,14 @@ normalize(yyjson_doc *doc, goat_module_json_kind kind, goat_module_json_error *e
     return result;
 }
 
-/* Dispatch only on the exact integer 2; v1 reports all other unsupported versions
- * with its established diagnostic and rejects extensions as unknown fields. */
-static const json_schema *gmod_schema(yyjson_val *root) {
+/* Dispatch only on exact integer 2. Other versions retain v1 diagnostics. */
+static bool version_two(yyjson_val *root) {
     int64_t version;
-    return goat_json_integer(yyjson_obj_get(root, "formatVersion"), &version) && version == 2
-               ? GMOD_V2_SCHEMA
-               : GMOD_SCHEMA;
+    return goat_json_integer(yyjson_obj_get(root, "formatVersion"), &version) && version == 2;
+}
+
+static const json_schema *gmod_schema(yyjson_val *root) {
+    return version_two(root) ? GMOD_V2_SCHEMA : GMOD_SCHEMA;
 }
 
 goat_module_json_error goat_module_json_read_diagnostics(const char *data,
@@ -604,15 +781,19 @@ goat_module_json_error goat_module_json_read_diagnostics(const char *data,
         report(&d, err, "", 0);
     if (err == GOAT_MODULE_JSON_OK)
         err = shape(root,
-                    kind == GOAT_MODULE_GMOD       ? gmod_schema(root)
-                    : kind == GOAT_MODULE_METADATA ? METADATA_SCHEMA
-                    : kind == GOAT_MODULE_TARGET   ? TARGET_SCHEMA
-                                                   : NATIVE_SCHEMA,
+                    kind == GOAT_MODULE_GMOD ? gmod_schema(root)
+                    : kind == GOAT_MODULE_METADATA
+                        ? (version_two(root) && yyjson_obj_get(root, "extensions")
+                               ? METADATA_V2_SCHEMA
+                               : METADATA_SCHEMA)
+                    : kind == GOAT_MODULE_TARGET ? TARGET_SCHEMA
+                                                 : NATIVE_SCHEMA,
                     &d,
                     "",
                     0);
-    if (err == GOAT_MODULE_JSON_OK && kind == GOAT_MODULE_GMOD) {
-        err = validate_extension_records(yyjson_obj_get(root, "extensions"));
+    if (err == GOAT_MODULE_JSON_OK && (kind == GOAT_MODULE_GMOD || kind == GOAT_MODULE_METADATA)) {
+        err = validate_extension_records(yyjson_obj_get(root, "extensions"),
+                                         kind == GOAT_MODULE_METADATA);
         if (err)
             report(&d, err, "/extensions", sizeof("/extensions") - 1);
     }

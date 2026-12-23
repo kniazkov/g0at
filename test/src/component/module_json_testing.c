@@ -3,6 +3,7 @@
  * @brief Checks strict module JSON parsing, canonical output, hashes and metadata merging.
  */
 #include "lib/files/file_system.h"
+#include "module_container.h"
 #include "module_hash.h"
 #include "module_information_merge.h"
 #include "module_json.h"
@@ -711,6 +712,283 @@ static void extension_signatures(void) {
     puts("[ ok ] extension signatures and effects");
 }
 
+/* Independent oracle: the expected bytes are sorted-key compact UTF-8 JSON
+ * without mainHash/variants, then SHA256("GOAT-MODULE-MAIN\0\1" +
+ * LE64(json length) + json + LE64(bytecode length) + bytecode).
+ * Digests were calculated with Python hashlib and struct, NOT this writer. */
+static void extension_metadata_identity(void) {
+    const char *input =
+        "{\"bytecodeVersion\":1,\"extensions\":{\"journal\":{\"abi\":\"goat.extension.v1\","
+        "\"functions\":{\"coun"
+        "t\":{\"arguments\":[],\"effects\":[\"readState\"],\"returns\":\"Integer\",\"symbol\":"
+        "\"goat_journal_coun"
+        "t_v1\"},\"line\":\"goat_journal_line_v1\",\"write\":{\"effects\":[\"writeState\","
+        "\"output\"],\"symbol\":\""
+        "goat_journal_write_v1\"}},\"variants\":{}}},\"files\":[{\"entry\":0,\"external\":false,"
+        "\"name\":\"main"
+        ".goat\"}],\"formatVersion\":2,\"main\":0,\"mainHash\":"
+        "\"000000000000000000000000000000000000000000"
+        "0000000000000000000000\",\"name\":\"journal\",\"resources\":[{\"hash\":"
+        "\"aaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"ui/title.txt\"}],\"version\":\"1\"}";
+    const char *expected =
+        "{\"bytecodeVersion\":1,\"extensions\":{\"journal\":{\"abi\":\"goat.extension.v1\","
+        "\"functions\":{\"coun"
+        "t\":{\"arguments\":[],\"effects\":[\"readState\"],\"returns\":\"Integer\",\"symbol\":"
+        "\"goat_journal_coun"
+        "t_v1\"},\"line\":\"goat_journal_line_v1\",\"write\":{\"effects\":[\"writeState\","
+        "\"output\"],\"symbol\":\""
+        "goat_journal_write_v1\"}}}},\"files\":[{\"entry\":0,\"external\":false,\"name\":\"main."
+        "goat\"}],\"form"
+        "atVersion\":2,\"main\":0,\"name\":\"journal\",\"resources\":[{\"hash\":"
+        "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"ui/title.txt\"}],\"version\":\"1\"}";
+    const char *digest = "7f43ecd6c55232a7540e446962b9e238ec32765c32862218a70849887008656b";
+    const uint8_t bytecode[] = {0, 1, 255, 0};
+    yyjson_doc *doc = NULL;
+    assert(!goat_module_json_read(input, strlen(input), GOAT_MODULE_METADATA, &doc));
+    char *projected = NULL;
+    size_t size = 0;
+    assert(!goat_module_json_write(doc, GOAT_MODULE_METADATA, true, &projected, &size));
+    assert(size == strlen(expected) && !memcmp(projected, expected, size));
+    goat_module_json_free(projected);
+    char actual[GOAT_MODULE_HASH_HEX_SIZE];
+    assert(!goat_module_main_hash(doc, bytecode, sizeof(bytecode), actual));
+    assert(!strcmp(actual, digest));
+
+    const char *profiles[] = {"linux-x86_64-gnu",
+                              "linux-aarch64-gnu",
+                              "windows-x86_64-mingw64",
+                              "windows-x86_64-ucrt64",
+                              "windows-x86-mingw32",
+                              "linux-x86_64-musl",
+                              "linux-aarch64-musl",
+                              "linux-x86_64-gnu+avx2",
+                              "windows-x86_64-mingw64+avx2",
+                              "windows-x86_64-ucrt64+avx2",
+                              "linux-x86_64-musl+avx2",
+                              "linux-aarch64-gnu+sha2",
+                              "linux-aarch64-musl+sha2"};
+    yyjson_mut_doc *changed = yyjson_doc_mut_copy(doc, NULL);
+    assert(changed);
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(changed);
+    yyjson_mut_val *extensions = yyjson_mut_obj_get(root, "extensions");
+    yyjson_mut_val *group = yyjson_mut_obj_get(extensions, "journal");
+    yyjson_mut_val *variants = yyjson_mut_obj_get(group, "variants");
+    const char *filehash = "1111111111111111111111111111111111111111111111111111111111111111";
+    const char *otherhash = "2222222222222222222222222222222222222222222222222222222222222222";
+    yyjson_mut_val *first = NULL;
+    for (size_t i = 0; i < sizeof(profiles) / sizeof(*profiles); ++i) {
+        const char *profile = profiles[i];
+        yyjson_mut_val *variant = yyjson_mut_obj_add_obj(changed, variants, profile);
+        assert(variant);
+        yyjson_mut_val *target = goat_module_extension_target(changed, profile);
+        assert(target && yyjson_mut_obj_add_val(changed, variant, "target", target));
+        assert(!yyjson_mut_obj_get(yyjson_mut_obj_get(target, "runtime"), "minimumVersion"));
+        bool windows = !strncmp(profile, "windows-", 8);
+        assert((yyjson_mut_obj_get(target, "minimumOs") != NULL) == windows);
+        assert(yyjson_mut_obj_add_uint(changed, variant, "minApiRevision", i + 1));
+        yyjson_mut_val *lib = yyjson_mut_obj_add_obj(changed, variant, "library");
+        yyjson_mut_val *bundle = yyjson_mut_obj_add_arr(changed, variant, "bundledLibraries");
+        char name[256];
+        assert(snprintf(name,
+                        sizeof(name),
+                        "extensions/journal/%s/%s",
+                        profile,
+                        windows ? "Journal.dll" : "libjournal.so.0")
+               > 0);
+        assert(lib && yyjson_mut_obj_add_strcpy(changed, lib, "name", name)
+               && yyjson_mut_obj_add_str(changed, lib, "hash", filehash) && bundle);
+        if (!first)
+            first = variant;
+        yyjson_doc *with_variant = yyjson_mut_doc_imut_copy(changed, NULL);
+        assert(with_variant);
+        assert(!goat_module_main_hash(with_variant, bytecode, sizeof(bytecode), actual));
+        assert(!strcmp(actual, digest));
+        yyjson_doc_free(with_variant);
+    }
+    assert(!goat_module_extension_target(changed, "host"));
+    assert(!goat_module_extension_target(changed, "linux-aarch64-gnu+avx2"));
+    yyjson_mut_val *library = yyjson_mut_obj_get(first, "library");
+    assert(yyjson_mut_obj_put(first,
+                              yyjson_mut_str(changed, "minApiRevision"),
+                              yyjson_mut_uint(changed, 17)));
+    assert(yyjson_mut_obj_put(library,
+                              yyjson_mut_str(changed, "hash"),
+                              yyjson_mut_str(changed, otherhash)));
+    yyjson_doc *variant_doc = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(variant_doc && !goat_module_main_hash(variant_doc, bytecode, sizeof(bytecode), actual));
+    assert(!strcmp(actual, digest));
+    char *canonical = NULL;
+    size_t n = 0;
+    assert(!goat_module_json_write(variant_doc, GOAT_MODULE_METADATA, false, &canonical, &n));
+    yyjson_doc *roundtrip = NULL;
+    assert(!goat_module_json_read(canonical, n, GOAT_MODULE_METADATA, &roundtrip));
+    char *again = NULL;
+    size_t again_size = 0;
+    assert(!goat_module_json_write(roundtrip, GOAT_MODULE_METADATA, false, &again, &again_size));
+    assert(n == again_size && !memcmp(canonical, again, n));
+    goat_module_json_free(again);
+    goat_module_json_free(canonical);
+    yyjson_doc_free(roundtrip);
+    yyjson_doc_free(variant_doc);
+
+    // Bad archive names, hash, profile target or revision must not pass even
+    // when they do not participate in the common digest.
+    assert(yyjson_mut_obj_put(library,
+                              yyjson_mut_str(changed, "name"),
+                              yyjson_mut_str(changed, "bin/gui.so")));
+    yyjson_doc *bad = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(goat_module_main_hash(bad, bytecode, sizeof(bytecode), actual)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    yyjson_doc_free(bad);
+    assert(yyjson_mut_obj_put(
+        library,
+        yyjson_mut_str(changed, "name"),
+        yyjson_mut_str(changed, "extensions/journal/linux-x86_64-gnu/libjournal.so.0")));
+    assert(yyjson_mut_obj_put(library,
+                              yyjson_mut_str(changed, "hash"),
+                              yyjson_mut_str(changed, "bad")));
+    bad = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(goat_module_main_hash(bad, bytecode, sizeof(bytecode), actual)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    yyjson_doc_free(bad);
+    assert(yyjson_mut_obj_put(library,
+                              yyjson_mut_str(changed, "hash"),
+                              yyjson_mut_str(changed, filehash)));
+    yyjson_mut_val *target = yyjson_mut_obj_get(first, "target");
+    assert(
+        yyjson_mut_obj_put(target, yyjson_mut_str(changed, "bits"), yyjson_mut_uint(changed, 32)));
+    bad = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(goat_module_main_hash(bad, bytecode, sizeof(bytecode), actual)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    yyjson_doc_free(bad);
+    assert(
+        yyjson_mut_obj_put(target, yyjson_mut_str(changed, "bits"), yyjson_mut_uint(changed, 64)));
+    assert(yyjson_mut_obj_put(first,
+                              yyjson_mut_str(changed, "minApiRevision"),
+                              yyjson_mut_uint(changed, 0)));
+    bad = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(goat_module_main_hash(bad, bytecode, sizeof(bytecode), actual)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    yyjson_doc_free(bad);
+    assert(yyjson_mut_obj_put(first,
+                              yyjson_mut_str(changed, "minApiRevision"),
+                              yyjson_mut_uint(changed, 1)));
+    yyjson_mut_val *bundle = yyjson_mut_obj_get(first, "bundledLibraries");
+    yyjson_mut_val *duplicate = yyjson_mut_arr_add_obj(changed, bundle);
+    assert(duplicate
+           && yyjson_mut_obj_add_str(changed,
+                                     duplicate,
+                                     "name",
+                                     "extensions/journal/linux-x86_64-gnu/LIBJOURNAL.so.0")
+           && yyjson_mut_obj_add_str(changed, duplicate, "hash", filehash));
+    bad = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(goat_module_main_hash(bad, bytecode, sizeof(bytecode), actual)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    yyjson_doc_free(bad);
+    yyjson_mut_arr_remove_last(bundle);
+    // Known floors are normalized independently of variant identity.
+    yyjson_mut_val *version = yyjson_mut_obj_add_arr(changed, target, "minimumOs");
+    assert(version && yyjson_mut_arr_add_uint(changed, version, 6)
+           && yyjson_mut_arr_add_uint(changed, version, 0));
+    yyjson_mut_val *runtime = yyjson_mut_obj_get(target, "runtime");
+    version = yyjson_mut_obj_add_arr(changed, runtime, "minimumVersion");
+    assert(version && yyjson_mut_arr_add_uint(changed, version, 2)
+           && yyjson_mut_arr_add_uint(changed, version, 35));
+    yyjson_doc *known = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(!goat_module_main_hash(known, bytecode, sizeof(bytecode), actual)
+           && !strcmp(actual, digest));
+    assert(!goat_module_json_write(known, GOAT_MODULE_METADATA, false, &canonical, &n));
+    assert(!goat_module_json_read(canonical, n, GOAT_MODULE_METADATA, &roundtrip));
+    yyjson_val *normalized_target = yyjson_obj_get(
+        yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(roundtrip),
+                                                                    "extensions"),
+                                                     "journal"),
+                                      "variants"),
+                       "linux-x86_64-gnu"),
+        "target");
+    assert(yyjson_arr_size(yyjson_obj_get(normalized_target, "minimumOs")) == 1);
+    assert(yyjson_arr_size(
+               yyjson_obj_get(yyjson_obj_get(normalized_target, "runtime"), "minimumVersion"))
+           == 2);
+    goat_module_json_free(canonical);
+    yyjson_doc_free(roundtrip);
+    yyjson_doc_free(known);
+    yyjson_mut_doc_free(changed);
+
+    // Every shared mutation is independently hashed, including unknown vs [].
+    const char *keys[] = {"symbol", "returns", "arguments", "effects", "effects"};
+    const char *hashes[] = {"b905d725e5d5c64e2b82d9ec5685028423e290726e69d4acfa45ff985da8fdde",
+                            "b0b7575bf3b5a0cd38523f166833a7a2de182fa84db235794e2fc8ce39fe1476",
+                            "021a0a4d6d410b9784bd25f120b548ba3724b393f177568da2113d36d39d831d",
+                            "e3747c42e3e7cda12b4157026ddbbaa3616051b48c884b19292604b9dc72fb5e",
+                            "65f4e8488ee77792a75bccb3f62a71b555fcf98eb2d031110b05a11ad4089611"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) {
+        changed = yyjson_doc_mut_copy(doc, NULL);
+        group =
+            yyjson_mut_obj_get(yyjson_mut_obj_get(yyjson_mut_doc_get_root(changed), "extensions"),
+                               "journal");
+        yyjson_mut_val *count = yyjson_mut_obj_get(yyjson_mut_obj_get(group, "functions"), "count");
+        if (i < 2)
+            assert(yyjson_mut_obj_put(count,
+                                      yyjson_mut_str(changed, keys[i]),
+                                      yyjson_mut_str(changed, i ? "String" : "changed")));
+        else if (i < 4) {
+            yyjson_mut_val *array = yyjson_mut_arr(changed);
+            assert(array && (i != 2 || yyjson_mut_arr_add_str(changed, array, "Integer"))
+                   && yyjson_mut_obj_put(count, yyjson_mut_str(changed, keys[i]), array));
+        } else
+            yyjson_mut_obj_remove_key(count, keys[i]);
+        yyjson_doc *edited = yyjson_mut_doc_imut_copy(changed, NULL);
+        assert(edited && !goat_module_main_hash(edited, bytecode, sizeof(bytecode), actual));
+        assert(!strcmp(actual, hashes[i]) && strcmp(actual, digest));
+        yyjson_doc_free(edited);
+        yyjson_mut_doc_free(changed);
+    }
+
+    changed = yyjson_doc_mut_copy(doc, NULL);
+    extensions = yyjson_mut_obj_get(yyjson_mut_doc_get_root(changed), "extensions");
+    group = yyjson_mut_obj_get(extensions, "journal");
+    // A copied group must not expose the same module-wide function names.
+    assert(yyjson_mut_obj_add_val(changed,
+                                  extensions,
+                                  "second",
+                                  yyjson_mut_val_mut_copy(changed, group)));
+    bad = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(goat_module_main_hash(bad, bytecode, sizeof(bytecode), actual)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    yyjson_doc_free(bad);
+    yyjson_mut_obj_remove_key(extensions, "second");
+    assert(yyjson_mut_obj_put(group,
+                              yyjson_mut_str(changed, "abi"),
+                              yyjson_mut_str(changed, "goat.extension.v2")));
+    bad = yyjson_mut_doc_imut_copy(changed, NULL);
+    assert(goat_module_main_hash(bad, bytecode, sizeof(bytecode), actual)
+           == GOAT_MODULE_JSON_INVALID_FIELD);
+    yyjson_doc_free(bad);
+    yyjson_mut_doc_free(changed);
+
+    // The valid standalone metadata must not become a runnable container in A.
+    goat_module_container *container = NULL;
+    zip_view_t code = {bytecode, sizeof(bytecode)};
+    assert(goat_module_container_from_parts(doc, code, NULL, 0, &container) == GOAT_CONTAINER_JSON);
+    assert(!container);
+    zip_write_entry_t entries[] = {{.name = {(const uint8_t *)"module.json", 11},
+                                    .data = {(const uint8_t *)input, strlen(input)}},
+                                   {.name = {(const uint8_t *)"bytecode.bin", 12}, .data = code}};
+    void *archive = NULL;
+    size_t archive_size = 0;
+    assert(!zip_archive_write(entries, 2, (zip_view_t){0}, SIZE_MAX, &archive, &archive_size));
+    goat_container_error error = {0};
+    assert(goat_module_container_read(archive, archive_size, SIZE_MAX, &container, &error)
+           == GOAT_CONTAINER_JSON);
+    assert(!container && error.json_error == GOAT_MODULE_JSON_UNSUPPORTED_VERSION);
+    zip_archive_free(archive);
+    yyjson_doc_free(doc);
+    puts("[ ok ] v2 extension metadata identity, all profiles and container gate");
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--information-merge"))
         return merge_stdin();
@@ -836,6 +1114,7 @@ int main(int argc, char **argv) {
            == GOAT_MODULE_JSON_SYNTAX);
     extension_descriptors();
     extension_signatures();
+    extension_metadata_identity();
     printf("Module JSON testing done; total: %d, passed: %d, failed: 0\n", total, total);
     return 0;
 }

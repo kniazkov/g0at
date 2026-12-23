@@ -292,14 +292,14 @@ reference_artifacts(scenario_run_t *run, const test_options *options, yyjson_mut
     }
     scenario_require(run, yyjson_mut_obj_size(root) == count, "no additional opcode entries");
     static const char *top_keys[] = {"DEFS", "ROOTS"};
-    static const char *root_keys[] = {"gmod", "module", "native", "target", "gmod-v2"};
+    static const char *root_keys[] = {"gmod", "module", "native", "target", "gmod-v2", "module-v2"};
     yyjson_mut_val *roots = yyjson_mut_obj_get(source, "ROOTS");
     yyjson_mut_val *objects[] = {source, roots};
     for (size_t group = 0; group < 2; ++group) {
         size_t index, max;
         yyjson_mut_val *key, *value;
         scenario_require(run,
-                         yyjson_mut_obj_size(objects[group]) == (group ? 5 : 2),
+                         yyjson_mut_obj_size(objects[group]) == (group ? 6 : 2),
                          "declarative schema object size");
         yyjson_mut_obj_foreach(objects[group], index, max, key, value) {
             (void)value;
@@ -320,12 +320,32 @@ reference_artifacts(scenario_run_t *run, const test_options *options, yyjson_mut
                    == 2
             && !yyjson_mut_obj_get(v1, "extensions") && yyjson_mut_obj_get(v2, "extensions"),
         "extensions belong exclusively to the new descriptor schema");
+    yyjson_mut_val *module_v1 =
+        yyjson_mut_obj_get(yyjson_mut_obj_get(roots, "module"), "properties");
+    yyjson_mut_val *module_v2 =
+        yyjson_mut_obj_get(yyjson_mut_obj_get(roots, "module-v2"), "properties");
+    scenario_require(
+        run,
+        yyjson_mut_get_uint(
+            yyjson_mut_obj_get(yyjson_mut_obj_get(module_v1, "formatVersion"), "const"))
+                == 1
+            && yyjson_mut_get_uint(
+                   yyjson_mut_obj_get(yyjson_mut_obj_get(module_v2, "formatVersion"), "const"))
+                   == 2
+            && !yyjson_mut_obj_get(module_v1, "extensions")
+            && yyjson_mut_obj_get(module_v2, "extensions"),
+        "extension metadata belongs only to the v2 module schema");
     yyjson_mut_val *defs = yyjson_mut_obj_get(source, "DEFS");
     yyjson_mut_val *group =
         yyjson_mut_obj_get(yyjson_mut_obj_get(v2, "extensions"), "additionalProperties");
     yyjson_mut_val *functions =
         yyjson_mut_obj_get(yyjson_mut_obj_get(group, "properties"), "functions");
     yyjson_mut_val *record = yyjson_mut_obj_get(functions, "additionalProperties");
+    yyjson_mut_val *module_group =
+        yyjson_mut_obj_get(yyjson_mut_obj_get(module_v2, "extensions"), "additionalProperties");
+    yyjson_mut_val *module_record = yyjson_mut_obj_get(
+        yyjson_mut_obj_get(yyjson_mut_obj_get(module_group, "properties"), "functions"),
+        "additionalProperties");
     const char *signature_cases[] = {"\"func\"",
                                      "{\"symbol\":\"f\",\"arguments\":[],\"returns\":\"Integer\"}",
                                      "{\"symbol\":\"f\",\"effects\":[]}",
@@ -343,8 +363,16 @@ reference_artifacts(scenario_run_t *run, const test_options *options, yyjson_mut
         scenario_require(run, sample != NULL, "parse signature sample");
         bool accepted =
             format_json_shape(yyjson_mut_doc_get_root(sample), record, defs, error, sizeof(error));
-        yyjson_mut_doc_free(sample);
         scenario_require(run, accepted == (j < 4), "independent extension declaration schema");
+        accepted = format_json_shape(yyjson_mut_doc_get_root(sample),
+                                     module_record,
+                                     defs,
+                                     error,
+                                     sizeof(error));
+        yyjson_mut_doc_free(sample);
+        scenario_require(run,
+                         accepted == (j < 4),
+                         "independent extension metadata declaration schema");
     }
     yyjson_mut_val *facts = yyjson_mut_obj_get(defs, "facts");
     yyjson_mut_val *properties = yyjson_mut_obj_get(facts, "properties");

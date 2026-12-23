@@ -161,3 +161,70 @@ missing files and refused publication. Windows execution is verified only by
 hosted CI; no runtime loading/ABI compatibility is claimed here.
 
 [Русская версия](README.ru.md).
+
+## Archive metadata and common identity (#1244)
+
+[Module metadata schema v2](module.schema.json) is distinct from the build
+descriptor. At this step the JSON API reads and writes declarations, but the
+container reader, from-parts constructor and CLI still reject v2 extension
+archives/execution; packaging and verification follow #1245 and #1134.
+Ordinary extension-free builds still emit byte-for-byte compatible v1
+metadata/identity. No ABI or bytecode-version bump and no synthetic FUNC.
+
+A platform variant in `extensions.journal.variants` has the exact profile key
+used in the descriptor. For example:
+
+```json
+{
+  "abi": "goat.extension.v1",
+  "functions": {
+    "count": {"symbol": "goat_journal_count_v1", "arguments": [],
+              "returns": "Integer", "effects": ["readState"]}
+  },
+  "variants": {
+    "linux-x86_64-gnu+avx2": {
+      "minApiRevision": 1,
+      "target": {"os": "linux", "architecture": "x86_64", "bits": 64,
+                 "endian": "little",
+                 "cpuFeatures": ["sse2", "sse3", "ssse3", "sse4_1", "sse4_2", "avx", "avx2"],
+                 "runtime": {"family": "glibc"}},
+      "library": {"name": "extensions/journal/linux-x86_64-gnu+avx2/libjournal.so",
+                  "hash": "1111111111111111111111111111111111111111111111111111111111111111"},
+      "bundledLibraries": []
+    }
+  }
+}
+```
+
+This example uses an illustrative digest, not a packaged library. Requirements
+use v1 target terminology: absent `minimumOs` or `runtime.minimumVersion`
+means genuinely unknown, never [0] or the builder's host version. Known
+explicit numeric version tuples are normalized just as in v1. The profile
+determines its CPU baseline and suffix, OS, architecture, bitness, endian and
+runtime family. The portable helper establishes Windows 10 as the existing
+Windows alias floor; no Linux kernel or runtime minimum is guessed. MinGW
+MSVCRT and UCRT stay distinct. Unknown required versions must not imply
+compatibility when variant selection is implemented (#1136).
+
+Each archive file record pairs the exact load name (including a Linux
+SONAME suffix, e.g. `libSDL3.so.0`) with SHA-256. Names are confined to the
+group/profile directory; duplicate or ASCII-case-colliding basenames among
+the same variant's libraries are rejected, including the primary library.
+Directories, source paths and malformed hashes are not accepted. This
+metadata does not verify the file bytes yet.
+
+The common main-hash projection keeps `extensions`, with group names, ABI
+and every function declaration including signature and effects, but removes
+each group's entire `variants` member. The existing length-framed SHA-256
+over canonical UTF-8 JSON and bytecode is unchanged. A different profile set,
+file hash, CPU or API requirement therefore does not affect mainHash;
+a changed common declaration or resource does. Shorthand and explicit
+records, absent and empty arrays and ordered arguments/effects are preserved.
+Canonical output sorts object keys and only order-independent lists
+(target features and bundled library names).
+
+`core.json` checks all profiles, exact fixed digest oracles independently
+computed via Python hashlib, round-trip and malformed metadata, plus refusal
+by both container entry points. `format.schema.*` checks the generated schemas
+without rewriting them. Actual archive files and loading are not verified by
+this issue.

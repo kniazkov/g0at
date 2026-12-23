@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Strict UTF-8 reader for v1/v2 .gmod and v1 module metadata, maximum nesting depth 256.
+/* Strict UTF-8 reader for v1/v2 .gmod and v1/v2 module metadata, maximum nesting depth 256.
  * Validates the complete schema before normalization/defaults. Returned numbers
  * remain RAW decimal tokens (including -0), never doubles. The caller owns the
  * normalized document and frees it with yyjson_doc_free. On failure *out is NULL.
@@ -77,6 +77,13 @@ goat_module_extension_function_t goat_module_extension_function(const yyjson_val
 /** Minimum API revision of a validated v2 extension variant; omitted means 1. */
 uint32_t goat_module_extension_min_revision(const yyjson_val *variant);
 
+/** Add a profile's known target requirements to the caller-owned mutable document.
+ * Linux kernel and all runtime version minima remain absent when not supplied;
+ * Windows aliases have the established Windows 10 OS floor. No host queries,
+ * binary inspection or loading. Returns NULL for invalid profiles/allocation.
+ */
+yyjson_mut_val *goat_module_extension_target(yyjson_mut_doc *doc, const char *profile);
+
 /** Canonical JSON syntax only: UTF-8 key order, exact int64, no array reordering.
  * Rejects duplicate keys, malformed UTF-8, real numbers and non-integer RAW.
  * Input is borrowed and unchanged. Free successful output with the function below.
@@ -85,8 +92,8 @@ uint32_t goat_module_extension_min_revision(const yyjson_val *variant);
 goat_module_json_error goat_json_canonical(const yyjson_val *value, char **out, size_t *length);
 
 /** Validate and normalize a descriptor, then serialize canonical bytes.
- * main_metadata selects exactly the v1 main-hash fields (metadata kind only).
- * This does not calculate a hash or validate bytecode/native ABI.
+ * main_metadata selects the common main-hash fields, excluding extension variants (metadata kind
+ * only). This does not calculate a hash or validate bytecode/native ABI.
  */
 goat_module_json_error goat_module_json_write(const yyjson_doc *doc,
                                               goat_module_json_kind kind,
