@@ -31,6 +31,9 @@ typedef struct c_expression_context_t {
 /** @brief Finds a recorded proof without consulting shared AST flags. */
 c_value_type_t c_expression_type(const c_expression_context_t *context, const node_t *node);
 
+/** @brief Whether a value is directly consumed as a call argument. */
+bool c_expression_is_argument(const node_t *node);
+
 /** @brief Records a virtual proof; repeated visits intersect, never promote unknown facts. */
 void record_c_expression(c_expression_context_t *context,
                          const node_t *node,

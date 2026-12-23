@@ -78,7 +78,7 @@ static bool capture_native_arguments(const node_t *node,
     for (size_t i = 1; i <= count && success; i++) {
         c_generated_expression_t argument =
             generate_c_code_from_node(get_node_child(node, i), context);
-        success = argument.success
+        success = argument.success && !c_is_nullable(argument.type)
                   && (i > max_args ? c_type_name(argument.type) != NULL
                                    : accepts(argument.type, i, result_type));
         if (success) {

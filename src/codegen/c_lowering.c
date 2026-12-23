@@ -43,14 +43,18 @@ string_value_t c_wrap_numeric(c_value_type_t type, const gchar_t *expression) {
 }
 
 /** @brief Construct a wrapper once; absent values never evaluate a payload. */
-static string_value_t
-wrap_nullable(c_value_type_t result, c_value_type_t actual, const gchar_t *expression) {
-    if (!c_is_nullable(result) || !c_result_accepts(result, actual))
+string_value_t
+c_wrap_nullable(c_value_type_t result, c_value_type_t actual, const gchar_t *expression) {
+    if (!c_is_nullable(result) || !c_argument_accepts(result, actual))
         return (string_value_t){0};
     if (actual == result)
         return format_string(U"%s", expression);
     if (actual == C_VALUE_NULL)
         return format_string(U"(%s){.has_value = false}", c_type_name(result));
+    if (actual == C_VALUE_NULLABLE_INT64)
+        return format_string(U"g_nullable_numeric_from_integer(%s)", expression);
+    if (actual == C_VALUE_NULLABLE_DOUBLE)
+        return format_string(U"g_nullable_numeric_from_real(%s)", expression);
     if (result == C_VALUE_NULLABLE_STRING)
         return format_string(U"g_nullable_string(%s)", expression);
     string_value_t value = c_nullable_payload(result) == C_VALUE_NUMERIC
@@ -60,6 +64,25 @@ wrap_nullable(c_value_type_t result, c_value_type_t actual, const gchar_t *expre
         format_string(U"(%s){.has_value = true, .value = %s}", c_type_name(result), value.data);
     FREE_STRING(value);
     return wrapper;
+}
+
+const gchar_t *c_nullable_suffix(c_value_type_t type) {
+    switch (type) {
+        case C_VALUE_NULLABLE_INT64:
+            return U"integer";
+        case C_VALUE_NULLABLE_DOUBLE:
+            return U"real";
+        case C_VALUE_NULLABLE_NUMERIC:
+            return U"numeric";
+        case C_VALUE_NULLABLE_BOOL:
+            return U"bool";
+        case C_VALUE_NULLABLE_CHAR:
+            return U"char";
+        case C_VALUE_NULLABLE_STRING:
+            return U"string";
+        default:
+            return NULL;
+    }
 }
 
 static c_generated_expression_t literal(const node_t *node,
@@ -172,7 +195,8 @@ bool c_emit_return(const node_t *node,
         }
     }
     if (c_is_nullable(result_type) && expression.type != result_type) {
-        string_value_t wrapper = wrap_nullable(result_type, expression.type, expression.value.data);
+        string_value_t wrapper =
+            c_wrap_nullable(result_type, expression.type, expression.value.data);
         if (wrapper.data) {
             FREE_STRING(expression.value);
             expression.value = wrapper;

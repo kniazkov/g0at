@@ -9,6 +9,7 @@
 #include "cli/options.h"
 #include "codegen/c_control.h"
 #include "codegen/c_module.h"
+#include "codegen/c_module_output.h"
 #include "goat/unicode.h"
 #include "graph/replacement.h"
 #include "lib/files/file_system.h"
@@ -320,5 +321,54 @@ bool test_c_call_rejections(void) {
             ASSERT(entry->function_id != (i == 3 || i == 4 ? 1 : 2));
         destroy_arena(arena);
     }
+    return true;
+}
+
+bool test_nullable_export_order(void) {
+    arena_t *arena = create_arena(32);
+    node_t *root = analyzed(arena,
+                            U"var k=input()==\"x\";"
+                            U"const f=func(k,x){if(k)return x;return null;};"
+                            U"const id=func(x){return x;};"
+                            U"const unique=func(x){return x;};"
+                            U"id(f(k,1));id(f(k,1.5));id(1);unique(f(k,2));");
+    ASSERT(root);
+    c_module_t *first = create_c_module(arena, root);
+    function_summary_set_t *set = NULL;
+    for (const c_module_function_t *entry = first->head; entry; entry = entry->next)
+        if (entry->function_id == 2) {
+            set = get_function_summaries(entry->summary->function);
+            break;
+        }
+    ASSERT(set && set->head && set->head->next && set->head->next->next);
+    c_module_output_t original = generate_c_module(arena, first);
+    function_summary_t *previous = NULL;
+    function_summary_t *current = set->head;
+    set->tail = current;
+    while (current) {
+        function_summary_t *next = current->next;
+        current->next = previous;
+        previous = current;
+        current = next;
+    }
+    set->head = previous;
+    c_module_t *second = create_c_module(arena, root);
+    c_module_output_t reordered = generate_c_module(arena, second);
+    ASSERT(original.source.length == reordered.source.length
+           && !MEMCMP(original.source.data, reordered.source.data, original.source.length));
+    ASSERT(original.generated_count == reordered.generated_count && !original.omitted_count);
+    size_t id_internal = 0, id_exported = 0, unique_exported = 0;
+    for (const c_module_function_t *entry = second->head; entry; entry = entry->next) {
+        if (entry->function_id == 2) {
+            id_internal++;
+            id_exported += reordered.exported[entry->id];
+        } else if (entry->function_id == 3) {
+            unique_exported += reordered.exported[entry->id];
+        }
+    }
+    ASSERT(id_internal == 3 && id_exported == 1 && unique_exported == 1);
+    FREE_STRING(original.source);
+    FREE_STRING(reordered.source);
+    destroy_arena(arena);
     return true;
 }

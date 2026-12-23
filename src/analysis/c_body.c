@@ -104,7 +104,70 @@ bool c_local_binding(const c_expression_context_t *context,
     return true;
 }
 
-/** @brief Exact numeric signatures only; no callable identity or numeric-union coercions. */
+bool c_parameter_binding(const c_expression_context_t *context,
+                         const declarator_t *declaration,
+                         c_value_type_t type) {
+    if (!c_is_nullable(type))
+        return c_local_binding(context, declaration, type);
+    if (!context || !context->graph || !declaration)
+        return false;
+    const node_t *parameters = get_node_child(context->summary->function, 0);
+    bool formal = false;
+    for (size_t i = 0; i < context->summary->parameter_count; ++i)
+        if (get_node_child(parameters, i) == &declaration->base
+            && classify_c_parameter(context->summary->parameter_types[i]) == type)
+            formal = true;
+    if (!formal)
+        return false;
+    for (const c_binding_t *binding = *context->bindings; binding; binding = binding->next)
+        if (binding->declaration == declaration)
+            return binding->type == type;
+    c_binding_t *binding = alloc_from_arena(context->arena, sizeof(*binding));
+    *binding = (c_binding_t){.next = *context->bindings, .declaration = declaration, .type = type};
+    *context->bindings = binding;
+    return true;
+}
+
+/** @brief Check a candidate without using its current (iteratively solved) body flag. */
+static bool candidate_matches(const function_summary_t *s,
+                              const node_t *function,
+                              const lattice_element_t *const *args,
+                              size_t count,
+                              const c_expression_context_t *context,
+                              bool *exact) {
+    if (s->function != function || count < s->parameter_count || s->status != FUNCTION_ANALYZED
+        || (s->effects & ~context->summary->effects) || (s->effects & ~FUNCTION_EFFECT_OUTPUT)
+        || !c_result_supported(classify_c_result(s->return_type)))
+        return false;
+    *exact = true;
+    for (size_t i = 0; i < s->parameter_count; ++i) {
+        const lattice_element_t *formal = s->parameter_types[i];
+        const lattice_element_t *actual = function_summary_type(args[i]);
+        c_value_type_t type = classify_c_parameter(formal);
+        if (!c_parameter_supported(type))
+            return false;
+        if (formal != actual) {
+            *exact = false;
+            /* Preserve the historical exact-only numeric proof. A nullable formal
+               is the only new covered fallback; its wrapping is explicit. */
+            if (!c_is_nullable(type) || !function_summary_type_covers(formal, actual)
+                || !c_argument_accepts(type, classify_c_result(actual)))
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool signature_covers(const function_summary_t *broader,
+                             const function_summary_t *narrower) {
+    for (size_t i = 0; i < broader->parameter_count; ++i)
+        if (!function_summary_type_covers(broader->parameter_types[i],
+                                          narrower->parameter_types[i]))
+            return false;
+    return true;
+}
+
+/** @brief Exact canonical signatures, otherwise a unique most-specific nullable fallback. */
 static function_summary_t *call_target(const node_t *site,
                                        const lattice_element_t *const *args,
                                        size_t count,
@@ -112,19 +175,26 @@ static function_summary_t *call_target(const node_t *site,
     const node_t *function = resolve_immutable_function(get_node_child(site, 0));
     if (!function)
         return NULL;
+    function_summary_t *fallback = NULL;
     for (function_call_graph_node_t *node = context->graph->head; node; node = node->next) {
         function_summary_t *s = node->summary;
-        if (s->function != function || count < s->parameter_count
-            || (s->effects & ~context->summary->effects) || (s->effects & ~FUNCTION_EFFECT_OUTPUT))
+        bool exact;
+        if (!candidate_matches(s, function, args, count, context, &exact))
             continue;
-        size_t i = 0;
-        while (i < s->parameter_count && s->parameter_types[i] == function_summary_type(args[i]))
-            i++;
-        if (i == s->parameter_count && s->status == FUNCTION_ANALYZED
-            && c_result_supported(classify_c_result(s->return_type)))
+        if (exact)
             return s;
+        if (!fallback || signature_covers(fallback, s))
+            fallback = s;
     }
-    return NULL;
+    if (fallback)
+        for (function_call_graph_node_t *node = context->graph->head; node; node = node->next) {
+            bool exact;
+            function_summary_t *s = node->summary;
+            if (s != fallback && candidate_matches(s, function, args, count, context, &exact)
+                && !signature_covers(s, fallback))
+                return NULL;
+        }
+    return fallback;
 }
 
 const lattice_element_t *interpret_c_call(const node_t *site,
@@ -180,7 +250,23 @@ bool c_call_supported(const node_t *site, const c_expression_context_t *context)
             return false;
     }
     for (size_t i = 1; i < get_node_child_count(site); i++) {
-        if (c_expression_type(context, get_node_child(site, i)) == C_VALUE_UNKNOWN)
+        c_value_type_t actual = c_expression_type(context, get_node_child(site, i));
+        if (actual == C_VALUE_UNKNOWN)
+            return false;
+        for (const c_call_t *call = context->calls; call; call = call->next) {
+            if (call->site != site || !call->target)
+                continue;
+            if (i <= call->target->parameter_count) {
+                if (!c_argument_accepts(classify_c_parameter(call->target->parameter_types[i - 1]),
+                                        actual))
+                    return false;
+            } else if (c_is_nullable(actual) || actual == C_VALUE_NULL) {
+                /* The hidden argument vector must not invent an untyped slot. */
+                return false;
+            }
+        }
+        if (resolve_native_builtin(get_node_child(site, 0))
+            && (c_is_nullable(actual) || actual == C_VALUE_NULL))
             return false;
     }
     return found;
@@ -195,9 +281,9 @@ make_context(function_call_graph_t *graph, function_summary_t *summary, c_bindin
                                       .bindings = bindings};
     const node_t *parameters = get_node_child(summary->function, 0);
     for (size_t i = 0; i < summary->parameter_count; i++)
-        c_local_binding(&context,
-                        (const declarator_t *)get_node_child(parameters, i),
-                        classify_c_value_type(summary->parameter_types[i]->type));
+        c_parameter_binding(&context,
+                            (const declarator_t *)get_node_child(parameters, i),
+                            classify_c_parameter(summary->parameter_types[i]));
     return context;
 }
 

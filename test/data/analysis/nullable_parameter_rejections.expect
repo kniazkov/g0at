@@ -1,0 +1,5 @@
+one function 3 0 nullable:integer analyzed:nullable:integer
+one c-support 3 0 nullable:integer unknown
+one c-blockers 3 0 nullable:integer body
+one function 5 0 nullable:integer analyzed:integer
+one c-support 5 0 nullable:integer unknown

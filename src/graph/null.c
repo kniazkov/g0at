@@ -4,7 +4,9 @@
  * @brief Implementation of the null expression.
  */
 
+#include "analysis/c_expression.h"
 #include "analysis/lattice.h"
+#include "codegen/c_generation.h"
 #include "codegen/code_builder.h"
 #include "codegen/data_builder.h"
 #include "codegen/source_builder.h"
@@ -48,6 +50,23 @@ static instr_index_t generate_bytecode(node_t *node, code_builder_t *code, data_
     return add_instruction(code, (instruction_t){.opcode = NIL});
 }
 
+/** @brief Null has no standalone storage; only a checked argument may wrap it. */
+static bool can_generate_c_code(const node_t *node,
+                                const lattice_element_t *value,
+                                const c_expression_context_t *context) {
+    (void)value;
+    return context && context->graph && c_expression_is_argument(node);
+}
+
+static c_generated_expression_t generate_c_code(const node_t *node,
+                                                c_generation_context_t *context) {
+    if (c_generation_expression_type(context, node) != C_VALUE_NULL) {
+        fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+        return (c_generated_expression_t){0};
+    }
+    return (c_generated_expression_t){.success = true, .type = C_VALUE_NULL};
+}
+
 /**
  * @brief Virtual table for null expressions.
  *
@@ -80,8 +99,8 @@ static node_vtbl_t null_vtbl = {
     .generate_goat_code = generate_goat_code,
     .generate_indented_goat_code = generate_indented_goat_code,
     .generate_bytecode = generate_bytecode,
-    .can_generate_c_code = cannot_generate_c_code,
-    .generate_c_code = no_c_code,
+    .can_generate_c_code = can_generate_c_code,
+    .generate_c_code = generate_c_code,
     .generate_indented_c_code = no_indented_c_code,
     .generate_bytecode_assign = no_bytecode_assignment,
     .generate_bytecode_deferred = no_deferred_bytecode,

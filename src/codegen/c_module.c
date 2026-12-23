@@ -11,6 +11,26 @@
 
 #include <string.h>
 
+/** @brief Slot witness set for a guard, not a new wire representation. */
+static unsigned slot_mask(c_value_type_t type) {
+    c_value_type_t payload = c_nullable_payload(type);
+    if (payload != C_VALUE_UNKNOWN)
+        return (1u << C_VALUE_NULL) | slot_mask(payload);
+    if (type == C_VALUE_NUMERIC)
+        return (1u << C_VALUE_INT64) | (1u << C_VALUE_DOUBLE);
+    return c_has_payload(type) ? 1u << type : 0;
+}
+
+bool c_module_signatures_overlap(const function_summary_t *a, const function_summary_t *b) {
+    if (a->function != b->function || a->parameter_count != b->parameter_count)
+        return false;
+    for (size_t i = 0; i < a->parameter_count; ++i)
+        if (!(slot_mask(classify_c_parameter(a->parameter_types[i]))
+              & slot_mask(classify_c_parameter(b->parameter_types[i]))))
+            return false;
+    return true;
+}
+
 static bool eligible(const function_summary_t *summary) {
     if (summary->status != FUNCTION_ANALYZED || summary->c_support != FUNCTION_C_SUPPORTED
         || summary->c_blockers || (summary->effects & ~FUNCTION_EFFECT_OUTPUT))
@@ -27,6 +47,12 @@ static int compare_signature(const function_summary_t *a, const function_summary
         lattice_type_t x = a->parameter_types[i]->type, y = b->parameter_types[i]->type;
         if (x != y)
             return x < y ? -1 : 1;
+        if (x == LATTICE_NULLABLE) {
+            c_value_type_t px = classify_c_parameter(a->parameter_types[i]);
+            c_value_type_t py = classify_c_parameter(b->parameter_types[i]);
+            if (px != py)
+                return px < py ? -1 : 1;
+        }
     }
     return 0;
 }
@@ -50,14 +76,22 @@ make_name(arena_t *arena, size_t function_id, const function_summary_t *summary)
     string_value_t prefix = format_string(U"g_f%zu", function_id);
     append_string_value(&builder, prefix);
     FREE_STRING(prefix);
-    for (size_t i = 0; i < summary->parameter_count; i++)
+    for (size_t i = 0; i < summary->parameter_count; i++) {
+        c_value_type_t type = classify_c_parameter(summary->parameter_types[i]);
         append_string(&builder,
-                      summary->parameter_types[i]->type == LATTICE_INTEGER   ? U"_i"
-                      : summary->parameter_types[i]->type == LATTICE_BOOLEAN ? U"_b"
-                      : summary->parameter_types[i]->type == LATTICE_CHAR    ? U"_c"
-                      : summary->parameter_types[i]->type == LATTICE_STRING  ? U"_s"
-                      : summary->parameter_types[i]->type == LATTICE_NUMERIC ? U"_n"
-                                                                             : U"_r");
+                      type == C_VALUE_INT64              ? U"_i"
+                      : type == C_VALUE_BOOL             ? U"_b"
+                      : type == C_VALUE_CHAR             ? U"_c"
+                      : type == C_VALUE_STRING           ? U"_s"
+                      : type == C_VALUE_NUMERIC          ? U"_n"
+                      : type == C_VALUE_NULLABLE_INT64   ? U"_ni"
+                      : type == C_VALUE_NULLABLE_DOUBLE  ? U"_nr"
+                      : type == C_VALUE_NULLABLE_NUMERIC ? U"_nn"
+                      : type == C_VALUE_NULLABLE_BOOL    ? U"_nb"
+                      : type == C_VALUE_NULLABLE_CHAR    ? U"_nc"
+                      : type == C_VALUE_NULLABLE_STRING  ? U"_ns"
+                                                         : U"_r");
+    }
     string_value_t text = append_char(&builder, U'_');
     gchar_t *name = alloc_from_arena(arena, (text.length + 1) * sizeof(*name));
     memcpy(name, text.data, (text.length + 1) * sizeof(*name));

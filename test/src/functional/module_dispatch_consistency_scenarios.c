@@ -387,10 +387,14 @@ static void null_result(scenario_run_t *r, void *arg) {
         "uint32_t status = g_f5_b_(g_context, count, args, args[0].value.boolean, &output);"));
     const char *output = strstr(code, "&output");
     REQUIRE(output && !strstr(output + strlen("&output"), "&output"));
-    REQUIRE(strstr(code, "if (!output.has_value) {"));
-    REQUIRE(strstr(code, "value = (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};"));
-    REQUIRE(strstr(code, "value.type = GOAT_NATIVE_I64;"));
-    REQUIRE(strstr(code, "value.value.integer = output.value;"));
+    /* Result and nested argument adapters now share a checked boxing helper.
+       Status must be checked before the wrapper is consumed or the slot published. */
+    const char *status =
+        output ? strstr(output, "if (status != GOAT_NATIVE_OK) return status;") : NULL;
+    const char *box = status ? strstr(status, "value = g_nullable_integer_box(output);") : NULL;
+    const char *publish = box ? strstr(box, "*result = value;") : NULL;
+    REQUIRE(status && box && publish && status < box && box < publish);
+    REQUIRE(!strstr(code, "output.value") && !strstr(code, "output.has_value"));
     /* Both maybe branches now execute natively; the nested-limit retry remains exactly once. */
     verify_retry(r,
                  c,

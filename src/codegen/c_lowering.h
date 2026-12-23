@@ -13,6 +13,11 @@ void c_emit_status_check(source_builder_t *prelude, size_t callee_id);
 const gchar_t *c_type_name(c_value_type_t type);
 /** @brief Wraps an expression in its exact tag; numeric expressions are already tagged. */
 string_value_t c_wrap_numeric(c_value_type_t type, const gchar_t *expression);
+/** @brief Wrap a proved expression for a typed nullable argument or result. */
+string_value_t
+c_wrap_nullable(c_value_type_t result, c_value_type_t actual, const gchar_t *expression);
+/** @brief Stable suffix used by the matching runtime box/unbox helpers. */
+const gchar_t *c_nullable_suffix(c_value_type_t type);
 
 c_generated_expression_t
 c_integer_literal(const node_t *node, c_generation_context_t *context, int64_t value);

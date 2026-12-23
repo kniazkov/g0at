@@ -8,6 +8,32 @@
 #include "c_call.h"
 #include "c_lowering.h"
 #include "lib/memory/allocate.h"
+#include "lib/memory/arena.h"
+
+/** @brief Choose against the complete successful candidate set, never table order.
+ * Old concrete guards win. Every nullable guard intersecting another eligible guard
+ * is kept internal, even when its competitor is also omitted. */
+static bool export_candidate(const c_module_function_t *entry,
+                             const c_generation_result_t *results) {
+    c_generation_context_t context = {.summary = entry->summary};
+    return results[entry->id].status == C_GENERATION_OK && !entry->export_forbidden
+           && c_has_exportable_parameters(&context);
+}
+
+static bool select_export(const c_module_t *module,
+                          const c_module_function_t *entry,
+                          const c_generation_result_t *results) {
+    if (!export_candidate(entry, results))
+        return false;
+    c_generation_context_t context = {.summary = entry->summary};
+    if (c_has_only_concrete_parameters(&context))
+        return true;
+    for (const c_module_function_t *other = module->head; other; other = other->next)
+        if (entry != other && export_candidate(other, results)
+            && c_module_signatures_overlap(entry->summary, other->summary))
+            return false;
+    return true;
+}
 
 static c_module_output_t generate(arena_t *arena, const c_module_t *module, bool legacy_metadata) {
     c_module_output_t output = {0};
@@ -46,6 +72,8 @@ static c_module_output_t generate(arena_t *arena, const c_module_t *module, bool
     c_emit_headers(builder, 0);
     add_static_source(builder, 0, U"");
     size_t exported_count = 0;
+    bool *exported = count ? alloc_zeroed_from_arena(arena, count * sizeof(*exported)) : NULL;
+    output.exported = exported;
     c_module_failure_t **tail = &output.failures;
     for (const c_module_function_t *entry = module ? module->head : NULL; entry;
          entry = entry->next) {
@@ -75,8 +103,8 @@ static c_module_output_t generate(arena_t *arena, const c_module_t *module, bool
         c_generation_result_t *result = &results[entry->id];
         if (result->status == C_GENERATION_OK) {
             add_formatted_source(builder, 0, result->source);
-            c_generation_context_t context = {.summary = entry->summary};
-            if (c_has_only_concrete_parameters(&context)) {
+            if (select_export(module, entry, results)) {
+                exported[entry->id] = true;
                 c_emit_adapter(builder, entry);
                 exported_count++;
             }
@@ -85,7 +113,7 @@ static c_module_output_t generate(arena_t *arena, const c_module_t *module, bool
         }
     }
     if (legacy_metadata)
-        c_emit_native_module(builder, module, results, exported_count);
+        c_emit_native_module(builder, module, exported, exported_count);
     output.source = build_source(builder);
     destroy_source_builder(builder);
     FREE(results);

@@ -94,6 +94,21 @@ preserves the integer/real distinction. Nullable strings borrow a view
 with no owner, including present empty strings; their backing storage
 remains valid through the outer native call. Both ABI adapters publish a
 concrete value tag or null, not a nullable tag, after successful return.
-Nullable parameters, mutable nullable locals, truth/other operators on
-nullable operands and arbitrary heterogeneous unions remain outside the
-supported C subset.
+Nullable parameters now use the same six canonical wrappers. Immutable
+parameter reads may be directly returned or passed to a statically
+resolved callee. Conversion to a covered nullable argument is explicit,
+including a null literal, concrete scalar and a nullable integer/real
+widened to nullable numeric. The nested call's hidden ABI argument vector
+contains concrete tags (and a borrowed string view when present), never
+a contract tag; status is checked before reading the resulting wrapper.
+
+The two C export paths use one order-independent selection: existing
+concrete guards remain eligible, while any overlapping nullable guard
+stays internal and can still be called directly. Two nullable guards
+sharing null are not mutually exclusive unless another parameter proves
+disjointness. A unique nullable guard is exported; conflicting VM calls
+fall back before entry. The original import-forward plans retain priority
+and their wire facts and grammar remain unchanged. Bare numeric arguments
+remain internal, and mutable nullable locals/parameters, narrowing,
+truth/other operators and arbitrary heterogeneous unions remain outside
+the supported C subset.

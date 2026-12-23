@@ -16,7 +16,7 @@ one function 4 0 nullable:string analyzed:nullable:string
 one function 4 0 nullable:numeric analyzed:nullable:numeric
 one function 5 0 integer,integer analyzed:nullable:numeric
 one c-support 2 0 boolean,integer supported
-one c-support 4 0 nullable:integer unknown
+one c-support 4 0 nullable:integer supported
 one c-support 5 0 integer,integer supported
 one function 11 0 boolean,object analyzed:top
 one function 11 0 boolean,array analyzed:top

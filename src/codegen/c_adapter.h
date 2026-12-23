@@ -8,5 +8,5 @@
 void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry);
 void c_emit_native_module(source_builder_t *builder,
                           const c_module_t *module,
-                          const c_generation_result_t *results,
+                          const bool *exported,
                           size_t count);

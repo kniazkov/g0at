@@ -15,7 +15,7 @@ c_value_type_t c_generation_parameter_type(const c_generation_context_t *context
     if (!summary || index >= summary->parameter_count || !summary->parameter_types
         || !summary->parameter_types[index])
         return C_VALUE_UNKNOWN;
-    return classify_c_value_type(summary->parameter_types[index]->type);
+    return classify_c_parameter(summary->parameter_types[index]);
 }
 
 c_value_type_t c_generation_return_type(const c_generation_context_t *context) {
@@ -28,8 +28,7 @@ bool c_generation_signature_supported(const c_generation_context_t *context) {
     if (!c_result_supported(c_generation_return_type(context)))
         return false;
     for (size_t i = 0; i < context->summary->parameter_count; i++)
-        if (!c_has_payload(c_generation_parameter_type(context, i))
-            && c_generation_parameter_type(context, i) != C_VALUE_NUMERIC)
+        if (!c_parameter_supported(c_generation_parameter_type(context, i)))
             return false;
     return true;
 }
@@ -38,6 +37,15 @@ bool c_has_only_concrete_parameters(const c_generation_context_t *context) {
     for (size_t i = 0; i < context->summary->parameter_count; i++)
         if (!c_has_payload(c_generation_parameter_type(context, i)))
             return false;
+    return true;
+}
+
+bool c_has_exportable_parameters(const c_generation_context_t *context) {
+    for (size_t i = 0; i < context->summary->parameter_count; i++) {
+        c_value_type_t type = c_generation_parameter_type(context, i);
+        if (!c_has_payload(type) && !c_is_nullable(type))
+            return false;
+    }
     return true;
 }
 
