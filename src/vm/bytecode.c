@@ -17,7 +17,7 @@
 /** @brief Describes the properties of a bytecode instruction. */
 typedef struct {
     const gchar_t *code; /**< The opcode name as a wide-character string. */
-    bool has_flags;      /**< Indicates if the instruction has flag bits. */
+    bool flags;          /**< Indicates if the instruction has flag bits. */
     bool has_arg_0;      /**< Indicates if the instruction has a first argument (`arg0`). */
     bool arg_1_is_unsigned_integer; /**< Indicates if `arg1` is an unsigned integer. */
     bool arg_1_is_signed_integer;   /**< Indicates if `arg1` is a signed integer. */
@@ -73,7 +73,7 @@ static const instruction_descriptor_t descriptors[] = {
     [GREQ] = {.code = U"GREQ"},
     [EQUAL] = {.code = U"EQUAL"},
     [DIFF] = {.code = U"DIFF"},
-    [FUNC] = {.code = U"FUNC", .has_arg_0 = true, .arg_1_is_unsigned_integer = true},
+    [FUNC] = {.code = U"FUNC", .flags = true, .has_arg_0 = true, .arg_1_is_unsigned_integer = true},
     [CALL] = {.code = U"CALL", .has_arg_0 = true},
     [CALLM] = {.code = U"CALLM", .has_arg_0 = true},
     [RET] = {.code = U"RET"},
@@ -153,9 +153,9 @@ string_value_t bytecode_to_text(const bytecode_t *code) {
         append_repeated_char(&builder, U' ', OPCODE_COLUMN_SIZE - opcode_size - 1);
 
         // 3. flags
-        if (descr.has_flags) {
+        if (descr.flags) {
             for (int bit = 7; bit >= 0; bit--) {
-                append_char(&builder, instr.flags | 1 << bit ? U'1' : U'0');
+                append_char(&builder, (instr.flags & (1u << bit)) ? U'1' : U'0');
             }
             append_char(&builder, U' ');
         } else {

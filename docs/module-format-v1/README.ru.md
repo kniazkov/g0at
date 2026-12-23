@@ -50,7 +50,7 @@ JSON — строгий UTF-8 без BOM, повторных декодиров�
 | .gmod | formatVersion=1, name, version, main:string | dependencies={}, native={mode:auto,target:host}; description, license, homepage, authors |
 | module.json | formatVersion=1, bytecodeVersion=1, name, version, mainHash, main:uint32, files | dependencies=[], functions=[], externals={}, native=[], description, license, homepage, authors=[], producers=[] |
 | file | name, entry:uint32, external:boolean | нет; ID — индекс массива |
-| function | functionId:uint32 кроме 0, file, instruction, parameters | analysis |
+| function | functionId:uint32 кроме 0, file, instruction, parameters | analysis и parentIndependent |
 | parameter | name | нет; порядок значим |
 | external | mutable:boolean | type, value, functionId ИЛИ functionRef; отсутствие — неизвестно |
 | dependency | name, version, hash | hash фиксирует mainHash зависимости |
@@ -76,6 +76,10 @@ main/file должны существовать; точки входа и FUNC �
 Нумерация файлов — принятый DFS include, функций — порядок исходника до
 оптимизации; удалённые функции оставляют пропуски ID. Каждый оставшийся FUNC
 имеет ровно одну запись functions и наоборот; имена/порядок параметров совпадают.
+Необязательное поле функции `parentIndependent` допускает только JSON-литерал
+`true` и должно точно соответствовать положительному биту доказательства её
+инструкции FUNC. Отсутствие поля требует нулевого бита; false, null, неизвестные
+значения и несовпадение тел недопустимы.
 Зависимости соответствуют синтаксическим import, включая недостижимые ветви.
 Повтор пары name/version запрещён даже с тем же hash. Ссылки не изменяют
 инициализацию, области, замыкания и права доступа.
@@ -144,7 +148,7 @@ guards сортируются по каноническим байтам, дуб
 В основной хеш входят РОВНО formatVersion, bytecodeVersion, name, version,
 main, files, dependencies, functions, externals; отсутствующие необязательные
 поля опущены. mainHash, native и все информационные поля исключены.
-Анализ, mutable, ссылки на функции и hash зависимостей сохраняются.
+Анализ, доказательство независимости от родителя, mutable, ссылки на функции и hash зависимостей сохраняются.
 
 Метка — 18 байт: 16 ASCII байт GOAT-MODULE-MAIN, затем 00 01. Вход SHA-256:
 метка, uint64 LE длина канонических метаданных, метаданные, uint64 LE длина
@@ -178,7 +182,15 @@ sizeof/offsetof/alignment при сборке. Допустимый размер
 Все границы кратны 8, арифметика проверяется до адресации. Внутри payload только
 явный нулевой padding; лишнего хвоста нет.
 
-Инструкция: opcode:u8@0, flags:u8=0@1, arg0:u16@2, arg1:u32@4. Значения и поведение
+Инструкция: opcode:u8@0, flags:u8@1, arg0:u16@2, arg1:u32@4.
+Flags равны нулю, за исключением известного бита 0 (`0x01`) инструкции FUNC,
+который сохраняет положительное доказательство независимости этого тела
+от родителя (#1023). Другие биты и флаги на остальных инструкциях запрещены.
+Ноль означает отсутствие доказательства, а не отрицательное утверждение
+о безопасности. Reserved в 32-байтовой записи функции по-прежнему равен нулю.
+Это расширение v1 с отказом по умолчанию: новый читатель понимает старые
+нулевые флаги и отсутствие поля, а старые читатели отвергают новые образы и
+манифесты с доказательством. Номера версии и ABI не меняются. Значения и поведение
 0..72 закреплены opcodes.json и src/vm/opcodes.h базового коммита
 31f1f89d4e86a71f5375d4602bf0223d99d55965. Добавлены INCLUDE=73 (arg1 ID файла),
 IMPORT=74 (arg1 строковый описатель name@version), MAIN=75 и DIR=76 (операнды 0).

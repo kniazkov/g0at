@@ -535,7 +535,8 @@ bool validate_bytecode_image(bytecode_t *c) {
         bool arg0 = in.opcode == FUNC || in.opcode == CALL || in.opcode == CALLM
                     || in.opcode == INHERIT || in.opcode == BOOL;
         bool arg1 = false;
-        if (in.opcode > LAZY || in.flags || (!arg0 && in.arg0)) {
+        uint8_t allowed_flags = in.opcode == FUNC ? FUNC_FLAG_PARENT_INDEPENDENT : 0;
+        if (in.opcode > LAZY || (in.flags & ~allowed_flags) || (!arg0 && in.arg0)) {
             valid = false;
             break;
         }

@@ -1366,8 +1366,14 @@ static bool exec_FUNC(runtime_t *runtime, instruction_t instr, thread_t *thread)
         get_bytecode_native_function(runtime->code, thread->instr_id),
         thread->context->native_disabled || thread->context->native_receiver_scope);
     for (size_t i = 0; i < runtime->code->function_count; i++) {
-        if (runtime->code->functions[i].instruction == thread->instr_id) {
-            set_function_code_identity(function, runtime->code->functions[i].id);
+        const bytecode_function_t *body = runtime->code->functions + i;
+        if (body->instruction == thread->instr_id) {
+            // Validated images guarantee this match; preserve fail-closed
+            // evidence even for internally constructed runtime bytecode.
+            bool proved = instr.flags == FUNC_FLAG_PARENT_INDEPENDENT
+                          && body->body == first_instr_id && body->parameters == instr.arg1
+                          && body->parameter_count == instr.arg0;
+            set_function_code_identity(function, body->id, proved);
             break;
         }
     }

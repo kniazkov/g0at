@@ -54,7 +54,7 @@ canonicalizes to `0`. No JSON floating-point numbers occur in v1.
 | `.gmod` | formatVersion=1, name, version, main:string | dependencies={} defaults; native={mode:auto,target:host}; resources:relative directory; description, license, homepage, authors absent |
 | `module.json` | formatVersion=1, bytecodeVersion=1, name, version, mainHash, main:uint32, files | dependencies=[], functions=[], externals={}, native=[], description, license, homepage, authors=[], producers=[], resources=[] |
 | file | name, entry:uint32, external:boolean | none; identifier is array index |
-| function | functionId:uint32 nonzero, file:uint32, instruction:uint32, parameters | analysis absent |
+| function | functionId:uint32 nonzero, file:uint32, instruction:uint32, parameters | analysis and parentIndependent absent |
 | parameter | name | none; position is significant |
 | external | mutable:boolean | type, value, functionId OR functionRef absent = unknown |
 | dependency | name, version, hash | none; hash pins the dependency's mainHash |
@@ -82,6 +82,10 @@ FUNC addresses must agree with the binary tables. Compiler numbering is the
 agreed include-depth-first file numbering and source-order function numbering.
 Removed functions leave ID gaps. Every retained FUNC has exactly one function
 record and vice versa. Parameter names/order agree with its bytecode vector.
+The optional function member `parentIndependent` is permitted only as the
+literal JSON `true`, and must agree exactly with the positive proof bit of
+that function's FUNC instruction. Omission requires a zero proof bit; false,
+null, unknown values or mismatched bodies are not valid metadata.
 Dependencies list exactly syntactic imports, including unreachable branches.
 Reject duplicate name/version pairs even with equal hashes. References do not
 change scope, initialization, closure identity or access rights.
@@ -162,7 +166,7 @@ The main metadata projection is **exactly**:
 formatVersion, bytecodeVersion, name, version, main, files, dependencies,
 functions, externals, resources (omit absent optional fields). No other field participates.
 Thus mainHash, native and all information fields are excluded. Do not omit
-analysis, mutable flags, function references or dependency hashes.
+analysis, parent-independence evidence, mutable flags, function references or dependency hashes.
 
 The hash domain is 18 bytes: the 16 ASCII bytes `GOAT-MODULE-MAIN`, then `00 01`.
 SHA-256 input is this marker, uint64-LE canonical-metadata byte length,
@@ -200,7 +204,15 @@ padding. Counts include every record; instructions/files are nonempty. Arithmeti
 is checked before addressing memory. Every section boundary is a multiple of 8.
 All padding inside payload is explicit zero bytes; no trailing unowned bytes.
 
-Instruction fields: opcode:u8 at 0, flags:u8=0 at 1, arg0:u16 at 2, arg1:u32 at 4.
+Instruction fields: opcode:u8 at 0, flags:u8 at 1, arg0:u16 at 2, arg1:u32 at 4.
+All flags must be zero except FUNC's known bit 0 (`0x01`), which records
+the compiler's positive parent-independence proof for that body (#1023).
+Other bits and flags on any other opcode are invalid. Zero is unproven, not
+a negative safety assertion. The 32-byte function record reserved word
+remains zero. This is a fail-closed v1 extension: the new reader accepts
+old zero-flag images and manifests without evidence, but old readers
+correctly reject new proof-bearing images/manifests. No version or ABI
+number changes.
 Opcodes 0..72 have the enumerated values and stack behavior in
 `src/vm/opcodes.h` at base commit `31f1f89d4e86a71f5375d4602bf0223d99d55965`;
 `opcodes.json` freezes that mapping. New IDs are INCLUDE=73 (arg1 local file ID),

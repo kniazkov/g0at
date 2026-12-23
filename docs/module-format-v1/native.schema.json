@@ -385,6 +385,9 @@
             "$ref": "#/$defs/parameter"
           }
         },
+        "parentIndependent": {
+          "const": true
+        },
         "analysis": {
           "$ref": "#/$defs/analysis"
         },

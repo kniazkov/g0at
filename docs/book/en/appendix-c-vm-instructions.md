@@ -11,7 +11,7 @@ A Goat v1 instruction occupies eight bytes. Multibyte fields are little-endian. 
 | Byte offset | Field | Interpretation |
 | --- | --- | --- |
 | 0 | `opcode`, 8 bits | Numeric code, shown below in hexadecimal. |
-| 1 | `flags`, 8 bits | Zero in v1. |
+| 1 | `flags`, 8 bits | Zero except FUNC bit 0 (positive parent-independence proof, #1023). Unknown bits are invalid. |
 | 2 | `arg0`, 16 bits | Argument count or instruction mode where specified. |
 | 4 | `arg1`, 32 bits | Immediate bits, target instruction index, count, file ID or descriptor index, depending on the opcode. |
 

@@ -126,6 +126,31 @@ static bool metadata(void) {
     return true;
 }
 
+static bool unproved_native_image(void) {
+    bytecode_t *source = compile(U"var f=func(n){return n;};var result=f(11);");
+    ASSERT(source && source->function_count == 1);
+    instr_index_t instruction = source->functions[0].instruction;
+    ASSERT(source->instructions[instruction].flags == FUNC_FLAG_PARENT_INDEPENDENT);
+    unsigned char *legacy = ALLOC(source->buffer_size);
+    memcpy(legacy, source->buffer, source->buffer_size);
+    size_t offset =
+        (const unsigned char *)source->instructions - (const unsigned char *)source->buffer;
+    legacy[offset + instruction * sizeof(instruction_t) + 1] = 0;
+    bytecode_t *code = decode_bytecode_image(legacy, source->buffer_size);
+    FREE(legacy);
+    free_bytecode(source);
+    ASSERT(code && bind_function(code, 0, 1));
+    process_t *proc = create_process();
+    int64_t before = calls();
+    ASSERT(!run(proc, code) && calls() == before + 1);
+    ASSERT(integer_variable(proc, U"result", 11));
+    // Native descriptor binding is not evidence about the source body.
+    ASSERT(!object_function_has_parent_independence(variable(proc, U"f")));
+    destroy_process(proc);
+    free_bytecode(code);
+    return true;
+}
+
 static bool exact_types(void) {
     bytecode_t *code =
         compile(U"var f=func(n){return n;};var g=func(a,b){return a-b;};"
@@ -139,6 +164,9 @@ static bool exact_types(void) {
     ASSERT(!run(proc, code));
     ASSERT(calls() == before + 6);
     ASSERT(proc->main_thread->context == initial && !proc->main_thread->data_stack->size);
+    ASSERT(object_function_has_parent_independence(variable(proc, U"f")));
+    ASSERT(object_function_has_parent_independence(variable(proc, U"g")));
+    ASSERT(object_function_has_parent_independence(variable(proc, U"z")));
     ASSERT(integer_variable(proc, U"a", 10) && integer_variable(proc, U"b", 11));
     ASSERT(is_real_object(variable(proc, U"c"))
            && get_object_real_value(variable(proc, U"c")).value == 10);
@@ -201,6 +229,11 @@ static bool evaluation_and_identity(void) {
     int64_t before = calls();
     process_t *proc = create_process();
     ASSERT(!run(proc, code) && calls() == before + 4);
+    ASSERT(!object_function_has_parent_independence(variable(proc, U"tick")));
+    ASSERT(object_function_has_parent_independence(variable(proc, U"alias")));
+    ASSERT(object_function_has_parent_independence(variable(proc, U"f")));
+    ASSERT(object_function_has_parent_independence(variable(proc, U"print")));
+    ASSERT(!object_function_has_parent_independence(variable(proc, U"abs")));
     ASSERT(integer_variable(proc, U"first", 12) && integer_variable(proc, U"second", 3));
     ASSERT(integer_variable(proc, U"trace", 34));
     ASSERT(integer_variable(proc, U"a", 1) && variable(proc, U"b") == get_boolean_object(true));
@@ -830,6 +863,7 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         bool (*test)(void);
     } tests[] = {
         {"FUNC metadata validation and unchanged serialized bytes", metadata},
+        {"legacy image native binding never grants missing parent proof", unproved_native_image},
         {"exact numeric signatures and mixed argument order", exact_types},
         {"missing, nonnumeric and unavailable signatures fall back", fallback},
         {"evaluation order, extras, aliases, rebinding and builtins", evaluation_and_identity},

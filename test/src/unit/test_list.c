@@ -39,6 +39,7 @@
 #include "test_function_analysis.h"
 #include "test_function_call_graph.h"
 #include "test_function_effects.h"
+#include "test_function_proof.h"
 #include "test_function_purity.h"
 #include "test_function_return.h"
 #include "test_function_specialization.h"
@@ -162,6 +163,8 @@ static test_description_t test_list[] = {
     {"function call budget", test_function_call_budget},
     {"function call state", test_function_call_state},
     {"function parent independence", test_function_parent_independence},
+    {"function proof images", test_function_proof_images},
+    {"function proof modules", test_function_proof_modules},
     {"bitwise values", test_bitwise_values},
     {"bitwise errors", test_bitwise_errors},
     {"bitwise domains", test_bitwise_domains},

@@ -430,6 +430,9 @@ fobj_generate_bytecode(node_t *node, code_builder_t *code, data_builder_t *data)
     }
     add_instruction(code,
                     (instruction_t){.opcode = FUNC,
+                                    .flags = function_has_parent_independence(node)
+                                                 ? FUNC_FLAG_PARENT_INDEPENDENT
+                                                 : 0,
                                     .arg0 = (uint16_t)expr->arguments->arg_count,
                                     .arg1 = arg_names_idx});
     code->function_ids[first + 1] = node->bytecode_function_id;

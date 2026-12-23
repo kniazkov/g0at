@@ -211,6 +211,8 @@ typedef struct {
     instr_index_t first_instr_id;
     /** @brief Explicit module-local code identity, independent of body address. */
     uint32_t function_id;
+    /** @brief Positive evidence from this function body's validated FUNC instruction. */
+    bool parent_independent;
 
     /** @brief The lexical closure environment of the function. */
     object_t *closure;
@@ -984,9 +986,19 @@ void finish_lazy_initializer(thread_t *thread, context_t *frame, exception_t out
         abort();
 }
 
-void set_function_code_identity(object_t *function, uint32_t function_id) {
-    if (function && function->vtbl == &dynamic_vtbl)
-        ((object_dynamic_function_t *)function)->function_id = function_id;
+void set_function_code_identity(object_t *function, uint32_t function_id, bool parent_independent) {
+    if (function && function->vtbl == &dynamic_vtbl) {
+        object_dynamic_function_t *dynamic = (object_dynamic_function_t *)function;
+        dynamic->function_id = function_id;
+        dynamic->parent_independent = function_id && parent_independent;
+    }
+}
+
+bool object_function_has_parent_independence(const object_t *function) {
+    if (!function || function->vtbl != &dynamic_vtbl)
+        return false;
+    const object_dynamic_function_t *dynamic = (const object_dynamic_function_t *)function;
+    return !dynamic->lazy && dynamic->function_id && dynamic->parent_independent;
 }
 
 bool matches_native_module_method(const object_t *function,
@@ -1042,7 +1054,7 @@ object_t *create_transferred_function(process_t *process, object_t *source) {
                                               original->closure,
                                               NULL,
                                               true);
-    set_function_code_identity(result, original->function_id);
+    set_function_code_identity(result, original->function_id, original->parent_independent);
     function_access_t *access = get_function_access(result);
     clear_function_access(access, true);
     init_function_access_in_file(access, original->access.module, original->access.file_id);
