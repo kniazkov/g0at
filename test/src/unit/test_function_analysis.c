@@ -14,9 +14,11 @@
 #include "cli/options.h"
 #include "graph/declarations.h"
 #include "graph/expression.h"
+#include "lib/strings/string_ext.h"
 #include "test_macro.h"
 
 #include <stdio.h>
+#include <string.h>
 
 bool test_function_lattice() {
     arena_t *arena = create_arena(8);
@@ -139,5 +141,84 @@ bool test_function_call_state() {
     ASSERT(!find_analysis_event(collector, NULL, &query));
     destroy_options(options);
     destroy_arena(arena);
+    return true;
+}
+
+/* Record source-body pointers before optimization can remove or replace syntax.
+ * They remain owned by the graph arena, and their proof must not change. */
+static void
+collect_function_bodies(node_t *node, node_t **functions, size_t capacity, size_t *count) {
+    if (node->vtbl->type == NODE_FUNCTION_OBJECT) {
+        if (*count < capacity)
+            functions[*count] = node;
+        ++*count;
+    }
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        collect_function_bodies(get_node_child(node, i), functions, capacity, count);
+}
+
+bool test_function_parent_independence() {
+    const struct {
+        const gchar_t *source;
+        const char *proofs;
+    } cases[] = {
+        {U"var x=1;const f=func(){return x;};", "0"},
+        {U"var x=1;const f=func(){x=2;};", "0"},
+        {U"var x=1;const f=func(){x+=2;++x;return x++;};", "0"},
+        {U"const x=7;const f=func(){return x;};println(f());", "0"},
+        {U"const x=7;const f=func(){return func(){return func(){return x;};};};", "000"},
+        {U"const f=func(){const x=7;return func(){return func(){return x;};};};", "100"},
+        {U"const f=func(x){return func(){return x;};};println(f(5)());", "10"},
+        {U"const x=7;const f=func(){if(false){const g=func(){return x;};}return 0;};", "00"},
+        {U"const x=7;const f=func(){return 0;const g=func(){return x;};};", "00"},
+        {U"const f=func(){println(arguments[0]);return __main__;};", "1"},
+        {U"const println=func(x){return x;};const f=func(){return println(7);};", "10"},
+        {U"var x=1;const f=func(x){return x;};", "1"},
+        {U"var x=1;const f=func(){var x=2;return func(){return x;};};", "10"},
+        {U"const f=func(println){return println(1);};", "1"},
+        {U"const f=func(){x=1;return x;};", "1"},
+        {U"const f=func(){return missing;};", "0"},
+        {U"const f=func(){return func(){return missing;};};", "00"},
+        {U"const p={public x=1;};const o=p -> {public f=func(){return x;};};", "0"},
+        {U"const f=func(){for(x in [1]){println(x);}return 0;};", "1"},
+        {U"const f=func(){try throw 1;catch(e) return func(){return e;};};", "10"},
+        {U"const f=func(){return 1;};const g=func(){return f();};", "10"},
+        {U"const f=func(){return 1;};const g=func(){return 2;};", "11"}};
+
+    ASSERT(!function_has_parent_independence(NULL));
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        for (size_t optimized = 0; optimized < 2; ++optimized) {
+            arena_t *arena = create_arena(8);
+            parser_memory_t memory = {arena, arena, arena, arena};
+            node_t *root = parse_analysis_test_program(
+                &memory,
+                (string_value_t){.data = cases[i].source, .length = STRLEN(cases[i].source)});
+            ASSERT(root);
+            ASSERT(!function_has_parent_independence(root));
+            node_t *functions[8] = {0};
+            size_t count = 0;
+            collect_function_bodies(root, functions, 8, &count);
+            ASSERT(count == strlen(cases[i].proofs) && count <= 8);
+            for (size_t j = 0; j < count; ++j)
+                ASSERT(!function_has_parent_independence(functions[j]));
+            options_t *options = create_options();
+            options->optimization_level = optimized ? OPTIMIZATION_ALL : OPTIMIZATION_NONE;
+            options->enable_warnings = false;
+            ASSERT(!analyze(root, &memory, options, NULL));
+            for (size_t j = 0; j < count; ++j) {
+                bool expected = cases[i].proofs[j] == '1';
+                if (function_has_parent_independence(functions[j]) != expected)
+                    fprintf(stderr,
+                            "parent proof case %zu body %zu optimized=%zu expected=%d\n",
+                            i,
+                            j,
+                            optimized,
+                            expected);
+                ASSERT(function_has_parent_independence(functions[j]) == expected);
+            }
+            destroy_options(options);
+            destroy_arena(arena);
+        }
+    }
     return true;
 }
