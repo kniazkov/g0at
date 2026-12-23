@@ -1,0 +1,2 @@
+const lib = import "resource-lib@1";
+external read = lib.read;

@@ -1,0 +1,9 @@
+const text = func(name) {
+    const stream = resource(name);
+    try { return stream.encodedAs("utf-8").readAll(); }
+    finally { stream.close(); }
+};
+external initialized = text("ui/title.txt");
+external read = func() { return text("ui/title.txt"); };
+external callBack = func(f) { return f(); };
+external openPrivate = func(name) { return resource(name); };

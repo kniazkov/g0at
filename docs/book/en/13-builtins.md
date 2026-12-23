@@ -328,6 +328,11 @@ unchanged and raises an exception. Writing from the same array preserves the
 original source range even across overlap or growth. On an open memory stream
 `flush()` simply returns the stream.
 
+### Opening a packaged module resource
+`resource(name)` opens an independent read-only ByteStream of the running
+code's own module. See [module resources](modules.md#opening-module-resources-goat-1129)
+for names, errors, module isolation and lifetime.
+
 ### Opening a binary file
 
 The runtime validates `open(path[, mode])` arguments before any filesystem access.

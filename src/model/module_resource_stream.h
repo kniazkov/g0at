@@ -29,7 +29,7 @@ zip_status_t open_module_resource_control(module_resource_cache_t *cache,
  * explicit close and native operation leases follow the existing ByteStream contract. */
 object_t *wrap_module_resource_control(process_t *process, resource_control_t *control);
 
-/** Internal entry for a future binding (not a language builtin); caller holds the
+/** Internal entry for the language binding; caller holds the
  * execution lock and has a native cleanup/GC call scope. Exact name, no access
  * lookup beyond the supplied module instance. Name bytes must remain valid
  * across the suspended model lock; callers own their native name copy. */
