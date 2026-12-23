@@ -39,6 +39,15 @@ static bool import_requirements_valid(const yyjson_val *requirements, int64_t ab
                 || !goat_json_integer(yyjson_obj_get(slot, "serviceAbi"), &service_abi)
                 || service_abi != abi || !yyjson_equals_str(id, "goat.adapter.v2"))
                 return false;
+            uint32_t result = goat_module_result_tag(yyjson_obj_get(signature, "result"), true);
+            if (result > GOAT_MODULE_NUMERIC_RESULT)
+                return false;
+            const yyjson_val *arguments = yyjson_obj_get(signature, "arguments");
+            if (!yyjson_is_arr(arguments))
+                return false;
+            for (size_t k = 0; k < yyjson_arr_size(arguments); ++k)
+                if (goat_module_scalar_tag(yyjson_arr_get(arguments, k)) == UINT32_MAX)
+                    return false;
         }
     }
     return true;
@@ -172,7 +181,7 @@ goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v2 adapter,
         *native_status = UINT32_MAX;
     if (!result)
         return GOAT_ABI_ARGUMENT;
-    if (!adapter || expected_result > GOAT_MODULE_NUMERIC_RESULT || (count && !arguments))
+    if (!adapter || expected_result > GOAT_MODULE_NULLABLE_STRING || (count && !arguments))
         return GOAT_ABI_ARGUMENT;
 #if SIZE_MAX <= UINT32_MAX
     if (count > SIZE_MAX / sizeof(*arguments))
@@ -190,10 +199,8 @@ goat_module_abi_error goat_module_abi_invoke(goat_module_adapter_v2 adapter,
         *native_status = status;
     if (status != GOAT_MODULE_SUCCESS)
         return GOAT_ABI_CALL_FAILED;
-    bool matching = expected_result == GOAT_MODULE_NUMERIC_RESULT
-                        ? output.tag == GOAT_MODULE_INTEGER || output.tag == GOAT_MODULE_REAL
-                        : output.tag == expected_result;
-    if (!matching || !goat_module_value_valid(&output, readable, state))
+    if (!goat_module_contract_accepts(expected_result, output.tag)
+        || !goat_module_value_valid(&output, readable, state))
         return GOAT_ABI_VALUE;
     *result = output;
     return GOAT_ABI_OK;

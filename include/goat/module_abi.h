@@ -30,8 +30,43 @@ enum {
     GOAT_MODULE_STRING = 3,
     GOAT_MODULE_BOOLEAN = 4,
     GOAT_MODULE_CHARACTER = 5,
-    GOAT_MODULE_NUMERIC_RESULT = 6 ///< Result contract only; no new value-slot tag.
+    GOAT_MODULE_NUMERIC_RESULT = 6, ///< Result contract only; no new value-slot tag.
+    /** @brief Nullable signature contracts; not valid value-slot tags. */
+    GOAT_MODULE_NULLABLE_INTEGER = 7,
+    GOAT_MODULE_NULLABLE_REAL = 8,
+    GOAT_MODULE_NULLABLE_NUMERIC = 9,
+    GOAT_MODULE_NULLABLE_BOOLEAN = 10,
+    GOAT_MODULE_NULLABLE_CHARACTER = 11,
+    GOAT_MODULE_NULLABLE_STRING = 12
 };
+
+/** @brief Matches a concrete value tag against a signature contract.
+ * The nullable and numeric contract tags themselves are never value tags.
+ */
+static inline int goat_module_contract_accepts(uint32_t contract, uint32_t tag) {
+    if (tag > GOAT_MODULE_CHARACTER)
+        return 0;
+    if (contract >= GOAT_MODULE_NULLABLE_INTEGER && contract <= GOAT_MODULE_NULLABLE_STRING
+        && tag == GOAT_MODULE_NULL)
+        return 1;
+    switch (contract) {
+        case GOAT_MODULE_NUMERIC_RESULT:
+        case GOAT_MODULE_NULLABLE_NUMERIC:
+            return tag == GOAT_MODULE_INTEGER || tag == GOAT_MODULE_REAL;
+        case GOAT_MODULE_NULLABLE_INTEGER:
+            return tag == GOAT_MODULE_INTEGER;
+        case GOAT_MODULE_NULLABLE_REAL:
+            return tag == GOAT_MODULE_REAL;
+        case GOAT_MODULE_NULLABLE_BOOLEAN:
+            return tag == GOAT_MODULE_BOOLEAN;
+        case GOAT_MODULE_NULLABLE_CHARACTER:
+            return tag == GOAT_MODULE_CHARACTER;
+        case GOAT_MODULE_NULLABLE_STRING:
+            return tag == GOAT_MODULE_STRING;
+        default:
+            return tag == contract;
+    }
+}
 
 enum {
     GOAT_MODULE_SUCCESS = 0,

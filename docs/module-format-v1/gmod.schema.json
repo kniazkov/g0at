@@ -670,7 +670,13 @@
               "integer",
               "real",
               "character",
-              "string"
+              "string",
+              "nullableInteger",
+              "nullableReal",
+              "nullableNumeric",
+              "nullableBoolean",
+              "nullableCharacter",
+              "nullableString"
             ]
           }
         },
@@ -687,6 +693,59 @@
       "additionalProperties": false
     },
     "signature": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "enum": [
+            "goat.adapter.v1",
+            "goat.adapter.v2"
+          ]
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "null",
+              "boolean",
+              "integer",
+              "real",
+              "character",
+              "string",
+              "nullableInteger",
+              "nullableReal",
+              "nullableNumeric",
+              "nullableBoolean",
+              "nullableCharacter",
+              "nullableString"
+            ]
+          }
+        },
+        "result": {
+          "enum": [
+            "null",
+            "numeric",
+            "boolean",
+            "integer",
+            "real",
+            "character",
+            "string",
+            "nullableInteger",
+            "nullableReal",
+            "nullableNumeric",
+            "nullableBoolean",
+            "nullableCharacter",
+            "nullableString"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "arguments",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "importSignature": {
       "type": "object",
       "properties": {
         "id": {
@@ -833,7 +892,7 @@
           "maximum": 4294967295
         },
         "signature": {
-          "$ref": "#/$defs/signature"
+          "$ref": "#/$defs/importSignature"
         },
         "serviceAbi": {
           "const": 2

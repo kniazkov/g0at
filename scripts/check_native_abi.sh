@@ -222,4 +222,10 @@ compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider
     -o "$output_dir/nullable.exe"
 "$output_dir/nullable.exe"
 ok
+current='module nullable wrappers preserve concrete wire tags'
+compile "$repo_root/test/src/functional/native_abi/module_nullable_adapter.c" \
+    "$repo_root/test/src/functional/native_abi/module_nullable_driver.c" \
+    -o "$output_dir/module-nullable.exe"
+"$output_dir/module-nullable.exe"
+ok
 printf 'Native ABI testing done; total: %d, passed: %d, failed: 0\n' "$passed" "$passed"

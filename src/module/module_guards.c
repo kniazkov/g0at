@@ -40,8 +40,24 @@ uint32_t goat_module_scalar_tag(const yyjson_val *type) {
     return UINT32_MAX;
 }
 
+/** Nullable contracts are permitted only in adapter v2 signatures, never in facts,
+ * literal predicates or the existing cross-module import protocol. */
+static uint32_t argument_contract(const yyjson_val *type, bool v2) {
+    static const char *const nullable[] = {"nullableInteger",
+                                           "nullableReal",
+                                           "nullableNumeric",
+                                           "nullableBoolean",
+                                           "nullableCharacter",
+                                           "nullableString"};
+    if (v2)
+        for (uint32_t i = 0; i < sizeof(nullable) / sizeof(*nullable); ++i)
+            if (is(type, nullable[i]))
+                return GOAT_MODULE_NULLABLE_INTEGER + i;
+    return goat_module_scalar_tag(type);
+}
+
 uint32_t goat_module_result_tag(const yyjson_val *type, bool v2) {
-    return v2 && is(type, "numeric") ? GOAT_MODULE_NUMERIC_RESULT : goat_module_scalar_tag(type);
+    return v2 && is(type, "numeric") ? GOAT_MODULE_NUMERIC_RESULT : argument_contract(type, v2);
 }
 
 static uint32_t number(const yyjson_val *value) {
@@ -269,9 +285,18 @@ bool goat_module_guards_overlap(const yyjson_val *first, const yyjson_val *secon
     if (yyjson_arr_size(a) != yyjson_arr_size(b))
         return false;
     for (size_t i = 0; i < yyjson_arr_size(a); i++) {
-        uint32_t tag = goat_module_scalar_tag(yyjson_arr_get(a, i));
-        if (tag == UINT32_MAX || tag != goat_module_scalar_tag(yyjson_arr_get(b, i))
-            || !witness(first, second, i, tag))
+        uint32_t left = argument_contract(yyjson_arr_get(a, i), true);
+        uint32_t right = argument_contract(yyjson_arr_get(b, i), true);
+        bool found = false;
+        /* Each possible common concrete tag needs its own witness. In particular,
+           null is shared by all nullable contracts, regardless of their value type. */
+        for (uint32_t tag = GOAT_MODULE_NULL; tag <= GOAT_MODULE_CHARACTER; ++tag)
+            if (goat_module_contract_accepts(left, tag) && goat_module_contract_accepts(right, tag)
+                && witness(first, second, i, tag)) {
+                found = true;
+                break;
+            }
+        if (!found)
             return false;
     }
     return true;
@@ -303,8 +328,8 @@ bool goat_module_guards_validate(const yyjson_val *specializations, uint32_t abi
         if (!is(yyjson_obj_get(entry, "symbol"), symbol))
             return false;
         for (size_t j = 0; j < yyjson_arr_size(arguments); j++) {
-            uint32_t tag = goat_module_scalar_tag(yyjson_arr_get(arguments, j));
-            if (tag == UINT32_MAX || tag != goat_module_scalar_tag(yyjson_arr_get(types, j)))
+            uint32_t tag = argument_contract(yyjson_arr_get(arguments, j), v2);
+            if (tag == UINT32_MAX || tag != argument_contract(yyjson_arr_get(types, j), v2))
                 return false;
         }
         const yyjson_val *conditions = yyjson_obj_get(guard, "conditions");
@@ -347,7 +372,9 @@ bool goat_module_guard_matches(const yyjson_val *specialization,
         if (i < argument_count)
             abi = arguments[i];
         scalar value = {.tag = abi.tag};
-        if (abi.reserved || value.tag != goat_module_scalar_tag(yyjson_arr_get(types, i)))
+        if (abi.reserved
+            || !goat_module_contract_accepts(argument_contract(yyjson_arr_get(types, i), true),
+                                             value.tag))
             return false;
         switch (value.tag) {
             case 0:

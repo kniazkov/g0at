@@ -99,6 +99,117 @@ static bool readable(void *state, const void *pointer, size_t length) {
     return false;
 }
 
+/** Entry contracts accept only existing concrete value tags, including canonical null. */
+static void nullable_api_checks(void) {
+    goat_module_string_v1 empty = {0};
+    readable_range ranges[] = {{&empty, sizeof(empty)}, {NULL, 0}};
+    const goat_module_value_v1 present[] = {
+        {GOAT_MODULE_INTEGER, 0, 7},
+        {GOAT_MODULE_REAL, 0, UINT64_C(0x4004000000000000)},
+        {GOAT_MODULE_INTEGER, 0, UINT64_C(9007199254740993)},
+        {GOAT_MODULE_BOOLEAN, 0, 1},
+        {GOAT_MODULE_CHARACTER, 0, 'A'},
+        {GOAT_MODULE_STRING, 0, (uint64_t)(uintptr_t)&empty},
+    };
+    fixture_state state = {0};
+    goat_module_context_v1 context = {&services, &state};
+    const goat_module_value_v1 absent = {GOAT_MODULE_NULL, 0, 0};
+    const goat_module_value_v1 sentinel = {GOAT_MODULE_INTEGER, 0, 777};
+    uint32_t status;
+    for (uint32_t i = 0; i < sizeof(present) / sizeof(*present); ++i) {
+        uint32_t contract = GOAT_MODULE_NULLABLE_INTEGER + i;
+        for (uint32_t tag = 0; tag <= GOAT_MODULE_NULLABLE_STRING + 1; ++tag)
+            assert(goat_module_contract_accepts(contract, tag)
+                   == (tag == GOAT_MODULE_NULL || tag == present[i].tag
+                       || (i == 2 && tag == GOAT_MODULE_REAL)));
+        goat_module_value_v1 result = sentinel;
+        state.output = absent;
+        assert(goat_module_abi_invoke(adapter,
+                                      contract,
+                                      &context,
+                                      1,
+                                      &absent,
+                                      &result,
+                                      readable,
+                                      ranges,
+                                      &status)
+               == GOAT_ABI_OK);
+        assert(!result.tag && !result.payload && !result.reserved);
+        state.output = present[i];
+        assert(goat_module_abi_invoke(adapter,
+                                      contract,
+                                      &context,
+                                      1,
+                                      present + i,
+                                      &result,
+                                      readable,
+                                      ranges,
+                                      &status)
+               == GOAT_ABI_OK);
+        assert(!memcmp(&result, present + i, sizeof(result)));
+        if (i == 2) {
+            state.output = present[1];
+            assert(goat_module_abi_invoke(adapter,
+                                          contract,
+                                          &context,
+                                          1,
+                                          present + 1,
+                                          &result,
+                                          readable,
+                                          ranges,
+                                          &status)
+                   == GOAT_ABI_OK);
+            assert(result.tag == GOAT_MODULE_REAL && result.payload == present[1].payload);
+        }
+        const goat_module_value_v1 invalid[] = {
+            {GOAT_MODULE_NULL, 0, 1},
+            {GOAT_MODULE_NULL, 1, 0},
+            {contract, 0, 0},
+        };
+        for (size_t j = 0; j < sizeof(invalid) / sizeof(*invalid); ++j) {
+            result = sentinel;
+            unsigned before = state.calls;
+            assert(goat_module_abi_invoke(adapter,
+                                          contract,
+                                          &context,
+                                          1,
+                                          invalid + j,
+                                          &result,
+                                          readable,
+                                          ranges,
+                                          &status)
+                   == GOAT_ABI_VALUE);
+            assert(state.calls == before && !memcmp(&result, &sentinel, sizeof(result)));
+            state.output = invalid[j];
+            assert(goat_module_abi_invoke(adapter,
+                                          contract,
+                                          &context,
+                                          1,
+                                          &absent,
+                                          &result,
+                                          readable,
+                                          ranges,
+                                          &status)
+                   == GOAT_ABI_VALUE);
+            assert(state.calls == before + 1 && !memcmp(&result, &sentinel, sizeof(result)));
+        }
+        state.adapter_status = GOAT_MODULE_EXTERNAL_ERROR;
+        state.output = (goat_module_value_v1){GOAT_MODULE_STRING, 0, 1};
+        assert(goat_module_abi_invoke(adapter,
+                                      contract,
+                                      &context,
+                                      1,
+                                      &absent,
+                                      &result,
+                                      readable,
+                                      ranges,
+                                      &status)
+               == GOAT_ABI_CALL_FAILED);
+        assert(!memcmp(&result, &sentinel, sizeof(result)));
+        state.adapter_status = GOAT_MODULE_SUCCESS;
+    }
+}
+
 static void api_checks(void) {
     assert(sizeof(goat_module_value_v1) == 16 && _Alignof(goat_module_value_v1) == 8);
     assert(sizeof(goat_module_string_v1) == 16 && _Alignof(goat_module_string_v1) == 8);
@@ -470,6 +581,7 @@ static void load_fixture(const char *path, size_t descriptor_size) {
 int main(int argc, char **argv) {
     if (argc == 1) {
         api_checks();
+        nullable_api_checks();
         return 0;
     }
     if (!strcmp(argv[1], "load")) {
