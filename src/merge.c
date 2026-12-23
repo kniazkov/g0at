@@ -221,10 +221,10 @@ static int merge_sources(const char *destination, const char **sources, size_t c
                                                 native.payloads[i].name_length,
                                                 native.payloads[i].bytes};
     }
-    module_writer_input_t input = {output,
-                                   goat_module_container_bytecode(containers[0]),
-                                   parts,
-                                   native.count};
+    module_writer_input_t input = {.metadata = output,
+                                   .bytecode = goat_module_container_bytecode(containers[0]),
+                                   .native = parts,
+                                   .native_count = native.count};
     if (module_write_file(destination, &input, NULL, &write_error)) {
         fprintf(stderr,
                 "goat-merge: publication failed (writer %d, JSON %d, ZIP %d).\n",

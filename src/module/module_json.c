@@ -2,6 +2,7 @@
  * @brief Strict descriptor parsing against the frozen module v1 schema.
  */
 #include "module_json_internal.h"
+#include "module_resource_path.h"
 
 #include <goat/module_identity.h>
 #include <stdint.h>
@@ -364,8 +365,16 @@ static bool records_valid(yyjson_val *root, goat_module_json_kind kind) {
                 return false;
         }
     }
-    if (kind == GOAT_MODULE_GMOD)
-        return no_nul(yyjson_obj_get(root, "main"));
+    if (kind == GOAT_MODULE_GMOD) {
+        yyjson_val *resources = yyjson_obj_get(root, "resources");
+        return no_nul(yyjson_obj_get(root, "main")) && (!resources || no_nul(resources));
+    }
+    yyjson_val *resources = yyjson_obj_get(root, "resources");
+    for (size_t i = 0; i < yyjson_arr_size(resources); ++i) {
+        yyjson_val *name = yyjson_obj_get(yyjson_arr_get(resources, i), "name");
+        if (!goat_resource_path(yyjson_get_str(name), yyjson_get_len(name)))
+            return false;
+    }
     yyjson_val *deps = yyjson_obj_get(root, "dependencies");
     for (size_t i = 0; i < yyjson_arr_size(deps); i++) {
         yyjson_val *a = yyjson_arr_get(deps, i);
@@ -445,7 +454,8 @@ normalize(yyjson_doc *doc, goat_module_json_kind kind, goat_module_json_error *e
         if (ok && !yyjson_mut_obj_get(native, "target"))
             ok = yyjson_mut_obj_add_str(copy, native, "target", "host");
     } else if (kind == GOAT_MODULE_METADATA) {
-        const char *empty[] = {"dependencies", "functions", "externals", "native", "producers"};
+        const char *empty[] =
+            {"dependencies", "functions", "externals", "native", "producers", "resources"};
         for (size_t j = 0; j < sizeof(empty) / sizeof(*empty); j++) {
             yyjson_mut_val *v = yyjson_mut_obj_get(root, empty[j]);
             if (v && !yyjson_mut_get_len(v))

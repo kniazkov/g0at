@@ -635,6 +635,7 @@ set(module_cli_cases
   default-auto
   dependency-native-required
   reports
+  resources
   uppercase
   source-collision
   hardlink-output
@@ -1539,7 +1540,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1960 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1961 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

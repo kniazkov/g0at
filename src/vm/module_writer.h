@@ -25,11 +25,16 @@ typedef struct {
     zip_view_t bytes;
 } module_writer_native_t;
 
+/** Borrowed archive record, named by its full UTF-8 resources/ path. */
+typedef module_writer_native_t module_writer_resource_t;
+
 typedef struct {
     const yyjson_doc *metadata;
     zip_view_t bytecode;
     const module_writer_native_t *native;
     size_t native_count;
+    const module_writer_resource_t *resources;
+    size_t resource_count;
 } module_writer_input_t;
 
 typedef struct {

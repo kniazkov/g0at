@@ -67,6 +67,19 @@ bool read_fs_regular_file(const char *path,
                           void **data,
                           size_t *size,
                           fs_error_t *error);
+
+/** Read a bounded regular file beneath an existing absolute directory.
+ * The relative path uses nonempty slash-separated components, with no "." or "..".
+ * Descents are anchored to open directories and reject symbolic links/reparse
+ * points. On success free data with FREE; size excludes a convenience NUL.
+ * Outputs are cleared on failure. Independent calls have no shared state.
+ */
+bool read_fs_relative_regular_file(const char *directory,
+                                   const char *relative,
+                                   size_t limit,
+                                   void **data,
+                                   size_t *size,
+                                   fs_error_t *error);
 char *temporary_fs_directory(fs_error_t *error);
 /** @brief Returns an owned UTF-8 environment value; absence is FS_NOT_FOUND. */
 char *fs_environment(const char *name, fs_error_t *error);

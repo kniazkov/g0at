@@ -19,7 +19,8 @@ typedef enum {
     ZIP_SIZE,
     ZIP_CRC,
     ZIP_DEFLATE,
-    ZIP_HEADER_MISMATCH
+    ZIP_HEADER_MISMATCH,
+    ZIP_NOT_FOUND
 } zip_status_t;
 
 const char *zip_status_string(zip_status_t status);
@@ -72,6 +73,18 @@ zip_status_t zip_archive_read(const zip_archive_t *archive,
                               void *buffer,
                               size_t capacity,
                               size_t *written);
+
+/** Receive borrowed chunks up to 16 KiB, valid only during the callback.
+ * Data is provisional until zip_archive_visit returns ZIP_SUCCESS.
+ */
+typedef void (*zip_chunk_fn)(const void *bytes, size_t size, void *context);
+/** Read and check an entry with fixed-size temporary memory; no output
+ * allocation is proportional to expanded size. Independent reads are safe
+ * with separate callback state while the immutable archive remains alive.
+ * A late size, Deflate or CRC error invalidates all preceding callbacks.
+ */
+zip_status_t
+zip_archive_visit(const zip_archive_t *archive, size_t index, zip_chunk_fn on_chunk, void *context);
 
 /** All envelope metadata is explicit. flags may be 0 or UTF-8 (0x0800);
  * method is 0 (stored) or 8 (Deflate). No automatic stored fallback.

@@ -21,7 +21,8 @@ typedef enum {
     GOAT_CONTAINER_UNDECLARED,
     GOAT_CONTAINER_JSON,
     GOAT_CONTAINER_MAIN_HASH,
-    GOAT_CONTAINER_NATIVE_HASH
+    GOAT_CONTAINER_NATIVE_HASH,
+    GOAT_CONTAINER_RESOURCE_HASH
 } goat_container_status;
 
 typedef struct {
@@ -40,7 +41,8 @@ typedef struct {
 } goat_container_native;
 
 /** Validate the entire .gbin before exposing any contents. Input is borrowed and
- * immutable only during this call; successful result owns the expanded snapshot.
+ * immutable only during this call; successful result owns the bytecode, native
+ * payloads and an immutable compressed snapshot of any resource archive.
  * max_expanded limits the sum of declared uncompressed sizes, before allocation.
  * Use SIZE_MAX for the address-space limit. Failure clears *out; error is optional.
  * No filesystem operations, OS loading, bytecode semantics or graph validation.
@@ -59,7 +61,8 @@ typedef enum {
     GOAT_CONTAINER_CHECK_JSON,
     GOAT_CONTAINER_CHECK_DECLARATIONS,
     GOAT_CONTAINER_CHECK_NATIVE_HASH,
-    GOAT_CONTAINER_CHECK_MAIN_HASH
+    GOAT_CONTAINER_CHECK_MAIN_HASH,
+    GOAT_CONTAINER_CHECK_RESOURCE_HASH
 } goat_container_check;
 
 typedef enum {
@@ -111,9 +114,25 @@ bool goat_module_container_native_at(const goat_module_container *container,
                                      size_t index,
                                      goat_container_native *out);
 
+/** Number of resources backed by a verified compressed archive snapshot.
+ * This is zero for a compiler container produced directly from parts.
+ */
+size_t goat_module_container_resource_count(const goat_module_container *container);
+/** Visit verified resource bytes by exact case-sensitive UTF-8 name. The
+ * callback borrows fixed-size chunks only during the call. Independent visits
+ * can run concurrently with separate callback state; keep container alive.
+ * No filesystem reads occur. An absent name is ZIP_NOT_FOUND.
+ */
+zip_status_t goat_module_container_resource_visit(const goat_module_container *container,
+                                                  zip_view_t name,
+                                                  zip_chunk_fn on_chunk,
+                                                  void *context);
+
 /** Build an owned container directly from compiler output, without ZIP encoding.
- * Metadata, declared payloads, safe names and all hashes are checked exactly as
- * for an archive. Inputs are borrowed only during the call. Bytecode semantics
+ * Metadata, bytecode, native payloads and their hashes are checked as for an
+ * archive. Resource bytes, if declared, are not available through from_parts:
+ * use a verified archive to access them. Inputs are borrowed only during the
+ * call. Bytecode semantics
  * and native descriptors are checked by the VM validation layer afterwards.
  */
 goat_container_status goat_module_container_from_parts(const yyjson_doc *metadata,

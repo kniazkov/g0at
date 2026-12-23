@@ -131,6 +131,7 @@ typedef enum {
     SORT_SPECIALIZATION,
     SORT_DEPENDENCY,
     SORT_PRODUCER,
+    SORT_RESOURCE,
     SORT_VARIANT
 } sort_kind;
 
@@ -150,6 +151,8 @@ static int compare(const void *left, const void *right) {
     const sort_item *a = left, *b = right;
     if (a->kind == SORT_TEXT)
         return text_compare(a->val, b->val);
+    if (a->kind == SORT_RESOURCE)
+        return text_compare(get(a->val, "name"), get(b->val, "name"));
     if (a->kind == SORT_FUNCTION || a->kind == SORT_SPECIALIZATION) {
         const char *key = a->kind == SORT_FUNCTION ? "functionId" : "specializationId";
         int64_t x = number(get(a->val, key)), y = number(get(b->val, key));
@@ -556,6 +559,7 @@ goat_module_json_error goat_module_json_normalize(yyjson_mut_doc *doc, goat_modu
     value *functions = get(root, "functions");
     sort(&ctx, get(root, "dependencies"), SORT_DEPENDENCY, true);
     sort(&ctx, get(root, "producers"), SORT_PRODUCER, true);
+    sort(&ctx, get(root, "resources"), SORT_RESOURCE, true);
     sort(&ctx, functions, SORT_FUNCTION, true);
     size_t i, max;
     value *f;

@@ -5,8 +5,10 @@
 #include "module_sources.h"
 
 #include "lib/memory/allocate.h"
+#include "module/module_resource_path.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static char *copy_text(const char *text) {
@@ -36,6 +38,11 @@ void free_module_sources(module_sources_t *sources) {
         clear_source_includes(&file->includes);
     }
     FREE(sources->files);
+    for (size_t i = 0; i < sources->resource_count; i++) {
+        FREE(sources->resources[i].path);
+        FREE(sources->resources[i].name);
+    }
+    FREE(sources->resources);
     FREE(sources->descriptor_path);
     FREE(sources->base_directory);
     yyjson_doc_free(sources->descriptor);
@@ -164,6 +171,153 @@ static module_sources_status_t add_source(module_sources_t *graph,
     return MODULE_SOURCES_OK;
 }
 
+static int by_folded_name(const void *a, const void *b) {
+    const unsigned char *x = (const unsigned char *)*(char *const *)a;
+    const unsigned char *y = (const unsigned char *)*(char *const *)b;
+    while (*x && goat_resource_fold(*x) == goat_resource_fold(*y)) {
+        x++;
+        y++;
+    }
+    return (int)goat_resource_fold(*x) - (int)goat_resource_fold(*y);
+}
+
+static int by_resource_name(const void *a, const void *b) {
+    return strcmp(((const module_resource_t *)a)->name, ((const module_resource_t *)b)->name);
+}
+
+const module_resource_t *module_resource_find(const module_sources_t *sources, const char *name) {
+    if (!sources || !sources->resource_count || !name)
+        return NULL;
+    module_resource_t key = {.name = (char *)name};
+    return bsearch(&key,
+                   sources->resources,
+                   sources->resource_count,
+                   sizeof(key),
+                   by_resource_name);
+}
+
+static module_sources_status_t scan_resources(module_sources_t *graph,
+                                              const char *directory,
+                                              const char *prefix,
+                                              size_t depth,
+                                              size_t limit,
+                                              size_t *capacity,
+                                              module_sources_error_t *error) {
+    fs_error_t *fs = error ? &error->filesystem : NULL;
+    fs_entries_t entries = {0};
+    if (depth >= 128)
+        return fail(error,
+                    MODULE_SOURCES_LIMIT,
+                    directory,
+                    NULL,
+                    "resource nesting limit exceeded");
+    if (!list_fs_directory(directory, &entries, fs))
+        return fail(error, MODULE_SOURCES_IO, directory, NULL, "cannot list resources");
+    if (entries.count > 1)
+        qsort(entries.names, entries.count, sizeof(*entries.names), by_folded_name);
+    module_sources_status_t status = MODULE_SOURCES_OK;
+    for (size_t i = 0; i < entries.count && !status; i++) {
+        const char *entry = entries.names[i];
+        if (!goat_resource_component(entry, strlen(entry))
+            || (i && !by_folded_name(&entries.names[i - 1], &entries.names[i]))) {
+            status = fail(error,
+                          MODULE_SOURCES_ARGUMENT,
+                          directory,
+                          NULL,
+                          "invalid or conflicting resource name");
+            break;
+        }
+        char *path = join_fs_path(directory, entry, fs);
+        char *name = prefix ? join_fs_path(prefix, entry, fs) : copy_text(entry);
+        fs_info_t info;
+        if (!path || !name || !inspect_fs_path(path, false, &info, fs)) {
+            status = fail(error, MODULE_SOURCES_IO, path, NULL, "cannot inspect resource");
+        } else if (info.kind == FS_DIRECTORY) {
+            status = scan_resources(graph, path, name, depth + 1, limit, capacity, error);
+        } else if (info.kind == FS_LINK) {
+            status =
+                fail(error, MODULE_SOURCES_ARGUMENT, path, NULL, "resource links are not allowed");
+        } else if (info.kind == FS_FILE) {
+            if (graph->resource_count >= limit) {
+                status =
+                    fail(error, MODULE_SOURCES_LIMIT, path, NULL, "resource file limit exceeded");
+            } else {
+                if (graph->resource_count == *capacity) {
+                    size_t next = *capacity > limit / 2 ? limit : (*capacity ? *capacity * 2 : 16);
+                    module_resource_t *items =
+                        ALLOC(allocation_size_multiply(next, sizeof(*items)));
+                    if (graph->resource_count)
+                        memcpy(items, graph->resources, graph->resource_count * sizeof(*items));
+                    FREE(graph->resources);
+                    graph->resources = items;
+                    *capacity = next;
+                }
+                graph->resources[graph->resource_count++] = (module_resource_t){path, name};
+                path = name = NULL;
+            }
+        }
+        FREE(path);
+        FREE(name);
+    }
+    clear_fs_entries(&entries);
+    return status;
+}
+
+static module_sources_status_t index_resources(module_sources_t *graph,
+                                               const char *root,
+                                               size_t length,
+                                               size_t limit,
+                                               module_sources_error_t *error) {
+    fs_error_t *fs = error ? &error->filesystem : NULL;
+    if (!validate_fs_path(root, length, fs))
+        return fail(error,
+                    MODULE_SOURCES_ARGUMENT,
+                    graph->descriptor_path,
+                    NULL,
+                    "invalid resources path");
+    char *directory = copy_text(graph->base_directory);
+    module_sources_status_t status = MODULE_SOURCES_OK;
+    /* Inspect every component without following links, including the root itself. */
+    for (const char *p = root;;) {
+        const char *end = strchr(p, '/');
+        size_t count = end ? (size_t)(end - p) : strlen(p);
+        if (!goat_resource_component(p, count)) {
+            status = fail(error,
+                          MODULE_SOURCES_ARGUMENT,
+                          graph->descriptor_path,
+                          NULL,
+                          "resources must name a portable relative directory");
+            break;
+        }
+        char *component = ALLOC(count + 1);
+        memcpy(component, p, count);
+        component[count] = 0;
+        char *path = join_fs_path(directory, component, fs);
+        FREE(component);
+        FREE(directory);
+        directory = path;
+        fs_info_t info;
+        if (!path || !inspect_fs_path(path, false, &info, fs) || info.kind != FS_DIRECTORY) {
+            status = fail(error,
+                          MODULE_SOURCES_IO,
+                          path,
+                          NULL,
+                          "resources root must be a directory without links");
+            break;
+        }
+        if (!end)
+            break;
+        p = end + 1;
+    }
+    size_t capacity = 0;
+    if (!status)
+        status = scan_resources(graph, directory, NULL, 0, limit, &capacity, error);
+    FREE(directory);
+    if (!status && graph->resource_count > 1)
+        qsort(graph->resources, graph->resource_count, sizeof(*graph->resources), by_resource_name);
+    return status;
+}
+
 module_sources_status_t module_sources_read(const char *input,
                                             bool descriptor,
                                             const module_sources_options_t *options,
@@ -208,6 +362,16 @@ module_sources_status_t module_sources_read(const char *input,
                           NULL,
                           goat_module_json_error_string(json));
             goto done;
+        }
+        yyjson_val *resources = yyjson_obj_get(yyjson_doc_get_root(graph->descriptor), "resources");
+        if (resources) {
+            status = index_resources(graph,
+                                     yyjson_get_str(resources),
+                                     yyjson_get_len(resources),
+                                     limits.max_files,
+                                     error);
+            if (status)
+                goto done;
         }
         const char *main =
             yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(graph->descriptor), "main"));

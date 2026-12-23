@@ -71,6 +71,7 @@ static const char *const container_checks[] = {
     [GOAT_CONTAINER_CHECK_DECLARATIONS] = "declarations",
     [GOAT_CONTAINER_CHECK_NATIVE_HASH] = "native_hash",
     [GOAT_CONTAINER_CHECK_MAIN_HASH] = "main_hash",
+    [GOAT_CONTAINER_CHECK_RESOURCE_HASH] = "resource_hash",
 };
 
 static const char *validation_code(const module_validation_diagnostic_t *v) {
@@ -100,6 +101,8 @@ static const char *validation_code(const module_validation_diagnostic_t *v) {
             return "MAIN_HASH_MISMATCH";
         case GOAT_CONTAINER_NATIVE_HASH:
             return "NATIVE_HASH_MISMATCH";
+        case GOAT_CONTAINER_RESOURCE_HASH:
+            return "RESOURCE_HASH_MISMATCH";
         default:
             return "CONTAINER_INVALID";
     }

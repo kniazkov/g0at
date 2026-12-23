@@ -14,7 +14,7 @@ the existing real compiler wrapper `native_toolchain_testing`.
 ## Old checks → CTest IDs
 
 Every suffix below has prefix `integration.module_cli.` and label
-`module-cli-migration`. The suite has **67 independently selectable IDs**.
+`module-cli-migration`. The suite has **68 independently selectable IDs**.
 Dependent state transitions remain together (for example byte-deterministic
 replacement and dependency search precedence); independent invalid parameters
 and raw-bytecode launch modes have distinct IDs.

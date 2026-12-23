@@ -26,7 +26,8 @@ enum {
     UNDECLARED,
     JSON,
     MAIN_HASH,
-    NATIVE_HASH
+    NATIVE_HASH,
+    RESOURCE_HASH
 };
 
 typedef struct {
@@ -209,7 +210,7 @@ static yyjson_val *check(scenario_run_t *r,
     scenario_command_result_t result = scenario_command_capture(r, &options);
     c->count++;
     scenario_require(r,
-                     result.exit_code >= 0 && result.exit_code < 14
+                     result.exit_code >= 0 && result.exit_code <= RESOURCE_HASH
                          && (allowed & (1u << (unsigned)result.exit_code)),
                      "unexpected container exit status");
     if (zip_error >= 0) {
@@ -437,6 +438,83 @@ static void native_and_limits(scenario_run_t *r, configuration_t *c) {
         patch(r, b, x.local_offset + 14, 0, 4);
         check(r, c, b, 1u << ZIP, NULL, 9);
     }
+}
+
+static void resource_hashes(scenario_run_t *r, configuration_t *c) {
+    const size_t size = 18 * 1024 * 1024;
+    unsigned char *payload = owned(r, malloc(size));
+    memset(payload, 'A', size);
+    payload[size - 1] = 'Z';
+    char digest[65], zero_digest[65];
+    format_binary_sha256(payload, size, digest);
+    format_binary_sha256("", 0, zero_digest);
+    yyjson_mut_doc *d = clone(r, c->base);
+    yyjson_mut_val *resources = yyjson_mut_arr(d);
+    set(r, d, yyjson_mut_doc_get_root(d), "resources", resources);
+    const char *names[] = {"unused/tail.bin", "empty", "large.bin"};
+    const char *digests[] = {digest, zero_digest, digest};
+    format_zip_entry_t entries[5];
+    for (size_t i = 0; i < 3; ++i) {
+        yyjson_mut_val *resource = yyjson_mut_obj(d);
+        str(r, d, resource, "name", names[i]);
+        str(r, d, resource, "hash", digests[i]);
+        scenario_require(r, yyjson_mut_arr_append(resources, resource), "resource metadata");
+    }
+    hash(r, c, d, c->bytecode);
+    parts(r, d, c->bytecode, entries, 8);
+    entries[2] = entry("resources/unused/tail.bin", payload, size, 8);
+    entries[3] = entry("resources/empty", "", 0, 0);
+    entries[4] = entry("resources/large.bin", payload, size, 8);
+    bytes_t good = pack(r, entries, 5, false, NULL, 0);
+    expect(r, c, good, OK);
+
+    const char *path = language_join(r,
+                                     scenario_work_directory(scenario_run_context(r)),
+                                     "resource-snapshot.gbin");
+    language_write(r, path, good.data, good.size);
+    const char *args[] = {c->exe, "snapshot", path, names[0], NULL};
+    child_options_t options = {.executable = c->exe, .arguments = args};
+    scenario_command_result_t result = scenario_command_capture(r, &options);
+    char expected[128];
+    snprintf(expected, sizeof(expected), "3/%zu/%s", size, digest);
+    scenario_require(r,
+                     !result.exit_code && strstr(result.out, expected),
+                     "snapshot after archive replacement");
+    c->count++;
+
+    expect(r, c, pack(r, entries, 4, false, NULL, 0), UNDECLARED);
+    format_zip_entry_t changed[6];
+    memcpy(changed, entries, sizeof(entries));
+    changed[5] = entry("resources/not-declared", "", 0, 0);
+    expect(r, c, pack(r, changed, 6, false, NULL, 0), UNDECLARED);
+    changed[5] = entries[3];
+    expect(r, c, pack(r, changed, 6, false, NULL, 0), DUPLICATE);
+
+    bytes_t bad_crc = copy(r, good.data, good.size);
+    format_zip_info_t info;
+    char zip_error[128];
+    scenario_require(
+        r,
+        format_zip_inspect(bad_crc.data, bad_crc.size, 4, &info, zip_error, sizeof(zip_error)),
+        "locate resource CRC");
+    scenario_require(
+        r,
+        format_bytes_patch_le(bad_crc.data, bad_crc.size, info.local_offset + 14, info.crc ^ 1, 4)
+            && format_bytes_patch_le(bad_crc.data,
+                                     bad_crc.size,
+                                     info.central_offset + 16,
+                                     info.crc ^ 1,
+                                     4),
+        "corrupt both resource CRC fields");
+    expect(r, c, bad_crc, ZIP);
+
+    // Repack with a corrected ZIP CRC. The first resource differs only in the
+    // last block; its manifest still contains the original SHA-256.
+    unsigned char *bad = owned(r, malloc(size));
+    memcpy(bad, payload, size);
+    bad[size - 1] = 'X';
+    entries[2] = entry("resources/unused/tail.bin", bad, size, 8);
+    expect(r, c, pack(r, entries, 5, false, NULL, 0), RESOURCE_HASH);
 }
 
 static void metadata_paths_types(scenario_run_t *r, configuration_t *c) {
@@ -711,6 +789,7 @@ static void body(scenario_run_t *r, void *user) {
     c->bytecode = read_file(r, c->vectors, "empty.bytecode.bin");
     positive(r, c);
     native_and_limits(r, c);
+    resource_hashes(r, c);
     metadata_paths_types(r, c);
     structural(r, c);
     damage(r, c);

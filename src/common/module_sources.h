@@ -23,11 +23,18 @@ typedef struct {
     size_t *targets;
 } module_source_t;
 
+/** Build-only path and exact portable name; no resource bytes are opened here. */
+typedef struct {
+    char *path, *name;
+} module_resource_t;
+
 typedef struct {
     char *descriptor_path, *base_directory;
     yyjson_doc *descriptor; /**< Normalized complete .gmod; NULL for direct source. */
     module_source_t *files;
     size_t count;
+    module_resource_t *resources;
+    size_t resource_count;
 } module_sources_t;
 
 typedef enum {
@@ -64,5 +71,7 @@ module_sources_status_t module_sources_read(const char *input,
                                             const module_sources_options_t *options,
                                             module_sources_t **out,
                                             module_sources_error_t *error);
+/** Lookup is exact and case sensitive even on Windows; the result is borrowed. */
+const module_resource_t *module_resource_find(const module_sources_t *sources, const char *name);
 void free_module_sources(module_sources_t *sources);
 void clear_module_sources_error(module_sources_error_t *error);

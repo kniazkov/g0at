@@ -125,6 +125,10 @@ static int symbol_compare(yyjson_mut_val *a, yyjson_mut_val *b) {
     return string_compare(GET(a, "symbol"), GET(b, "symbol"));
 }
 
+static int resource_compare(yyjson_mut_val *a, yyjson_mut_val *b) {
+    return string_compare(GET(a, "name"), GET(b, "name"));
+}
+
 static int library_compare(yyjson_mut_val *a, yyjson_mut_val *b) {
     return string_compare(GET(a, "library"), GET(b, "library"));
 }
@@ -576,6 +580,9 @@ bool format_metadata_normalize(yyjson_mut_doc *doc,
                 REQUIRE(identifier(GET(ref, "module")) && identifier(GET(ref, "version")),
                         "reserved identifier");
         }
+        yyjson_mut_val *resources = GET(v, "resources");
+        REQUIRE(distinct(resources, resource_compare), "duplicate resource name");
+        sort(resources, resource_compare);
         yyjson_mut_val *native = GET(v, "native");
         /* A missing functions field still imposes an empty function-id set. */
         yyjson_mut_val *arities = functions ? functions : yyjson_mut_arr(doc);
@@ -595,8 +602,8 @@ bool format_metadata_normalize(yyjson_mut_doc *doc,
             return false;
     }
     const char *empty_fields[] =
-        {"authors", "producers", "dependencies", "functions", "externals", "native"};
-    for (size_t j = 0; j < 6; ++j) {
+        {"authors", "producers", "dependencies", "functions", "externals", "native", "resources"};
+    for (size_t j = 0; j < sizeof(empty_fields) / sizeof(*empty_fields); ++j) {
         yyjson_mut_val *field = GET(v, empty_fields[j]);
         if (field
             && ((yyjson_mut_is_arr(field) && !yyjson_mut_arr_size(field))
@@ -628,8 +635,9 @@ char *format_metadata_main_bytes(yyjson_mut_val *metadata,
                             "files",
                             "dependencies",
                             "functions",
-                            "externals"};
-    for (size_t i = 0; i < 9; ++i) {
+                            "externals",
+                            "resources"};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
         yyjson_mut_val *value = GET(copy, fields[i]);
         if (value)
             yyjson_mut_obj_add_val(doc, projection, fields[i], yyjson_mut_val_mut_copy(doc, value));

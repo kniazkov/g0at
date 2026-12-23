@@ -1194,6 +1194,173 @@ static void reports(suite_t *s) {
     equal(r, "report preserves source", before, read_bytes(r, source_path));
 }
 
+static const char *repack_resources(suite_t *s,
+                                    archive_t original,
+                                    const char *output,
+                                    bool wrong_spelling,
+                                    bool omit_resource,
+                                    bool wrong_digest) {
+    scenario_run_t *r = s->r;
+    format_zip_info_t info;
+    char error[256];
+    REQUIRE(format_zip_inspect(original.zip.data,
+                               original.zip.size,
+                               SIZE_MAX,
+                               &info,
+                               error,
+                               sizeof(error)));
+    size_t count = info.count, used = 0;
+    format_zip_entry_t *entries = calloc(count, sizeof(*entries));
+    REQUIRE(entries);
+    scenario_defer(r, free_plain, entries);
+    for (size_t i = count; i; --i) {
+        REQUIRE(format_zip_inspect(original.zip.data,
+                                   original.zip.size,
+                                   i - 1,
+                                   &info,
+                                   error,
+                                   sizeof(error)));
+        const char *name = string(r, "%.*s", (int)info.name_size, info.name);
+        bool text = !strcmp(name, "resources/ui/title.txt");
+        if (text && omit_resource)
+            continue;
+        bytes_t bytes = member(r, original.zip, name);
+        if (text && wrong_spelling)
+            name = "resources/ui/Title.txt";
+        if (text && wrong_digest)
+            bytes = (bytes_t){"GoaT", 4};
+        // Reverse the entries and store all formerly deflated contents.
+        format_zip_entry_init(entries + used++, name, bytes.data, bytes.size, false);
+    }
+    size_t size;
+    void *result = format_zip_build(entries, used, NULL, 0, false, &size, error, sizeof(error));
+    REQUIRE(result);
+    scenario_defer(r, free_plain, result);
+    return put(r, path(s, output), (bytes_t){result, size});
+}
+
+static void resources(suite_t *s) {
+    scenario_run_t *r = s->r;
+    project_t a =
+        project(s, "first", "resources-test", "default-auto", ",\"resources\":\"assets\"");
+    project_t b = project(s, "second", "resources-test", "default-auto", ",\"resources\":\"data\"");
+    static const unsigned char binary[] = {0, 0xff, 0x80};
+    const char *title_a = text_file(r, language_join(r, a.dir, "assets/ui/title.txt"), "Goat");
+    text_file(r, language_join(r, a.dir, "assets/empty"), "");
+    put(r, language_join(r, a.dir, "assets/nested/a.bin"), (bytes_t){binary, sizeof(binary)});
+    put(r, language_join(r, b.dir, "data/nested/a.bin"), (bytes_t){binary, sizeof(binary)});
+    text_file(r, language_join(r, b.dir, "data/empty"), "");
+    const char *title_b = text_file(r, language_join(r, b.dir, "data/ui/title.txt"), "Goat");
+    build(s, a, NULL, "off", false, NULL);
+    build(s, b, NULL, "off", false, NULL);
+    archive_t original = archive(r, a.binary), copy = archive(r, b.binary);
+    const char *hash = field(r, original.metadata, "mainHash");
+    REQUIRE(!strcmp(hash, field(r, copy.metadata, "mainHash")));
+    // A drive-relative parent such as D: must not jump into the current
+    // resource directory when checking the ancestors of an outside output.
+    invoke(s,
+           ARGS("build", a.descriptor, "--native", "off"),
+           "",
+           false,
+           NULL,
+           language_join(r, a.dir, "assets/ui"));
+    REQUIRE(!strcmp(hash, field(r, archive(r, a.binary).metadata, "mainHash")));
+    yyjson_val *items = yyjson_obj_get(original.metadata, "resources");
+    REQUIRE(yyjson_arr_size(items) == 3);
+    const char *names[] = {"empty", "nested/a.bin", "ui/title.txt"};
+    const char *digests[] = {
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "f742b965f156c10374bc23aea96e3a8aff8facd6fc079defeaa30219ad86f211",
+        "ac68bd931568ef75452d7594f2facc95011231b637ca848b2135b6b5aeb66c52",
+    };
+    for (size_t i = 0; i < 3; ++i) {
+        yyjson_val *item = yyjson_arr_get(items, i);
+        REQUIRE(!strcmp(field(r, item, "name"), names[i]));
+        REQUIRE(!strcmp(field(r, item, "hash"), digests[i]));
+    }
+    REQUIRE(member(r, original.zip, "resources/empty").size == 0);
+    equal(r,
+          "binary resource",
+          (bytes_t){binary, sizeof(binary)},
+          member(r, original.zip, "resources/nested/a.bin"));
+    equal(r,
+          "text resource",
+          (bytes_t){"Goat", 4},
+          member(r, original.zip, "resources/ui/title.txt"));
+    equal(r,
+          "resource path independent metadata",
+          member(r, original.zip, "module.json"),
+          member(r, copy.zip, "module.json"));
+
+    invoke(s,
+           ARGS("build", a.descriptor, "--native", "required", "--cc", s->c->cc),
+           "",
+           false,
+           NULL,
+           NULL);
+    archive_t native = archive(r, a.binary);
+    REQUIRE(!strcmp(hash, field(r, native.metadata, "mainHash")));
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(native.metadata, "native")) == 1);
+    equal(r,
+          "native build keeps resource bytes",
+          (bytes_t){binary, sizeof(binary)},
+          member(r, native.zip, "resources/nested/a.bin"));
+    run_binary(s, a.binary, "required", "3\n");
+
+    const char *stored = repack_resources(s, original, "stored.gbin", false, false, false);
+    REQUIRE(!strcmp(hash, field(r, archive(r, stored).metadata, "mainHash")));
+    run_binary(s, stored, "off", "3\n");
+    run_binary(s, a.binary, "off", "3\n");
+    const char *wrong_case = repack_resources(s, original, "wrong-case.gbin", true, false, false);
+    const char *missing =
+        repack_resources(s, original, "missing-resource.gbin", false, true, false);
+    invoke(s, ARGS(wrong_case, "--native", "off"), "", true, NULL, NULL);
+    invoke(s, ARGS(missing, "--native", "off"), "", true, NULL, NULL);
+    // This program never opens its resources. Its top-level println must not
+    // run when the ZIP CRC is correct but an unused resource SHA-256 is stale.
+    const char *wrong_digest =
+        repack_resources(s, original, "stale-digest.gbin", false, false, true);
+    invoke(s, ARGS(wrong_digest, "--native", "off"), "", true, NULL, NULL);
+
+    build(s, a, language_join(r, a.dir, "assets/build"), "off", true, NULL);
+    REQUIRE(!exists(r, language_join(r, a.dir, "assets/build")));
+    equal(r, "preserved resource source", (bytes_t){"Goat", 4}, read_bytes(r, title_a));
+
+    text_file(r, title_b, "goat");
+    build(s, b, NULL, "off", false, NULL);
+    REQUIRE(strcmp(hash, field(r, archive(r, b.binary).metadata, "mainHash")));
+    text_file(r, title_b, "Goat");
+    const char *added = text_file(r, language_join(r, b.dir, "data/added"), "only another name");
+    build(s, b, NULL, "off", false, NULL);
+    REQUIRE(strcmp(hash, field(r, archive(r, b.binary).metadata, "mainHash")));
+    REQUIRE(remove_fs_entry(added, NULL));
+    REQUIRE(remove_fs_entry(title_b, NULL));
+    build(s, b, NULL, "off", false, NULL);
+    const char *removed = field(r, archive(r, b.binary).metadata, "mainHash");
+    REQUIRE(strcmp(hash, removed));
+    text_file(r, language_join(r, b.dir, "data/ui/renamed.txt"), "Goat");
+    build(s, b, NULL, "off", false, NULL);
+    const char *renamed = field(r, archive(r, b.binary).metadata, "mainHash");
+    REQUIRE(strcmp(hash, renamed) && strcmp(removed, renamed));
+
+    project_t old = project(s, "legacy-resources", "resources-test", "default-auto", NULL);
+    build(s, old, NULL, "off", false, NULL);
+    archive_t legacy = archive(r, old.binary);
+    REQUIRE(!yyjson_obj_get(legacy.metadata, "resources"));
+    project_t empty = project(s,
+                              "empty-resources",
+                              "resources-test",
+                              "default-auto",
+                              ",\"resources\":\"assets\"");
+    directory(r, language_join(r, empty.dir, "assets"));
+    build(s, empty, NULL, "off", false, NULL);
+    archive_t empty_module = archive(r, empty.binary);
+    REQUIRE(!yyjson_obj_get(empty_module.metadata, "resources"));
+    REQUIRE(!strcmp(field(r, legacy.metadata, "mainHash"),
+                    field(r, empty_module.metadata, "mainHash")));
+    run_binary(s, old.binary, "off", "3\n");
+}
+
 static void uppercase(suite_t *s) {
     scenario_run_t *r = s->r;
     project_t p = default_auto(s);
@@ -1357,6 +1524,8 @@ static void body(scenario_run_t *r, void *user) {
         dependency_native(&s);
     else if (!strcmp(kind, "reports"))
         reports(&s);
+    else if (!strcmp(kind, "resources"))
+        resources(&s);
     else if (!strcmp(kind, "uppercase"))
         uppercase(&s);
     else if (!strcmp(kind, "source-collision"))
@@ -1426,6 +1595,7 @@ int main(int argc, char **argv) {
                                    "default-auto",
                                    "dependency-native-required",
                                    "reports",
+                                   "resources",
                                    "uppercase",
                                    "source-collision",
                                    "hardlink-output",

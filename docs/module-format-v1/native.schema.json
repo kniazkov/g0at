@@ -870,6 +870,24 @@
         "slots"
       ],
       "additionalProperties": false
+    },
+    "resource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "name",
+        "hash"
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -426,6 +426,74 @@ static void body(scenario_run_t *r, void *user) {
                      "deep cycle closes");
     put(r, main, "exit(4); println(\"MUST NOT RUN\"); if(false){include \"a.goat\";}");
     count(r, RUN(desc, 0), 2);
+    const char *resource_desc = PATH("resource-project/test.gmod");
+    put(r, PATH("resource-project/main.goat"), "println(1);");
+    yyjson_mut_val *resource_config = descriptor(r, c, resource_desc, "main.goat");
+    scenario_require(r,
+                     !yyjson_arr_size(get(RUN(resource_desc, 0), "resources")),
+                     "legacy descriptor has no resources");
+    const char *resource_root = PATH("resource-project/assets");
+    language_directory(r, resource_root);
+    yyjson_mut_obj_add_str(c->doc, resource_config, "resources", "assets");
+    write_json(r, resource_desc, resource_config);
+    scenario_require(r,
+                     !yyjson_arr_size(get(RUN(resource_desc, 0), "resources")),
+                     "empty resource directory has no entries");
+    static const unsigned char binary[] = {0, 0xff, 0x80};
+    putn(r, PATH("resource-project/assets/fonts/Bold.ttf"), binary, sizeof(binary));
+    put(r, PATH("resource-project/assets/locales/ru/messages.json"), "{}");
+    put(r,
+        PATH("resource-project/assets/locales/ru/\xd1\x88\xd1\x80\xd0\xb8\xd1\x84\xd1\x82.txt"),
+        "font");
+    v = execute(r, c, resource_desc, true, 0, resource_root, NULL, NULL, NULL);
+    yyjson_val *resources = get(v, "resources");
+    scenario_require(
+        r,
+        yyjson_get_bool(get(v, "exactResourceLookup")) && yyjson_arr_size(resources) == 3
+            && !strcmp(yyjson_get_str(yyjson_arr_get(resources, 0)), "fonts/Bold.ttf")
+            && !strcmp(yyjson_get_str(yyjson_arr_get(resources, 1)), "locales/ru/messages.json")
+            && !strcmp(yyjson_get_str(yyjson_arr_get(resources, 2)),
+                       "locales/ru/\xd1\x88\xd1\x80\xd0\xb8\xd1\x84\xd1\x82.txt"),
+        "portable exact names, stable order and unrelated cwd");
+    const char *bad[] = {"/assets", "assets\\fonts", "assets/../assets", "C:/assets", "assets/"};
+    for (size_t i = 0; i < N(bad); i++) {
+        yyjson_mut_obj_put(resource_config,
+                           yyjson_mut_str(c->doc, "resources"),
+                           yyjson_mut_str(c->doc, bad[i]));
+        write_json(r, resource_desc, resource_config);
+        RUN(resource_desc, 1);
+    }
+    yyjson_mut_obj_put(resource_config,
+                       yyjson_mut_str(c->doc, "resources"),
+                       yyjson_mut_str(c->doc, "missing"));
+    write_json(r, resource_desc, resource_config);
+    RUN(resource_desc, 2);
+    yyjson_mut_obj_put(resource_config,
+                       yyjson_mut_str(c->doc, "resources"),
+                       yyjson_mut_str(c->doc, "assets"));
+    write_json(r, resource_desc, resource_config);
+#ifndef _WIN32
+    put(r, PATH("resource-project/assets/fonts/bold.ttf"), "duplicate portable key");
+    RUN(resource_desc, 1);
+    fs_error_t error = {0};
+    scenario_require(r,
+                     remove_fs_entry(PATH("resource-project/assets/fonts/bold.ttf"), &error),
+                     "remove duplicate fixture");
+    clear_fs_error(&error);
+    scenario_require(r,
+                     symlink("../main.goat", PATH("resource-project/assets/link")) == 0,
+                     "resource link fixture");
+    RUN(resource_desc, 1);
+    /* A link at an intermediate component must be rejected before enumeration. */
+    scenario_require(r,
+                     symlink("assets", PATH("resource-project/linked-assets")) == 0,
+                     "resource root link fixture");
+    yyjson_mut_obj_put(resource_config,
+                       yyjson_mut_str(c->doc, "resources"),
+                       yyjson_mut_str(c->doc, "linked-assets/fonts"));
+    write_json(r, resource_desc, resource_config);
+    RUN(resource_desc, 2);
+#endif
     printf("%zu source graph fixtures passed\n", c->count);
 }
 

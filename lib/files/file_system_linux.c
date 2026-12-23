@@ -73,24 +73,12 @@ char *canonical_fs_path(const char *path, fs_error_t *error) {
     return out;
 }
 
-bool read_fs_regular_file(const char *path,
-                          size_t limit,
-                          void **data,
-                          size_t *size,
-                          fs_error_t *error) {
-    if (data)
-        *data = NULL;
-    if (size)
-        *size = 0;
-    if (!data || !size || limit == SIZE_MAX)
-        return fs_fail(error, FS_INVALID, EINVAL, "regular file output/limit", path);
-    if (!fs_valid(path, error))
-        return false;
-    /* O_NONBLOCK prevents waiting for a writer if a regular path is replaced by
-     * a FIFO. Only the opened descriptor's type authorizes any read. */
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0)
-        return fs_native_error(error, "open regular file", path);
+static bool read_regular_fd(int fd,
+                            const char *path,
+                            size_t limit,
+                            void **data,
+                            size_t *size,
+                            fs_error_t *error) {
     struct stat info;
     bool ok = !fstat(fd, &info);
     if (!ok)
@@ -110,6 +98,64 @@ bool read_fs_regular_file(const char *path,
         return false;
     }
     return fs_read_regular_stream(file, path, limit, data, size, error);
+}
+
+bool read_fs_regular_file(const char *path,
+                          size_t limit,
+                          void **data,
+                          size_t *size,
+                          fs_error_t *error) {
+    if (data)
+        *data = NULL;
+    if (size)
+        *size = 0;
+    if (!data || !size || limit == SIZE_MAX)
+        return fs_fail(error, FS_INVALID, EINVAL, "regular file output/limit", path);
+    if (!fs_valid(path, error))
+        return false;
+    /* O_NONBLOCK prevents waiting for a writer if a regular path is replaced by
+     * a FIFO. Only the opened descriptor's type authorizes any read. */
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return fs_native_error(error, "open regular file", path);
+    return read_regular_fd(fd, path, limit, data, size, error);
+}
+
+bool read_fs_relative_regular_file(const char *directory,
+                                   const char *relative,
+                                   size_t limit,
+                                   void **data,
+                                   size_t *size,
+                                   fs_error_t *error) {
+    if (data)
+        *data = NULL;
+    if (size)
+        *size = 0;
+    if (!data || !size || limit == SIZE_MAX)
+        return fs_fail(error, FS_INVALID, EINVAL, "regular file output/limit", relative);
+    if (!fs_valid(directory, error) || !fs_valid_relative(relative, error))
+        return false;
+    int parent = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (parent < 0)
+        return fs_native_error(error, "open resource anchor", directory);
+    char *path = ALLOC(strlen(relative) + 1);
+    strcpy(path, relative);
+    for (char *name = path;;) {
+        char *end = strchr(name, '/');
+        if (end)
+            *end = 0;
+        int flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | (end ? O_DIRECTORY : O_NONBLOCK);
+        int child = openat(parent, name, flags);
+        if (child < 0)
+            fs_native_error(error, "open resource component", relative);
+        close(parent);
+        if (child < 0 || !end) {
+            FREE(path);
+            return child >= 0 && read_regular_fd(child, relative, limit, data, size, error);
+        }
+        parent = child;
+        name = end + 1;
+    }
 }
 
 char *fs_environment(const char *name, fs_error_t *error) {

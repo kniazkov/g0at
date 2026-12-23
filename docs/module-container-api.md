@@ -34,9 +34,12 @@ MEMORY и LIMIT — ошибки загрузки, а не отсутствие 
   16 с подписью 0x08074b50; CRC и оба размера совпадают с central.
 - Все имена уникальны также после ASCII case folding. Разрешены только
   `module.json`, `bytecode.bin`, необязательный пустой `native/` и плоские native
-  пути по схеме. NUL, backslash, абсолютные пути, `..`, ADS, вложенные каталоги,
+  пути по схеме, а также обычные файлы `resources/<имя>`, где имя может
+  содержать вложенные компоненты. NUL, backslash, абсолютные пути, `..`, ADS,
   недопустимые символы и зарезервированные DOS stems (con/prn/aux/nul/com0..9/
   lpt0..9) запрещены. Ничего не исправляется и не нормализуется как путь.
+  Ветви каталогов ресурсов, различающиеся только регистром ASCII, и коллизии
+  файл/каталог запрещены. UTF-8-флаг обязателен для имён не из ASCII.
 - Только обычные файлы и каталог native/. Проверяются Unix type bits даже при
   чужом made-by; запрещены ссылки, устройства, сокеты, FIFO, DOS volume/device и
   Windows reparse attributes. Unix link extras отвергаются. Extras должны быть
@@ -48,7 +51,14 @@ MEMORY и LIMIT — ошибки загрузки, а не отсутствие 
   формата или compression ratio нет. Слишком большой объём не обрезается.
 
 Затем строго читается module.json и проверяется точное соответствие native-файлов
-объявленным library paths: каждый присутствует ровно один раз, посторонних нет.
+объявленным library paths и путей ресурсов списку `resources`: каждый
+присутствует ровно один раз, посторонних нет. Список ресурсов содержит точные
+относительные имена и SHA-256 исходных байтов. В #1125 загрузчик проверяет
+соответствие имён и обычный CRC ZIP. С #1126 до исполнения также
+проверяется SHA-256 всех распакованных ресурсов ограниченными блоками.
+Владеющий сжатый снимок не зависит от дальнейшего состояния файла на диске
+или исходного буфера. Временные распакованные блоки не удерживаются.
+Архивы без ресурсов совместимы со старыми версиями.
 CRC, точный распакованный размер и завершение Deflate проверяются у каждой записи,
 включая пустой каталог. Вычисляются mainHash по канонической проекции и точному
 байткоду, SHA-256 полных native-байтов по каждому объявленному hash. Проверяются
@@ -127,3 +137,20 @@ independent C ZIP fixtures, frozen vectors, methods/descriptors, metadata,
 foreign variants and malformed inputs. The C fixture overwrites/frees the input
 before inspecting the owned result. Linux and Windows CI run this suite, and
 both build scripts explicitly build the fixture.
+
+
+### Resource entries (#1125)
+
+A resource archive adds ordinary UTF-8 names `resources/<name>` with portable
+slash-separated paths; non-ASCII names must carry the ZIP UTF-8 flag. Resource
+directories are implicit. ASCII-fold aliases, file/directory collisions, and
+inconsistently spelled directory components are rejected. The metadata
+`resources` array consists of exact relative names and SHA-256 of their raw
+bytes; the set must match the ZIP exactly. The loader checks names, normal ZIP CRC and
+size constraints, and all content SHA-256 hashes before execution. Resource
+bytes are verified using at most 16 KiB per callback plus decoder state. The
+container owns an independent compressed snapshot; resource visits do not
+read the original file and are safe concurrently with separate callback state.
+Each chunk is valid only for the duration of a callback. Failure never
+publishes a partial executable container.
+Legacy archives contain no resource records and keep the previous identity.

@@ -3,6 +3,8 @@
  * @brief Checks module archive loading and rejection of malformed or inconsistent contents.
  */
 #include "lib/files/file_system.h"
+#include "lib/hash/sha256.h"
+#include "lib/memory/allocate.h"
 #include "module_container.h"
 
 /* Keep API calls and validation assertions active in Release builds. */
@@ -41,6 +43,52 @@ static void api_checks(void) {
     puts("Container API checks passed");
 }
 
+typedef struct {
+    sha256_context hash;
+    size_t size, largest;
+} snapshot_visit_t;
+
+static void snapshot_chunk(const void *data, size_t size, void *opaque) {
+    snapshot_visit_t *visit = opaque;
+    sha256_update(&visit->hash, data, size);
+    visit->size += size;
+    if (visit->largest < size)
+        visit->largest = size;
+}
+
+static int snapshot(const char *file, const char *name) {
+    void *bytes = NULL;
+    size_t size = 0;
+    assert(read_fs_regular_file(file, 32 * 1024 * 1024, &bytes, &size, NULL));
+    goat_module_container *c = NULL;
+    assert(goat_module_container_read(bytes, size, SIZE_MAX, &c, NULL) == GOAT_CONTAINER_OK);
+    FREE(bytes);
+    FILE *replacement = FOPEN(file, "wb");
+    assert(replacement);
+    assert(FWRITE("replacement", 1, 11, replacement) == 11);
+    assert(!FCLOSE(replacement));
+    snapshot_visit_t read = {0};
+    sha256_init(&read.hash);
+    assert(goat_module_container_resource_visit(c,
+                                                (zip_view_t){(const uint8_t *)name, strlen(name)},
+                                                snapshot_chunk,
+                                                &read)
+           == ZIP_SUCCESS);
+    assert(goat_module_container_resource_visit(c,
+                                                (zip_view_t){(const uint8_t *)"NotPresent", 10},
+                                                snapshot_chunk,
+                                                &read)
+           == ZIP_NOT_FOUND);
+    assert(read.largest <= 16 * 1024);
+    uint8_t digest[SHA256_SIZE];
+    sha256_finish(&read.hash, digest);
+    printf("%zu/%zu/", goat_module_container_resource_count(c), read.size);
+    hex((zip_view_t){digest, sizeof(digest)});
+    puts("");
+    goat_module_container_free(c);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 1) {
         api_checks();
@@ -50,6 +98,8 @@ int main(int argc, char **argv) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    if (argc == 4 && !strcmp(argv[1], "snapshot"))
+        return snapshot(argv[2], argv[3]);
     size_t capacity = 32 * 1024 * 1024;
     void *input = malloc(capacity);
     assert(input);

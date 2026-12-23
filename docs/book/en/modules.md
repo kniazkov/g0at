@@ -4779,3 +4779,51 @@ boundaries; see [inspection coverage](../../module-inspect-api.md) and
 modules or executes bytecode, constructors or exported functions. Inspect's
 native probes retain the process-isolation and cleanup guarantees above, not a
 security-sandbox guarantee.
+
+### Build-time resource discovery (Goat #1124)
+
+A module descriptor may include `"resources": "assets"`. The builder resolves
+`assets` relative to the descriptor, not to the current working directory.
+An absent field or an empty directory gives an empty index. For example,
+`assets/fonts/Bold.ttf` and `assets/locales/ru/messages.json` produce the two
+keys `fonts/Bold.ttf` and `locales/ru/messages.json` even if the build was
+launched from another directory. Resource bytes are not interpreted as text.
+
+Keys use `/` and are matched exactly, including case. An absolute path, an
+empty, dot or parent component, a backslash or a non-portable Windows component
+is rejected. Siblings with the same ASCII-folded name are rejected before
+they can become ambiguous ZIP paths. Symbolic links and Windows reparse points
+are not traversed. A missing or unreadable resource directory is a build error.
+Do not change the source tree while the build is running.
+
+Coverage map for the **Colored Journal** example (spec §§10, 12–14):
+`integration.module_sources` checks nested and binary resource names,
+case-sensitive index lookup, alternate working directory, old descriptors,
+invalid paths and, on Linux, collisions and symbolic links.
+
+### Resource archives (Goat #1125)
+
+`goat build` packages each indexed file at `resources/<key>` in the GBIN,
+as well as recording the exact key and SHA-256 of the original bytes in
+`module.json`. Empty files are included; an empty index emits no resource
+field or ZIP entries, preserving old archives and their module identities.
+The build reads up to 64 MiB per file and 256 MiB across resources. It rejects
+an output path inside the resource root, so a second build does not package its
+own output. Output outside the root must not replace an indexed input.
+
+For example, identical bytes in `assets/ui/title.txt` and `data/ui/title.txt`
+give the same `mainHash` for otherwise identical modules. Changing `Goat` to
+`goat`, renaming it or adding or deleting a file changes that hash. ZIP entry
+order and compression do not. New archives with resources require a reader
+that accepts resource entries. The merge tool cannot yet carry these resources
+forward; that is #1127.
+
+### Verified resource snapshots (Goat #1126)
+
+Loading a GBIN checks SHA-256 of every resource before module initialization,
+even if the program would never open it. A correct ZIP CRC does not replace
+this check; mismatched bytes reject the whole module. Verification uses
+bounded blocks, discards them, and retains an immutable compressed archive
+snapshot. Replacing the GBIN on disk does not change the loaded snapshot.
+The resource visitor in C reads that snapshot by exact name without reopening
+the original file. The Goat `resource(name)` API is a later checklist item.

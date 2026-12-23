@@ -160,7 +160,8 @@ static bool main_key(yyjson_val *key) {
                             "files",
                             "dependencies",
                             "functions",
-                            "externals"};
+                            "externals",
+                            "resources"};
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); i++)
         if (yyjson_get_len(key) == strlen(fields[i])
             && !memcmp(yyjson_get_str(key), fields[i], strlen(fields[i])))

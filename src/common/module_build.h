@@ -31,6 +31,8 @@ typedef struct {
     void *native_bytes;
     size_t native_size;
     char *native_name;
+    module_writer_resource_t *resources;
+    size_t resource_count;
     char *warning;
 } module_build_t;
 
@@ -42,6 +44,8 @@ bool build_module(const module_sources_t *sources,
                   module_build_t **out,
                   module_compilation_error_t *error);
 void free_module_build(module_build_t *build);
-/** Borrowed writer inputs; native points to caller storage for the optional record. */
+/** Borrowed writer inputs. Resource bytes remain valid until free_module_build.
+ * The native pointer refers to caller storage for the optional native record.
+ */
 module_writer_input_t module_build_writer_input(const module_build_t *build,
                                                 module_writer_native_t *native);
