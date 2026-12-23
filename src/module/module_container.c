@@ -28,6 +28,7 @@ typedef enum {
     PART_BYTECODE,
     PART_NATIVE,
     PART_RESOURCE,
+    PART_EXTENSION,
     PART_DIRECTORY
 } part_kind;
 
@@ -40,6 +41,7 @@ typedef struct {
     uint8_t digest[SHA256_SIZE];
     size_t resource_index;
     bool readable;
+    const char *extension_hash; /**< Borrowed manifest hash; NULL until matched. */
 } record;
 
 static uint16_t le16(const uint8_t *p) {
@@ -163,6 +165,12 @@ static bool path_kind(zip_view_t name, part_kind *kind) {
         if (!goat_resource_path(path, length) || goat_json_scalar_count(path, length) == SIZE_MAX)
             return false;
         *kind = PART_RESOURCE;
+        return true;
+    }
+    if (goat_extension_archive_path((const char *)name.data, name.size)) {
+        if (goat_json_scalar_count((const char *)name.data, name.size) == SIZE_MAX)
+            return false;
+        *kind = PART_EXTENSION;
         return true;
     }
     if (name.size < 11 || memcmp(name.data, "native/", 7))
@@ -500,6 +508,45 @@ json_report(goat_module_json_error status, const char *path, size_t length, void
                  length);
 }
 
+/* Minimal packing-stage validation: match every declared extension path once.
+ * Hashes are verified from streamed bytes; no library bytes are extracted,
+ * retained as an executable payload, probed or loaded here. */
+static bool declare_extension(record **order, size_t count, yyjson_val *file) {
+    yyjson_val *name = yyjson_obj_get(file, "name");
+    record *r = find_record(order, count, yyjson_get_str(name), yyjson_get_len(name));
+    if (!r || r->kind != PART_EXTENSION || r->extension_hash
+        || r->central.name.size != yyjson_get_len(name)
+        || memcmp(r->central.name.data, yyjson_get_str(name), yyjson_get_len(name)))
+        return false;
+    r->extension_hash = yyjson_get_str(yyjson_obj_get(file, "hash"));
+    return true;
+}
+
+static bool declare_extensions(record **order, size_t count, yyjson_val *groups) {
+    if (groups) {
+        size_t i, n;
+        yyjson_val *key, *group;
+        yyjson_obj_foreach(groups, i, n, key, group) {
+            yyjson_val *variants = yyjson_obj_get(group, "variants"), *variant;
+            size_t j, m;
+            yyjson_obj_foreach(variants, j, m, key, variant) {
+                if (!declare_extension(order, count, yyjson_obj_get(variant, "library")))
+                    return false;
+                yyjson_val *files = yyjson_obj_get(variant, "bundledLibraries"), *file;
+                size_t k, total;
+                yyjson_arr_foreach(files,
+                                   k,
+                                   total,
+                                   file) if (!declare_extension(order, count, file)) return false;
+            }
+        }
+    }
+    for (size_t i = 0; i < count; ++i)
+        if (order[i]->kind == PART_EXTENSION && !order[i]->extension_hash)
+            return false;
+    return true;
+}
+
 goat_container_status goat_module_container_read_report(const void *data,
                                                         size_t size,
                                                         size_t max_expanded,
@@ -564,7 +611,7 @@ goat_container_status goat_module_container_read_report(const void *data,
             goto done;
         }
     }
-    size_t resource_count = 0;
+    size_t resource_count = 0, extension_count = 0;
     for (size_t i = 0; i < layout.count; i++) {
         record *r = &records[i];
         if (!path_kind(r->central.name, &r->kind)) {
@@ -589,10 +636,13 @@ goat_container_status goat_module_container_read_report(const void *data,
             bytecode = r;
         if (r->kind == PART_NATIVE)
             native_count++;
-        if (r->kind == PART_RESOURCE) {
-            resource_count++;
+        if (r->kind == PART_RESOURCE || r->kind == PART_EXTENSION) {
+            if (r->kind == PART_RESOURCE)
+                resource_count++;
+            else
+                extension_count++;
             if (!(r->central.flags & 0x0800u))
-                for (size_t j = GOAT_RESOURCE_PREFIX_SIZE; j < r->central.name.size; ++j)
+                for (size_t j = 0; j < r->central.name.size; ++j)
                     if (r->central.name.data[j] >= 0x80) {
                         fail(&local, GOAT_CONTAINER_PATH, i, 0, 0);
                         goto done;
@@ -630,7 +680,7 @@ goat_container_status goat_module_container_read_report(const void *data,
     for (size_t i = 0; i < layout.count; i++) {
         record *r = &records[i];
         local = (goat_container_error){.entry_index = SIZE_MAX};
-        if (r->kind == PART_RESOURCE) {
+        if (r->kind == PART_RESOURCE || r->kind == PART_EXTENSION) {
             sha256_context hash;
             sha256_init(&hash);
             zip_status_t status = zip_archive_visit(zip, i, hash_chunk, &hash);
@@ -655,15 +705,6 @@ goat_container_status goat_module_container_read_report(const void *data,
                                               &c->metadata,
                                               json_report,
                                               &rs);
-        // The v2 metadata model is readable in isolation. Until the archive
-        // part verifier exists, even a declaration-only v2 archive must not
-        // be accepted by the executable container reader.
-        if (!je && yyjson_obj_get(yyjson_doc_get_root(c->metadata), "extensions")) {
-            je = GOAT_MODULE_JSON_UNSUPPORTED_VERSION;
-            json_report(je, "/formatVersion", sizeof("/formatVersion") - 1, &rs);
-            yyjson_doc_free(c->metadata);
-            c->metadata = NULL;
-        }
         if (!je)
             checked(&rs, GOAT_CONTAINER_CHECK_JSON, NULL, json);
         else if (je == GOAT_MODULE_JSON_MEMORY)
@@ -697,6 +738,11 @@ goat_container_status goat_module_container_read_report(const void *data,
             if (r->resource_index == SIZE_MAX)
                 fail(&local, GOAT_CONTAINER_UNDECLARED, r->index, 0, 0);
         }
+        if (!local.status
+            && !declare_extensions(order,
+                                   layout.count,
+                                   yyjson_obj_get(yyjson_doc_get_root(c->metadata), "extensions")))
+            fail(&local, GOAT_CONTAINER_UNDECLARED, SIZE_MAX, 0, 0);
         checked(&rs, GOAT_CONTAINER_CHECK_DECLARATIONS, &local, NULL);
         bool declarations_ok = !local.status;
         if (declarations_ok && count) {
@@ -740,7 +786,7 @@ goat_container_status goat_module_container_read_report(const void *data,
                 r->bytes = (zip_view_t){0};
             }
         }
-        if (!count) {
+        if (!count && !extension_count) {
             if (native_count)
                 skipped(&rs,
                         GOAT_CONTAINER_CHECK_NATIVE_HASH,
@@ -748,6 +794,25 @@ goat_container_status goat_module_container_read_report(const void *data,
                         NULL);
             else
                 checked(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, NULL, NULL);
+        }
+        // Reuse the native-payload hash stage until #1134 introduces its
+        // complete extension integrity/snapshot contract.
+        if (extension_count && !declarations_ok) {
+            skipped(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, GOAT_CONTAINER_CHECK_DECLARATIONS, NULL);
+        } else if (extension_count) {
+            for (size_t i = 0; i < layout.count; ++i) {
+                record *r = records + i;
+                if (r->kind != PART_EXTENSION)
+                    continue;
+                if (!r->readable) {
+                    skipped(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, GOAT_CONTAINER_CHECK_CONTENT, r);
+                    continue;
+                }
+                local = (goat_container_error){.entry_index = SIZE_MAX};
+                if (!digest_matches(r->digest, r->extension_hash))
+                    fail(&local, GOAT_CONTAINER_NATIVE_HASH, i, 0, 0);
+                checked(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, &local, r);
+            }
         }
         if (resource_count && !declarations_ok) {
             skipped(&rs,

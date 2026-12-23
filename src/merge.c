@@ -252,6 +252,10 @@ static int merge_sources(const char *destination, const char **sources, size_t c
             goto done;
         containers[i] = validated_module_container(snapshots[i]);
         metadata[i] = goat_module_container_metadata(containers[i]);
+        if (yyjson_obj_get(yyjson_doc_get_root(metadata[i]), "extensions")) {
+            fputs("goat-merge: extension archive merging is not yet supported.\n", stderr);
+            goto done;
+        }
     }
     const char *hash =
         yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root((yyjson_doc *)metadata[0]), "mainHash"));

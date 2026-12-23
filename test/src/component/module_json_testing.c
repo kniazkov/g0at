@@ -969,7 +969,7 @@ static void extension_metadata_identity(void) {
     yyjson_doc_free(bad);
     yyjson_mut_doc_free(changed);
 
-    // The valid standalone metadata must not become a runnable container in A.
+    // Direct parts lack extension payloads; a ZIP with missing records must fail.
     goat_module_container *container = NULL;
     zip_view_t code = {bytecode, sizeof(bytecode)};
     assert(goat_module_container_from_parts(doc, code, NULL, 0, &container) == GOAT_CONTAINER_JSON);
@@ -982,8 +982,8 @@ static void extension_metadata_identity(void) {
     assert(!zip_archive_write(entries, 2, (zip_view_t){0}, SIZE_MAX, &archive, &archive_size));
     goat_container_error error = {0};
     assert(goat_module_container_read(archive, archive_size, SIZE_MAX, &container, &error)
-           == GOAT_CONTAINER_JSON);
-    assert(!container && error.json_error == GOAT_MODULE_JSON_UNSUPPORTED_VERSION);
+           == GOAT_CONTAINER_UNDECLARED);
+    assert(!container && error.status == GOAT_CONTAINER_UNDECLARED);
     zip_archive_free(archive);
     yyjson_doc_free(doc);
     puts("[ ok ] v2 extension metadata identity, all profiles and container gate");

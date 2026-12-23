@@ -49,3 +49,24 @@ static inline bool goat_resource_path(const char *p, size_t length) {
     }
     return true;
 }
+
+#define GOAT_EXTENSION_PREFIX "extensions/"
+#define GOAT_EXTENSION_PREFIX_SIZE (sizeof(GOAT_EXTENSION_PREFIX) - 1)
+
+/** Strict three-component file name. Profile and group identity are subsequently
+ * matched against validated metadata; this alone does not authorize a file. */
+static inline bool goat_extension_archive_path(const char *p, size_t length) {
+    if (!p || length <= GOAT_EXTENSION_PREFIX_SIZE || length >= 65535
+        || memcmp(p, GOAT_EXTENSION_PREFIX, GOAT_EXTENSION_PREFIX_SIZE))
+        return false;
+    size_t start = GOAT_EXTENSION_PREFIX_SIZE, components = 0;
+    for (size_t i = start; i <= length; ++i) {
+        if (i == length || p[i] == '/') {
+            if (!goat_resource_component(p + start, i - start))
+                return false;
+            ++components;
+            start = i + 1;
+        }
+    }
+    return components == 3;
+}

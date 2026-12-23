@@ -45,6 +45,11 @@ void free_module_build(module_build_t *build) {
         FREE((void *)build->resources[i].bytes.data);
     }
     FREE(build->resources);
+    for (size_t i = 0; i < build->extension_count; ++i) {
+        FREE((void *)build->extensions[i].name);
+        FREE((void *)build->extensions[i].bytes.data);
+    }
+    FREE(build->extensions);
     FREE(build->warning);
     FREE(build);
 }
@@ -59,6 +64,8 @@ module_writer_input_t module_build_writer_input(const module_build_t *build,
         (zip_view_t){build->compilation->code->buffer, build->compilation->code->buffer_size};
     input.resources = build->resources;
     input.resource_count = build->resource_count;
+    input.extensions = build->extensions;
+    input.extension_count = build->extension_count;
     if (build->native_size && native) {
         *native = (module_writer_native_t){build->native_name,
                                            strlen(build->native_name),
@@ -302,6 +309,139 @@ static bool package_resources(const module_sources_t *sources,
     return ok;
 }
 
+/* Read each explicitly listed library once from the anchored descriptor directory.
+ * The owned snapshot supplies both SHA-256 and writer bytes. No file is probed,
+ * executed, loaded, discovered by scanning, or linked by the extension packer. */
+static bool package_extensions(const module_sources_t *sources,
+                               module_build_t *build,
+                               module_compilation_t *compilation,
+                               module_compilation_error_t *error) {
+    yyjson_val *groups =
+        sources->descriptor ? yyjson_obj_get(yyjson_doc_get_root(sources->descriptor), "extensions")
+                            : NULL;
+    if (!yyjson_obj_size(groups))
+        return true;
+    if (sources->extension_file_count >= UINT16_MAX - 3 - build->resource_count)
+        return fail(error, "too many module extension files for ZIP32");
+
+    yyjson_mut_doc *doc = yyjson_doc_mut_copy(compilation->metadata, NULL);
+    if (!doc)
+        return fail(error, "cannot allocate extension metadata");
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(doc);
+    yyjson_mut_val *extensions = yyjson_mut_obj_add_obj(doc, root, "extensions");
+    bool ok =
+        extensions
+        && yyjson_mut_obj_put(root, yyjson_mut_str(doc, "formatVersion"), yyjson_mut_uint(doc, 2));
+    size_t i, n;
+    yyjson_val *group_key, *group;
+    // Copy common declarations verbatim; build paths never enter module.json.
+    yyjson_obj_foreach(groups, i, n, group_key, group) {
+        if (!ok)
+            break;
+        yyjson_mut_val *out = yyjson_mut_obj_add_obj(doc, extensions, yyjson_get_str(group_key));
+        ok =
+            out
+            && yyjson_mut_obj_add_val(doc,
+                                      out,
+                                      "abi",
+                                      yyjson_val_mut_copy(doc, yyjson_obj_get(group, "abi")))
+            && yyjson_mut_obj_add_val(doc,
+                                      out,
+                                      "functions",
+                                      yyjson_val_mut_copy(doc, yyjson_obj_get(group, "functions")));
+        yyjson_mut_val *profiles = ok ? yyjson_mut_obj_add_obj(doc, out, "variants") : NULL;
+        ok = profiles != NULL;
+        yyjson_val *variants = yyjson_obj_get(group, "variants"), *profile_key, *variant;
+        size_t j, m;
+        yyjson_obj_foreach(variants, j, m, profile_key, variant) {
+            if (!ok)
+                break;
+            const char *profile = yyjson_get_str(profile_key);
+            yyjson_mut_val *record = yyjson_mut_obj_add_obj(doc, profiles, profile);
+            yyjson_mut_val *target = goat_module_extension_target(doc, profile);
+            ok = record && target && yyjson_mut_obj_add_val(doc, record, "target", target)
+                 && yyjson_mut_obj_add_uint(doc,
+                                            record,
+                                            "minApiRevision",
+                                            goat_module_extension_min_revision(variant))
+                 && yyjson_mut_obj_add_arr(doc, record, "bundledLibraries");
+        }
+    }
+    if (sources->extension_file_count)
+        build->extensions = CALLOC(sources->extension_file_count * sizeof(*build->extensions));
+    const size_t max_file = 64 * 1024 * 1024, max_total = 256 * 1024 * 1024;
+    size_t total = 0;
+    for (size_t j = 0; j < build->resource_count; ++j)
+        total += build->resources[j].bytes.size;
+    for (size_t j = 0; ok && j < sources->extension_file_count; ++j) {
+        const module_extension_file_t *file = sources->extension_files + j;
+        const char *base = strrchr(file->relative, '/');
+        base = base ? base + 1 : file->relative;
+        size_t length = GOAT_EXTENSION_PREFIX_SIZE + strlen(file->group) + strlen(file->profile)
+                        + strlen(base) + 2;
+        char *name = ALLOC(length + 1);
+        snprintf(name, length + 1, "extensions/%s/%s/%s", file->group, file->profile, base);
+        if (!goat_extension_archive_path(name, length)) {
+            FREE(name);
+            ok = fail(error, "invalid or too long extension archive path");
+            break;
+        }
+        void *bytes = NULL;
+        size_t size = 0, limit = max_file < max_total - total ? max_file : max_total - total;
+        if (!read_fs_relative_regular_file(sources->base_directory,
+                                           file->relative,
+                                           limit,
+                                           &bytes,
+                                           &size,
+                                           NULL)) {
+            FREE(name);
+            ok = fail(error, "cannot read declared extension file within the build limits");
+            break;
+        }
+        total += size;
+        build->extensions[build->extension_count++] =
+            (module_writer_extension_t){name, length, {bytes, size}};
+        uint8_t digest[SHA256_SIZE];
+        char hash[GOAT_MODULE_HASH_HEX_SIZE];
+        sha256(bytes, size, digest);
+        for (size_t k = 0; k < SHA256_SIZE; ++k)
+            sprintf(hash + k * 2, "%02x", digest[k]);
+        yyjson_mut_val *out = yyjson_mut_obj_get(extensions, file->group);
+        yyjson_mut_val *variant =
+            yyjson_mut_obj_get(yyjson_mut_obj_get(out, "variants"), file->profile);
+        yyjson_mut_val *entry = yyjson_mut_obj(doc);
+        ok = variant && entry && yyjson_mut_obj_add_strcpy(doc, entry, "name", name)
+             && yyjson_mut_obj_add_strcpy(doc, entry, "hash", hash)
+             && (file->bundled
+                     ? yyjson_mut_arr_append(yyjson_mut_obj_get(variant, "bundledLibraries"), entry)
+                     : yyjson_mut_obj_add_val(doc, variant, "library", entry));
+    }
+    yyjson_doc *main = ok ? read_build_metadata(doc) : NULL;
+    char hash[GOAT_MODULE_HASH_HEX_SIZE];
+    if (main
+        && !goat_module_main_hash(main,
+                                  compilation->code->buffer,
+                                  compilation->code->buffer_size,
+                                  hash)
+        && yyjson_mut_obj_put(root,
+                              yyjson_mut_str(doc, "mainHash"),
+                              yyjson_mut_strcpy(doc, hash))) {
+        yyjson_doc *final = read_build_metadata(doc);
+        ok = final != NULL;
+        if (final) {
+            yyjson_doc_free(compilation->metadata);
+            compilation->metadata = final;
+        }
+    } else {
+        ok = false;
+    }
+    yyjson_doc_free(main);
+    yyjson_mut_doc_free(doc);
+    if (!ok && (!error || !error->message))
+        fail(error, "invalid extension archive metadata (library names, collision or profile)");
+    return ok;
+}
+
 static bool build_native(const node_t *const *roots,
                          size_t count,
                          module_compilation_t *compilation,
@@ -309,7 +449,8 @@ static bool build_native(const node_t *const *roots,
                          module_compilation_error_t *error) {
     build_context_t *context = opaque;
     // The native descriptor embeds mainHash, so resource metadata comes first.
-    if (!package_resources(context->sources, context->result, compilation, error))
+    if (!package_resources(context->sources, context->result, compilation, error)
+        || !package_extensions(context->sources, context->result, compilation, error))
         return false;
     if (context->mode == NATIVE_OFF)
         return true;

@@ -8,6 +8,7 @@
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
 #include "lib/platform/windows_target.h"
+#include "test/support/format_binary.h"
 #include "test/support/format_zip.h"
 #include "test/support/language_execution.h"
 #include "test/support/process_watch.h"
@@ -516,22 +517,23 @@ static void basic(suite_t *s) {
               "\"goat_console_create_v1\"},"
               "\"variants\":{\"linux-x86_64-gnu\":{\"library\":\"ready.so\",\"bundledLibraries\":[]"
               "}}}}}");
+    build(s, extended, NULL, "off", false, NULL);
+    bytes_t packed = read_bytes(r, extended.binary);
+    REQUIRE(original.size != packed.size || memcmp(original.data, packed.data, original.size));
     scenario_command_result_t rejected =
-        invoke(s, ARGS("build", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
+        invoke(s, ARGS("run", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
     REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "Extension packaging is not yet supported"));
-    rejected = invoke(s, ARGS("run", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
+                     "Extension execution is not yet supported"));
+    rejected = invoke(s, ARGS("run", extended.binary, "--native", "off"), "", true, NULL, NULL);
     REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "Extension packaging is not yet supported"));
-    equal(r,
-          "unsupported extensions preserve existing archive",
-          original,
-          read_bytes(r, extended.binary));
+                     "Extension execution is not yet supported"));
+    equal(r, "execution refusal preserves archive", packed, read_bytes(r, extended.binary));
     language_remove(r, language_join(r, extended.dir, "ready.so"));
     rejected =
         invoke(s, ARGS("build", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
     REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
                      "extension library must be an existing regular file"));
+    equal(r, "missing extension preserves archive", packed, read_bytes(r, extended.binary));
 }
 
 static void strict_descriptor(suite_t *s, unsigned index) {
@@ -1562,6 +1564,317 @@ static void resources(suite_t *s) {
 /* Real archives, built without a native library. The app and library have
  * the same key and deliberately different contents. Files outside the archives
  * are decoys, not fallback sources. */
+static void extension_file(scenario_run_t *r,
+                           archive_t packed,
+                           yyjson_val *entry,
+                           const char *name,
+                           bytes_t expected) {
+    REQUIRE(!strcmp(field(r, entry, "name"), name));
+    bytes_t bytes = member(r, packed.zip, name);
+    equal(r, "exact extension bytes", expected, bytes);
+    char hash[65];
+    format_binary_sha256(bytes.data, bytes.size, hash);
+    REQUIRE(!strcmp(hash, field(r, entry, "hash")));
+}
+
+/* Rebuild a valid ZIP independently so content/hash failures cannot be hidden
+ * by a broken CRC. The metadata remains unchanged. */
+static const char *extension_mutation(suite_t *s,
+                                      archive_t original,
+                                      const char *target,
+                                      const char *output,
+                                      unsigned mode) {
+    scenario_run_t *r = s->r;
+    format_zip_info_t info;
+    char error[256];
+    REQUIRE(format_zip_inspect(original.zip.data,
+                               original.zip.size,
+                               SIZE_MAX,
+                               &info,
+                               error,
+                               sizeof(error)));
+    size_t count = info.count, used = 0;
+    format_zip_entry_t *parts = calloc(count + 1, sizeof(*parts));
+    REQUIRE(parts);
+    scenario_defer(r, free_plain, parts);
+    for (size_t i = 0; i < count; ++i) {
+        REQUIRE(format_zip_inspect(original.zip.data,
+                                   original.zip.size,
+                                   i,
+                                   &info,
+                                   error,
+                                   sizeof(error)));
+        const char *name = string(r, "%.*s", (int)info.name_size, info.name);
+        bytes_t bytes = member(r, original.zip, name);
+        if (!strcmp(name, target)) {
+            if (mode == 0)
+                continue; // declared but missing
+            if (mode == 1)
+                bytes = (bytes_t){"different", 9}; // correct CRC, wrong SHA
+            if (mode == 2)
+                name = "extensions/journal/linux-x86_64-gnu/Undeclared.so";
+        }
+        format_zip_entry_init(parts + used++, name, bytes.data, bytes.size, true);
+    }
+    if (mode == 3)
+        format_zip_entry_init(parts + used++,
+                              "extensions/journal/linux-x86_64-gnu/extra.so",
+                              "extra",
+                              5,
+                              false);
+    size_t size = 0;
+    void *bytes = format_zip_build(parts, used, NULL, 0, false, &size, error, sizeof(error));
+    REQUIRE(bytes);
+    scenario_defer(r, free_plain, bytes);
+    return put(r, path(s, output), (bytes_t){bytes, size});
+}
+
+static void extensions(suite_t *s) {
+    scenario_run_t *r = s->r;
+    const char *profile = GOAT_TEST_EXTENSION_PROFILE;
+#ifdef _WIN32
+    const char *foreign = "linux-aarch64-gnu", *host_name = "Journal.DLL", *dep_name = "Other.DLL";
+    const char *fixture_name = "extension_journal_fixture.dll", *foreign_name = "libjournal.so.0";
+#else
+    const char *foreign = "windows-x86_64-mingw64", *host_name = "libjournal.so.0",
+               *dep_name = "libother.so.1";
+    const char *fixture_name = "extension_journal_fixture.so", *foreign_name = "Journal.DLL";
+#endif
+    const char *slash = strrchr(s->c->goat, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(s->c->goat, '\\');
+    if (!slash || (backslash && backslash > slash))
+        slash = backslash;
+#endif
+    REQUIRE(slash);
+    const char *fixture = string(r, "%.*s/%s", (int)(slash - s->c->goat), s->c->goat, fixture_name);
+    bytes_t sdk = read_bytes(r, fixture);
+    const unsigned char synthetic[] = {0, 0x7f, 'E', 'L', 'F', 'M', 'Z', 1};
+    bytes_t foreign_bytes = {synthetic, sizeof(synthetic)};
+    const char *sentinel = path(s, "extension-load-marker");
+    const char *env[] = {string(r, "GOAT_EXTENSION_SENTINEL=%s", sentinel), NULL};
+    project_t first = project(s, "extension-first", "journal", "default-auto", NULL),
+              second = project(s, "extension-second", "journal", "default-auto", NULL);
+    const char *functions =
+        "\"functions\":{\"count\":{\"symbol\":\"goat_journal_count_v1\",\"arguments\":[],"
+        "\"returns\":\"Integer\",\"effects\":[\"readState\"]}}";
+    const char *host = string(r,
+                              "\"%s\":{\"library\":\"bin/%s\",\"bundledLibraries\":[\"dep/%s\"],"
+                              "\"minApiRevision\":1}",
+                              profile,
+                              host_name,
+                              dep_name);
+    const char *other = string(r,
+                               "\"%s\":{\"library\":\"foreign/%s\",\"bundledLibraries\":[]}",
+                               foreign,
+                               foreign_name);
+    const char *desc =
+        "{\"formatVersion\":2,\"name\":\"journal\",\"version\":\"1\",\"main\":\"main.goat\","
+        "\"resources\":\"assets\",\"extensions\":{\"journal\":{\"abi\":\"goat.extension.v1\",%s,"
+        "\"variants\":{%s}}}}";
+    project_t projects[] = {first, second};
+    for (size_t i = 0; i < 2; ++i) {
+        project_t p = projects[i];
+        put(r, language_join(r, p.dir, string(r, "bin/%s", host_name)), sdk);
+        put(r, language_join(r, p.dir, string(r, "dep/%s", dep_name)), sdk);
+        put(r, language_join(r, p.dir, string(r, "foreign/%s", foreign_name)), foreign_bytes);
+        text_file(r, language_join(r, p.dir, "bin/undeclared.dll"), "not packaged");
+        text_file(r, language_join(r, p.dir, "assets/title"), "resource");
+        // Opposite order of descriptor object keys and profile variants.
+        const char *variants =
+            i ? string(r, "%s,%s", other, host) : string(r, "%s,%s", host, other);
+        text_file(r, p.descriptor, string(r, desc, functions, variants));
+        build(s, p, NULL, "off", false, env);
+    }
+    archive_t packed = archive(r, first.binary), reordered = archive(r, second.binary);
+    equal(r, "deterministic different roots and variant order", packed.zip, reordered.zip);
+    REQUIRE(yyjson_get_uint(yyjson_obj_get(packed.metadata, "formatVersion")) == 2);
+    const char *main_hash = field(r, packed.metadata, "mainHash");
+    yyjson_val *variants =
+        yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(packed.metadata, "extensions"), "journal"),
+                       "variants");
+    yyjson_val *local = yyjson_obj_get(variants, profile),
+               *remote = yyjson_obj_get(variants, foreign);
+    const char *host_path = string(r, "extensions/journal/%s/%s", profile, host_name);
+    const char *dep_path = string(r, "extensions/journal/%s/%s", profile, dep_name);
+    const char *foreign_path = string(r, "extensions/journal/%s/%s", foreign, foreign_name);
+    extension_file(r, packed, yyjson_obj_get(local, "library"), host_path, sdk);
+    extension_file(r,
+                   packed,
+                   yyjson_arr_get(yyjson_obj_get(local, "bundledLibraries"), 0),
+                   dep_path,
+                   sdk);
+    extension_file(r, packed, yyjson_obj_get(remote, "library"), foreign_path, foreign_bytes);
+    equal(r,
+          "resource coexistence",
+          (bytes_t){"resource", 8},
+          member(r, packed.zip, "resources/title"));
+    format_zip_info_t info;
+    char error[256];
+    REQUIRE(format_zip_inspect(packed.zip.data,
+                               packed.zip.size,
+                               SIZE_MAX,
+                               &info,
+                               error,
+                               sizeof(error)));
+    REQUIRE(info.count == 6); // only declared files: metadata, bytecode, resource, three libraries.
+    REQUIRE(!exists(r, sentinel));
+    scenario_command_result_t rejected =
+        invoke(s, ARGS("run", first.binary, "--native", "off"), "", true, env, NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
+                     "Extension execution is not yet supported"));
+    rejected = invoke(s, ARGS("run", first.descriptor, "--native", "off"), "", true, env, NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
+                     "Extension execution is not yet supported"));
+    REQUIRE(!exists(r, sentinel));
+    for (unsigned i = 0; i < 4; ++i) {
+        const char *tampered =
+            extension_mutation(s, packed, host_path, string(r, "extension-mutant-%u.gbin", i), i);
+        rejected = invoke(s, ARGS("run", tampered, "--native", "off"), "", true, env, NULL);
+        REQUIRE(
+            contains((bytes_t){rejected.err, rejected.err_size}, "Module graph validation failed"));
+    }
+    // Transitive imports must not evade the pre-VM guard. Building a consumer
+    // still validates exact graph dependencies without executing an initializer.
+    project_t consumer = project(s,
+                                 "extension-consumer",
+                                 "consumer",
+                                 "basic",
+                                 ",\"dependencies\":{\"journal\":\"1\"}");
+    text_file(r,
+              language_join(r, consumer.dir, "main.goat"),
+              "const journal = import \"journal\"; println(\"MUST NOT RUN\");");
+    const char *modules = language_join(r, first.dir, "modules");
+    const char *consumer_archive = build(s, consumer, modules, "off", false, env);
+    rejected = invoke(s,
+                      ARGS("run", consumer_archive, "--module-dir", modules, "--native", "off"),
+                      "",
+                      true,
+                      env,
+                      NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
+                     "Extension execution is not yet supported"));
+    REQUIRE(!exists(r, sentinel));
+
+    // A foreign-only variant set is a valid packaging target, and changing
+    // variant bytes or API revision cannot change the common main identity.
+    text_file(r, second.descriptor, string(r, desc, functions, other));
+    build(s, second, NULL, "off", false, env);
+    archive_t subset = archive(r, second.binary);
+    REQUIRE(!strcmp(main_hash, field(r, subset.metadata, "mainHash")));
+    equal(r,
+          "variant subset preserves bytecode",
+          member(r, packed.zip, "bytecode.bin"),
+          member(r, subset.zip, "bytecode.bin"));
+    const char *changed_file =
+        text_file(r,
+                  language_join(r, second.dir, string(r, "foreign/%s", foreign_name)),
+                  "changed");
+    const char *revision =
+        string(r,
+               "\"%s\":{\"library\":\"foreign/%s\",\"bundledLibraries\":[],\"minApiRevision\":2}",
+               foreign,
+               foreign_name);
+    text_file(r, second.descriptor, string(r, desc, functions, revision));
+    build(s, second, NULL, "off", false, env);
+    archive_t changed = archive(r, second.binary);
+    REQUIRE(!strcmp(main_hash, field(r, changed.metadata, "mainHash")));
+    variants =
+        yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(changed.metadata, "extensions"), "journal"),
+                       "variants");
+    remote = yyjson_obj_get(variants, foreign);
+    REQUIRE(yyjson_get_uint(yyjson_obj_get(remote, "minApiRevision")) == 2);
+    extension_file(r,
+                   changed,
+                   yyjson_obj_get(remote, "library"),
+                   foreign_path,
+                   (bytes_t){"changed", 7});
+    const char *changed_functions =
+        "\"functions\":{\"count\":{\"symbol\":\"goat_journal_count_v1\","
+        "\"arguments\":[],\"returns\":\"Integer\",\"effects\":[]}}";
+    text_file(r, second.descriptor, string(r, desc, changed_functions, revision));
+    build(s, second, NULL, "off", false, env);
+    archive_t altered = archive(r, second.binary);
+    REQUIRE(strcmp(main_hash, field(r, altered.metadata, "mainHash")));
+    equal(r,
+          "common effects change without bytecode change",
+          member(r, altered.zip, "bytecode.bin"),
+          member(r, packed.zip, "bytecode.bin"));
+
+    // Native specialization coexists but remains separate from extension paths.
+    invoke(s,
+           ARGS("build", first.descriptor, "--native", "required", "--cc", s->c->cc),
+           "",
+           false,
+           env,
+           NULL);
+    archive_t native = archive(r, first.binary);
+    REQUIRE(!strcmp(main_hash, field(r, native.metadata, "mainHash")));
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(native.metadata, "native")) == 1);
+    equal(r, "native specialization preserves extension", sdk, member(r, native.zip, host_path));
+    REQUIRE(!exists(r, sentinel));
+    // Negative paths and oversize input never replace a prior valid archive.
+    bytes_t old = native.zip;
+    const char *dependency = language_join(r, first.dir, string(r, "dep/%s", dep_name));
+    language_remove(r, dependency);
+    build(s, first, NULL, "off", true, env);
+    equal(r, "missing declared dependency preserves archive", old, read_bytes(r, first.binary));
+    put(r, dependency, sdk);
+    const char *collision =
+        string(r,
+               "\"%s\":{\"library\":\"bin/%s\",\"bundledLibraries\":[\"dep/%s\"]}",
+               profile,
+               host_name,
+               host_name);
+    put(r, language_join(r, first.dir, string(r, "dep/%s", host_name)), sdk);
+    text_file(r, first.descriptor, string(r, desc, functions, collision));
+    build(s, first, NULL, "off", true, env);
+    equal(r, "duplicate basename preserves archive", old, read_bytes(r, first.binary));
+    char *folded = language_owned(r, ALLOC(strlen(host_name) + 1));
+    for (size_t j = 0; j <= strlen(host_name); ++j)
+        folded[j] = (char)tolower((unsigned char)host_name[j]);
+#ifndef _WIN32
+    folded[0] = (char)toupper((unsigned char)folded[0]);
+#endif
+    put(r, language_join(r, first.dir, string(r, "case/%s", folded)), sdk);
+    collision = string(r,
+                       "\"%s\":{\"library\":\"bin/%s\",\"bundledLibraries\":[\"case/%s\"]}",
+                       profile,
+                       host_name,
+                       folded);
+    text_file(r, first.descriptor, string(r, desc, functions, collision));
+    build(s, first, NULL, "off", true, env);
+    equal(r, "ASCII-case collision preserves archive", old, read_bytes(r, first.binary));
+    const char *invalid =
+        string(r, "\"%s\":{\"library\":\"../%s\",\"bundledLibraries\":[]}", profile, host_name);
+    text_file(r, first.descriptor, string(r, desc, functions, invalid));
+    build(s, first, NULL, "off", true, env);
+    equal(r, "traversal rejected", old, read_bytes(r, first.binary));
+    text_file(r, first.descriptor, string(r, desc, functions, string(r, "%s,%s", host, other)));
+#ifndef _WIN32
+    language_remove(r, dependency);
+    REQUIRE(!symlink(fixture, dependency));
+    build(s, first, NULL, "off", true, env);
+    equal(r, "symlink rejected", old, read_bytes(r, first.binary));
+    language_remove(r, dependency);
+    put(r, dependency, sdk);
+    REQUIRE(!truncate(dependency, 64 * 1024 * 1024 + 1));
+    build(s, first, NULL, "off", true, env);
+    equal(r, "oversize sparse dependency rejected", old, read_bytes(r, first.binary));
+#endif
+    // Extension merges are deliberately refused (no data loss before #1135).
+    const char *merge_output = text_file(r, path(s, "extension-merge.gbin"), "old");
+    rejected = sibling_tool(s, "goat-merge", ARGS(merge_output, first.binary, second.binary), true);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
+                     "extension archive merging is not yet supported"));
+    equal(r,
+          "merge refusal preserves destination",
+          (bytes_t){"old", 3},
+          read_bytes(r, merge_output));
+    REQUIRE(!exists(r, sentinel));
+    (void)changed_file;
+}
+
 static void resource_api(suite_t *s) {
     scenario_run_t *r = s->r;
     project_t lib =
@@ -1777,6 +2090,8 @@ static void body(scenario_run_t *r, void *user) {
         resources(&s);
     else if (!strcmp(kind, "resource-api"))
         resource_api(&s);
+    else if (!strcmp(kind, "extensions"))
+        extensions(&s);
     else if (!strcmp(kind, "uppercase"))
         uppercase(&s);
     else if (!strcmp(kind, "source-collision"))
@@ -1848,6 +2163,7 @@ int main(int argc, char **argv) {
                                    "reports",
                                    "resources",
                                    "resource-api",
+                                   "extensions",
                                    "uppercase",
                                    "source-collision",
                                    "hardlink-output",
