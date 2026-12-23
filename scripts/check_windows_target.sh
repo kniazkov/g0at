@@ -6,6 +6,19 @@ cd "$repo_root"
 output_dir="${1:?output directory required}"
 mkdir -p "$output_dir"
 compiler="${CC:-gcc}"
+# Match test/CMakeLists.txt for the standalone module_cli_scenarios compile:
+# the compiler target determines pointer size, and MSYSTEM selects the 64-bit CRT.
+case "$("$compiler" -dumpmachine)" in
+    i[3-6]86-*) extension_profile=windows-x86-mingw32 ;;
+    x86_64-*)
+        if [[ "${MSYSTEM:-}" == UCRT64 ]]; then
+            extension_profile=windows-x86_64-ucrt64
+        else
+            extension_profile=windows-x86_64-mingw64
+        fi
+        ;;
+    *) printf 'Unsupported Windows compiler target for extension fixture profile.\n' >&2; exit 1 ;;
+esac
 passed=0
 current=''
 printf 'Starting Windows API target testing...\n'
@@ -43,7 +56,11 @@ for target in 0x0501 0x0A00; do
         current="$source with initial Windows API target $target"
         object="$output_dir/$target/${source%.c}.o"
         mkdir -p "$(dirname -- "$object")"
-        "$compiler" "${flags[@]}" -c "$source" -o "$object"
+        source_flags=()
+        if [[ "$source" == test/src/functional/module_cli_scenarios.c ]]; then
+            source_flags+=("-DGOAT_TEST_EXTENSION_PROFILE=\"$extension_profile\"")
+        fi
+        "$compiler" "${flags[@]}" "${source_flags[@]}" -c "$source" -o "$object"
         printf '[ ok ] %s\n' "$current"
         passed=$((passed+1))
     done
