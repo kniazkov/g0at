@@ -30,7 +30,7 @@ struct goat_extension_instance {
 struct goat_extension_code_use {
     goat_extension_instance *instance;
     void *handle;
-    bool dispose;
+    bool dispose, platform_scope;
 };
 
 void goat_extension_image_clear_error(goat_extension_image_error *error) {
@@ -250,7 +250,9 @@ static open_attempt open_image(goat_extension_image *image) {
 
 static goat_extension_code_use *use_token(goat_extension_instance *instance, bool dispose) {
     goat_extension_code_use *use = ALLOC(sizeof(*use));
-    *use = (goat_extension_code_use){instance, instance->image->handle, dispose};
+    *use = (goat_extension_code_use){.instance = instance,
+                                     .handle = instance->image->handle,
+                                     .dispose = dispose};
     return use;
 }
 
@@ -353,6 +355,20 @@ void *goat_extension_code_use_handle(const goat_extension_code_use *use) {
     return use ? use->handle : NULL;
 }
 
+bool goat_extension_code_use_begin_platform_scope(goat_extension_code_use *use) {
+    if (!use || use->platform_scope)
+        return false;
+    use->platform_scope = true;
+    return true;
+}
+
+bool goat_extension_code_use_end_platform_scope(goat_extension_code_use *use) {
+    if (!use || !use->platform_scope)
+        return false;
+    use->platform_scope = false;
+    return true;
+}
+
 goat_extension_image_status goat_extension_code_use_end(goat_extension_code_use **reference,
                                                         bool *accept_result) {
     if (accept_result)
@@ -360,6 +376,8 @@ goat_extension_image_status goat_extension_code_use_end(goat_extension_code_use 
     if (!reference || !*reference)
         return GOAT_IMAGE_OK;
     goat_extension_code_use *use = *reference;
+    if (use->platform_scope)
+        return GOAT_IMAGE_BUSY; // active thread-local loader context still owns this pin
     goat_extension_instance *instance = use->instance;
     goat_extension_image *image = instance->image;
     if (lock_os_mutex(image->mutex) != OS_THREAD_OK)

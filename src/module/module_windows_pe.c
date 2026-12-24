@@ -137,6 +137,10 @@ static bool reserved(const char *name) {
            || equal_case(name, "ucrtbase.dll") || crt_api_set(name);
 }
 
+bool goat_windows_pe_private_basename(const char *name) {
+    return load_name(name) && !reserved(name);
+}
+
 static bool system_name(const char *name, goat_native_runtime runtime) {
     return equal_case(name, "kernel32.dll")
            || (runtime == GOAT_RUNTIME_MSVCRT && equal_case(name, "msvcrt.dll"))

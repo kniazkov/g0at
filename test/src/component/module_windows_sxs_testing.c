@@ -1,0 +1,766 @@
+/** @file module_windows_sxs_testing.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Real Windows SDK DLLs through verified archives, image pins and SxS scopes.
+ */
+#include "lib/platform/windows_target.h"
+#ifdef NDEBUG
+#    undef NDEBUG
+#endif
+#include "goat/extension.h"
+#include "lib/files/file_system_internal.h"
+#include "lib/memory/allocate.h"
+#include "module_windows_pe.h"
+#include "module_windows_sxs.h"
+#include "test/support/format_binary.h"
+#include "test/support/format_json.h"
+#include "test/support/format_zip.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#    include <windows.h>
+
+typedef struct {
+    const char *name;
+    void *bytes;
+    size_t size;
+    char hash[65];
+} dll;
+
+typedef struct {
+    dll primary, badge, ink, extra;
+} kit;
+
+static dll read_dll(const char *dir, const char *name) {
+    dll f = {.name = name};
+    assert(read_fs_relative_regular_file(dir, name, GOAT_PE_IMAGE_LIMIT, &f.bytes, &f.size, NULL));
+    format_binary_sha256(f.bytes, f.size, f.hash);
+    return f;
+}
+
+static kit read_kit(const char *dir) {
+    return (kit){read_dll(dir, "journal.dll"),
+                 read_dll(dir, "badge.dll"),
+                 read_dll(dir, "ink.dll"),
+                 read_dll(dir, "extra.dll")};
+}
+
+static void clear_kit(kit *k) {
+    FREE(k->primary.bytes);
+    FREE(k->badge.bytes);
+    FREE(k->ink.bytes);
+    FREE(k->extra.bytes);
+}
+
+static goat_native_environment host(void) {
+    return (goat_native_environment){
+        .os = GOAT_OS_WINDOWS,
+        .bits = sizeof(void *) * 8,
+        .architecture = sizeof(void *) == 8 ? GOAT_ARCH_X86_64 : GOAT_ARCH_X86,
+        .cpu_features = sizeof(void *) == 8 ? GOAT_CPU_SSE2 : GOAT_CPU_I686,
+        .little_endian = true,
+#    ifdef _UCRT
+        .runtime = GOAT_RUNTIME_UCRT,
+#    else
+        .runtime = GOAT_RUNTIME_MSVCRT,
+#    endif
+        .os_version = {.known = true, .components = {10}},
+        .runtime_version = {.known = true}};
+}
+
+static void entry(yyjson_mut_doc *doc,
+                  yyjson_mut_val *v,
+                  const char *group,
+                  const char *profile,
+                  const dll *file,
+                  format_zip_entry_t *zip,
+                  char path[256]) {
+    assert(snprintf(path, 256, "extensions/%s/%s/%s", group, profile, file->name) > 0);
+    assert(yyjson_mut_obj_add_strcpy(doc, v, "name", path));
+    assert(yyjson_mut_obj_add_strcpy(doc, v, "hash", file->hash));
+    format_zip_entry_init(zip, path, file->bytes, file->size, true);
+}
+
+static void group(yyjson_mut_doc *doc,
+                  yyjson_mut_val *extensions,
+                  const char *name,
+                  const dll *main,
+                  const dll *badge,
+                  const dll *ink,
+                  format_zip_entry_t *entries,
+                  char paths[3][256]) {
+    goat_native_environment h = host();
+    const char *profile = h.bits == 32                     ? "windows-x86-mingw32"
+                          : h.runtime == GOAT_RUNTIME_UCRT ? "windows-x86_64-ucrt64"
+                                                           : "windows-x86_64-mingw64";
+    yyjson_mut_val *g = yyjson_mut_obj_add_obj(doc, extensions, name);
+    assert(g && yyjson_mut_obj_add_str(doc, g, "abi", "goat.extension.v1"));
+    yyjson_mut_val *functions = yyjson_mut_obj_add_obj(doc, g, "functions");
+    assert(functions && yyjson_mut_obj_add_str(doc, functions, name, "journal_next"));
+    yyjson_mut_val *variants = yyjson_mut_obj_add_obj(doc, g, "variants");
+    yyjson_mut_val *variant = yyjson_mut_obj_add_obj(doc, variants, profile);
+    yyjson_mut_val *target = goat_module_extension_target(doc, profile);
+    yyjson_mut_val *runtime = yyjson_mut_obj_get(target, "runtime");
+    yyjson_mut_val *min = yyjson_mut_obj_add_arr(doc, runtime, "minimumVersion");
+    assert(min && yyjson_mut_arr_add_uint(doc, min, 0));
+    assert(yyjson_mut_obj_add_val(doc, variant, "target", target)
+           && yyjson_mut_obj_add_uint(doc, variant, "minApiRevision", 1));
+    yyjson_mut_val *library = yyjson_mut_obj_add_obj(doc, variant, "library");
+    entry(doc, library, name, profile, main, entries, paths[0]);
+    yyjson_mut_val *deps = yyjson_mut_obj_add_arr(doc, variant, "bundledLibraries");
+    entry(doc, yyjson_mut_arr_add_obj(doc, deps), name, profile, badge, entries + 1, paths[1]);
+    entry(doc, yyjson_mut_arr_add_obj(doc, deps), name, profile, ink, entries + 2, paths[2]);
+}
+
+static goat_module_container *
+container(const char *module, const kit *a, const kit *second, const char *bytecode_path) {
+    void *bytecode;
+    size_t bytes;
+    assert(read_fs_regular_file(bytecode_path, 1024 * 1024, &bytecode, &bytes, NULL));
+    char diagnostic[256] = {0};
+    const char base[] = "{\"bytecodeVersion\":1,\"files\":[{\"entry\":0,\"external\":false,"
+                        "\"name\":\"main.goat\"}],"
+                        "\"formatVersion\":2,\"main\":0,\"mainHash\":"
+                        "\"0000000000000000000000000000000000000000000000000000000000000000\","
+                        "\"name\":\"empty\",\"version\":\"1.0\",\"extensions\":{}}";
+    yyjson_mut_doc *doc = format_json_parse(base, strlen(base), diagnostic, sizeof(diagnostic));
+    assert(doc);
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(doc);
+    assert(yyjson_mut_obj_put(root, yyjson_mut_str(doc, "name"), yyjson_mut_strcpy(doc, module)));
+    yyjson_mut_val *extensions = yyjson_mut_obj_get(root, "extensions");
+    format_zip_entry_t entries[8];
+    char paths[2][3][256];
+    group(doc, extensions, "journal", &a->primary, &a->badge, &a->ink, entries + 2, paths[0]);
+    if (second)
+        group(doc,
+              extensions,
+              "extra",
+              &second->extra,
+              &second->badge,
+              &second->ink,
+              entries + 5,
+              paths[1]);
+
+    // Independent documented v2 common projection: immutable native payload
+    // variants do not affect module identity. No production hash helper.
+    yyjson_mut_doc *projection = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *projected = yyjson_mut_val_mut_copy(projection, root);
+    assert(projected && yyjson_mut_obj_remove_key(projected, "mainHash"));
+    yyjson_mut_val *key, *value;
+    size_t idx, total;
+    yyjson_mut_obj_foreach(yyjson_mut_obj_get(projected, "extensions"), idx, total, key, value)
+        assert(yyjson_mut_obj_remove_key(value, "variants"));
+    size_t canonical_size;
+    char *canonical = format_json_canonical(projected, &canonical_size);
+    assert(canonical);
+    const unsigned char marker[] = "GOAT-MODULE-MAIN\0\1";
+    size_t framed_size = sizeof(marker) - 1 + 16 + canonical_size + bytes;
+    unsigned char *framed = ALLOC(framed_size);
+    size_t at = sizeof(marker) - 1;
+    memcpy(framed, marker, at);
+    for (unsigned i = 0; i < 8; ++i)
+        framed[at++] = (uint8_t)((uint64_t)canonical_size >> (8 * i));
+    memcpy(framed + at, canonical, canonical_size);
+    at += canonical_size;
+    for (unsigned i = 0; i < 8; ++i)
+        framed[at++] = (uint8_t)((uint64_t)bytes >> (8 * i));
+    memcpy(framed + at, bytecode, bytes);
+    char hash[65];
+    format_binary_sha256(framed, framed_size, hash);
+    FREE(framed);
+    free(canonical);
+    yyjson_mut_doc_free(projection);
+    assert(yyjson_mut_obj_put(root, yyjson_mut_str(doc, "mainHash"), yyjson_mut_strcpy(doc, hash)));
+    size_t json_size;
+    char *json = yyjson_mut_write(doc, 0, &json_size);
+    assert(json);
+    format_zip_entry_init(entries, "module.json", json, json_size, true);
+    format_zip_entry_init(entries + 1, "bytecode.bin", bytecode, bytes, true);
+    size_t zip_size;
+    unsigned char *zip = format_zip_build(entries,
+                                          second ? 8 : 5,
+                                          NULL,
+                                          0,
+                                          false,
+                                          &zip_size,
+                                          diagnostic,
+                                          sizeof(diagnostic));
+    assert(zip);
+    goat_module_container *result = NULL;
+    goat_container_error error;
+    goat_container_status read =
+        goat_module_container_read(zip, zip_size, SIZE_MAX, &result, &error);
+    if (read)
+        fprintf(stderr,
+                "SxS fixture validation %d JSON %d ZIP %d\n",
+                read,
+                error.json_error,
+                error.zip_error);
+    assert(read == GOAT_CONTAINER_OK && result);
+    FREE(bytecode);
+    free(json);
+    free(zip);
+    yyjson_mut_doc_free(doc);
+    return result;
+}
+
+typedef struct {
+    goat_extension_image *image;
+    goat_extension_instance *instance;
+} opened;
+
+static goat_windows_sxs *new_context(goat_module_container *m) {
+    goat_windows_sxs *ctx;
+    char *diagnostic = NULL;
+    assert(goat_windows_sxs_create(m, &ctx, &diagnostic) && ctx && !diagnostic);
+    return ctx;
+}
+
+static size_t files(const char *dir) {
+    fs_entries_t entries;
+    assert(list_fs_directory(dir, &entries, NULL));
+    size_t n = entries.count;
+    clear_fs_entries(&entries);
+    return n;
+}
+
+static opened
+image(goat_windows_sxs *ctx, goat_module_container *m, const char *name, const char *dir) {
+    goat_native_environment h = host();
+    goat_extension_abi_support supported = {1, 1};
+    goat_extension_bundle *bundle = NULL;
+    assert(goat_extension_bundle_create(m, name, &h, &supported, 1, dir, &bundle, NULL)
+           == GOAT_BUNDLE_OK);
+    goat_extension_image_receiver receiver = goat_windows_sxs_receiver(ctx);
+    opened o = {0};
+    assert(goat_extension_image_create(&bundle, &receiver, &o.image) == GOAT_IMAGE_OK && !bundle);
+    assert(goat_extension_instance_create(o.image, &o.instance) == GOAT_IMAGE_OK);
+    size_t before = files(dir);
+    goat_extension_code_use *pin = NULL;
+    assert(goat_extension_instance_begin_call(o.instance, false, &pin, NULL) == GOAT_IMAGE_DENIED
+           && !pin && files(dir) == before);
+    return o;
+}
+
+static HANDLE current(void) {
+    HANDLE h = NULL;
+    assert(GetCurrentActCtx(&h));
+    if (h)
+        ReleaseActCtx(h);
+    return h;
+}
+
+static goat_extension_code_use *begin(opened *o) {
+    goat_extension_code_use *pin = NULL;
+    goat_extension_image_error error = {0};
+    HANDLE before = current();
+    goat_extension_image_status s =
+        goat_extension_instance_begin_call(o->instance, true, &pin, &error);
+    if (s != GOAT_IMAGE_OK)
+        fprintf(stderr,
+                "open failed %d: %s / %s\n",
+                s,
+                error.open_diagnostic ? error.open_diagnostic : "-",
+                error.unload_diagnostic ? error.unload_diagnostic : "-");
+    assert(s == GOAT_IMAGE_OK && pin && current() == before);
+    goat_extension_image_clear_error(&error);
+    return pin;
+}
+
+static goat_windows_sxs_scope *enter(goat_extension_code_use *pin) {
+    goat_windows_sxs_scope *scope = NULL;
+    char *error = NULL;
+    assert(goat_windows_sxs_enter(pin, &scope, &error) && scope && !error);
+    return scope;
+}
+
+static void leave(goat_windows_sxs_scope **scope) {
+    char *error = NULL;
+    assert(goat_windows_sxs_leave(scope, &error) && !*scope && !error);
+}
+
+static void end(goat_extension_code_use **pin) {
+    bool accept = false;
+    assert(goat_extension_code_use_end(pin, &accept) == GOAT_IMAGE_OK && accept && !*pin);
+}
+
+typedef struct {
+    opened *nested[2];
+    HANDLE entered, resume;
+    bool reject;
+} callback_config;
+
+struct goat_extension_call_v1 {
+    callback_config config;
+    uint32_t result, nested_result;
+};
+
+static uint32_t invoke(opened *o, callback_config config, uint32_t *nested);
+
+static uint32_t argc_of(goat_extension_call_v1 *call) {
+    if (call->config.entered) {
+        assert(SetEvent(call->config.entered));
+        assert(WaitForSingleObject(call->config.resume, 10000) == WAIT_OBJECT_0);
+    }
+    if (call->config.nested[0])
+        call->nested_result = invoke(call->config.nested[0],
+                                     (callback_config){.nested = {call->config.nested[1], NULL}},
+                                     NULL);
+    return call->config.reject ? 0 : 1;
+}
+
+static void *state_of(goat_extension_call_v1 *call) {
+    return &call->result;
+}
+
+static const goat_extension_api_v1 api = {sizeof(api), 1, argc_of, state_of};
+
+static HMODULE primary(goat_extension_code_use *pin) {
+    HMODULE library = goat_windows_sxs_primary(goat_extension_code_use_handle(pin));
+    assert(library);
+    return library;
+}
+
+static uint32_t invoke(opened *o, callback_config config, uint32_t *nested) {
+    HANDLE before = current();
+    goat_extension_code_use *pin = begin(o);
+    assert(!goat_windows_sxs_primary(goat_extension_code_use_handle(pin)));
+    goat_windows_sxs_scope *scope = enter(pin);
+    HMODULE library = primary(pin);
+    FARPROC raw = GetProcAddress(library, "journal_next");
+    goat_extension_entry_v1 fn;
+    assert(raw && sizeof(fn) == sizeof(raw));
+    memcpy(&fn, &raw, sizeof(fn));
+    FARPROC export = GetProcAddress(library, "goat_extension_descriptor_v1");
+    const goat_extension_descriptor_v1_t *descriptor;
+    assert(export && sizeof(export) == sizeof(descriptor));
+    memcpy(&descriptor, &export, sizeof(descriptor));
+    assert(descriptor->state.size == sizeof(uint32_t) && descriptor->min_api_revision == 1);
+    goat_extension_call_v1 call = {.config = config};
+    assert(fn(&api, &call) == (config.reject ? GOAT_EXT_INVALID_ARGUMENT : GOAT_EXT_OK));
+    if (nested)
+        *nested = call.nested_result;
+    bool accept = true;
+    assert(goat_extension_code_use_end(&pin, &accept) == GOAT_IMAGE_BUSY && pin && !accept);
+    leave(&scope);
+    assert(current() == before);
+    end(&pin);
+    return call.result;
+}
+
+static uint32_t next(opened *o) {
+    return invoke(o, (callback_config){0}, NULL);
+}
+
+static char *mapped_path(opened *o, int depth, HANDLE *context) {
+    goat_extension_code_use *pin = begin(o);
+    goat_windows_sxs_scope *scope = enter(pin);
+    if (context)
+        *context = current();
+    HMODULE library = primary(pin);
+    wchar_t wide[2048];
+    if (!depth) {
+        DWORD n = GetModuleFileNameW(library, wide, 2048);
+        assert(n && n < 2048);
+    } else {
+        typedef int (*path_fn)(int, wchar_t *, DWORD);
+        FARPROC raw = GetProcAddress(library, "fixture_journal_path");
+        path_fn fn;
+        assert(raw && sizeof(raw) == sizeof(fn));
+        memcpy(&fn, &raw, sizeof(fn));
+        assert(fn(depth, wide, 2048));
+    }
+    char *raw = fs_utf8(wide), *path = raw ? canonical_fs_path(raw, NULL) : NULL;
+    FREE(raw);
+    assert(path);
+    leave(&scope);
+    end(&pin);
+    return path;
+}
+
+static void present(const char *path, bool yes) {
+    fs_info_t info;
+    assert(inspect_fs_path(path, false, &info, NULL) == yes);
+}
+
+static void retire(opened *o, bool defer) {
+    if (o->instance) {
+        assert(goat_extension_instance_stop(o->instance) == GOAT_IMAGE_OK);
+        assert(goat_extension_instance_release(&o->instance) == GOAT_IMAGE_OK);
+    }
+    HANDLE before = current();
+    goat_extension_image_error error = {0};
+    goat_extension_image_status s = goat_extension_image_destroy(&o->image, &error);
+    if (defer)
+        assert(s == GOAT_IMAGE_UNLOAD_FAILED && o->image && error.unload_diagnostic
+               && strstr(error.unload_diagnostic, "deferred"));
+    else {
+        if (s != GOAT_IMAGE_OK)
+            fprintf(stderr,
+                    "close failed %d: %s\n",
+                    s,
+                    error.unload_diagnostic ? error.unload_diagnostic : "-");
+        assert(s == GOAT_IMAGE_OK && !o->image);
+    }
+    assert(current() == before);
+    goat_extension_image_clear_error(&error);
+}
+
+static void destroy(goat_windows_sxs **ctx) {
+    char *error = NULL;
+    assert(goat_windows_sxs_destroy(ctx, &error) && !*ctx && !error);
+}
+
+static void sequence(goat_module_container *a,
+                     goat_module_container *b,
+                     const char *parent,
+                     unsigned x,
+                     unsigned y) {
+    goat_windows_sxs *na = new_context(a), *nb = new_context(b);
+    opened first = image(na, a, "journal", parent), second = image(nb, b, "journal", parent);
+    assert(next(&first) == x && next(&second) == y && next(&first) == x + 1);
+    HANDLE ca, cb;
+    char *pa = mapped_path(&first, 0, &ca), *pb = mapped_path(&second, 0, &cb);
+    char *ia = mapped_path(&first, 2, NULL), *ib = mapped_path(&second, 2, NULL);
+    assert(ca && cb && ca != cb && strcmp(pa, pb) && strcmp(ia, ib));
+    retire(&first, false);
+    present(pa, false);
+    present(ia, false);
+    assert(next(&second) == y + 1);
+    retire(&second, false);
+    present(pb, false);
+    present(ib, false);
+    FREE(pa);
+    FREE(pb);
+    FREE(ia);
+    FREE(ib);
+    destroy(&na);
+    destroy(&nb);
+}
+
+static void shared(goat_module_container *m, const char *parent, bool reverse) {
+    goat_windows_sxs *ctx = new_context(m);
+    opened a = image(ctx, m, "journal", parent), b = image(ctx, m, "extra", parent);
+    opened *first = reverse ? &b : &a, *second = reverse ? &a : &b;
+    assert(next(first) == 1111);
+    HANDLE ca, cb;
+    char *p = mapped_path(first, 0, &ca), *dir = ALLOC(strlen(p) + 1);
+    strcpy(dir, p);
+    *strrchr(dir, '/') = 0;
+    char *unused = join_fs_path(dir, reverse ? "journal.dll" : "extra.dll", NULL);
+    // One module manifest lists the union, but the unused group was not staged.
+    present(unused, false);
+    FREE(unused);
+    FREE(dir);
+    assert(next(second) == 1112);
+    char *q = mapped_path(second, 0, &cb);
+    char *x = mapped_path(first, 2, NULL), *y = mapped_path(second, 2, NULL);
+    assert(ca == cb && strcmp(p, q) && !strcmp(x, y));
+    retire(first, true);
+    present(p, true);
+    present(x, true);
+    assert(next(second) == 1113);
+    retire(first, true); // no double decref
+    retire(second, false);
+    present(p, false);
+    present(q, false);
+    retire(first, false);
+    FREE(p);
+    FREE(q);
+    FREE(x);
+    FREE(y);
+    destroy(&ctx);
+}
+
+static void conflict(goat_module_container *m, const char *parent) {
+    goat_windows_sxs *ctx = new_context(m);
+    opened a = image(ctx, m, "journal", parent), b = image(ctx, m, "extra", parent);
+    assert(next(&a) == 1111);
+    HANDLE before = current();
+    goat_extension_code_use *pin = NULL;
+    goat_extension_image_error e = {0};
+    assert(goat_extension_instance_begin_call(b.instance, true, &pin, &e) == GOAT_IMAGE_OPEN_FAILED
+           && !pin && e.open_diagnostic && strstr(e.open_diagnostic, "conflicting DLL")
+           && current() == before);
+    goat_extension_image_clear_error(&e);
+    retire(&b, false);
+    assert(next(&a) == 1112);
+    retire(&a, false);
+    destroy(&ctx);
+}
+
+static void wrong_delivery(goat_module_container *a, goat_module_container *same, const char *dir) {
+    goat_windows_sxs *ctx = new_context(a);
+    opened wrong = image(ctx, same, "journal", dir);
+    goat_extension_code_use *pin = NULL;
+    goat_extension_image_error e = {0};
+    assert(goat_extension_instance_begin_call(wrong.instance, true, &pin, &e)
+               == GOAT_IMAGE_OPEN_FAILED
+           && !pin && e.open_diagnostic && strstr(e.open_diagnostic, "another delivery"));
+    goat_extension_image_clear_error(&e);
+    retire(&wrong, false);
+    destroy(&ctx);
+}
+
+static void tamper(goat_module_container *a,
+                   goat_module_container *b,
+                   const kit *other,
+                   const char *parent,
+                   bool missing) {
+    goat_windows_sxs *na = new_context(a), *nb = new_context(b);
+    opened healthy = image(nb, b, "journal", parent);
+    assert(next(&healthy) == 2221);
+    goat_native_environment h = host();
+    goat_extension_abi_support abi = {1, 1};
+    goat_extension_bundle *bundle = NULL;
+    goat_extension_lease *lease = NULL;
+    assert(goat_extension_bundle_create(a, "journal", &h, &abi, 1, parent, &bundle, NULL)
+           == GOAT_BUNDLE_OK);
+    assert(goat_extension_bundle_acquire(bundle, true, NULL, NULL, &lease, NULL) == GOAT_BUNDLE_OK);
+    char *p = join_fs_path(goat_extension_lease_directory(lease), "ink.dll", NULL);
+    assert(p);
+    if (missing)
+        assert(remove_fs_entry(p, NULL));
+    else {
+        FILE *f = FOPEN(p, "wb");
+        assert(f && write_fs_file(f, other->ink.bytes, other->ink.size, p, NULL)
+               && close_fs_file(f, p, NULL));
+    }
+    HANDLE before = current();
+    goat_extension_image_receiver receiver = goat_windows_sxs_receiver(na);
+    goat_extension_open_result r = receiver.open(receiver.context, lease);
+    assert(!r.ready && !r.handle && r.diagnostic && strstr(r.diagnostic, "ink.dll")
+           && strstr(r.diagnostic, missing ? "missing" : "hash") && current() == before);
+    FREE(r.diagnostic);
+    FREE(p);
+    assert(goat_extension_lease_release(&lease, NULL) == GOAT_BUNDLE_OK);
+    assert(goat_extension_bundle_destroy(&bundle, NULL) == GOAT_BUNDLE_OK);
+    assert(next(&healthy) == 2222);
+    retire(&healthy, false);
+    destroy(&na);
+    destroy(&nb);
+}
+
+typedef struct {
+    opened *o;
+    HANDLE ready, gate;
+    callback_config config;
+    uint32_t value;
+} worker;
+
+static DWORD WINAPI run_worker(void *opaque) {
+    worker *w = opaque;
+    assert(SetEvent(w->ready) && WaitForSingleObject(w->gate, 10000) == WAIT_OBJECT_0);
+    w->value = invoke(w->o, w->config, NULL);
+    return 0;
+}
+
+static HANDLE event(void) {
+    HANDLE h = CreateEventW(NULL, TRUE, FALSE, NULL);
+    assert(h);
+    return h;
+}
+
+static void wait_thread(HANDLE t) {
+    assert(WaitForSingleObject(t, 10000) == WAIT_OBJECT_0 && CloseHandle(t));
+}
+
+typedef struct {
+    goat_windows_sxs_scope *scope;
+    bool rejected;
+} wrong_thread;
+
+static DWORD WINAPI try_wrong_thread(void *opaque) {
+    wrong_thread *w = opaque;
+    goat_windows_sxs_scope *copy = w->scope;
+    char *error = NULL;
+    w->rejected = !goat_windows_sxs_leave(&copy, &error) && copy == w->scope && error != NULL;
+    FREE(error);
+    return 0;
+}
+
+static void concurrent_shared(goat_module_container *m, const char *parent) {
+    goat_windows_sxs *ctx = new_context(m);
+    opened a = image(ctx, m, "journal", parent), b = image(ctx, m, "extra", parent);
+    worker held = {.o = &a,
+                   .ready = event(),
+                   .gate = event(),
+                   .config = {.entered = event(), .resume = event()}};
+    HANDLE ta = CreateThread(NULL, 0, run_worker, &held, 0, NULL);
+    assert(ta && WaitForSingleObject(held.ready, 10000) == WAIT_OBJECT_0 && SetEvent(held.gate)
+           && WaitForSingleObject(held.config.entered, 10000) == WAIT_OBJECT_0);
+    // A mapped first and is still executing a real SDK entry on its thread.
+    // B's first group open uses the very same shared module activation.
+    worker peer = {.o = &b, .ready = event(), .gate = event()};
+    HANDLE tb = CreateThread(NULL, 0, run_worker, &peer, 0, NULL);
+    assert(tb && WaitForSingleObject(peer.ready, 10000) == WAIT_OBJECT_0 && SetEvent(peer.gate));
+    wait_thread(tb);
+    assert(peer.value == 1111 && SetEvent(held.config.resume));
+    wait_thread(ta);
+    assert(held.value == 1112);
+    CloseHandle(held.ready);
+    CloseHandle(held.gate);
+    CloseHandle(held.config.entered);
+    CloseHandle(held.config.resume);
+    CloseHandle(peer.ready);
+    CloseHandle(peer.gate);
+    retire(&a, true); // A supplied the shared dependency mapping
+    assert(next(&b) == 1113);
+    retire(&b, false);
+    retire(&a, false);
+    destroy(&ctx);
+}
+
+static void ambient(goat_module_container *a, const char *foreign, const char *parent) {
+    char *path = join_fs_path(foreign, "journal.dll", NULL);
+    char *absolute = absolute_fs_path(path, NULL);
+    wchar_t *wide = fs_wide(absolute);
+    HMODULE plain =
+        LoadLibraryExW(wide, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    FREE(wide);
+    FREE(absolute);
+    FREE(path);
+    assert(plain);
+    FARPROC raw = GetProcAddress(plain, "journal_next");
+    goat_extension_entry_v1 fn;
+    assert(raw && sizeof(raw) == sizeof(fn));
+    memcpy(&fn, &raw, sizeof(fn));
+    goat_extension_call_v1 call = {0};
+    // Deliberate research control: a foreign, same-name DLL is already mapped
+    // in the base context, not via the production receiver.
+    assert(fn(&api, &call) == GOAT_EXT_OK && call.result == 2221);
+    goat_windows_sxs *ctx = new_context(a);
+    opened image_a = image(ctx, a, "journal", parent);
+    assert(next(&image_a) == 1111);
+    retire(&image_a, false);
+    destroy(&ctx);
+    assert(fn(&api, &call) == GOAT_EXT_OK && call.result == 2222 && FreeLibrary(plain));
+}
+
+static void concurrent(goat_module_container *a, goat_module_container *b, const char *parent) {
+    goat_windows_sxs *na = new_context(a), *nb = new_context(b);
+    opened one = image(na, a, "journal", parent), two = image(nb, b, "journal", parent);
+    HANDLE gate = event();
+    worker x = {.o = &one, .ready = event(), .gate = gate},
+           y = {.o = &two, .ready = event(), .gate = gate};
+    HANDLE tx = CreateThread(NULL, 0, run_worker, &x, 0, NULL),
+           ty = CreateThread(NULL, 0, run_worker, &y, 0, NULL);
+    assert(tx && ty);
+    HANDLE ready[] = {x.ready, y.ready};
+    assert(WaitForMultipleObjects(2, ready, TRUE, 10000) == WAIT_OBJECT_0 && SetEvent(gate));
+    wait_thread(tx);
+    wait_thread(ty);
+    assert(x.value == 1111 && y.value == 2221);
+    CloseHandle(gate);
+    CloseHandle(x.ready);
+    CloseHandle(y.ready);
+    uint32_t nested;
+    assert(invoke(&one, (callback_config){.nested = {&two, &one}}, &nested) == 1113
+           && nested == 2222);
+    assert(invoke(&one, (callback_config){.reject = true}, NULL) == 0);
+    assert(next(&one) == 1114 && next(&two) == 2223);
+
+    // Wrong unwind order is rejected without consuming either active scope.
+    HANDLE before = current();
+    goat_extension_code_use *pin_a = begin(&one), *pin_b = begin(&two);
+    goat_windows_sxs_scope *scope_a = enter(pin_a), *scope_b = enter(pin_b);
+    char *error = NULL;
+    assert(!goat_windows_sxs_leave(&scope_a, &error) && scope_a && error);
+    FREE(error);
+    wrong_thread w = {.scope = scope_b};
+    HANDLE wrong = CreateThread(NULL, 0, try_wrong_thread, &w, 0, NULL);
+    assert(wrong);
+    wait_thread(wrong);
+    assert(w.rejected && scope_b);
+    leave(&scope_b);
+    leave(&scope_a);
+    assert(current() == before);
+    end(&pin_b);
+    end(&pin_a);
+
+    // B remains on an actual SDK stack in a host callback during A's unload.
+    worker held = {.o = &two,
+                   .ready = event(),
+                   .gate = event(),
+                   .config = {.entered = event(), .resume = event()}};
+    HANDLE t = CreateThread(NULL, 0, run_worker, &held, 0, NULL);
+    assert(t && WaitForSingleObject(held.ready, 10000) == WAIT_OBJECT_0 && SetEvent(held.gate)
+           && WaitForSingleObject(held.config.entered, 10000) == WAIT_OBJECT_0);
+    goat_extension_image_error busy = {0};
+    assert(goat_extension_image_destroy(&two.image, &busy) == GOAT_IMAGE_BUSY && two.image);
+    goat_extension_image_clear_error(&busy);
+    retire(&one, false);
+    destroy(&na);
+    assert(SetEvent(held.config.resume));
+    wait_thread(t);
+    assert(held.value == 2224 && next(&two) == 2225);
+    CloseHandle(held.ready);
+    CloseHandle(held.gate);
+    CloseHandle(held.config.entered);
+    CloseHandle(held.config.resume);
+    retire(&two, false);
+    destroy(&nb);
+}
+#endif
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    assert(argc == 5);
+    kit a = read_kit(argv[1]), b = read_kit(argv[2]);
+    char *prefix =
+        join_fs_path(argv[3], "SxS Unicode \xd0\xae\xd0\xbd\xd0\xb8\xd0\xba\xd0\xbe\xd0\xb4", NULL);
+    char *parent = create_fs_temporary(prefix, true, NULL, NULL);
+    FREE(prefix);
+    assert(parent);
+    goat_module_container *A = container("alpha", &a, NULL, argv[4]),
+                          *B = container("beta", &b, NULL, argv[4]),
+                          *same = container("alpha", &a, NULL, argv[4]),
+                          *both = container("both", &a, &a, argv[4]),
+                          *clash = container("clash", &a, &b, argv[4]);
+    sequence(A, B, parent, 1111, 2221);
+    sequence(B, A, parent, 2221, 1111);
+    sequence(A, same, parent, 1111, 1111);
+    shared(both, parent, false);
+    shared(both, parent, true);
+    conflict(clash, parent);
+    wrong_delivery(A, same, parent);
+    tamper(A, B, &b, parent, false);
+    tamper(A, B, &b, parent, true);
+    concurrent(A, B, parent);
+    concurrent_shared(both, parent);
+    ambient(A, argv[2], parent);
+    // Full teardown/reopen starts the static dependency state over again.
+    sequence(A, B, parent, 1111, 2221);
+    goat_module_container_free(A);
+    goat_module_container_free(B);
+    goat_module_container_free(same);
+    goat_module_container_free(both);
+    goat_module_container_free(clash);
+    clear_kit(&a);
+    clear_kit(&b);
+    assert(files(parent) == 0 && remove_fs_tree(parent, NULL));
+    FREE(parent);
+#else
+    assert(argc == 2);
+    void *data;
+    size_t size;
+    assert(read_fs_regular_file(argv[1], 1024 * 1024, &data, &size, NULL));
+    goat_module_container *m = NULL;
+    assert(goat_module_container_read(data, size, SIZE_MAX, &m, NULL) == GOAT_CONTAINER_OK);
+    FREE(data);
+    goat_windows_sxs *ctx = NULL;
+    char *error = NULL;
+    assert(!goat_windows_sxs_create(m, &ctx, &error) && !ctx && error && strstr(error, "empty")
+           && strstr(error, "no qualified"));
+    FREE(error);
+    goat_windows_sxs_scope *scope = NULL;
+    assert(!goat_windows_sxs_enter(NULL, &scope, &error) && !scope && error);
+    FREE(error);
+    goat_module_container_free(m);
+#endif
+    puts("Verified Windows SxS receiver lifecycle passed");
+    return 0;
+}

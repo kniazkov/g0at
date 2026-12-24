@@ -138,6 +138,15 @@ endif()
 if(TEST core.extension_namespace)
   set_tests_properties(core.extension_namespace PROPERTIES TIMEOUT 120)
 endif()
+if(WIN32)
+  goat_suite(core.extension_sxs "core;extension-sxs" $<TARGET_FILE:module_windows_sxs_testing>
+    "$<TARGET_FILE_DIR:sxs_sdk_journal_1>" "$<TARGET_FILE_DIR:sxs_sdk_journal_2>"
+    "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin")
+else()
+  goat_suite(core.extension_sxs "core;extension-sxs" $<TARGET_FILE:module_windows_sxs_testing>
+    "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.gbin")
+endif()
+set_tests_properties(core.extension_sxs PROPERTIES TIMEOUT 120)
 goat_suite(core.extension_pe_graph "core;extension-pe" $<TARGET_FILE:module_windows_pe_testing>
   "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin")
 if(WIN32)

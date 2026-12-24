@@ -133,6 +133,11 @@ goat_extension_image_status goat_extension_instance_begin_dispose(goat_extension
 
 /** Borrow the image only during this use. Never retain it past token release. */
 void *goat_extension_code_use_handle(const goat_extension_code_use *use);
+/** Internal platform activation ownership. The caller owns the code-use token
+ * and operations are serialized on its calling thread. A token with an active
+ * platform scope cannot be ended until that scope is unwound. */
+bool goat_extension_code_use_begin_platform_scope(goat_extension_code_use *use);
+bool goat_extension_code_use_end_platform_scope(goat_extension_code_use *use);
 /** Consume a use pin. accept_result is true only for an ordinary call whose
  * instance has not stopped at this boundary. An actual VM also checks #1019's
  * process stop state under its execution lock before publishing a result.
