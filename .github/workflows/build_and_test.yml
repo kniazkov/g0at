@@ -15,6 +15,9 @@ permissions:
   contents: read
 jobs:
   code-style:
+    concurrency:
+      group: goat-ci-style
+      queue: max
     name: Code style (clang-format 18)
     runs-on: ubuntu-24.04
     steps:
@@ -47,6 +50,9 @@ jobs:
           path: build/ci/checkout*.log
           if-no-files-found: ignore
   documentation:
+    concurrency:
+      group: goat-ci-docs
+      queue: max
     name: Documentation (Doxygen)
     runs-on: ubuntu-24.04
     steps:
@@ -86,6 +92,9 @@ jobs:
           path: build/ci/checkout*.log
           if-no-files-found: ignore
   musl:
+    concurrency:
+      group: goat-ci-musl-${{ matrix.arch }}
+      queue: max
     name: Native musl delivery (Linux, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -144,6 +153,9 @@ jobs:
           path: build/ci/checkout*.log
           if-no-files-found: ignore
   linux:
+    concurrency:
+      group: goat-ci-linux-${{ matrix.arch }}
+      queue: max
     name: Build and test (Linux, ${{ matrix.arch }}, ${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     env:
@@ -539,6 +551,9 @@ jobs:
           path: build/ci/checkout*.log
           if-no-files-found: ignore
   windows-shards:
+    concurrency:
+      group: goat-ci-windows-${{ matrix.msystem }}
+      queue: max
     name: Windows GCC ${{ matrix.msystem }} (${{ matrix.lane }})
     runs-on: windows-latest
     strategy:
@@ -1005,6 +1020,9 @@ jobs:
           if-no-files-found: ignore
 
   gc-sanitizers:
+    concurrency:
+      group: goat-ci-gc
+      queue: max
     name: GC acceptance (Linux x86_64, ${{ matrix.compiler }}, ASan/UBSan)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
