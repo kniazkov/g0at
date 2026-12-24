@@ -6,3 +6,7 @@
 #include <stdbool.h>
 bool test_process_argument_graph();
 bool test_process_argument_snapshot_race();
+
+bool test_copied_user_storage();
+
+bool test_deep_user_argument_copy();

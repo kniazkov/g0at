@@ -445,3 +445,65 @@ allocation-failure policy remains unchanged.
 родителя. Первый вызов получает только сохранённые позиции без повторного
 копирования. При ошибке или отмене временные корни снимаются, частичный граф,
 включая циклы, собирается GC. Политика отказа управляемого аллокатора не меняется.
+
+## Object storage and prototype relocation (#1027)
+
+The graph copier now allocates unpublished rooted user-storage shells and walks
+all actual prototype and cached-topology edges, including lexical lookup storage.
+The language-visible inheritance prefix remains distinct from lexical fallback.
+The second pass connects mapped parent edges and cached lookup order exactly,
+without recursive sorting, then restores stable fields in their original order.
+Selected and hidden same-key cells, their constant/access modifiers, declaration
+file and binding IDs, pending initialization, inherited shadowing, and internal
+lexical-view flags are preserved. Self fields and cycles are reconstructed from
+the same identity table. A `ByteArray` with extra fields retains its independent
+native payload as well as the complete user storage. No user initializer,
+method, clone hook, or overloaded operator is called.
+
+Each source access domain maps to a distinct destination domain; equality between
+shared domain references is retained. The parent's default module maps to the
+child's default module, the immutable built-in module and type prototypes are
+shared, and process-specific built-in lookup/Process prototype map to the child
+instances. A loaded module matches its counterpart by exact retained immutable
+image identity, never name, path, or an old wrapper address. A standalone caller
+may supply borrowed source/target images to map their declaration units only when
+they have that same identity. Unknown declaration owners receive fresh distinct
+identities, not accidental privileges. Absent child bytecode declaration units
+are staged and installed only after the final positional root succeeds. On
+cancellation, including after links are wired, staged metadata and partial graph
+are released; no source cells, domains, module owners or managed pointers remain.
+Failed file scopes, function values and remaining native payload types are still
+rejected at this intermediate stage. Function proof and method relocation follow
+in #1028, remaining resource handling in #1029.
+
+## Перенос хранилищ объектов и прототипов (#1027)
+
+Обход создаёт закрытые для исполнения заготовки пользовательских хранилищ,
+защищённые корнями GC, и посещает реальные прототипы, включая лексические
+хранилища и кэшированный порядок поиска. Видимая в языке часть наследования
+остаётся отдельной от лексического fallback. Второй проход связывает уже
+сопоставленные прототипы и восстанавливает точный порядок поиска без рекурсивной
+сортировки, затем переносит ячейки полей в исходном порядке. Сохраняются выбранные
+и скрытые одноимённые поля, константность, видимость, файл и идентификатор
+объявления, ожидание инициализации, затенение наследуемых свойств и признак
+внутреннего лексического представления. Самоссылки и циклы восстанавливаются по
+той же таблице соответствия. `ByteArray` с дополнительными полями сохраняет как
+собственный независимый байтовый буфер, так и всё пользовательское хранилище.
+Пользовательские init, методы, clone и переопределённые операторы не вызываются.
+
+Каждый исходный домен доступа получает отдельный дочерний домен, равенство
+общих ссылок на домен сохраняется. Модуль по умолчанию родителя сопоставляется
+модулю по умолчанию ребёнка; неизменяемый встроенный модуль и прототипы типов
+общие, process-bound lookup и прототип Process заменяются дочерними экземплярами.
+Загруженные модули сопоставляются только по точной идентичности удержанного
+неизменяемого образа, а не имени, пути или адресу старой обёртки. Для standalone
+можно передать заимствованные на время обхода исходный и дочерний образы:
+единицы объявлений сопоставляются только при совпадении этого идентификатора.
+Неизвестные владельцы объявлений получают отдельные новые идентичности, не
+присваивающие чужих прав. Отсутствующая единица объявлений дочерней обёртки
+устанавливается только после успешной публикации итогового корня аргументов.
+Отмена, в том числе после построения рёбер, освобождает временную метаинформацию
+и частичный граф; исходные ячейки, домены, владельцы модулей и управляемые
+указатели не удерживаются. На текущем промежуточном этапе отказ сохраняется для
+хранилищ файлов с ошибкой инициализации, функций и остальных нативных payload.
+Доказательство и перенос методов относятся к #1028, оставшиеся ресурсы к #1029.
