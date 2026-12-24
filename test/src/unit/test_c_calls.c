@@ -470,3 +470,52 @@ bool test_native_ownership_proofs(void) {
     destroy_arena(arena);
     return true;
 }
+
+bool test_native_composite_ownership(void) {
+    arena_t *arena = create_arena(32);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(
+            U"const array=func(k){var a=[1,2];var b=a;if(k)b=null;return a;};\n"
+            U"const object=func(k){var a={var p=1;};var b=a;if(k)b=null;return a;};\n"
+            U"const bytes=func(k){var a=#0102;var b=a;if(k)b=null;return a;};\n"
+            U"const borrow=func(a){var b=a;return b;};\n"
+            U"array(true);array(false);object(true);object(false);bytes(true);bytes(false);\n"
+            U"borrow([1]);borrow({var p=1;});borrow(#01);"));
+    ASSERT(root);
+    options_t *options = create_options();
+    analysis_collector_t *collector = create_analysis_collector(arena);
+    ASSERT(!analyze(root, &memory, options, collector));
+    for (size_t row = 1; row <= 3; ++row) {
+        analysis_event_query_t query = {.kind = ANALYSIS_FUNCTION_SUMMARY, .row = row};
+        const analysis_event_t *event = find_analysis_event(collector, NULL, &query);
+        ASSERT(event && !find_analysis_event(collector, event, &query));
+        const function_summary_t *summary = event->function_summary;
+        ASSERT(summary->c_support != FUNCTION_C_SUPPORTED);
+        ASSERT(ownership_event(summary, U"a", true, NATIVE_OWNERSHIP_EXCLUSIVE));
+        ASSERT(ownership_event(summary, U"b", true, NATIVE_OWNERSHIP_SHARED));
+        ASSERT(ownership_event(summary, U"b", true, NATIVE_OWNERSHIP_NONE));
+        ASSERT(ownership_event(summary,
+                               U"a",
+                               false,
+                               NATIVE_OWNERSHIP_EXCLUSIVE | NATIVE_OWNERSHIP_SHARED));
+    }
+    analysis_event_query_t query = {.kind = ANALYSIS_FUNCTION_SUMMARY, .row = 4};
+    size_t count = 0;
+    for (const analysis_event_t *event = find_analysis_event(collector, NULL, &query); event;
+         event = find_analysis_event(collector, event, &query)) {
+        const function_summary_t *summary = event->function_summary;
+        ASSERT(summary->c_support != FUNCTION_C_SUPPORTED);
+        ASSERT(ownership_event(summary, U"a", true, NATIVE_OWNERSHIP_BORROWED));
+        ASSERT(ownership_event(summary, U"b", true, NATIVE_OWNERSHIP_BORROWED));
+        ASSERT(!ownership_event(summary, U"b", true, NATIVE_OWNERSHIP_EXCLUSIVE));
+        ++count;
+    }
+    /* Existing canonical signatures group byte arrays and other objects.
+       Both concrete calls share that borrowed-object proof; do not alter type keys. */
+    ASSERT(count == 2);
+    destroy_options(options);
+    destroy_arena(arena);
+    return true;
+}

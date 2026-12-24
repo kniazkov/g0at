@@ -64,7 +64,7 @@ typedef struct native_ownership_event_t {
 /** @brief Active only inside the final isolated specialization proof. */
 bool native_ownership_active(const abstract_state_t *state);
 
-/** Avoid the supplemental pass for signatures with no observed string domain. */
+/** Avoid the supplemental pass for signatures with no observed string/composite domain. */
 bool native_ownership_relevant(const c_expression_context_t *context);
 
 /** @brief Pointwise expression result; called after ordinary C/type analysis. */
