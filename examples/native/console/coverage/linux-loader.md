@@ -8,3 +8,7 @@
 Standalone ELF-loader research only. Goat `loader` mode and Windows #1139
 are not implemented or tested here. / Только отдельный стенд ELF. Режим Goat
 `loader` и Windows #1139 здесь не реализованы и не проверены.
+
+| Spec / Спецификация | Guide / Руководство | Reproducible example / Стенд |
+| --- | --- | --- |
+| [#1266](https://github.com/kniazkov/g0at/issues/1266), §106.2–106.3 | [EN](../research/linux-loader/qualification.md), [RU](../research/linux-loader/qualification.ru.md) | `core.extension_elf_graph` portable synthetic ELF32/64 + verified GBIN leases; `core.extension_elf_real` builds actual SDK journal/badge/ink chains A, B, identical A and proves no constructor executes. Qualification only, actual namespace loading #1267. / Только проверка без загрузки. |
