@@ -314,14 +314,35 @@ static uint32_t invoke_impl(opened *o,
     goat_extension_code_use *pin = begin(o);
     void *library = goat_linux_namespace_primary(goat_extension_code_use_handle(pin));
     assert(library);
-    const goat_extension_descriptor_v1_t *descriptor =
-        dlsym(library, "goat_extension_descriptor_v1");
-    assert(descriptor && descriptor->state.size == sizeof(uint32_t)
-           && descriptor->min_api_revision == 1);
-    void *symbol = dlsym(library, "journal_next");
+    const void *h = goat_extension_code_use_handle(pin), *address = NULL;
+    size_t extent = 0;
+    assert(
+        goat_linux_namespace_export(h, "goat_extension_descriptor_v1", false, &address, &extent));
+    const goat_extension_descriptor_v1_t *descriptor = address;
+    assert(extent >= sizeof(*descriptor)
+           && descriptor == dlsym(library, "goat_extension_descriptor_v1"));
+    assert(descriptor->state.size == sizeof(uint32_t) && descriptor->min_api_revision == 1);
+    assert(
+        !goat_linux_namespace_export(h, "goat_extension_descriptor_v1", true, &address, &extent));
+    assert(!address && !extent);
+    assert(!goat_linux_namespace_export(h,
+                                        "badge_next",
+                                        true,
+                                        &address,
+                                        &extent)); // foreign dependency
+    assert(!goat_linux_namespace_export(h, "journal_missing", true, &address, &extent));
+    assert(goat_linux_namespace_export(h, "journal_resolver_count", false, &address, &extent));
+    const uint32_t *counter = address;
+    assert(extent == sizeof(*counter) && *counter == 17);
+    assert(!goat_linux_namespace_export(h, "journal_indirect", true, &address, &extent));
+    assert(*counter == 17); // no dlsym IFUNC execution
+    assert(goat_linux_namespace_export(h, "journal_next", true, &address, &extent));
+    assert(address == dlsym(library, "journal_next"));
+    assert(!goat_linux_namespace_contains(h, address, 1, false));
+    assert(!goat_linux_namespace_contains(h, counter, sizeof(*counter), true));
     goat_extension_entry_v1 fn;
-    assert(symbol && sizeof(fn) == sizeof(symbol));
-    memcpy(&fn, &symbol, sizeof(fn));
+    assert(sizeof(fn) == sizeof(address));
+    memcpy(&fn, &address, sizeof(fn));
     goat_extension_call_v1 call = {.nested = {inner, innermost},
                                    .entered = entered,
                                    .resume = resume};

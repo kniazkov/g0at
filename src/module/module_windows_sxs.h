@@ -41,3 +41,15 @@ bool goat_windows_sxs_leave(goat_windows_sxs_scope **scope, char **diagnostic);
  * or failed staging cleanup. Retry the outstanding checked close first.
  * No global DLL search-path modification or forced unloading. */
 bool goat_windows_sxs_destroy(goat_windows_sxs **context, char **diagnostic);
+
+/** Resolve an ordinary own named export while the matching activation scope
+ * and code pin remain live. PE does not encode a C object's size; the extent
+ * is the contiguous mapped region with the appropriate access protection.
+ * It is an upper bound for reading a self-describing descriptor, not proof
+ * of the object's declared size. No symbol invocation. */
+bool goat_windows_sxs_export(const void *handle,
+                             const char *name,
+                             bool function,
+                             const void **address,
+                             size_t *extent);
+bool goat_windows_sxs_contains(const void *handle, const void *address, size_t size, bool function);

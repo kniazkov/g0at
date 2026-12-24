@@ -79,6 +79,7 @@ struct group_handle {
     mapped_file *claims[GOAT_ELF_GRAPH_LIMIT];
     size_t count;
     mapped_file *primary;
+    const goat_extension_lease *lease;
     bool closing;
 };
 
@@ -396,6 +397,7 @@ static goat_extension_open_result open_group(void *opaque, const goat_extension_
         goto done;
     group_handle *g = CALLOC(sizeof(*g));
     g->owner = ctx;
+    g->lease = lease;
     ++ctx->groups;
     result.handle = g;
     // Keep the trusted dynamic loader as a namespace anchor until all
@@ -572,6 +574,65 @@ void *goat_linux_namespace_primary(const void *handle) {
     return g && !g->closing && g->primary ? g->primary->handle : NULL;
 }
 
+/* The link map identifies the exact primary, and /proc maps confirm the
+ * current access mode rather than assuming original ELF flags still hold.
+ * Controlled extensions may not concurrently mutate their code/data mappings. */
+bool goat_linux_namespace_contains(const void *handle,
+                                   const void *address,
+                                   size_t size,
+                                   bool function) {
+    const group_handle *g = handle;
+    uintptr_t a = (uintptr_t)address;
+    if (!g || g->closing || !g->primary || !size || size > UINTPTR_MAX - a)
+        return false;
+    Dl_info info;
+    struct link_map *map = NULL;
+    if (!dladdr1(address, &info, (void **)&map, RTLD_DL_LINKMAP) || map != g->primary->mapping)
+        return false;
+    if (!dladdr1((const void *)(a + size - 1), &info, (void **)&map, RTLD_DL_LINKMAP)
+        || map != g->primary->mapping)
+        return false;
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (!maps)
+        return false;
+    char line[4096];
+    uintptr_t end = a + size;
+    while (a < end && fgets(line, sizeof(line), maps)) {
+        unsigned long long lo, hi;
+        char mode[5];
+        if (sscanf(line, "%llx-%llx %4s", &lo, &hi, mode) != 3 || a < lo || a >= hi)
+            continue;
+        if (function ? mode[2] != 'x' : (mode[0] != 'r' || mode[2] == 'x'))
+            break;
+        a = hi >= end ? end : (uintptr_t)hi;
+    }
+    fclose(maps);
+    return a == end;
+}
+
+bool goat_linux_namespace_export(const void *handle,
+                                 const char *name,
+                                 bool function,
+                                 const void **address,
+                                 size_t *extent) {
+    if (address)
+        *address = NULL;
+    if (extent)
+        *extent = 0;
+    const group_handle *g = handle;
+    goat_mapped_export e;
+    if (!address || !extent || !g || g->closing || !g->primary
+        || !goat_linux_elf_export(g->lease, name, function, &e) || e.extent > SIZE_MAX
+        || e.offset > UINTPTR_MAX - g->primary->mapping->l_addr)
+        return false;
+    const void *p = (const void *)(uintptr_t)(g->primary->mapping->l_addr + e.offset);
+    if (!goat_linux_namespace_contains(g, p, (size_t)e.extent, function))
+        return false;
+    *address = p;
+    *extent = (size_t)e.extent;
+    return true;
+}
+
 bool goat_linux_namespace_destroy(goat_linux_namespace **context, char **diagnostic) {
     if (diagnostic)
         *diagnostic = NULL;
@@ -619,6 +680,32 @@ goat_extension_image_receiver goat_linux_namespace_receiver(goat_linux_namespace
 void *goat_linux_namespace_primary(const void *handle) {
     (void)handle;
     return NULL;
+}
+
+bool goat_linux_namespace_contains(const void *handle,
+                                   const void *address,
+                                   size_t size,
+                                   bool function) {
+    (void)handle;
+    (void)address;
+    (void)size;
+    (void)function;
+    return false;
+}
+
+bool goat_linux_namespace_export(const void *handle,
+                                 const char *name,
+                                 bool function,
+                                 const void **address,
+                                 size_t *extent) {
+    (void)handle;
+    (void)name;
+    (void)function;
+    if (address)
+        *address = NULL;
+    if (extent)
+        *extent = 0;
+    return false;
 }
 
 bool goat_linux_namespace_destroy(goat_linux_namespace **context, char **diagnostic) {

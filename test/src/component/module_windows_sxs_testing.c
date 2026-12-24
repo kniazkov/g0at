@@ -328,17 +328,34 @@ static uint32_t invoke(opened *o, callback_config config, uint32_t *nested) {
     HANDLE before = current();
     goat_extension_code_use *pin = begin(o);
     assert(!goat_windows_sxs_primary(goat_extension_code_use_handle(pin)));
+    const void *unscoped = NULL;
+    size_t unscoped_size = 0;
+    assert(!goat_windows_sxs_export(goat_extension_code_use_handle(pin),
+                                    "journal_next",
+                                    true,
+                                    &unscoped,
+                                    &unscoped_size));
     goat_windows_sxs_scope *scope = enter(pin);
     HMODULE library = primary(pin);
-    FARPROC raw = GetProcAddress(library, "journal_next");
-    goat_extension_entry_v1 fn;
-    assert(raw && sizeof(fn) == sizeof(raw));
-    memcpy(&fn, &raw, sizeof(fn));
-    FARPROC export = GetProcAddress(library, "goat_extension_descriptor_v1");
-    const goat_extension_descriptor_v1_t *descriptor;
-    assert(export && sizeof(export) == sizeof(descriptor));
-    memcpy(&descriptor, &export, sizeof(descriptor));
+    const void *h = goat_extension_code_use_handle(pin), *address = NULL;
+    size_t extent = 0;
+    assert(goat_windows_sxs_export(h, "goat_extension_descriptor_v1", false, &address, &extent));
+    const goat_extension_descriptor_v1_t *descriptor = address;
+    assert(extent >= sizeof(*descriptor)
+           && (uintptr_t)descriptor
+                  == (uintptr_t)GetProcAddress(library, "goat_extension_descriptor_v1"));
     assert(descriptor->state.size == sizeof(uint32_t) && descriptor->min_api_revision == 1);
+    assert(!goat_windows_sxs_export(h, "goat_extension_descriptor_v1", true, &address, &extent));
+    assert(!address && !extent);
+    assert(!goat_windows_sxs_export(h, "fixture_badge", true, &address, &extent));
+    assert(!goat_windows_sxs_export(h, "journal_missing", true, &address, &extent));
+    assert(goat_windows_sxs_export(h, "journal_next", true, &address, &extent));
+    assert((uintptr_t)address == (uintptr_t)GetProcAddress(library, "journal_next"));
+    assert(!goat_windows_sxs_contains(h, address, 1, false));
+    assert(!goat_windows_sxs_contains(h, descriptor, sizeof(*descriptor), true));
+    goat_extension_entry_v1 fn;
+    assert(sizeof(fn) == sizeof(address));
+    memcpy(&fn, &address, sizeof(fn));
     goat_extension_call_v1 call = {.config = config};
     assert(fn(&api, &call) == (config.reject ? GOAT_EXT_INVALID_ARGUMENT : GOAT_EXT_OK));
     if (nested)
@@ -347,6 +364,7 @@ static uint32_t invoke(opened *o, callback_config config, uint32_t *nested) {
     assert(goat_extension_code_use_end(&pin, &accept) == GOAT_IMAGE_BUSY && pin && !accept);
     leave(&scope);
     assert(current() == before);
+    assert(!goat_windows_sxs_export(h, "journal_next", true, &unscoped, &unscoped_size));
     end(&pin);
     return call.result;
 }

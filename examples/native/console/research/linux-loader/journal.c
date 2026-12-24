@@ -19,3 +19,21 @@ GOAT_MODULE_EXPORT uint32_t GOAT_MODULE_CALL journal_next(const goat_extension_a
     *destination = 1000u * MARKER + badge_next();
     return GOAT_EXT_OK;
 }
+
+#ifdef GOAT_TEST_IFUNC
+/* Merely looking up an IFUNC with dlsym would execute this resolver.
+ * The checked export lookup must reject this symbol without changing the
+ * exported marker. It is deliberately never referenced by the extension. */
+GOAT_MODULE_EXPORT uint32_t journal_resolver_count = 17;
+
+static uint32_t indirect_impl(void) {
+    return 7;
+}
+
+static uint32_t (*indirect_resolver(void))(void) {
+    ++journal_resolver_count;
+    return indirect_impl;
+}
+
+GOAT_MODULE_EXPORT uint32_t journal_indirect(void) __attribute__((ifunc("indirect_resolver")));
+#endif

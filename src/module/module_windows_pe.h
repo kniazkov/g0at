@@ -94,3 +94,14 @@ goat_pe_status goat_windows_pe_qualify(const char *module,
 goat_pe_status goat_windows_pe_qualify_lease(const goat_extension_lease *lease,
                                              goat_pe_graph *out,
                                              goat_pe_error *error);
+
+#include "module_mapped_export.h"
+
+/** Resolve a named own export from the verified primary's original PE table.
+ * Reject forwarded/invalid symbols, require the appropriate section flags.
+ * The returned extent is a file-backed section bound, not a C object size.
+ */
+bool goat_windows_pe_export(const goat_extension_lease *lease,
+                            const char *name,
+                            bool function,
+                            goat_mapped_export *out);

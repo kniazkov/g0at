@@ -543,3 +543,5 @@ descriptor validation, extension dispatch and graphics integration remain
 separate milestones; no musl fallback or native-code sandbox is claimed.
 
 The internal Windows receiver is described in [Windows SxS receiver](../windows-sxs-receiver.md); public VM integration is separate.
+
+See [qualified mapped exports](../native-extension-exports.md) for the non-invoking internal receiver lookup.

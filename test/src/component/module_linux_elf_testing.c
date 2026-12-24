@@ -259,8 +259,84 @@ static void lease_graph(const char *directory,
     goat_module_container_free(container);
 }
 
+static void export_vectors(goat_native_arch arch, unsigned machine) {
+    goat_native_environment host = environment(arch);
+    bool wide = host.bits == 64;
+    unsigned w = host.bits / 8, syment = wide ? 24 : 16;
+    uint8_t b[768];
+    fixture(b, host.bits, machine, NULL, NULL, NULL);
+    number(b, 64 + (wide ? 4 : 24), 4, 5); // readable executable PT_LOAD
+    size_t at = 256;
+    tag(b, &at, w, 5, 4096 + 512);
+    tag(b, &at, w, 10, 64);
+    tag(b, &at, w, 6, 4096 + 576);
+    tag(b, &at, w, 11, syment);
+    size_t hash_tag = at;
+    tag(b, &at, w, 4, 4096 + 640);
+    tag(b, &at, w, 0, 0);
+    strcpy((char *)b + 513, "entry");
+    size_t sym = 576 + syment;
+    number(b, sym, 4, 1);
+    number(b, sym + (wide ? 4 : 12), 1, 0x12); // global ordinary function
+    number(b, sym + (wide ? 6 : 14), 2, 1);
+    number(b, sym + (wide ? 8 : 4), w, 4096 + 720);
+    number(b, sym + (wide ? 16 : 8), w, 8);
+    number(b, 640, 4, 1); // buckets
+    number(b, 644, 4, 2); // symbol count
+    number(b, 648, 4, 1); // bucket[0]
+    goat_mapped_export out;
+#define LOOK(name, fn) goat_linux_elf_export_bytes(b, sizeof(b), &host, name, fn, &out)
+    assert(LOOK("entry", true) && out.offset == 4096 + 720 && out.extent == 8);
+    assert(!LOOK("entry", false) && !out.offset && !out.extent);
+    assert(!LOOK("other", true));
+    number(b, 648, 4, 2); // invalid symbol index
+    assert(!LOOK("entry", true));
+    number(b, 648, 4, 1);
+    number(b, 656, 4, 1); // cycle, missing name
+    assert(!LOOK("other", true));
+    number(b, 656, 4, 0);
+    number(b, sym + (wide ? 4 : 12), 1, 0x1a); // IFUNC
+    assert(!LOOK("entry", true));
+    number(b, sym + (wide ? 4 : 12), 1, 0x12);
+    number(b, sym + (wide ? 6 : 14), 2, 0); // undefined, dependency-only
+    assert(!LOOK("entry", true));
+    number(b, sym + (wide ? 6 : 14), 2, 1);
+    number(b, sym + (wide ? 16 : 8), w, 1024); // outside segment
+    assert(!LOOK("entry", true));
+    number(b, sym + (wide ? 16 : 8), w, 8);
+    // GNU hash table with exact bloom and one terminating chain.
+    memset(b + 640, 0, 80);
+    number(b, hash_tag, w, 0x6ffffef5);
+    number(b, 640, 4, 1);
+    number(b, 644, 4, 1);
+    number(b, 648, 4, 1);
+    number(b, 652, 4, 5);
+    uint32_t hash = 5381;
+    for (const char *p = "entry"; *p; ++p)
+        hash = hash * 33u + (uint8_t)*p;
+    uint64_t mask =
+        (UINT64_C(1) << (hash % host.bits)) | (UINT64_C(1) << ((hash >> 5) % host.bits));
+    number(b, 656, w, mask);
+    number(b, 656 + w, 4, 1);
+    number(b, 660 + w, 4, hash | 1u);
+    assert(LOOK("entry", true));
+    number(b, 656, w, 0);
+    assert(!LOOK("entry", true)); // malformed bloom
+    number(b, 656, w, mask);
+    number(b, 652, 4, 32);
+    assert(!LOOK("entry", true)); // invalid shift
+    number(b, 652, 4, 5);
+    number(b, 656 + w, 4, UINT32_MAX);
+    assert(!LOOK("entry", true)); // invalid chain start
+    number(b, 656 + w, 4, 1);
+    number(b, 660 + w, 4, (hash ^ 2u) & ~1u);
+    assert(!LOOK("entry", true)); // unterminated/out-of-bounds chain
+#undef LOOK
+}
+
 static void
 vectors(const char *dir, const char *bytecode_path, goat_native_arch arch, unsigned machine) {
+    export_vectors(arch, machine);
     goat_native_environment env = environment(arch);
     uint8_t bytes[3][768];
     char hashes[3][65];

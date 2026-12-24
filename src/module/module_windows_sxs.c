@@ -82,6 +82,7 @@ struct group_handle {
     staged_file *claims[GOAT_PE_GRAPH_LIMIT];
     size_t count;
     staged_file *primary;
+    const goat_extension_lease *lease;
     goat_windows_sxs_scope *pending; // failed deactivation remains thread-owned
     bool ready, closing;
 };
@@ -760,6 +761,7 @@ static goat_extension_open_result open_group(void *opaque, const goat_extension_
     }
     group_handle *g = CALLOC(sizeof(*g));
     g->owner = ctx;
+    g->lease = lease;
     ++ctx->groups;
     result.handle = g;
     if (!prepare_staging(ctx, lease, &result.diagnostic)) {
@@ -1029,6 +1031,67 @@ bool goat_windows_sxs_leave(goat_windows_sxs_scope **scope, char **error) {
     return !scope || deactivate(scope, error);
 }
 
+/* The PE reader has already rejected all private forwarded exports.
+ * The returned address must additionally belong to this exact primary
+ * allocation. PE exports have no symbol size, so report only the verified
+ * contiguous region (not a guessed C object extent). */
+static size_t export_extent(HMODULE module, const void *address, bool function) {
+    MEMORY_BASIC_INFORMATION info;
+    uintptr_t a = (uintptr_t)address;
+    if (!VirtualQuery(address, &info, sizeof(info)) || info.AllocationBase != module
+        || info.Type != MEM_IMAGE || info.State != MEM_COMMIT || (info.Protect & PAGE_GUARD))
+        return 0;
+    DWORD mode = info.Protect & 0xff;
+    bool executable = mode == PAGE_EXECUTE || mode == PAGE_EXECUTE_READ
+                      || mode == PAGE_EXECUTE_READWRITE || mode == PAGE_EXECUTE_WRITECOPY;
+    bool readable = mode == PAGE_READONLY || mode == PAGE_READWRITE || mode == PAGE_WRITECOPY;
+    if (function ? !executable : !readable)
+        return 0;
+    uintptr_t base = (uintptr_t)info.BaseAddress;
+    if (a < base || a - base >= info.RegionSize)
+        return 0;
+    return info.RegionSize - (a - base);
+}
+
+bool goat_windows_sxs_contains(const void *handle,
+                               const void *address,
+                               size_t size,
+                               bool function) {
+    HMODULE primary = goat_windows_sxs_primary(handle);
+    return primary && size && export_extent(primary, address, function) >= size;
+}
+
+bool goat_windows_sxs_export(const void *handle,
+                             const char *name,
+                             bool function,
+                             const void **address,
+                             size_t *extent) {
+    if (address)
+        *address = NULL;
+    if (extent)
+        *extent = 0;
+    HMODULE primary = goat_windows_sxs_primary(handle);
+    if (!primary || !name || !*name || !address || !extent)
+        return false;
+    const group_handle *g = handle;
+    goat_mapped_export declared;
+    if (!goat_windows_pe_export(g->lease, name, function, &declared)
+        || declared.offset > UINTPTR_MAX - (uintptr_t)primary)
+        return false;
+    FARPROC proc = GetProcAddress(primary, name);
+    if (!proc || (uintptr_t)proc != (uintptr_t)primary + declared.offset)
+        return false;
+    const void *p = (const void *)(uintptr_t)proc;
+    size_t n = export_extent(primary, p, function);
+    if (!n)
+        return false;
+    if (declared.extent < n)
+        n = (size_t)declared.extent;
+    *address = p;
+    *extent = n;
+    return true;
+}
+
 bool goat_windows_sxs_destroy(goat_windows_sxs **context, char **error) {
     if (error)
         *error = NULL;
@@ -1085,6 +1148,32 @@ bool goat_windows_sxs_leave(goat_windows_sxs_scope **scope, char **error) {
     if (error)
         *error = NULL;
     return !scope || !*scope;
+}
+
+bool goat_windows_sxs_contains(const void *handle,
+                               const void *address,
+                               size_t size,
+                               bool function) {
+    (void)handle;
+    (void)address;
+    (void)size;
+    (void)function;
+    return false;
+}
+
+bool goat_windows_sxs_export(const void *handle,
+                             const char *name,
+                             bool function,
+                             const void **address,
+                             size_t *extent) {
+    (void)handle;
+    (void)name;
+    (void)function;
+    if (address)
+        *address = NULL;
+    if (extent)
+        *extent = 0;
+    return false;
 }
 
 bool goat_windows_sxs_destroy(goat_windows_sxs **context, char **error) {

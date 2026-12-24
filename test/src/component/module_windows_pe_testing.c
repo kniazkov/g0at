@@ -169,7 +169,9 @@ static void lease_graph(const char *dir,
                         const goat_native_environment *host,
                         const void *const bytes[3],
                         const size_t sizes[3],
-                        char hashes[3][65]) {
+                        char hashes[3][65],
+                        bool actual,
+                        bool sdk) {
     void *bytecode;
     size_t bc_size;
     assert(read_fs_regular_file(bc, 1024 * 1024, &bytecode, &bc_size, NULL));
@@ -254,6 +256,24 @@ static void lease_graph(const char *dir,
                 error.reason);
     assert(status == GOAT_PE_OK && graph.count == 3);
     goat_windows_pe_clear_graph(&graph);
+    goat_mapped_export exported = {0};
+    if (actual) {
+        assert(goat_windows_pe_export(lease, "fixture_journal_path", true, &exported)
+               && exported.offset && exported.extent);
+        assert(!goat_windows_pe_export(lease, "fixture_journal_path", false, &exported));
+        // SDK fixture has additional data/entry exports, research fixture does not.
+        if (sdk) {
+            assert(goat_windows_pe_export(lease, "journal_next", true, &exported));
+            assert(exported.offset && exported.extent);
+            assert(goat_windows_pe_export(lease, "goat_extension_descriptor_v1", false, &exported)
+                   && exported.offset && exported.extent);
+            assert(!goat_windows_pe_export(lease, "goat_extension_descriptor_v1", true, &exported));
+        }
+        assert(!goat_windows_pe_export(lease, "fixture_badge", true, &exported)); // dependency
+        assert(!goat_windows_pe_export(lease, "missing_export", true, &exported));
+    } else
+        assert(!goat_windows_pe_export(lease, "entry", true, &exported));
+    assert(!exported.offset && !exported.extent);
     // A valid PE with another archived file's bytes is still a substitution.
     put(goat_extension_lease_directory(lease), files[2], bytes[1], sizes[1]);
     assert(goat_windows_pe_qualify_lease(lease, &graph, &error) == GOAT_PE_HASH
@@ -279,7 +299,7 @@ static void vectors(const char *dir, const char *bc, unsigned bits, bool ucrt) {
     verify(dir, d, 3, &host, GOAT_PE_OK, NULL, NULL);
     const void *payload[] = {bytes[0], bytes[1], bytes[2]};
     const size_t sizes[] = {IMAGE_SIZE, IMAGE_SIZE, IMAGE_SIZE};
-    lease_graph(dir, bc, &host, payload, sizes, hashes);
+    lease_graph(dir, bc, &host, payload, sizes, hashes, false, false);
     put(dir, files[2], bytes[1], IMAGE_SIZE);
     verify(dir, d, 3, &host, GOAT_PE_HASH, files[2], NULL);
     vector(dir, bytes[2], 2, hashes);
@@ -386,6 +406,32 @@ static void vectors(const char *dir, const char *bc, unsigned bits, bool ucrt) {
     number(bad, RAW + 680, 4, VA + 688); // forwarder inside export directory
     BAD(GOAT_PE_UNSUPPORTED, NULL);
     RESET();
+    directory(bad, bits, 0, VA + 640, 96);
+    number(bad, RAW + 640 + 20, 4, 1);
+    number(bad, RAW + 640 + 24, 4, 1);
+    number(bad, RAW + 640 + 28, 4, VA + 680);
+    number(bad, RAW + 640 + 32, 4, VA + 684);
+    number(bad, RAW + 640 + 36, 4, VA + 692);
+    number(bad, RAW + 680, 4, VA + 800);
+    number(bad, RAW + 684, 4, VA + 700);
+    strcpy((char *)bad + RAW + 700, "entry");
+    vector(dir, bad, 0, hashes);
+    verify(dir, d, 3, &host, GOAT_PE_OK, NULL, NULL);
+    number(bad, RAW + 692, 2, 1); // named ordinal beyond EAT
+    BAD(GOAT_PE_INVALID, NULL);
+    number(bad, RAW + 692, 2, 0);
+    number(bad, RAW + 684, 4, VA + 800); // name outside protected directory
+    strcpy((char *)bad + RAW + 800, "entry");
+    BAD(GOAT_PE_INVALID, NULL);
+    number(bad, RAW + 684, 4, VA + 700);
+    number(bad, RAW + 680, 4, 0); // empty named entry
+    BAD(GOAT_PE_INVALID, NULL);
+    number(bad, RAW + 680, 4, VA + 800);
+    number(bad, RAW + 640 + 24, 4, 2);
+    number(bad, RAW + 692, 4, 0);
+    number(bad, RAW + 684 + 4, 4, VA + 700); // duplicate name
+    BAD(GOAT_PE_INVALID, NULL);
+    RESET();
     directory(bad, bits, 5, VA + 640, 12);
     number(bad, RAW + 640, 4, VA);
     number(bad, RAW + 644, 4, 12);
@@ -433,7 +479,7 @@ static void vectors(const char *dir, const char *bc, unsigned bits, bool ucrt) {
 }
 
 static void
-real(const char *from, const char *work, const char *bc, goat_native_environment *host) {
+real(const char *from, const char *work, const char *bc, goat_native_environment *host, bool sdk) {
     char *prefix = path(work, "PE-real"), *dir = create_fs_temporary(prefix, true, NULL, NULL);
     assert(dir);
     FREE(prefix);
@@ -454,7 +500,7 @@ real(const char *from, const char *work, const char *bc, goat_native_environment
     }
     verify(dir, d, 3, host, GOAT_PE_OK, NULL, NULL);
     const void *input[] = {data[0], data[1], data[2]};
-    lease_graph(dir, bc, host, input, sizes, hashes);
+    lease_graph(dir, bc, host, input, sizes, hashes, true, sdk);
     for (size_t i = 0; i < 3; ++i)
         FREE(data[i]);
     assert(remove_fs_tree(dir, NULL));
@@ -462,7 +508,9 @@ real(const char *from, const char *work, const char *bc, goat_native_environment
 }
 
 int main(int argc, char **argv) {
-    if (argc == 7) {
+    if (argc == 7 || argc == 8) {
+        bool sdk = argc == 8 && !strcmp(argv[7], "sdk");
+        assert(argc == 7 || sdk);
         unsigned bits =
             !strcmp(argv[3], "auto") ? (unsigned)(sizeof(void *) * 8) : (unsigned)atoi(argv[3]);
         bool ucrt = !strcmp(argv[4], "ucrt");
@@ -471,9 +519,9 @@ int main(int argc, char **argv) {
             ucrt = true;
 #endif
         goat_native_environment host = environment(bits, ucrt);
-        real(argv[1], argv[5], argv[6], &host);
-        real(argv[2], argv[5], argv[6], &host);
-        real(argv[1], argv[5], argv[6], &host); // identical bytes, separate lease
+        real(argv[1], argv[5], argv[6], &host, sdk);
+        real(argv[2], argv[5], argv[6], &host, sdk);
+        real(argv[1], argv[5], argv[6], &host, sdk); // identical bytes, separate lease
     } else {
         assert(argc == 3);
         char *prefix = path(argv[1], "PE-vectors"),

@@ -6,6 +6,7 @@
 
 #include "lib/hash/sha256.h"
 #include "lib/memory/allocate.h"
+#include "module_extension_bundle.h"
 #include "module_resource_path.h"
 
 #include <string.h>
@@ -509,4 +510,257 @@ goat_elf_status goat_linux_elf_qualify(const char *module,
     for (size_t i = 0; i < count; ++i)
         clear_names(&parsed[i]);
     return status;
+}
+
+/* Read the symbol through the original dynamic hash chains: never use
+ * dlsym, which can execute an IFUNC resolver or search dependencies. */
+typedef struct {
+    image in;
+    bool wide;
+    uint64_t ph, strtab, strsize, symtab, versym, sysv, gnu;
+    unsigned step, count, word, symstep;
+} export_reader;
+
+static bool export_word(const export_reader *r, uint64_t addr, unsigned width, uint64_t *value) {
+    uint64_t off;
+    if (!translate(r->in, r->wide, r->ph, r->step, r->count, addr, width, &off))
+        return false;
+    *value = number(r->in, off, width);
+    return true;
+}
+
+static bool
+export_index(const export_reader *r, uint64_t base, uint64_t idx, unsigned width, uint64_t *value) {
+    return idx <= (UINT64_MAX - base) / width && export_word(r, base + idx * width, width, value);
+}
+
+static bool symbol(const export_reader *r,
+                   uint64_t index,
+                   const char *name,
+                   bool function,
+                   goat_mapped_export *out,
+                   bool *found) {
+    uint64_t off, str;
+    *found = false;
+    if (index > (UINT64_MAX - r->symtab) / r->symstep
+        || !translate(r->in,
+                      r->wide,
+                      r->ph,
+                      r->step,
+                      r->count,
+                      r->symtab + index * r->symstep,
+                      r->symstep,
+                      &off)
+        || !translate(r->in, r->wide, r->ph, r->step, r->count, r->strtab, r->strsize, &str))
+        return false;
+    const char *actual = string_at(r->in, str, r->strsize, number(r->in, off, 4));
+    if (!actual)
+        return false;
+    if (strcmp(actual, name))
+        return true;
+    unsigned info = (unsigned)number(r->in, off + (r->wide ? 4 : 12), 1);
+    unsigned visibility = (unsigned)number(r->in, off + (r->wide ? 5 : 13), 1) & 3u;
+    uint64_t section = number(r->in, off + (r->wide ? 6 : 14), 2), version;
+    if (!section || section >= 0xff00 || (info >> 4 != 1 && info >> 4 != 2)
+        || (info & 15) != (function ? 2u : 1u) || (visibility != 0 && visibility != 3)
+        || (r->versym && (!export_index(r, r->versym, index, 2, &version) || (version & 0x8000))))
+        return false;
+    uint64_t addr = number(r->in, off + (r->wide ? 8 : 4), r->word);
+    uint64_t len = number(r->in, off + (r->wide ? 16 : 8), r->word), mapped;
+    if (!len || !translate(r->in, r->wide, r->ph, r->step, r->count, addr, len, &mapped))
+        return false;
+    for (unsigned i = 0; i < r->count; ++i) {
+        uint64_t p = r->ph + (uint64_t)i * r->step;
+        if (number(r->in, p, 4) != 1)
+            continue;
+        uint64_t va = number(r->in, p + (r->wide ? 16 : 8), r->word);
+        uint64_t extent = number(r->in, p + (r->wide ? 32 : 16), r->word);
+        unsigned flags = (unsigned)number(r->in, p + (r->wide ? 4 : 24), 4);
+        if (addr >= va && addr - va < extent && len <= extent - (addr - va)
+            && (function ? (flags & 1) != 0 : (flags & 5) == 4)) {
+            *found = true;
+            *out = (goat_mapped_export){addr, len};
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+lookup_export(const export_reader *r, const char *name, bool fn, goat_mapped_export *out) {
+    uint64_t buckets, chains, idx;
+    uint32_t hash = 0;
+    if (r->sysv && !r->gnu) {
+        for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
+            hash = (hash << 4) + *p;
+            uint32_t high = hash & 0xf0000000u;
+            hash ^= high >> 24;
+            hash &= ~high;
+        }
+        if (!export_index(r, r->sysv, 0, 4, &buckets) || !export_index(r, r->sysv, 1, 4, &chains)
+            || !buckets || !chains || buckets > 1000000 || chains > 1000000
+            || !export_index(r, r->sysv, 2 + hash % buckets, 4, &idx))
+            return false;
+        for (uint64_t n = 0; idx && n < chains; ++n) {
+            bool found;
+            if (idx >= chains || !symbol(r, idx, name, fn, out, &found))
+                return false;
+            if (found)
+                return true;
+            if (!export_index(r, r->sysv, 2 + buckets + idx, 4, &idx))
+                return false;
+        }
+        return false;
+    }
+    if (!r->gnu)
+        return false;
+    hash = 5381;
+    for (const unsigned char *p = (const unsigned char *)name; *p; ++p)
+        hash = hash * 33u + *p;
+    uint64_t first, bloom, shift, mask;
+    if (!export_index(r, r->gnu, 0, 4, &buckets) || !export_index(r, r->gnu, 1, 4, &first)
+        || !export_index(r, r->gnu, 2, 4, &bloom) || !buckets || !bloom || buckets > 1000000
+        || bloom > 1000000 || first > 1000000 || (bloom & (bloom - 1))
+        || !export_index(r, r->gnu, 3, 4, &shift) || shift >= 32 || r->gnu > UINT64_MAX - 16
+        || !export_index(r, r->gnu + 16, (hash / (8 * r->word)) % bloom, r->word, &mask))
+        return false;
+    uint64_t bits = 8 * r->word;
+    uint64_t wanted = (UINT64_C(1) << (hash % bits)) | (UINT64_C(1) << ((hash >> shift) % bits));
+    if ((mask & wanted) != wanted)
+        return false;
+    uint64_t start = 4 + bloom * (r->word / 4);
+    if (!export_index(r, r->gnu, start + hash % buckets, 4, &idx) || idx < first || !idx)
+        return false;
+    for (uint64_t n = 0; n < 1000000; ++n, ++idx) {
+        uint64_t chain;
+        if (!export_index(r, r->gnu, start + buckets + idx - first, 4, &chain))
+            return false;
+        bool found;
+        if (((uint32_t)chain | 1u) == (hash | 1u)) {
+            if (!symbol(r, idx, name, fn, out, &found))
+                return false;
+            if (found)
+                return true;
+        }
+        if (chain & 1)
+            return false;
+    }
+    return false;
+}
+
+static bool init_exports(export_reader *r, const goat_native_environment *host) {
+    names parsed = {0};
+    const char *reason = NULL;
+    char *bad = NULL;
+    goat_elf_status status = parse(r->in, host, &parsed, &reason, &bad);
+    clear_names(&parsed);
+    FREE(bad);
+    if (status)
+        return false;
+    r->wide = host->bits == 64;
+    r->word = r->wide ? 8 : 4;
+    r->symstep = r->wide ? 24 : 16;
+    r->step = r->wide ? 56 : 32;
+    r->ph = number(r->in, r->wide ? 32 : 28, r->word);
+    r->count = (unsigned)number(r->in, r->wide ? 56 : 44, 2);
+    uint64_t syment = 0;
+    for (unsigned i = 0; i < r->count; ++i) {
+        uint64_t p = r->ph + (uint64_t)i * r->step;
+        if (number(r->in, p, 4) != 2)
+            continue;
+        uint64_t start = number(r->in, p + (r->wide ? 8 : 4), r->word);
+        uint64_t size = number(r->in, p + (r->wide ? 32 : 16), r->word);
+        for (uint64_t at = start; at < start + size; at += 2 * r->word) {
+            uint64_t tag = number(r->in, at, r->word), value = number(r->in, at + r->word, r->word);
+            if (!tag)
+                break;
+            uint64_t *field = NULL;
+            switch (tag) {
+                case 4:
+                    field = &r->sysv;
+                    break;
+                case 5:
+                    field = &r->strtab;
+                    break;
+                case 6:
+                    field = &r->symtab;
+                    break;
+                case 10:
+                    field = &r->strsize;
+                    break;
+                case 11:
+                    field = &syment;
+                    break;
+                case 0x6ffffef5:
+                    field = &r->gnu;
+                    break;
+                case 0x6ffffff0:
+                    field = &r->versym;
+                    break;
+            }
+            if (field) {
+                if (*field || !value)
+                    return false;
+                *field = value;
+            }
+        }
+    }
+    return r->symtab && r->strtab && r->strsize && syment == r->symstep;
+}
+
+bool goat_linux_elf_export_bytes(const void *data,
+                                 size_t size,
+                                 const goat_native_environment *host,
+                                 const char *name,
+                                 bool function,
+                                 goat_mapped_export *out) {
+    if (out)
+        *out = (goat_mapped_export){0};
+    if (!out || !data || !size || size > GOAT_ELF_IMAGE_LIMIT || !name || !*name || !host
+        || host->os != GOAT_OS_LINUX || host->runtime != GOAT_RUNTIME_GLIBC || !host->little_endian
+        || !machine(host->architecture)
+        || host->bits != (host->architecture == GOAT_ARCH_X86 ? 32u : 64u))
+        return false;
+    export_reader r = {.in = {data, size}};
+    goat_mapped_export candidate = {0};
+    bool ok = init_exports(&r, host) && lookup_export(&r, name, function, &candidate);
+    if (ok)
+        *out = candidate;
+    return ok;
+}
+
+bool goat_linux_elf_export(const goat_extension_lease *lease,
+                           const char *name,
+                           bool function,
+                           goat_mapped_export *out) {
+    if (out)
+        *out = (goat_mapped_export){0};
+    if (!out || !lease || !name || !*name || !goat_extension_lease_matches_directory(lease, NULL))
+        return false;
+    const goat_native_environment *host = goat_extension_lease_environment(lease);
+    if (!host || host->os != GOAT_OS_LINUX || host->runtime != GOAT_RUNTIME_GLIBC
+        || !host->little_endian || !machine(host->architecture)
+        || host->bits != (host->architecture == GOAT_ARCH_X86 ? 32u : 64u))
+        return false;
+    const yyjson_val *record = yyjson_obj_get(goat_extension_lease_variant(lease), "library");
+    const char *path = yyjson_get_str(yyjson_obj_get(record, "name"));
+    const char *hash = yyjson_get_str(yyjson_obj_get(record, "hash"));
+    if (!path || !valid_hash(hash))
+        return false;
+    const char *base = strrchr(path, '/');
+    if (!base)
+        return false;
+    void *data;
+    size_t size;
+    if (!read_fs_relative_regular_file(goat_extension_lease_directory(lease),
+                                       base + 1,
+                                       GOAT_ELF_IMAGE_LIMIT,
+                                       &data,
+                                       &size,
+                                       NULL))
+        return false;
+    bool ok = matches_hash((image){data, size}, hash)
+              && goat_linux_elf_export_bytes(data, size, host, name, function, out);
+    FREE(data);
+    return ok;
 }

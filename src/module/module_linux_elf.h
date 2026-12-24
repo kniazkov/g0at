@@ -92,3 +92,26 @@ typedef struct goat_extension_lease goat_extension_lease;
 goat_elf_status goat_linux_elf_qualify_lease(const goat_extension_lease *lease,
                                              goat_elf_graph *out,
                                              goat_elf_error *error);
+
+#include "module_mapped_export.h"
+
+/** Locate a defined ordinary dynamic symbol in the exact primary lease.
+ * No dynamic loader lookup or IFUNC resolver. Data must be readable and
+ * non-executable, functions executable; extent is the declared symbol size.
+ * A later mapped receiver binds this offset to the exact mapped image.
+ */
+bool goat_linux_elf_export(const goat_extension_lease *lease,
+                           const char *name,
+                           bool function,
+                           goat_mapped_export *out);
+
+/** Non-executing bounded export inspection for portable format validation.
+ * Never an authorization to load or use an arbitrary supplied image.
+ * Production receiver uses the exact-lease wrapper above.
+ */
+bool goat_linux_elf_export_bytes(const void *data,
+                                 size_t size,
+                                 const goat_native_environment *host,
+                                 const char *name,
+                                 bool function,
+                                 goat_mapped_export *out);
