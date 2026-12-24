@@ -80,6 +80,17 @@ bool read_fs_relative_regular_file(const char *directory,
                                    void **data,
                                    size_t *size,
                                    fs_error_t *error);
+/** Exclusively create one regular file relative to an existing owned directory.
+ * expected must identify that ordinary directory, as returned by inspect_fs_path.
+ * Opens the anchor without following a final link, compares its open identity,
+ * and creates a single component through the anchored handle (never overwrites).
+ * The returned binary write stream is owned by the caller. The trusted parent
+ * hierarchy must remain stable; the caller verifies identity before publishing paths.
+ */
+FILE *create_fs_relative_regular_file(const char *directory,
+                                      const fs_info_t *expected,
+                                      const char *name,
+                                      fs_error_t *error);
 char *temporary_fs_directory(fs_error_t *error);
 /** @brief Returns an owned UTF-8 environment value; absence is FS_NOT_FOUND. */
 char *fs_environment(const char *name, fs_error_t *error);
@@ -94,6 +105,10 @@ bool remove_fs_entry(const char *path, fs_error_t *error);
 /** @brief Removes an owned tree using anchored handles; never descends into links/reparse points.
  */
 bool remove_fs_tree(const char *path, fs_error_t *error);
+/** Same anchored deletion, but refuse a different root identity before touching
+ * any contents. expected must identify an ordinary directory. Never delete a
+ * replacement link or unrelated directory in place of the owned root. */
+bool remove_fs_owned_tree(const char *path, const fs_info_t *expected, fs_error_t *error);
 /** @brief UTF-8 fopen; supports rb, wb, and exclusive wbx on both CRTs. */
 FILE *FOPEN(const char *path, const char *mode);
 

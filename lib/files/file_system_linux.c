@@ -158,6 +158,46 @@ bool read_fs_relative_regular_file(const char *directory,
     }
 }
 
+FILE *create_fs_relative_regular_file(const char *directory,
+                                      const fs_info_t *expected,
+                                      const char *name,
+                                      fs_error_t *error) {
+    if (!expected || expected->kind != FS_DIRECTORY || !fs_valid(directory, error)
+        || !fs_valid_relative(name, error) || strchr(name, '/')) {
+        fs_fail(error, FS_INVALID, EINVAL, "exclusive child arguments", name);
+        return NULL;
+    }
+    int parent = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (parent < 0) {
+        fs_native_error(error, "open exclusive child anchor", directory);
+        return NULL;
+    }
+    struct stat actual;
+    FILE *file = NULL;
+    if (fstat(parent, &actual))
+        fs_native_error(error, "stat exclusive child anchor", directory);
+    else if (!S_ISDIR(actual.st_mode) || (uint64_t)actual.st_dev != expected->device
+             || (uint64_t)actual.st_ino != expected->identity)
+        fs_fail(error, FS_CHANGED, ESTALE, "exclusive child anchor identity", directory);
+    else {
+        int fd = openat(parent, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0)
+            fs_native_error(error, "create exclusive child", name);
+        else {
+            file = fdopen(fd, "wb");
+            if (!file) {
+                int saved = errno;
+                close(fd);
+                unlinkat(parent, name, 0);
+                errno = saved;
+                fs_native_error(error, "open exclusive child stream", name);
+            }
+        }
+    }
+    close(parent);
+    return file;
+}
+
 char *fs_environment(const char *name, fs_error_t *error) {
     if (!fs_valid(name, error))
         return NULL;
@@ -306,12 +346,17 @@ static bool remove_at(int parent,
                       const char *path,
                       dev_t device,
                       unsigned depth,
+                      const fs_info_t *expected,
                       fs_error_t *error) {
     if (depth > 256)
         return fs_fail(error, FS_UNSUPPORTED, ELOOP, "tree depth", path);
     struct stat before, opened, current;
     if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW))
         return fs_native_error(error, "stat tree", path);
+    if (expected
+        && (!S_ISDIR(before.st_mode) || (uint64_t)before.st_dev != expected->device
+            || (uint64_t)before.st_ino != expected->identity))
+        return fs_fail(error, FS_CHANGED, ESTALE, "owned tree root identity", path);
     if (!S_ISDIR(before.st_mode))
         return !unlinkat(parent, name, 0) || fs_native_error(error, "unlink", path);
     if (before.st_dev != device)
@@ -347,7 +392,7 @@ static bool remove_at(int parent,
             ok = false;
             break;
         }
-        ok = remove_at(fd, entry->d_name, child, device, depth + 1, error);
+        ok = remove_at(fd, entry->d_name, child, device, depth + 1, NULL, error);
         FREE(child);
         if (!ok)
             break;
@@ -363,7 +408,7 @@ static bool remove_at(int parent,
     return ok;
 }
 
-bool remove_fs_tree(const char *path, fs_error_t *error) {
+static bool remove_tree(const char *path, const fs_info_t *expected, fs_error_t *error) {
     char *absolute = absolute_fs_path(path, error);
     if (!absolute)
         return false;
@@ -386,12 +431,22 @@ bool remove_fs_tree(const char *path, fs_error_t *error) {
         if (fstatat(parent, name, &s, AT_SYMLINK_NOFOLLOW))
             fs_native_error(error, "stat root", path);
         else
-            ok = remove_at(parent, name, path, s.st_dev, 0, error);
+            ok = remove_at(parent, name, path, s.st_dev, 0, expected, error);
         if (close(parent) && ok)
             ok = fs_native_error(error, "close parent", path);
     }
     FREE(absolute);
     return ok;
+}
+
+bool remove_fs_tree(const char *path, fs_error_t *error) {
+    return remove_tree(path, NULL, error);
+}
+
+bool remove_fs_owned_tree(const char *path, const fs_info_t *expected, fs_error_t *error) {
+    if (!expected || expected->kind != FS_DIRECTORY)
+        return fs_fail(error, FS_INVALID, EINVAL, "owned tree identity", path);
+    return remove_tree(path, expected, error);
 }
 
 bool prepare_fs_replace(const char *prepared, const char *destination, fs_error_t *error) {

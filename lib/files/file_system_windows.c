@@ -428,7 +428,7 @@ char *create_fs_temporary(const char *prefix, bool directory, FILE **file, fs_er
 /* NtCreateFile's RootDirectory anchors a single child name to its parent handle.
  * No path reconstructed from directory names is used to open or delete a child.
  */
-static HANDLE open_child(HANDLE parent, wchar_t *name, DWORD access) {
+static HANDLE open_child_mode(HANDLE parent, wchar_t *name, DWORD access, bool exclusive) {
     typedef NTSTATUS(NTAPI * create_fn)(PHANDLE,
                                         ACCESS_MASK,
                                         POBJECT_ATTRIBUTES,
@@ -454,11 +454,17 @@ static HANDLE open_child(HANDLE parent, wchar_t *name, DWORD access) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return INVALID_HANDLE_VALUE;
     }
-    UNICODE_STRING text = {.Length = (USHORT)(wcslen(name) * sizeof(wchar_t)), .Buffer = name};
+    size_t length = wcslen(name);
+    if (length > UINT16_MAX / sizeof(wchar_t)) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return INVALID_HANDLE_VALUE;
+    }
+    UNICODE_STRING text = {.Length = (USHORT)(length * sizeof(wchar_t)), .Buffer = name};
     text.MaximumLength = text.Length;
     OBJECT_ATTRIBUTES attributes = {.Length = sizeof(attributes),
                                     .RootDirectory = parent,
-                                    .ObjectName = &text};
+                                    .ObjectName = &text,
+                                    .Attributes = exclusive ? 0x40 /* OBJ_CASE_INSENSITIVE */ : 0};
     IO_STATUS_BLOCK io;
     HANDLE h;
     NTSTATUS status =
@@ -467,10 +473,11 @@ static HANDLE open_child(HANDLE parent, wchar_t *name, DWORD access) {
                &attributes,
                &io,
                NULL,
-               0,
-               FILE_SHARE_READ | FILE_SHARE_WRITE,
-               1 /* FILE_OPEN */,
-               0x00200000 /* FILE_OPEN_REPARSE_POINT */ | 0x20 /* FILE_SYNCHRONOUS_IO_NONALERT */,
+               exclusive ? FILE_ATTRIBUTE_NORMAL : 0,
+               exclusive ? 0 : FILE_SHARE_READ | FILE_SHARE_WRITE,
+               exclusive ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */,
+               0x00200000 /* FILE_OPEN_REPARSE_POINT */ | 0x20 /* FILE_SYNCHRONOUS_IO_NONALERT */
+                   | (exclusive ? 0x40 /* FILE_NON_DIRECTORY_FILE */ : 0),
                NULL,
                0);
     if (status < 0) {
@@ -478,6 +485,74 @@ static HANDLE open_child(HANDLE parent, wchar_t *name, DWORD access) {
         return INVALID_HANDLE_VALUE;
     }
     return h;
+}
+
+static HANDLE open_child(HANDLE parent, wchar_t *name, DWORD access) {
+    return open_child_mode(parent, name, access, false);
+}
+
+static bool
+owned_directory(HANDLE h, const fs_info_t *expected, const char *path, fs_error_t *error) {
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(h, &info))
+        return fs_native_error(error, "stat owned directory", path);
+    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        || (uint64_t)info.dwVolumeSerialNumber != expected->device
+        || (((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow) != expected->identity)
+        return fs_fail(error, FS_CHANGED, ERROR_FILE_INVALID, "owned directory identity", path);
+    return true;
+}
+
+FILE *create_fs_relative_regular_file(const char *directory,
+                                      const fs_info_t *expected,
+                                      const char *name,
+                                      fs_error_t *error) {
+    if (!expected || expected->kind != FS_DIRECTORY || !source_path_valid(directory, error)
+        || !fs_valid_relative(name, error) || strchr(name, '/')) {
+        fs_fail(error, FS_INVALID, ERROR_INVALID_PARAMETER, "exclusive child arguments", name);
+        return NULL;
+    }
+    HANDLE parent = open_path(directory,
+                              FILE_ADD_FILE | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                              false,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE);
+    if (parent == INVALID_HANDLE_VALUE) {
+        fs_native_error(error, "open exclusive child anchor", directory);
+        return NULL;
+    }
+    FILE *file = NULL;
+    if (owned_directory(parent, expected, directory, error)) {
+        wchar_t *wide = fs_wide(name);
+        if (!wide)
+            fs_native_error(error, "encode exclusive child", name);
+        else {
+            HANDLE child = open_child_mode(parent, wide, GENERIC_WRITE | DELETE, true);
+            FREE(wide);
+            if (child == INVALID_HANDLE_VALUE)
+                fs_native_error(error, "create exclusive child", name);
+            else {
+                int fd = _open_osfhandle((intptr_t)child, _O_WRONLY | _O_BINARY | _O_NOINHERIT);
+                if (fd >= 0)
+                    file = _fdopen(fd, "wb");
+                if (!file) {
+                    int saved = errno;
+                    FILE_DISPOSITION_INFO cleanup = {.DeleteFile = TRUE};
+                    SetFileInformationByHandle(child,
+                                               FileDispositionInfo,
+                                               &cleanup,
+                                               sizeof(cleanup));
+                    if (fd >= 0)
+                        _close(fd);
+                    else
+                        CloseHandle(child);
+                    fs_fail(error, FS_IO, saved, "open exclusive child stream", name);
+                }
+            }
+        }
+    }
+    CloseHandle(parent);
+    return file;
 }
 
 bool read_fs_relative_regular_file(const char *directory,
@@ -671,7 +746,7 @@ bool remove_fs_entry(const char *path, fs_error_t *error) {
     return ok;
 }
 
-bool remove_fs_tree(const char *path, fs_error_t *error) {
+static bool remove_tree(const char *path, const fs_info_t *expected, fs_error_t *error) {
     if (!fs_valid(path, error))
         return false;
     HANDLE h = open_path(path,
@@ -680,10 +755,21 @@ bool remove_fs_tree(const char *path, fs_error_t *error) {
                          FILE_SHARE_READ | FILE_SHARE_WRITE);
     if (h == INVALID_HANDLE_VALUE)
         return fs_native_error(error, "open tree", path);
-    bool ok = remove_handle(h, path, 0, error);
+    bool ok = (!expected || owned_directory(h, expected, path, error))
+              && remove_handle(h, path, 0, error);
     if (!CloseHandle(h) && ok)
         ok = fs_native_error(error, "close tree", path);
     return ok;
+}
+
+bool remove_fs_tree(const char *path, fs_error_t *error) {
+    return remove_tree(path, NULL, error);
+}
+
+bool remove_fs_owned_tree(const char *path, const fs_info_t *expected, fs_error_t *error) {
+    if (!expected || expected->kind != FS_DIRECTORY)
+        return fs_fail(error, FS_INVALID, ERROR_INVALID_PARAMETER, "owned tree identity", path);
+    return remove_tree(path, expected, error);
 }
 
 bool prepare_fs_replace(const char *prepared, const char *destination, fs_error_t *error) {
