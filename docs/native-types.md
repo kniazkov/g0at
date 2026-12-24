@@ -201,6 +201,27 @@ Reports use `retain:element:N@row.column` and `retain:field:name@row.column`
 with the backing allocation's source position, when known. Borrowed slots do
 not establish a lifetime extension. Unproved temporary consumers, dynamic or
 inherited fields, incompatible joins and unknown effects invalidate proof;
-bounded graph traversal never reports exclusivity when incomplete. This step
-does not infer field/element read or write ownership or perform runtime
-reference counting, and cannot change native eligibility or generated C.
+bounded graph traversal never reports exclusivity when incomplete. This diagnostic pass does not perform runtime reference counting or
+change native eligibility or generated C.
+
+### Known slot reads and replacement
+
+A direct readable own field or an existing array element with a proved integer
+index can copy its captured backing identity. A mutable own field or existing
+array slot can replace exactly that edge. Each path has its own immutable edge
+overlay, and other aliases of the same container see the same replacement.
+Separate slots and separate allocation tokens remain distinct. A lexical copy
+obtained before replacement continues to retain the old backing value.
+
+The proof captures the actual receiver before index evaluation and the index
+before the RHS, matching the VM's operand-stack order. The pending receiver
+remains a root even when its source binding is rebound; a second lookup of that
+binding would select the wrong object. A call, unknown key, accessor or
+incompatible join can invalidate this proof. A branch or loop with divergent
+overlays conservatively discards ownership rather than resurrecting an old edge.
+Unproved temporary consumers and prototype/capture/recursive effects remain
+unknown. A known slot result may carry an ownership fact even when the ordinary
+type lattice is TOP; the ordinary forget operation and its VM allocation
+identities are unchanged. `slot-read:element:N`, `slot-write:field:name` and
+the corresponding other slot kinds in the report are proof diagnostics only.
+The `source@` and `receiver@` positions identify the value and container separately.

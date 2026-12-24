@@ -239,7 +239,8 @@ static const lattice_element_t *index_result(const lattice_element_t *receiver,
                                              const lattice_element_t *key,
                                              const index_access_t *index,
                                              const node_t *site,
-                                             abstract_state_t *state) {
+                                             abstract_state_t *state,
+                                             bool ownership_known) {
     if (state->control_flow != FLOW_NORMAL)
         return make_bottom_element();
     if (index->count == 1 && is_string_lattice_element(receiver))
@@ -256,7 +257,10 @@ static const lattice_element_t *index_result(const lattice_element_t *receiver,
         return make_integer_constant_element(state->arena,
                                              byte_array_literal_at(site, (size_t)slot));
     }
-    forget_abstract_values(state);
+    if (ownership_known)
+        forget_abstract_values_after_ownership_slot(state);
+    else
+        forget_abstract_values(state);
     return make_top_element();
 }
 
@@ -272,17 +276,24 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
         const lattice_element_t *receiver =
             calculate_array_literal(&index->object->base, state, arena, items);
         record_c_expression(state->c_expressions, &index->object->base, receiver);
+        const native_ownership_receiver_t *retained = native_ownership_begin_access(state, node);
         const lattice_element_t *position = calculate_expression(index->indices[0], state, arena);
+        native_ownership_slot_t selected =
+            native_ownership_access_slot(state, retained, position, false);
+        native_ownership_read_slot(state, retained, selected);
         const lattice_element_t *result = array_read(array, position, items, state);
         FREE(items);
         return result;
     }
     const lattice_element_t *receiver = calculate_expression(index->object, state, arena);
+    const native_ownership_receiver_t *retained = native_ownership_begin_access(state, node);
     const node_t *site = receiver_allocation_site(&index->object->base, state);
     const lattice_element_t *key = NULL;
     for (size_t i = 0; i < index->count; i++)
         key = calculate_expression(index->indices[i], state, arena);
-    return index_result(receiver, key, index, site, state);
+    native_ownership_slot_t selected = native_ownership_access_slot(state, retained, key, false);
+    bool known = native_ownership_read_slot(state, retained, selected);
+    return index_result(receiver, key, index, site, state, known);
 }
 
 static const lattice_element_t *
@@ -296,7 +307,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
         position = visit_reachable_node((node_t *)index->indices[i], state, collector);
     if (indexes_fresh_array(node))
         return array_read((const array_literal_t *)index->object, position, NULL, *state);
-    return index_result(receiver, position, index, site, *state);
+    return index_result(receiver, position, index, site, *state, false);
 }
 
 /** @brief Virtual table for index expressions. */

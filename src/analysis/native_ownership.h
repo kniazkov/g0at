@@ -77,6 +77,21 @@ typedef struct native_ownership_builder_t {
     bool valid;
 } native_ownership_builder_t;
 
+/** @brief A path-local replacement of one container's immutable slot list. */
+typedef struct native_ownership_overlay_t {
+    const struct native_ownership_overlay_t *next;
+    const native_ownership_identity_t *identity;
+    const native_ownership_edge_t *edges;
+} native_ownership_overlay_t;
+
+/** @brief The VM retains a receiver during key and RHS evaluation; model that root too. */
+typedef struct native_ownership_receiver_t {
+    const struct native_ownership_receiver_t *outer;
+    const node_t *access;
+    const native_ownership_identity_t *identity;
+    bool valid;
+} native_ownership_receiver_t;
+
 /** @brief Immutable arena-owned association; cloned path states share their old lists. */
 typedef struct native_ownership_binding_t {
     const struct native_ownership_binding_t *next;
@@ -90,9 +105,11 @@ typedef struct native_ownership_event_t {
     const node_t *node;
     const declarator_t *declaration;
     bool write;
+    bool slot_access; /**< Read/write instead of constructor retention. */
     native_ownership_fact_t fact;
     native_ownership_slot_t retained; /**< NONE for ordinary read/write/expression events. */
     const node_t *allocation_site;    /**< Diagnostic origin, never a memory address. */
+    const node_t *receiver_site;      /**< Accessed container origin, independent of slot value. */
 } native_ownership_event_t;
 
 /** @brief Active only inside the final isolated specialization proof. */
@@ -141,6 +158,33 @@ void native_ownership_finish_container(abstract_state_t *state,
 /** @brief Effective class accounts for lexical, reachable and pending retained owners. */
 native_ownership_fact_t native_ownership_effective(const abstract_state_t *state,
                                                    native_ownership_fact_t fact);
+
+/** @brief Retain the actual evaluated receiver before keys or RHS execute. */
+const native_ownership_receiver_t *native_ownership_begin_access(abstract_state_t *state,
+                                                                 const node_t *access);
+
+/** @brief Prove one existing own field or in-range array slot using the evaluated key. */
+native_ownership_slot_t native_ownership_access_slot(const abstract_state_t *state,
+                                                     const native_ownership_receiver_t *receiver,
+                                                     const lattice_element_t *key,
+                                                     bool write);
+
+/** @brief Consume the retained receiver and publish a known slot result, if proved. */
+bool native_ownership_read_slot(abstract_state_t *state,
+                                const native_ownership_receiver_t *receiver,
+                                native_ownership_slot_t slot);
+
+/** @brief Consume the retained receiver, replacing only the evaluated existing slot. */
+bool native_ownership_write_slot(abstract_state_t *state,
+                                 const native_ownership_receiver_t *receiver,
+                                 native_ownership_slot_t slot,
+                                 const node_t *assignment,
+                                 const node_t *rhs,
+                                 const lattice_element_t *value);
+
+/** @brief Return current retained edges, including a state-specific proved replacement. */
+const native_ownership_edge_t *native_ownership_edges(const abstract_state_t *state,
+                                                      const native_ownership_identity_t *identity);
 
 /** @brief Unknown effects cannot establish ownership or uniqueness. */
 void native_ownership_invalidate(abstract_state_t *state);

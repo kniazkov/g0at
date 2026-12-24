@@ -593,3 +593,77 @@ bool test_native_retained_ownership(void) {
     destroy_arena(arena);
     return true;
 }
+
+bool test_native_slot_ownership(void) {
+    native_ownership_identity_t child = {0};
+    native_ownership_fact_t child_fact = {.identity = &child,
+                                          .kind = NATIVE_OWNERSHIP_EXCLUSIVE,
+                                          .origin = NATIVE_OWNERSHIP_ORIGIN_ALLOCATION};
+    native_ownership_edge_t original_edge = {.slot = {.kind = NATIVE_OWNERSHIP_SLOT_ELEMENT},
+                                             .fact = child_fact};
+    native_ownership_identity_t container = {.edges = &original_edge};
+    native_ownership_binding_t holder = {.fact = {.identity = &container,
+                                                  .kind = NATIVE_OWNERSHIP_EXCLUSIVE,
+                                                  .origin = NATIVE_OWNERSHIP_ORIGIN_ALLOCATION}};
+    native_ownership_binding_t direct = {.next = &holder, .fact = child_fact};
+    abstract_state_t original = {.ownership = &direct};
+    abstract_state_t replaced = original;
+    native_ownership_edge_t replacement = {.slot = original_edge.slot,
+                                           .fact = {.kind = NATIVE_OWNERSHIP_NONE}};
+    native_ownership_overlay_t overlay = {.identity = &container, .edges = &replacement};
+    replaced.ownership_overlay = &overlay;
+    ASSERT(native_ownership_edges(&original, &container) == &original_edge);
+    ASSERT(native_ownership_edges(&replaced, &container) == &replacement);
+    ASSERT(native_ownership_effective(&original, child_fact).kind == NATIVE_OWNERSHIP_SHARED);
+    ASSERT(native_ownership_effective(&replaced, child_fact).kind == NATIVE_OWNERSHIP_EXCLUSIVE);
+    /* Rebinding the only lexical receiver does not drop the operand-stack root. */
+    direct.next = NULL;
+    native_ownership_receiver_t pending = {.identity = &container, .valid = true};
+    original.ownership_receiver = &pending;
+    ASSERT(native_ownership_effective(&original, child_fact).kind == NATIVE_OWNERSHIP_SHARED);
+    original.ownership_receiver = NULL;
+    ASSERT(native_ownership_effective(&original, child_fact).kind == NATIVE_OWNERSHIP_EXCLUSIVE);
+
+    arena_t *arena = create_arena(32);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(
+            U"const f=func(){var a=[1];var b=[2];var arr=[a];var r=arr[0];"
+            U"arr[0]=b;var old=a;old=null;r=null;var released=a;return released;};\nf();"));
+    ASSERT(root);
+    options_t *options = create_options();
+    analysis_collector_t *collector = create_analysis_collector(arena);
+    ASSERT(!analyze(root, &memory, options, collector));
+    analysis_event_query_t query = {.kind = ANALYSIS_FUNCTION_SUMMARY, .row = 1};
+    const analysis_event_t *item = find_analysis_event(collector, NULL, &query);
+    ASSERT(item && !find_analysis_event(collector, item, &query));
+    const function_summary_t *summary = item->function_summary;
+    ASSERT(summary->c_support != FUNCTION_C_SUPPORTED);
+    ASSERT(ownership_event(summary, U"r", true, NATIVE_OWNERSHIP_SHARED));
+    ASSERT(ownership_event(summary, U"old", true, NATIVE_OWNERSHIP_SHARED));
+    ASSERT(ownership_event(summary, U"released", true, NATIVE_OWNERSHIP_SHARED));
+    bool slot_read = false, slot_write = false;
+    for (const native_ownership_event_t *event = summary->c_ownership; event; event = event->next)
+        if (event->slot_access && event->retained.kind == NATIVE_OWNERSHIP_SLOT_ELEMENT
+            && event->retained.index == 0 && event->allocation_site) {
+            slot_read |= !event->write;
+            slot_write |= event->write;
+        }
+    ASSERT(slot_read && slot_write);
+    /* An unknown-effect call can forget other test-program bindings. Analyze
+       the join in its own program instead of depending on a previous call. */
+    root = parse_analysis_test_program(
+        &memory,
+        STATIC_STRING(U"const g=func(k){var a=[1];var b=[2];var arr=[a];if(k)arr[0]=b;"
+                      U"return a;};\ng(true);g(false);"));
+    ASSERT(root);
+    collector = create_analysis_collector(arena);
+    ASSERT(!analyze(root, &memory, options, collector));
+    item = find_analysis_event(collector, NULL, &query);
+    ASSERT(item && !find_analysis_event(collector, item, &query));
+    ASSERT(ownership_event(item->function_summary, U"a", false, NATIVE_OWNERSHIP_UNKNOWN));
+    destroy_options(options);
+    destroy_arena(arena);
+    return true;
+}

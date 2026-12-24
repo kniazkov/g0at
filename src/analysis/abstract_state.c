@@ -96,6 +96,8 @@ abstract_state_t *create_abstract_state(arena_t *arena) {
     state->c_expressions = NULL;
     state->ownership = NULL;
     state->ownership_builder = NULL;
+    state->ownership_overlay = NULL;
+    state->ownership_receiver = NULL;
     state->ownership_explicit_write = false;
     state->ownership_last_node = NULL;
     state->ownership_last = (native_ownership_fact_t){0};
@@ -130,6 +132,8 @@ abstract_state_t *clone_abstract_state(const abstract_state_t *state) {
     copy->c_expressions = state->c_expressions;
     copy->ownership = state->ownership;
     copy->ownership_builder = state->ownership_builder;
+    copy->ownership_overlay = state->ownership_overlay;
+    copy->ownership_receiver = state->ownership_receiver;
     copy->ownership_explicit_write = false;
     copy->ownership_last_node = state->ownership_last_node;
     copy->ownership_last = state->ownership_last;
@@ -578,11 +582,24 @@ void forget_unknown_call_values(abstract_state_t *state, const node_t *site) {
     avl_tree_for_each(state->values, forget_reachable_binding, &call);
 }
 
-void forget_abstract_values(abstract_state_t *state) {
-    native_ownership_invalidate(state);
+static void forget_vm_values(abstract_state_t *state) {
     state->cells.count = 0;
     state->builtin_bindings_unknown = true;
     avl_tree_for_each(state->values, forget_entry, state);
+}
+
+void forget_abstract_values_after_ownership_slot(abstract_state_t *state) {
+    /* VM forget uses the ordinary setter, so suppress its ownership-reset hook
+       only here, after the separate graph transfer has already been proved. */
+    bool explicit_write = state->ownership_explicit_write;
+    state->ownership_explicit_write = true;
+    forget_vm_values(state);
+    state->ownership_explicit_write = explicit_write;
+}
+
+void forget_abstract_values(abstract_state_t *state) {
+    native_ownership_invalidate(state);
+    forget_vm_values(state);
 }
 
 typedef struct {
