@@ -4,6 +4,7 @@
  */
 #include "test_c_calls.h"
 
+#include "analysis/abstract_state.h"
 #include "analysis/analysis.h"
 #include "analysis/c_storage.h"
 #include "analysis/native_ownership.h"
@@ -515,6 +516,79 @@ bool test_native_composite_ownership(void) {
     /* Existing canonical signatures group byte arrays and other objects.
        Both concrete calls share that borrowed-object proof; do not alter type keys. */
     ASSERT(count == 2);
+    destroy_options(options);
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_native_retained_ownership(void) {
+    /* Two aliases of one container do not duplicate its one retained slot. */
+    native_ownership_identity_t child = {0};
+    native_ownership_fact_t child_fact = {.kind = NATIVE_OWNERSHIP_EXCLUSIVE,
+                                          .origin = NATIVE_OWNERSHIP_ORIGIN_ALLOCATION,
+                                          .identity = &child};
+    native_ownership_edge_t edge = {.slot = {.kind = NATIVE_OWNERSHIP_SLOT_ELEMENT, .index = 0},
+                                    .fact = child_fact};
+    native_ownership_identity_t container = {.edges = &edge};
+    native_ownership_fact_t container_fact = {.kind = NATIVE_OWNERSHIP_EXCLUSIVE,
+                                              .origin = NATIVE_OWNERSHIP_ORIGIN_ALLOCATION,
+                                              .identity = &container};
+    native_ownership_binding_t a = {.fact = container_fact};
+    native_ownership_binding_t b = {.next = &a, .fact = container_fact};
+    abstract_state_t state = {.ownership = &b};
+    ASSERT(native_ownership_effective(&state, child_fact).kind == NATIVE_OWNERSHIP_EXCLUSIVE);
+    native_ownership_binding_t direct = {.next = &b, .fact = child_fact};
+    state.ownership = &direct;
+    ASSERT(native_ownership_effective(&state, child_fact).kind == NATIVE_OWNERSHIP_SHARED);
+    state.ownership = &b;
+    native_ownership_builder_t pending = {.edges = &edge, .valid = true};
+    state.ownership_builder = &pending;
+    ASSERT(native_ownership_effective(&state, child_fact).kind == NATIVE_OWNERSHIP_SHARED);
+    state.ownership_builder = NULL;
+    native_ownership_edge_t second = {.next = &edge,
+                                      .slot = {.kind = NATIVE_OWNERSHIP_SLOT_ELEMENT, .index = 1},
+                                      .fact = child_fact};
+    container.edges = &second;
+    ASSERT(native_ownership_effective(&state, child_fact).kind == NATIVE_OWNERSHIP_SHARED);
+    container.edges = &edge;
+    native_ownership_edge_t nested = {.slot = {.kind = NATIVE_OWNERSHIP_SLOT_ELEMENT},
+                                      .fact = container_fact};
+    native_ownership_identity_t outer = {.edges = &nested};
+    native_ownership_binding_t root_binding = {
+        .fact = {.kind = NATIVE_OWNERSHIP_EXCLUSIVE,
+                 .origin = NATIVE_OWNERSHIP_ORIGIN_ALLOCATION,
+                 .identity = &outer}};
+    state.ownership = &root_binding;
+    ASSERT(native_ownership_effective(&state, child_fact).kind == NATIVE_OWNERSHIP_EXCLUSIVE);
+    direct.next = &root_binding;
+    state.ownership = &direct;
+    ASSERT(native_ownership_effective(&state, child_fact).kind == NATIVE_OWNERSHIP_SHARED);
+
+    arena_t *arena = create_arena(32);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root =
+        parse_analysis_test_program(&memory,
+                                    STATIC_STRING(U"const f=func(k){var a={var p=1;};var b=a;var "
+                                                  U"arr=[a];if(k)b=null;var c=a;return arr;};\n"
+                                                  U"f(true);f(false);"));
+    ASSERT(root);
+    options_t *options = create_options();
+    analysis_collector_t *collector = create_analysis_collector(arena);
+    ASSERT(!analyze(root, &memory, options, collector));
+    analysis_event_query_t query = {.kind = ANALYSIS_FUNCTION_SUMMARY, .row = 1};
+    const analysis_event_t *item = find_analysis_event(collector, NULL, &query);
+    ASSERT(item && !find_analysis_event(collector, item, &query));
+    const function_summary_t *summary = item->function_summary;
+    ASSERT(summary->c_support != FUNCTION_C_SUPPORTED);
+    ASSERT(ownership_event(summary, U"arr", true, NATIVE_OWNERSHIP_EXCLUSIVE));
+    ASSERT(ownership_event(summary, U"a", false, NATIVE_OWNERSHIP_SHARED));
+    ASSERT(ownership_event(summary, U"c", true, NATIVE_OWNERSHIP_SHARED));
+    bool retained = false;
+    for (const native_ownership_event_t *event = summary->c_ownership; event; event = event->next)
+        if (event->retained.kind == NATIVE_OWNERSHIP_SLOT_ELEMENT && event->retained.index == 0
+            && event->fact.kind == NATIVE_OWNERSHIP_SHARED && event->allocation_site)
+            retained = true;
+    ASSERT(retained);
     destroy_options(options);
     destroy_arena(arena);
     return true;

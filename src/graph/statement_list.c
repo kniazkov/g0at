@@ -44,13 +44,16 @@ static bool insert_child_before(node_t *node, node_t *new_child, node_t *before_
 /** @brief Implements @ref node_vtbl_t::calculate. */
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const statement_list_t *list = (const statement_list_t *)node;
+    native_ownership_begin_container(state, node);
     list_item_t *item = list->statements->head;
     while (item && state->control_flow == FLOW_NORMAL) {
         statement_t *stmt = (statement_t *)item->value.ptr;
         state = execute_statement(stmt, state, arena);
         item = item->next;
     }
-    return make_user_defined_object_element();
+    const lattice_element_t *value = make_user_defined_object_element();
+    native_ownership_finish_container(state, node, value);
+    return value;
 }
 
 static const lattice_element_t *

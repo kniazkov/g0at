@@ -162,8 +162,7 @@ Distinct allocation identities, unproved calls, escaped
 values and unavailable provenance are conservative `unknown`; a captured
 cell is not a unique local owner. Loop back edges participate in the same
 convergence, independently of ordinary type/codegen analysis. Conditional
-aliases and object/array escapes are conservative until their later ownership
-proofs; existing substring methods copy (ownership-preserving slices are a
+aliases and unproved object/array escapes remain conservative; existing substring methods copy (ownership-preserving slices are a
 separate implementation). The supplemental pass freezes function signature
 discovery and cannot replace the existing C proof. Its bounded diagnostics
 are suppressed as `c-ownership=unknown` if the pass is incomplete, rather
@@ -181,9 +180,27 @@ byte arrays; ownership does not split that type key), and fresh flat scalar-only
 An empty container is still a container allocation, unlike a proven empty
 string buffer. Copying a known container to a second live lexical cell is
 shared; null replacement and discarded lexical scopes remove known aliases.
-Uncertain branch identities, nested references, inheritance, arbitrary
-field/index access, captured cells and unknown calls never grant exclusive
-ownership. Tracking retained nested field/element edges and their mutations
-is separate work. These composite observations are available even when the
+Uncertain branch identities, inheritance, arbitrary field/index access,
+captured cells and unknown calls never grant exclusive ownership. These composite observations are available even when the
 function has no C body; they do not grant new native admission, alter VM
 object identities, GC or the ABI.
+
+### Retained edges during construction
+
+A known array element or own field declaration captures the ownership fact of
+the actual evaluated expression, before the next expression can replace a
+binding. The resulting allocation identity contains immutable retained edges,
+including nested containers, not a second lookup of the source variable.
+The analysis counts each reachable container's edges once even when multiple
+lexical aliases reach that container. Distinct slots holding the same value
+retain it separately. Pending constructor slots also count while subsequent
+initializers execute. A container with no remaining known live roots or
+retaining parents no longer contributes these aliases.
+
+Reports use `retain:element:N@row.column` and `retain:field:name@row.column`
+with the backing allocation's source position, when known. Borrowed slots do
+not establish a lifetime extension. Unproved temporary consumers, dynamic or
+inherited fields, incompatible joins and unknown effects invalidate proof;
+bounded graph traversal never reports exclusivity when incomplete. This step
+does not infer field/element read or write ownership or perform runtime
+reference counting, and cannot change native eligibility or generated C.

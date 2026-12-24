@@ -226,7 +226,14 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
     for (const native_ownership_event_t *event = summary->c_ownership; event; event = event->next) {
         append_string(&builder, any_ownership ? U"," : U" c-ownership=[");
         any_ownership = true;
-        if (event->declaration) {
+        if (event->retained.kind == NATIVE_OWNERSHIP_SLOT_ELEMENT) {
+            string_value_t slot = format_string(U"retain:element:%zu", event->retained.index);
+            append_string_value(&builder, slot);
+            FREE_STRING(slot);
+        } else if (event->retained.kind == NATIVE_OWNERSHIP_SLOT_FIELD) {
+            append_static_string(&builder, U"retain:field:");
+            append_string_view(&builder, event->retained.field->name);
+        } else if (event->declaration) {
             append_string(&builder, event->write ? U"write:" : U"read:");
             append_string_view(&builder, event->declaration->name);
         } else {
@@ -243,6 +250,19 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
                                             native_ownership_origin_name(event->fact.origin));
         text = append_string_value(&builder, item);
         FREE_STRING(item);
+        if (event->retained.kind) {
+            const node_t *source = event->allocation_site;
+            while (source && (!source->position || !source->position->begin))
+                source = source->parent;
+            const full_position_t *allocation = source ? source->position->begin : NULL;
+            if (allocation) {
+                string_value_t location =
+                    format_string(U":source@%zu.%zu", allocation->row, allocation->column);
+                text = append_string_value(&builder, location);
+                FREE_STRING(location);
+            } else
+                text = append_static_string(&builder, U":source=unknown");
+        }
     }
     if (summary->c_ownership_inconclusive)
         return append_static_string(&builder, U" c-ownership=unknown");

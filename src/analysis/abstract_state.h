@@ -113,6 +113,7 @@ struct abstract_state_t {
     struct c_expression_context_t *c_expressions;
     /** Independent diagnostic-only ownership state; never consulted by VM identity analysis. */
     const native_ownership_binding_t *ownership;
+    const native_ownership_builder_t *ownership_builder;
     bool ownership_explicit_write; /**< Generic setter is followed by a proved RHS transfer. */
     const node_t *ownership_last_node;
     native_ownership_fact_t ownership_last;

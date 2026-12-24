@@ -95,6 +95,7 @@ abstract_state_t *create_abstract_state(arena_t *arena) {
     state->recursive_group = NULL;
     state->c_expressions = NULL;
     state->ownership = NULL;
+    state->ownership_builder = NULL;
     state->ownership_explicit_write = false;
     state->ownership_last_node = NULL;
     state->ownership_last = (native_ownership_fact_t){0};
@@ -128,6 +129,7 @@ abstract_state_t *clone_abstract_state(const abstract_state_t *state) {
     copy->recursive_group = state->recursive_group;
     copy->c_expressions = state->c_expressions;
     copy->ownership = state->ownership;
+    copy->ownership_builder = state->ownership_builder;
     copy->ownership_explicit_write = false;
     copy->ownership_last_node = state->ownership_last_node;
     copy->ownership_last = state->ownership_last;
