@@ -28,6 +28,7 @@
 #include "test_macro.h"
 #include "vm/cold_child.h"
 #include "vm/gc.h"
+#include "vm/standalone_images.h"
 #include "vm/vm.h"
 
 #include <stdio.h>
@@ -848,6 +849,169 @@ bool test_object_copy_never_dispatches() {
     destroy_process(parent);
     destroy_process(child);
     free_bytecode(code);
+    return true;
+}
+
+/* Test-only construction using the proven, immutable body; graph-level method
+ * reconstruction is intentionally implemented in the later #1274 task. */
+static object_t *retained_callable(process_t *child,
+                                   standalone_image_t *image,
+                                   const bytecode_function_t *body,
+                                   object_t *closure) {
+    bytecode_t *code = standalone_image_code(image);
+    if (!body || body->parameter_count)
+        return NULL;
+    object_t *function =
+        create_function_object(child,
+                               NULL,
+                               0,
+                               body->body,
+                               closure,
+                               get_bytecode_native_function(code, body->instruction),
+                               false);
+    if (function)
+        set_function_code_identity(function, bytecode_image_identity(code), body->id, true);
+    return function;
+}
+
+static bool text_is(object_t *object, const gchar_t *expected) {
+    if (!object || object->vtbl->type != TYPE_STRING)
+        return false;
+    string_value_t value = convert_object_to_string(object);
+    bool equal = value.length == STRLEN(expected)
+                 && !memcmp(value.data, expected, value.length * sizeof(gchar_t));
+    FREE_STRING(value);
+    return equal;
+}
+
+static bool literal_collision(const bytecode_t *a, const bytecode_t *b) {
+    size_t count = a->data_descriptor_count < b->data_descriptor_count ? a->data_descriptor_count
+                                                                       : b->data_descriptor_count;
+    for (size_t i = 0; i < count; ++i) {
+        data_descriptor_t x = a->data_descriptors[i], y = b->data_descriptors[i];
+        if (x.kind == DATA_STRING && y.kind == DATA_STRING && x.count == 1 && y.count == 1
+            && *(const gchar_t *)(a->data + x.offset) == U'A'
+            && *(const gchar_t *)(b->data + y.offset) == U'B')
+            return true;
+    }
+    return false;
+}
+
+bool test_retained_standalone_dispatch() {
+    bytecode_t *a = compile_source(U"var f=func(){return \"A\";};var caller=func(b,a){return "
+                                   U"[b(),a(),join(spawn(a)),b(),a()];};"
+                                   U"var fail=func(g){g();};var bad=func(){throw \"from A\";};");
+    bytecode_t *b = compile_source(U"var f=func(){return \"B\";};var caller=func(b,a){return "
+                                   U"[b(),a(),join(spawn(a)),b(),a()];};"
+                                   U"var fail=func(g){g();};var bad=func(){throw \"from B\";};");
+    ASSERT(a && b && bytecode_image_identity(a) != bytecode_image_identity(b)
+           && literal_collision(a, b));
+    process_t *parent = create_process(), *child = create_process();
+    ASSERT(parent && child && !run(parent, a));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    const bytecode_function_t *f =
+        resolve_parent_independent_function(property(parent, scope, U"f"), a);
+    const bytecode_function_t *bad =
+        resolve_parent_independent_function(property(parent, scope, U"bad"), a);
+    ASSERT(f && bad);
+    standalone_image_t *image = prepare_standalone_image(a),
+                       *duplicate = prepare_standalone_image(a);
+    ASSERT(image && duplicate
+           && standalone_image_module(image) != standalone_image_module(duplicate));
+    ASSERT(attach_standalone_image(child, image));
+    ASSERT(!attach_standalone_image(child, duplicate));
+    discard_standalone_image(duplicate);
+    ASSERT(find_standalone_image(child, bytecode_image_identity(a)) == image
+           && standalone_image_code(image) != a && standalone_image_module(image) != parent->module
+           && standalone_image_module(image) != child->module);
+    object_t *builtin = &child->builtins;
+    object_t *closure = create_user_defined_object_in_file(child,
+                                                           (object_array_t){&builtin, 1},
+                                                           standalone_image_module(image),
+                                                           0);
+    object_t *retained = retained_callable(child, image, f, closure),
+             *faulty = retained_callable(child, image, bad, closure);
+    ASSERT(retained && faulty);
+    gc_root_handle_t retained_root = register_gc_root(child, retained),
+                     faulty_root = register_gc_root(child, faulty);
+    ASSERT(retained_root.serial && faulty_root.serial);
+    DECREF(retained);
+    DECREF(faulty);
+    object_t *key = create_string_object(child, STATIC_STRING(U"secret"));
+    field_cell_t *secret = create_object_field_in_file(closure,
+                                                       key,
+                                                       get_static_integer_object(7),
+                                                       true,
+                                                       ACCESS_PRIVATE,
+                                                       standalone_image_module(image),
+                                                       0,
+                                                       get_object_access_domain(closure),
+                                                       true);
+    ASSERT(secret && can_access_field(get_function_access(retained), secret));
+    function_access_t unrelated;
+    init_function_access_in_file(&unrelated, child->module, 0);
+    ASSERT(!can_access_field(&unrelated, secret));
+    clear_function_access(&unrelated, true);
+    DECREF(key);
+    DECREF(closure);
+    object_t *source_root = get_root_object();
+    object_t *source_storage =
+        create_user_defined_object(parent, (object_array_t){&source_root, 1});
+    process_arguments_t transfer = {0};
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            a,
+                                            standalone_image_code(image),
+                                            (object_array_t){&source_storage, 1},
+                                            NULL,
+                                            NULL,
+                                            &transfer)
+           == PROCESS_ARGUMENTS_OK);
+    ASSERT(get_object_module(process_argument_values(&transfer).items[0])
+           == standalone_image_module(image));
+    release_process_arguments(&transfer);
+    DECREF(source_storage);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(a);
+    collect_garbage(child);
+    process_execution_enter(child);
+    ASSERT(configure_native_vm_exit(child));
+    process_execution_leave(child);
+    child->gc_force_boundaries = true;
+    child->resource_cleanup_enabled = true;
+    ASSERT(!run(child, b));
+    object_t *entry = property(child, child->main_thread->context->data, U"caller");
+    object_t *local = property(child, child->main_thread->context->data, U"f");
+    ASSERT(entry && local);
+    object_t *args[] = {local, retained};
+    int status = run_vm_function_entry(child, b, entry, args, 2, false);
+    ASSERT(!status);
+    object_t *returned = pop_object_from_stack(child->main_thread->data_stack);
+    object_array_t result = get_array_elements(returned);
+    ASSERT(result.size == 5 && text_is(result.items[0], U"B") && text_is(result.items[1], U"A")
+           && text_is(result.items[2], U"A") && text_is(result.items[3], U"B")
+           && text_is(result.items[4], U"A"));
+    DECREF(returned);
+    ASSERT(standalone_image_cache_bytes(child) > 0);
+    collect_garbage(child);
+    object_t *fail = property(child, child->main_thread->context->data, U"fail");
+    ASSERT(fail && run_vm_function_entry(child, b, fail, &faulty, 1, false) == 1);
+    ASSERT(text_is(child->main_thread->exception.value, U"from A"));
+    const exception_trace_t *trace = child->main_thread->exception.trace;
+    ASSERT(trace && exception_trace_size(trace) >= 2);
+    const exception_trace_frame_t *origin = exception_trace_frame(trace, 0);
+    ASSERT(origin && origin->module == standalone_image_module(image));
+    string_value_t formatted = format_exception_trace(child, trace);
+    char *diagnostic = encode_utf8(formatted.data);
+    ASSERT(diagnostic && strstr(diagnostic, "retained standalone image #")
+           && strstr(diagnostic, "bad"));
+    FREE(diagnostic);
+    FREE_STRING(formatted);
+    ASSERT(unregister_gc_root(child, retained_root) && unregister_gc_root(child, faulty_root));
+    destroy_process(child);
+    free_bytecode(b);
     return true;
 }
 

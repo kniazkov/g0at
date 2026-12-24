@@ -507,3 +507,51 @@ in #1028, remaining resource handling in #1029.
 указатели не удерживаются. На текущем промежуточном этапе отказ сохраняется для
 хранилищ файлов с ошибкой инициализации, функций и остальных нативных payload.
 Доказательство и перенос методов относятся к #1028, оставшиеся ресурсы к #1029.
+
+## Retained standalone callable image registry (#1270)
+
+A cold VM may own additional standalone image leases independent of its direct
+entry image. Preparing a detached lease retains only immutable bytes and native
+library descriptors and creates a fresh module identity; attaching it to the
+cold VM transfers ownership once. Duplicate exact image identities and packaged
+module instructions are rejected without changing the registry. A detached
+candidate can be discarded on refusal. No parent wrapper, closure or managed
+reference is retained. Argument metadata can map a source module and declaration
+unit to the corresponding child's retained image, rather than accidentally grant
+rights in the unrelated direct-entry module.
+
+Frame dispatch resolves the current module identity to its exact code wrapper on
+call, return, worker execution and exception unwind. Each additional image owns a
+separate descriptor-indexed string cache visited by GC, so matching numeric
+indices in different images cannot share values. Cache references are released
+before the managed heap and immutable/native leases after it. The entry's
+existing cache and REPL semantics are unchanged. Native descriptors use the
+retained wrapper; diagnostic traces resolve retained images by their distinct
+module identities and checked location tables. Standalone wire images do not
+encode filenames: diagnostics label the retained image explicitly, not the
+unrelated entry path. Public process creation and argument-function reconstruction
+remain separate tasks.
+
+## Удержание отдельных standalone-образов (#1270)
+
+Холодная VM может владеть дополнительными standalone-образами независимо от
+образа прямого входа. Подготовка отдельного кандидата удерживает только
+неизменяемые байты и дескрипторы нативных библиотек, создаёт новую идентичность
+модуля. Присоединение к холодной VM передаёт владение один раз. Повторная точная
+идентичность образа и инструкции пакетных модулей отвергаются без изменения
+реестра. Отвергнутый кандидат можно освободить. Родительские обёртки, замыкания
+и управляемые ссылки не сохраняются. Метаинформация передаваемых аргументов
+сопоставляет модуль и единицу объявлений с соответствующим удержанным образом
+ребёнка, а не с посторонним модулем прямого входа.
+
+Диспетчеризация кадра определяет обёртку кода по точной идентичности текущего
+модуля при вызове, возврате, работе треда и раскрутке исключения. Каждый
+дополнительный образ имеет собственный кэш строк по индексам дескрипторов,
+участвующий в GC: одинаковые числовые индексы разных образов не пересекаются.
+Ссылки кэшей снимаются до уничтожения кучи, неизменяемые и нативные ресурсы
+освобождаются после неё. Кэш прямого входа и прежняя семантика REPL сохраняются.
+Нативные дескрипторы берутся из удержанной обёртки; диагностический стек
+получает точные координаты по конкретному образу. Standalone wire-формат не
+содержит имени исходного файла, поэтому используется явная метка удержанного
+образа, а не ошибочный путь прямого входа. Публичное создание процесса и
+восстановление функций из графа аргументов остаются отдельными задачами.

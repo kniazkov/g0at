@@ -14,6 +14,7 @@
 #include "model/module_files.h"
 #include "model/object.h"
 #include "model/thread.h"
+#include "standalone_images.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -78,6 +79,7 @@ static void mark_reachable_objects(process_t *proc, gc_pass_sample_t *sample) {
     mark_worklist_t work = {.process = proc, .sample = sample};
     gc_edge_visitor_t visit = sample ? enqueue_observed_edge : enqueue_mark;
     visit_module_file_gc_roots(proc, enqueue_mark, &work);
+    visit_standalone_image_roots(proc, enqueue_mark, &work);
     for (size_t i = 0; i <= STANDARD_ERROR; ++i)
         enqueue_mark(proc->standard_streams[i], true, &work);
     if (proc->launch_directory)
@@ -132,11 +134,12 @@ static size_t sum_payload(size_t a, size_t b) {
 
 /** @brief Scoped live payload, not the allocator-wide total. */
 gc_memory_sample_t gc_measure_memory(const process_t *proc) {
-    gc_memory_sample_t sample = {.objects = proc->objects.size,
-                                 .pooled_bytes = proc->pooled_bytes,
-                                 .auxiliary_bytes =
-                                     sum_payload(allocation_payload_size(proc->gc_roots),
-                                                 allocation_payload_size(proc->string_cache))};
+    gc_memory_sample_t sample = {
+        .objects = proc->objects.size,
+        .pooled_bytes = proc->pooled_bytes,
+        .auxiliary_bytes = sum_payload(sum_payload(allocation_payload_size(proc->gc_roots),
+                                                   allocation_payload_size(proc->string_cache)),
+                                       standalone_image_cache_bytes(proc))};
     for (const object_t *obj = proc->objects.head; obj; obj = obj->next)
         if (obj->vtbl->gc_owned_payload)
             sample.active_bytes =

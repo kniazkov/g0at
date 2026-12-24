@@ -184,6 +184,7 @@ static test_description_t test_list[] = {
     {"copied user storage", test_copied_user_storage},
     {"deep copied user storage", test_deep_user_argument_copy},
     {"object copy never dispatches", test_object_copy_never_dispatches},
+    {"retained standalone dispatch", test_retained_standalone_dispatch},
     {"process argument graph", test_process_argument_graph},
     {"process argument snapshot race", test_process_argument_snapshot_race},
     {"bitwise values", test_bitwise_values},

@@ -12,6 +12,7 @@
 #include "model/builtin_function.h"
 #include "model/byte_array.h"
 #include "model/resource_release.h"
+#include "standalone_images.h"
 #ifdef GOAT_TEST_GC_DISPATCH
 #    include "gc_admission_testing.h"
 #endif
@@ -87,7 +88,11 @@ struct vm_execution_t {
 #endif
 
 const bytecode_t *vm_entry_bytecode(const process_t *process, const module_t *module) {
-    return process->execution && module == process->module ? process->execution->entry_code : NULL;
+    if (!process || !module)
+        return NULL;
+    if (module == process->module)
+        return process->execution ? process->execution->entry_code : NULL;
+    return standalone_image_code(find_standalone_image_module(process, module));
 }
 
 /** @brief Only known module wrappers may add recursive execution-lock frames. */
@@ -111,6 +116,8 @@ static void finish_resource_cleanup(runtime_t *runtime,
 static object_t *load_string(runtime_t *runtime, process_t *process, uint32_t string_id) {
     if (runtime->files)
         return module_files_string(runtime->files, string_id);
+    if (runtime->code != runtime->entry_code)
+        return standalone_image_string(process, runtime->code, string_id);
     object_t *string = process->string_cache[string_id];
     if (string == NULL) {
         data_descriptor_t descriptor = runtime->code->data_descriptors[string_id];
@@ -2274,7 +2281,16 @@ static const instr_executor_t executors[] = {
 /** @brief Resolve the current frame after a call, return or exception unwind. */
 static bool fetch_instruction(runtime_t *runtime, thread_t *thread, instruction_t *instruction) {
     runtime->files = find_module_files(thread->process, thread->context->module);
-    runtime->code = runtime->files ? module_files_bytecode(runtime->files) : runtime->entry_code;
+    runtime->code =
+        runtime->files
+            ? module_files_bytecode(runtime->files)
+            : standalone_image_code(
+                  find_standalone_image_module(thread->process, thread->context->module));
+    /* Legacy standalone contexts (including the bootstrap after an uncaught
+       exception and synthetic access-domain frames) share the entry image.
+       Retained module identities always take precedence and never fall back. */
+    if (!runtime->files && !runtime->code)
+        runtime->code = runtime->entry_code;
     if (!runtime->code || thread->instr_id >= runtime->code->instructions_count)
         return false;
     *instruction = runtime->code->instructions[thread->instr_id];
