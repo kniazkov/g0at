@@ -21,6 +21,7 @@
 #include "lib/numbers/split64.h"
 #include "model/common_methods.h"
 #include "model/context.h"
+#include "model/function_code.h"
 #include "model/lazy.h"
 #include "model/module_file_declarations.h"
 #include "model/module_files.h"
@@ -45,6 +46,7 @@ typedef struct {
     module_files_t *files;
     /** @brief Nonzero if an instruction failed. */
     int status;
+    bool function_entry; /**< Host-entry CALL returns to the same sentinel as workers. */
     gc_participant_t *gc_participant;
 
     size_t gc_extra_lock_depth; /**< Reviewed module initializer lock frames. */
@@ -2385,7 +2387,8 @@ static void execute_instructions(runtime_t *runtime, thread_t *thread, bool sche
     (void)schedule;
     bool flag = true;
     while (flag && !process_stop_requested(thread->process) && !thread->process->native_failed) {
-        if (thread->program_worker && thread->instr_id == BAD_INSTR_INDEX)
+        if ((thread->program_worker || runtime->function_entry)
+            && thread->instr_id == BAD_INSTR_INDEX)
             break;
         instruction_t instr;
         if (!fetch_instruction(runtime, thread, &instr)) {
@@ -2566,6 +2569,54 @@ static void complete_program_thread(thread_t *thread, int status) {
     broadcast_os_condition(thread->process->threads_changed);
 }
 
+/** One ordinary CALL, with a sentinel return boundary and an owned callable.
+ * Applies the same bootstrap and cleanup for OS workers and cold host entry.
+ */
+static void execute_entry_call(runtime_t *runtime,
+                               thread_t *thread,
+                               object_t *function,
+                               uint16_t argument_count,
+                               context_t *boundary,
+                               size_t stack_size) {
+    process_t *process = thread->process;
+    /* A normal CALL increments or saves PC+1. This sentinel is the worker's
+       ordinary function-return boundary, independent of the entry file. */
+    thread->instr_id = BAD_INSTR_INDEX - 1;
+    /* Bootstrap is a complete call scope even before the first VM instruction.
+       The function root outlives native callbacks; arguments remain stack roots
+       or are independently rooted by the reviewed builtin implementation. */
+    bool cleanup_admitted = process->resource_cleanup_enabled && runtime->gc_participant
+                            && !runtime->gc_participant->blocked && !thread->initialization_depth
+                            && os_mutex_depth(process->execution_mutex) == 1;
+    resource_release_scope_t cleanup_scope = {0};
+    enter_resource_release_scope(&cleanup_scope, process, cleanup_admitted);
+    if (runtime->gc_participant && !gc_participant_block(runtime->gc_participant))
+        abort();
+    bool started = !process_stop_requested(process) && !process->native_failed
+                   && call_with_gc_scope(runtime, thread, function, NULL, argument_count, true);
+    DECREF(function);
+    resource_cleanup_batch_t cleanup = leave_resource_release_scope(&cleanup_scope);
+    if (runtime->gc_participant && !gc_participant_unblock(runtime->gc_participant))
+        abort();
+    if (thread->native_status) {
+        process->native_failed = true;
+        broadcast_os_condition(process->threads_changed);
+    }
+    /* static_call has released every C argument and put its result/exception in
+       thread roots. The startup callable is gone too. Complete this private batch
+       before starting VM code or publishing worker completion to join(). */
+    finish_resource_cleanup(runtime, thread, &cleanup, cleanup_admitted);
+    if (started)
+        execute_instructions(runtime, thread, false);
+    else if (!process_stop_requested(process)) {
+        if (!thread->exception.value && !thread->native_status)
+            thread->exception.value = get_exception_invalid_operation();
+        runtime->status = 1;
+    }
+    if (cleanup_admitted && process->explicit_vm_exit)
+        unwind_explicit_exit(runtime, thread, boundary, stack_size);
+}
+
 /** @brief OS worker bootstrap reuses ordinary VM/native function dispatch. */
 static void *program_thread_entry(void *data) {
     thread_t *thread = data;
@@ -2579,45 +2630,14 @@ static void *program_thread_entry(void *data) {
             abort();
         runtime.gc_participant = &participant;
     }
-    /* A normal CALL increments or saves PC+1. This sentinel is the worker's
-       ordinary function-return boundary, independent of the entry file. */
-    thread->instr_id = BAD_INSTR_INDEX - 1;
     object_t *function = thread->start_function;
     thread->start_function = NULL;
-    /* Bootstrap is a complete call scope even before the first VM instruction.
-       The function root outlives native callbacks; arguments remain stack roots
-       or are independently rooted by the reviewed builtin implementation. */
-    bool cleanup_admitted = process->resource_cleanup_enabled && runtime.gc_participant
-                            && !participant.blocked && !thread->initialization_depth
-                            && os_mutex_depth(process->execution_mutex) == 1;
-    resource_release_scope_t cleanup_scope = {0};
-    enter_resource_release_scope(&cleanup_scope, process, cleanup_admitted);
-    if (runtime.gc_participant && !gc_participant_block(&participant))
-        abort();
-    bool started =
-        !process_stop_requested(process) && !process->native_failed
-        && call_with_gc_scope(&runtime, thread, function, NULL, thread->start_argument_count, true);
-    DECREF(function);
-    resource_cleanup_batch_t cleanup = leave_resource_release_scope(&cleanup_scope);
-    if (runtime.gc_participant && !gc_participant_unblock(&participant))
-        abort();
-    if (thread->native_status) {
-        process->native_failed = true;
-        broadcast_os_condition(process->threads_changed);
-    }
-    /* static_call has released every C argument and put its result/exception in
-       thread roots. The startup callable is gone too. Complete this private batch
-       before starting VM code or publishing worker completion to join(). */
-    finish_resource_cleanup(&runtime, thread, &cleanup, cleanup_admitted);
-    if (started)
-        execute_instructions(&runtime, thread, false);
-    else if (!process_stop_requested(process)) {
-        if (!thread->exception.value && !thread->native_status)
-            thread->exception.value = get_exception_invalid_operation();
-        runtime.status = 1;
-    }
-    if (cleanup_admitted && process->explicit_vm_exit)
-        unwind_explicit_exit(&runtime, thread, get_root_context(), 0);
+    execute_entry_call(&runtime,
+                       thread,
+                       function,
+                       thread->start_argument_count,
+                       get_root_context(),
+                       0);
     if (participant.session && !gc_participant_leave(&participant))
         abort();
     // If this is the last runnable thread, settle before allowing a pinned
@@ -2864,6 +2884,71 @@ int run(process_t *proc, bytecode_t *code) {
         if (!gc_participant_leave(&execution.gc_main) || !gc_session_end(&execution.gc_session))
             abort();
     }
+    finish_string_cache(proc);
+    int result = proc->explicit_vm_exit         ? process_stop_code(proc)
+                 : proc->native_failed          ? 1
+                 : process_stop_requested(proc) ? process_stop_code(proc)
+                                                : status;
+    process_execution_leave(proc);
+    return result;
+}
+
+int run_vm_function_entry(process_t *proc,
+                          bytecode_t *code,
+                          object_t *function,
+                          object_t *const *arguments,
+                          uint16_t count,
+                          bool native_disabled) {
+    if (!proc || !code || !function || function->process != proc || !proc->native_vm_exit
+        || !objects_belong_to_process(proc, (object_array_t){arguments, count}))
+        return 1;
+    process_execution_enter(proc);
+    thread_t *thread = proc->main_thread;
+    if (proc->execution || proc->gc_session || proc->native_failed || proc->active_threads
+        || !thread || thread->data_stack->size || thread->exception.value
+        || !resolve_parent_independent_function(function, code)) {
+        process_execution_leave(proc);
+        return 1;
+    }
+    if (process_stop_requested(proc)) {
+        int stopped = process_stop_code(proc);
+        process_execution_leave(proc);
+        return stopped;
+    }
+    struct vm_execution_t execution = {.entry_code = code,
+                                       .gc_runtime = proc->gc_force_boundaries
+                                                     || proc->gc_policy.enabled
+                                                     || proc->resource_cleanup_enabled};
+    if (execution.gc_runtime
+        && (!gc_session_begin(&execution.gc_session, proc, true)
+            || !gc_participant_enter(&execution.gc_session, thread, &execution.gc_main)))
+        abort();
+    proc->execution = &execution;
+    proc->active_threads = 1;
+    thread->finished = false;
+    thread->failure_observed = false;
+    thread->execution_status = 0;
+    thread->native_status = 0;
+    FREE(thread->native_diagnostic);
+    thread->native_diagnostic = NULL;
+    runtime_t runtime = {.code = code,
+                         .entry_code = code,
+                         .function_entry = true,
+                         .gc_participant = execution.gc_runtime ? &execution.gc_main : NULL};
+    if (!find_module_files(proc, get_object_module(function)))
+        prepare_string_cache(proc, code);
+    context_t *boundary = thread->context;
+    boundary->native_disabled = native_disabled;
+    for (uint16_t i = 0; i < count; ++i) {
+        INCREF(arguments[i]);
+        push_object_onto_stack(thread->data_stack, arguments[i]);
+    }
+    INCREF(function);
+    execute_entry_call(&runtime, thread, function, count, boundary, 0);
+    int status = finish_program_threads(proc, thread, runtime.status);
+    if (execution.gc_runtime
+        && (!gc_participant_leave(&execution.gc_main) || !gc_session_end(&execution.gc_session)))
+        abort();
     finish_string_cache(proc);
     int result = proc->explicit_vm_exit         ? process_stop_code(proc)
                  : proc->native_failed          ? 1

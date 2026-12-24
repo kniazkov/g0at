@@ -60,6 +60,15 @@ typedef struct {
  */
 module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapshot,
                                                        const module_loading_options_t *options);
+/** Cold-function admission uses the actual declaring module and function in required mode.
+ * Ordinary CLI preparation continues to require a root-owned specialization only.
+ * A zero function id requests any specialization of the selected module.
+ */
+module_loading_result_t
+prepare_module_snapshot_native_for_entry(module_snapshot_t *snapshot,
+                                         const module_loading_options_t *options,
+                                         size_t required_node,
+                                         uint32_t required_function);
 void clear_module_loading_result(module_loading_result_t *result);
 
 typedef struct {

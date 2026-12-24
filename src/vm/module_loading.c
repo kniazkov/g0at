@@ -10,6 +10,7 @@
 #include "lib/memory/allocate.h"
 #include "model/module_library.h"
 #include "model/process.h"
+#include "module/module_json_internal.h"
 #include "module/module_native.h"
 #include "module_native_links.h"
 
@@ -341,10 +342,14 @@ resolve(void *state, uint32_t specialization_id, const char *symbol, module_nati
     return success;
 }
 
-module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapshot,
-                                                       const module_loading_options_t *options) {
+module_loading_result_t
+prepare_module_snapshot_native_for_entry(module_snapshot_t *snapshot,
+                                         const module_loading_options_t *options,
+                                         size_t required_node,
+                                         uint32_t required_function) {
     if (!snapshot || !options || options->mode < NATIVE_OFF || options->mode > NATIVE_REQUIRED
-        || module_snapshot_native_state(snapshot))
+        || module_snapshot_native_state(snapshot)
+        || required_node >= module_snapshot_count(snapshot))
         return result(MODULE_LOADING_ARGUMENT, SIZE_MAX, "invalid or repeated native preparation");
     process_t *process = module_snapshot_process(snapshot);
     if (process->execution || process->active_threads || process->native_failed)
@@ -403,10 +408,12 @@ module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapsh
             yyjson_arr_get(yyjson_obj_get(yyjson_doc_get_root(module->metadata), "native"),
                            module->variant);
         size_t specializations = yyjson_arr_size(yyjson_obj_get(variant, "specializations"));
-        if (i == 0 && options->mode == NATIVE_REQUIRED && selected != GOAT_NATIVE_OK) {
+        if (i == required_node && options->mode == NATIVE_REQUIRED && selected != GOAT_NATIVE_OK) {
             outcome = result(MODULE_LOADING_REQUIRED,
-                             0,
-                             "main module has no own compatible native specialization");
+                             i,
+                             required_function
+                                 ? "entry module has no compatible native specialization"
+                                 : "main module has no own compatible native specialization");
             goto failed;
         }
         if (selected != GOAT_NATIVE_OK) {
@@ -438,13 +445,35 @@ module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapsh
         close_native_artifact(artifact);
         if (legacy || !specializations) {
             module->variant = SIZE_MAX;
-            if (i == 0 && options->mode == NATIVE_REQUIRED) {
-                outcome = result(MODULE_LOADING_REQUIRED,
-                                 0,
-                                 "main module has no own compatible native function");
+            if (i == required_node && options->mode == NATIVE_REQUIRED) {
+                outcome =
+                    result(MODULE_LOADING_REQUIRED,
+                           i,
+                           required_function ? "entry module has no compatible native function"
+                                             : "main module has no own compatible native function");
                 goto failed;
             }
         } else {
+            if (i == required_node && required_function && options->mode == NATIVE_REQUIRED) {
+                yyjson_val *specialization;
+                size_t j, n;
+                bool found = false;
+                yyjson_arr_foreach(yyjson_obj_get(variant, "specializations"),
+                                   j,
+                                   n,
+                                   specialization) {
+                    int64_t function_id;
+                    found |= goat_json_integer(yyjson_obj_get(specialization, "functionId"),
+                                               &function_id)
+                             && function_id == (int64_t)required_function;
+                }
+                if (!found) {
+                    outcome = result(MODULE_LOADING_REQUIRED,
+                                     i,
+                                     "entry function has no compatible native specialization");
+                    goto failed;
+                }
+            }
             run->variants[i] = variant;
         }
     }
@@ -496,6 +525,11 @@ failed:
     process->native_failed = true;
     destroy_run(run);
     return outcome;
+}
+
+module_loading_result_t prepare_module_snapshot_native(module_snapshot_t *snapshot,
+                                                       const module_loading_options_t *options) {
+    return prepare_module_snapshot_native_for_entry(snapshot, options, 0, 0);
 }
 
 bool module_snapshot_native_statistics(module_snapshot_t *snapshot,

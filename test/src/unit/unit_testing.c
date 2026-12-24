@@ -10,6 +10,7 @@
 #include "lib/strings/string_ext.h"
 #include "unit/test_c_emission.h"
 #include "unit/test_file_system.h"
+#include "unit/test_function_proof.h"
 #include "unit/test_list.h"
 #include "unit/test_model.h"
 #include "unit/test_native_call.h"
@@ -115,6 +116,8 @@ int main(int argc, char **argv) {
     if (argc == 6 && !strcmp(argv[1], "--native-pipeline-tests"))
         return test_native_pipeline(argv[2], argv[3], argv[4], argv[5]) ? EXIT_SUCCESS
                                                                         : EXIT_FAILURE;
+    if (argc == 4 && !strcmp(argv[1], "--cold-module-first-call-tests"))
+        return test_cold_module_first_call(argv[2], argv[3]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 5 && !strcmp(argv[1], "--native-call-tests"))
         return test_native_calls(argv[2], argv[3], argv[4]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 3 && !strcmp(argv[1], "--emit-c-tests"))

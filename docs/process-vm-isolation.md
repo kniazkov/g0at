@@ -342,3 +342,59 @@ runtime-идентификатор. При `FUNC` динамическая фу�
 созданные корни, объекты, runtime и ссылки на неизменяемые данные в этом порядке.
 Путь запуска заранее разрешён вызывающей стороной; конструктор не ищет файлы.
 Выполнение подготовленной функции и публичный `Process.create` добавляются позже.
+
+## Deferred first call in the cold VM (#1259)
+
+An explicit host admission consumes a prepared cold child exactly once. Every
+actual argument must already belong to that child or be an immutable shared
+value; a foreign argument is refused before admission, and no graph copying
+happens here. After admission a stopped child returns its stop code, even if
+no first instruction has run. The child enables VM-local exit before any user
+code or native adapter executes. The ordinary CALL bootstrap shared with
+program workers supplies the actual arguments, scopes and receiver-free entry;
+a private return sentinel ends the host first call without executing the
+surrounding file body. GC participants, cleanup scopes and thread completion
+follow the existing execution paths. No separate OS worker or public
+`Process.create`/`start` is introduced by this internal host call.
+
+For standalone images the independently retained native descriptors remain
+available; off mode uses bytecode and required mode refuses absence of a native
+entry descriptor. For a module the child prepares its own lazy native loader
+from the retained graph, not the parent loader or original archive paths. In
+required mode it checks the actual declaring module and entry function for a
+compatible specialization, even when the root module itself has no native
+variant. The normal CLI still checks root-owned native specializations exactly
+as before. Native argument guards, resource retry and terminal errors follow
+the existing dispatcher; required admission does not promise a matching guard
+for every possible actual argument. A loader refusal consumes the one-shot
+child without executing its function. The prepared module's file initializers
+are not implicitly run to reconstruct the independent entry; later explicit
+imports/includes from executed code retain their normal initializer semantics.
+
+## Отложенный первый вызов в холодной VM (#1259)
+
+Явное разрешение хоста потребляет подготовленный экземпляр ровно один раз.
+Каждый фактический аргумент уже принадлежит дочерней VM или является общим
+неизменяемым значением; чужой аргумент отвергается до допуска, копирования графа
+здесь нет. После допуска заранее остановленный ребёнок возвращает свой код
+остановки, даже если ни одна инструкция не исполнилась. Локальный для VM exit
+включается до пользовательского кода и нативного адаптера. Первый запуск
+использует обычный bootstrap CALL, общий с исполняющими тредами: фактические
+аргументы, окружение и функция без receiver. Специальный адрес возврата
+завершает host-вызов без исполнения внешнего тела файла. Участники GC, очистка
+ресурсов и завершение тредов используют прежние пути. Отдельного системного
+worker и публичных `Process.create`/`start` этот внутренний вызов не создаёт.
+
+Для самостоятельного образа доступны независимо удержанные нативные
+дескрипторы; режим off использует VM, required отвергает отсутствие дескриптора
+точки входа. Для модуля ребёнок настраивает свой ленивый загрузчик из удержанного
+графа, без загрузчика родителя и повторного открытия архивов. Required проверяет
+совместимую специализацию фактического объявляющего модуля и функции, даже если
+корневой модуль не имеет native-варианта. Обычный CLI по-прежнему проверяет
+специализации корневого модуля. Проверки аргументов, retry при ограничениях
+ресурсов и терминальные ошибки подчиняются прежнему диспетчеру; допуск required
+не обещает совпадения guard для любых аргументов. Отказ загрузчика потребляет
+экземпляр без исполнения функции. Инициализаторы файлов подготовленного
+модуля не запускаются неявно для восстановления независимой точки входа;
+последующие явные import/include исполняемого кода сохраняют своё обычное
+поведение.

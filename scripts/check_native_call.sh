@@ -25,3 +25,23 @@ cat "$repo_root/test/data/module-native-values/trace.goat" >> "$output_dir/progr
 CC="$compiler_env" "$interpreter" --save-library "$output_dir/program.goat"
 GOAT_CALL_UNLOAD="$marker_env" "$tests" --native-call-tests "$output_dir/provider.$ext" "$output_dir/program.$ext" "$output_dir/unloaded.txt"
 bash "$repo_root/scripts/check_native_println.sh" "$interpreter" "$output_dir"
+
+# The root has no native specialization. Its worker belongs to a required-native
+# dependency, and the internal child call must select that actual entry module.
+cold_dir="$output_dir/cold-module"
+mkdir -p "$cold_dir"
+cat > "$cold_dir/dep.gmod" <<'JSON'
+{"formatVersion":1,"name":"colddep","version":"1","main":"dep.goat","native":{"mode":"required"}}
+JSON
+cat > "$cold_dir/dep.goat" <<'GOAT'
+external worker=func(x){return x+1;};worker(1);
+GOAT
+cat > "$cold_dir/root.gmod" <<'JSON'
+{"formatVersion":1,"name":"coldapp","version":"1","main":"root.goat","native":{"mode":"off"}}
+JSON
+cat > "$cold_dir/root.goat" <<'GOAT'
+external worker=(import "colddep@1").worker;external local=func(x){return x+2;};
+GOAT
+"$interpreter" build "$cold_dir/dep.gmod" --module-dir "$cold_dir/modules" --native required --cc "$compiler_env"
+"$interpreter" build "$cold_dir/root.gmod" --module-dir "$cold_dir/modules" --native off
+"$tests" --cold-module-first-call-tests "$cold_dir/modules/coldapp/1.gbin" "$cold_dir/modules"

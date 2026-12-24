@@ -4,7 +4,7 @@
  */
 #pragma once
 
-#include "module_snapshot.h"
+#include "module_loading.h"
 
 typedef struct cold_child_t cold_child_t;
 
@@ -45,7 +45,16 @@ cold_child_status_t prepare_cold_child(process_t *parent,
                                        void *checkpoint_context,
                                        cold_child_t **out);
 
-/** Borrowed views; valid until cancellation/destruction. No execution permitted yet. */
+/** Execute the first call once, only on explicit host admission. Arguments are
+ * already child-owned; copying is separate. Invalid ownership does not consume
+ * admission; a real loader/VM start attempt does. Returns VM-local exit/status.
+ */
+int run_cold_child(cold_child_t *child,
+                   const module_loading_options_t *options,
+                   object_t *const *arguments,
+                   uint16_t count);
+
+/** Borrowed views; valid until cancellation/destruction. */
 process_t *cold_child_process(const cold_child_t *child);
 object_t *cold_child_entry(const cold_child_t *child);
 bytecode_t *cold_child_code(const cold_child_t *child);
