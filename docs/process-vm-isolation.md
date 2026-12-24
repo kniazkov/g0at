@@ -601,3 +601,54 @@ Standalone VM может удерживать независимо провер�
 объекты и файловые обёртки, затем нативный загрузчик и неизменяемый lease.
 Холодного ребёнка можно отменить без загрузки нативных payload, исполнения
 инициализаторов и удержания мутабельных данных родителя.
+
+## Proven functions in the argument graph (#1274)
+
+Iterative source-only preflight examines every reachable argument, element,
+prototype/storage edge and field key/value. Every dynamic function requires
+positive proof on its exact immutable body, including unused inherited methods.
+Immutable built-in functions have no parent heap owner. Reserved invocation-local
+`this` is not a parent capture; shadowed built-ins, lexical captures and unknown
+dynamic names still fail the proof.
+
+Before allocating object shells, preflight establishes all callable image and
+module correspondences. Standalone extra images and independently attached
+module graphs are reused by exact identity; the resulting module/domain mapping
+is independent of argument order. One child shell per distinct function uses
+checked immutable body and parameter descriptors. Its closure is independently
+copied storage if reachable (including a transfer view's storage), otherwise a
+fresh child context or corresponding module file scope. Only mapped access-domain
+grants survive; no parent capture cells or lexical pointers are retained.
+
+Native loader preparation for attached graphs occurs at explicit child admission,
+not capture; required still controls the selected entry, not every unused proven
+method in dependency-like graphs. Failure/cancellation releases partial roots and
+cycles before rolling back newly attached code/graph leases. The same mechanism
+supports both entry forms; retained functions survive parent and archive removal.
+
+## Доказанные функции в графе аргументов (#1274)
+
+Итеративный предварительный обход посещает достижимые аргументы, элементы,
+прототипы, хранилища, ключи и значения полей. Каждая динамическая функция, даже
+неиспользуемый унаследованный метод, требует положительного доказательства на
+точном неизменяемом образе тела. Встроенные неизменяемые функции не принадлежат
+родительской куче. Зарезервированное локальное для вызова `this` не является
+захватом; затенённые встроенные имена, лексические захваты и неизвестные
+динамические имена по-прежнему не проходят доказательство.
+
+Перед выделением заготовок устанавливаются соответствия образов и модулей всех
+доказанных функций. Дополнительные standalone-образы и присоединённые графы
+переиспользуются по точной идентичности; сопоставление модулей и доменов не
+зависит от порядка аргументов. Единственная дочерняя заготовка каждой функции
+использует проверенный дескриптор тела и параметров. Замыкание связывается с
+независимо скопированным достижимым хранилищем (включая хранилище за view) или
+новым дочерним контекстом/хранилищем файла модуля. Переносятся только
+сопоставленные разрешения доменов; ячейки захватов и лексические ссылки родителя
+не сохраняются.
+
+Native-подготовка присоединённых графов выполняется при допуске ребёнка, а не
+при копировании; required относится к выбранной точке входа, а не ко всем
+неиспользуемым доказанным методам зависимостей. При ошибке или отмене сначала
+освобождаются корни и циклы частичного графа, затем откатываются новые lease
+кода и графов. Механизм един для обеих форм входа; функции ребёнка переживают
+уничтожение родителя и удаление архивов.

@@ -69,6 +69,10 @@ prepare_module_snapshot_native_for_entry(module_snapshot_t *snapshot,
                                          const module_loading_options_t *options,
                                          size_t required_node,
                                          uint32_t required_function);
+/** Prepare dependency-like retained graphs at child admission, not capture.
+ * Required still applies to the explicitly selected entry (not unused methods). */
+module_loading_result_t prepare_attached_graph_native(process_t *process,
+                                                      const module_loading_options_t *options);
 void clear_module_loading_result(module_loading_result_t *result);
 
 typedef struct {

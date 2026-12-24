@@ -192,6 +192,8 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
         attached->attached_module_graphs = snapshot;
         attached->release_attached_graphs = release_attached_graphs;
     }
+    if (!attached)
+        snapshot->process->primary_module_snapshot = snapshot;
     *out = snapshot;
     return MODULE_GRAPH_OK;
 }
@@ -280,6 +282,50 @@ module_snapshot_t *find_attached_module_graph(process_t *process, const module_g
         if (item->graph == graph)
             return item;
     return NULL;
+}
+
+module_snapshot_t *find_process_module_graph(process_t *process, const module_graph_t *graph) {
+    if (!process || !graph)
+        return NULL;
+    if (process->primary_module_snapshot && process->primary_module_snapshot->graph == graph)
+        return process->primary_module_snapshot;
+    return find_attached_module_graph(process, graph);
+}
+
+const module_graph_t *find_process_graph_for_module(process_t *process, const module_t *module) {
+    if (!process || !module)
+        return NULL;
+    module_snapshot_t *primary = process->primary_module_snapshot;
+    if (primary)
+        for (size_t i = 0; i < primary->count; ++i)
+            if (module_files_identity(primary->files[i]) == module)
+                return primary->graph;
+    for (module_snapshot_t *item = process->attached_module_graphs; item; item = item->next)
+        for (size_t i = 0; i < item->count; ++i)
+            if (module_files_identity(item->files[i]) == module)
+                return item->graph;
+    return NULL;
+}
+
+module_snapshot_t *next_attached_module_graph(const module_snapshot_t *snapshot) {
+    return snapshot ? snapshot->next : NULL;
+}
+
+void rollback_attached_graphs(process_t *process,
+                              module_snapshot_t *before,
+                              module_files_t *files_before) {
+    if (process->attached_module_graphs == before)
+        return;
+    rollback_module_files_prefix(process, files_before);
+    while (process->attached_module_graphs != before) {
+        module_snapshot_t *snapshot = process->attached_module_graphs;
+        if (!snapshot)
+            abort();
+        process->attached_module_graphs = snapshot->next;
+        free_snapshot_storage(snapshot);
+    }
+    if (!before)
+        process->release_attached_graphs = NULL;
 }
 
 process_t *module_snapshot_process(module_snapshot_t *snapshot) {

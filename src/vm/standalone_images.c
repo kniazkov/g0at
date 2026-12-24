@@ -143,12 +143,18 @@ void clear_standalone_image_caches(process_t *process) {
     }
 }
 
-void destroy_standalone_images(process_t *process) {
-    while (process->standalone_images) {
+void rollback_standalone_images(process_t *process, standalone_image_t *before) {
+    while (process->standalone_images != before) {
         standalone_image_t *image = process->standalone_images;
+        if (!image)
+            abort();
         process->standalone_images = image->next;
         image->owner = NULL;
         image->next = NULL;
         discard_standalone_image(image);
     }
+}
+
+void destroy_standalone_images(process_t *process) {
+    rollback_standalone_images(process, NULL);
 }

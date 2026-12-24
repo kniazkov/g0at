@@ -159,6 +159,7 @@ struct process_t {
     struct standalone_image_t *standalone_images;
     struct module_snapshot *attached_module_graphs; /**< Independent cold graph leases. */
     void (*release_attached_graphs)(process_t *process);
+    struct module_snapshot *primary_module_snapshot; /**< Borrowed by owning snapshot lifetime. */
 };
 
 /** @brief Creates a new process. */

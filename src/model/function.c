@@ -1012,6 +1012,28 @@ object_array_t get_function_parameter_names(const object_t *function) {
     return (object_array_t){dynamic->arg_names, dynamic->arg_count};
 }
 
+object_t *function_code_closure(const object_t *function) {
+    return function && function->vtbl == &dynamic_vtbl
+               ? ((const object_dynamic_function_t *)function)->closure
+               : NULL;
+}
+
+bool function_code_native_disabled(const object_t *function) {
+    return !function || function->vtbl != &dynamic_vtbl
+           || ((const object_dynamic_function_t *)function)->native_disabled;
+}
+
+bool set_function_code_closure(object_t *function, object_t *closure) {
+    if (!function || function->vtbl != &dynamic_vtbl
+        || !object_belongs_to_process(function->process, closure))
+        return false;
+    object_dynamic_function_t *dynamic = (object_dynamic_function_t *)function;
+    INCREF(closure);
+    DECREF(dynamic->closure);
+    dynamic->closure = closure;
+    return true;
+}
+
 const bytecode_function_t *resolve_parent_independent_function(const object_t *function,
                                                                const bytecode_t *code) {
     if (!object_function_has_parent_independence(function) || !code)

@@ -33,3 +33,5 @@ size_t standalone_image_cache_bytes(const process_t *process);
 /** Release cached values before the managed heap, then wrappers after the heap. */
 void clear_standalone_image_caches(process_t *process);
 void destroy_standalone_images(process_t *process);
+/** Undo newly attached cold leases after partial copied objects are collected. */
+void rollback_standalone_images(process_t *process, standalone_image_t *before);

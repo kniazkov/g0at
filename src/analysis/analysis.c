@@ -525,6 +525,11 @@ static void bind_variables_in_functions(queue_t *functions,
  * Unknown/dynamic names cannot provide positive evidence at any boundary. */
 static void invalidate_parent_captures(const variable_t *variable) {
     const declarator_t *decl = variable->declarator;
+    /* `this` cannot be declared or assigned by user code. Every ordinary
+       invocation supplies a fresh receiver/context binding, so it is never an
+       outer lexical capture, even when inheritance lookup is dynamic. */
+    if (variable->name.length == 4 && !MEMCMP(variable->name.data, U"this", 4))
+        return;
     if (!variable->dynamic_lookup && decl == get_builtin_declarator())
         return;
     const node_t *owner = NULL;

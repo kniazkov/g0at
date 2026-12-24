@@ -26,5 +26,8 @@ void init_argument_metadata(argument_metadata_t *map,
 module_t *argument_metadata_module(argument_metadata_t *map, module_t *source);
 /** The same source domain always maps to the same independent destination domain. */
 access_domain_t *argument_metadata_domain(argument_metadata_t *map, access_domain_t *source);
+/** Only existing relocated domain grants; never invent a grant for an unvisited owner. */
+access_domain_t *argument_metadata_existing_domain(argument_metadata_t *map,
+                                                   access_domain_t *source);
 /** Install any staged child declaration units only after success; release map leases. */
 void finish_argument_metadata(argument_metadata_t *map, bool success);

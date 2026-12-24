@@ -1015,6 +1015,185 @@ bool test_retained_standalone_dispatch() {
     return true;
 }
 
+bool test_transferred_function_graph() {
+    bytecode_t *a = compile_source(
+        U"var worker=func(a){return [a[0](),a[1].method(),a[2]()];};"
+        U"var f=func(){return \"A\";};var proto={private var hidden=7;external var number=1;"
+        U"external const method=func(){return abs(this.number)+this.hidden;};};"
+        U"var item=proto->{external var number=9;};var args=[f,item,f];");
+    bytecode_t *b =
+        compile_source(U"var invoke=func(a){return [\"B\",a[0](),a[1].method(),a[2]()];};");
+    ASSERT(a && b);
+    process_t *parent = create_process(), *file_child = create_process();
+    ASSERT(parent && file_child && !run(parent, a));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *worker = property(parent, scope, U"worker"),
+             *values = property(parent, scope, U"args");
+    ASSERT(worker && values);
+    cold_child_t *function_child = NULL;
+    ASSERT(!prepare_cold_child(parent,
+                               worker,
+                               a,
+                               NULL,
+                               "/source/worker.goat",
+                               NULL,
+                               NULL,
+                               &function_child));
+    object_t *arg = values;
+    object_t *method = property(parent, property(parent, scope, U"proto"), U"method");
+    ASSERT(object_function_has_parent_independence(method));
+    ASSERT(capture_cold_child_arguments(function_child,
+                                        parent,
+                                        a,
+                                        (object_array_t){&arg, 1},
+                                        NULL,
+                                        NULL)
+           == PROCESS_ARGUMENTS_OK);
+    object_array_t copied = get_array_elements(cold_child_arguments(function_child).items[0]);
+    ASSERT(copied.size == 3 && copied.items[0] == copied.items[2]
+           && copied.items[0] != get_array_elements(values).items[0]);
+    process_arguments_t file_arguments = {0};
+    size_t checked = 0, roots = file_child->gc_roots_size;
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            file_child,
+                                            a,
+                                            b,
+                                            (object_array_t){&arg, 1},
+                                            cancel_after_three_object_nodes,
+                                            &checked,
+                                            &file_arguments)
+           == PROCESS_ARGUMENTS_CANCELLED);
+    ASSERT(checked == 3 && !file_child->standalone_images && file_child->gc_roots_size == roots
+           && !file_arguments.root.serial);
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            file_child,
+                                            a,
+                                            b,
+                                            (object_array_t){&arg, 1},
+                                            NULL,
+                                            NULL,
+                                            &file_arguments)
+           == PROCESS_ARGUMENTS_OK);
+    object_array_t independent =
+        get_array_elements(process_argument_values(&file_arguments).items[0]);
+    ASSERT(independent.items[0] == independent.items[2] && independent.items[0] != copied.items[0]);
+    standalone_image_t *retained = find_standalone_image(file_child, bytecode_image_identity(a));
+    ASSERT(retained
+           && get_object_module(independent.items[0]) == standalone_image_module(retained));
+    ASSERT(prepare_process_launch(file_child, file_child->module, 0, "/different/entry.goat"));
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(a);
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    process_t *function_process = cold_child_process(function_child);
+    function_process->gc_force_boundaries = true;
+    ASSERT(!run_cold_child(function_child, &off, NULL, 0));
+    object_array_t result =
+        get_array_elements(peek_object_from_stack(function_process->main_thread->data_stack, 0));
+    ASSERT(result.size == 3 && text_is(result.items[0], U"A")
+           && get_object_integer_value(result.items[1]).value == 16
+           && text_is(result.items[2], U"A"));
+    destroy_cold_child(function_child);
+    process_execution_enter(file_child);
+    ASSERT(configure_native_vm_exit(file_child));
+    process_execution_leave(file_child);
+    file_child->gc_force_boundaries = true;
+    ASSERT(!run(file_child, b));
+    object_t *entry = property(file_child, file_child->main_thread->context->data, U"invoke");
+    object_t *file_arg = process_argument_values(&file_arguments).items[0];
+    ASSERT(entry && !run_vm_function_entry(file_child, b, entry, &file_arg, 1, false));
+    result = get_array_elements(peek_object_from_stack(file_child->main_thread->data_stack, 0));
+    ASSERT(result.size == 4 && text_is(result.items[0], U"B") && text_is(result.items[1], U"A")
+           && get_object_integer_value(result.items[2]).value == 16
+           && text_is(result.items[3], U"A"));
+    release_process_arguments(&file_arguments);
+    destroy_process(file_child);
+    free_bytecode(b);
+    return true;
+}
+
+bool test_rejected_function_graph() {
+    bytecode_t *code = compile_source(
+        U"const secret=7;const good=func(){return 1;};"
+        U"const proto={const f=func(){return secret;};};const arg=[good,[proto->{}]];arg.push(arg);"
+        U"const abs=secret;const hidden=func(){return abs;};");
+    bytecode_t *other = compile_source(U"println(0);");
+    ASSERT(code && other);
+    process_t *parent = create_process(), *child = create_process();
+    ASSERT(parent && child && !run(parent, code));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *arg = property(parent, scope, U"arg"), *hidden = property(parent, scope, U"hidden");
+    ASSERT(arg && hidden && !object_function_has_parent_independence(hidden));
+    size_t roots = child->gc_roots_size;
+    process_arguments_t arguments = {0};
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            code,
+                                            other,
+                                            (object_array_t){&arg, 1},
+                                            NULL,
+                                            NULL,
+                                            &arguments)
+           == PROCESS_ARGUMENTS_UNSUPPORTED);
+    ASSERT(!arguments.root.serial && !child->standalone_images && !child->attached_module_graphs
+           && child->gc_roots_size == roots);
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            code,
+                                            other,
+                                            (object_array_t){&hidden, 1},
+                                            NULL,
+                                            NULL,
+                                            &arguments)
+           == PROCESS_ARGUMENTS_UNSUPPORTED);
+    ASSERT(!arguments.root.serial && !child->standalone_images && child->gc_roots_size == roots);
+    object_t *good = property(parent, scope, U"good");
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            code,
+                                            other,
+                                            (object_array_t){&good, 1},
+                                            NULL,
+                                            NULL,
+                                            &arguments)
+           == PROCESS_ARGUMENTS_OK);
+    ASSERT(object_function_has_parent_independence(process_argument_values(&arguments).items[0]));
+    release_process_arguments(&arguments);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    destroy_process(child);
+    free_bytecode(code);
+    free_bytecode(other);
+    /* Runtime inheritance may shadow a syntactically builtin name. Such a
+       dynamic binding is still not positive parent-independence evidence. */
+    code = compile_source(U"var proto={const abs=func(n){return 0;};};var item=proto->{const "
+                          U"f=func(){return abs(-2);};};");
+    parent = create_process();
+    child = create_process();
+    ASSERT(code && parent && child && !run(parent, code));
+    scope = parent->main_thread->context->data;
+    object_t *dynamic = property(parent, property(parent, scope, U"item"), U"f");
+    ASSERT(dynamic && !object_function_has_parent_independence(dynamic));
+    process_execution_enter(parent);
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            code,
+                                            NULL,
+                                            (object_array_t){&dynamic, 1},
+                                            NULL,
+                                            NULL,
+                                            &arguments)
+           == PROCESS_ARGUMENTS_UNSUPPORTED);
+    ASSERT(!child->standalone_images && !arguments.root.serial);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    destroy_process(child);
+    free_bytecode(code);
+    return true;
+}
+
 typedef struct {
     process_t *process;
     module_snapshot_t *graphs[2];
@@ -1152,6 +1331,11 @@ static bool run_attached_task(attached_graph_task_t *task,
     return true;
 }
 
+static bool cancel_first_function_node(void *unused) {
+    (void)unused;
+    return false;
+}
+
 /** CLI-generated real dependency native artifact; the root deliberately has no
  * native variant, so required must select the actual worker's module. */
 bool test_cold_module_first_call(const char *root_path, const char *repository) {
@@ -1276,6 +1460,36 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
     bytecode_t *file_entry =
         compile_source(U"var invoke=func(f,g){return [f(41),g(40)];};var fail=func(f){f(null);};");
     ASSERT(file_entry);
+    process_t *automatic = create_process();
+    ASSERT(automatic
+           && prepare_process_launch(automatic, automatic->module, 0, "/automatic/entry.goat"));
+    object_t *source_functions[] = {entry, entry};
+    process_arguments_t automatic_arguments = {0};
+    size_t automatic_roots = automatic->gc_roots_size;
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            automatic,
+                                            NULL,
+                                            file_entry,
+                                            (object_array_t){source_functions, 2},
+                                            cancel_first_function_node,
+                                            NULL,
+                                            &automatic_arguments)
+           == PROCESS_ARGUMENTS_CANCELLED);
+    ASSERT(!automatic->attached_module_graphs && !automatic->module_files
+           && automatic->gc_roots_size == automatic_roots);
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            automatic,
+                                            NULL,
+                                            file_entry,
+                                            (object_array_t){source_functions, 2},
+                                            NULL,
+                                            NULL,
+                                            &automatic_arguments)
+           == PROCESS_ARGUMENTS_OK);
+    object_array_t automatic_values = process_argument_values(&automatic_arguments);
+    ASSERT(automatic_values.size == 2 && automatic_values.items[0] == automatic_values.items[1]);
+    ASSERT(automatic->attached_module_graphs
+           && !module_snapshot_native_state(automatic->attached_module_graphs));
     process_execution_leave(parent);
     ASSERT(remove_fs_entry(root_path, NULL) && remove_fs_entry(dependency, NULL));
     FREE(dependency);
@@ -1284,6 +1498,28 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
     native_execution_mode_t modes[] = {NATIVE_OFF, NATIVE_AUTO, NATIVE_REQUIRED};
     for (size_t i = 0; i < 3; ++i)
         ASSERT(run_attached_task(attached + i, file_entry, node, function_id, modes[i]));
+    module_loading_options_t automatic_options = {.mode = NATIVE_REQUIRED};
+    module_loading_result_t automatic_loading =
+        prepare_attached_graph_native(automatic, &automatic_options);
+    ASSERT(automatic_loading.status == MODULE_LOADING_OK);
+    clear_module_loading_result(&automatic_loading);
+    process_execution_enter(automatic);
+    ASSERT(configure_native_vm_exit(automatic));
+    process_execution_leave(automatic);
+    automatic->gc_force_boundaries = true;
+    ASSERT(!run(automatic, file_entry));
+    object_t *invoke = property(automatic, automatic->main_thread->context->data, U"invoke");
+    ASSERT(
+        invoke
+        && !run_vm_function_entry(automatic, file_entry, invoke, automatic_values.items, 2, false));
+    object_array_t automatic_result =
+        get_array_elements(peek_object_from_stack(automatic->main_thread->data_stack, 0));
+    ASSERT(automatic_result.size == 2
+           && get_object_integer_value(automatic_result.items[0]).value == 42
+           && get_object_integer_value(automatic_result.items[1]).value == 41
+           && automatic->main_thread->native_attempts == 2);
+    release_process_arguments(&automatic_arguments);
+    destroy_process(automatic);
     free_bytecode(file_entry);
     module_loading_options_t required = {.mode = NATIVE_REQUIRED};
     object_t *value = create_integer_object(cold_child_process(missing), 41);

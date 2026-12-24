@@ -7,12 +7,15 @@
 #include "model/array.h"
 #include "model/array_internal.h"
 #include "model/byte_array.h"
+#include "model/common_methods.h"
+#include "model/function_code.h"
 #include "model/module_files.h"
 #include "model/stream.h"
 #include "model/string_builder.h"
 #include "model/thread.h"
 #include "model/transfer.h"
 #include "process_argument_metadata.h"
+#include "process_function_transfer.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -35,6 +38,7 @@ typedef struct {
     void *context;
     process_arguments_status_t status;
     argument_metadata_t metadata;
+    function_transfer_plan_t functions;
 } copy_graph_t;
 
 static size_t hash_pointer(const void *pointer) {
@@ -107,6 +111,12 @@ static object_t *copy_shell(copy_graph_t *graph, object_t *source) {
         return clone_object(graph->child, source);
     if (source->vtbl->type == TYPE_ARRAY)
         return create_array_object(graph->child, (object_array_t){0});
+    if (is_function_object(source)) {
+        object_t *function = create_graph_function_shell(&graph->functions, source);
+        if (!function)
+            graph->status = PROCESS_ARGUMENTS_UNSUPPORTED;
+        return function;
+    }
     object_t *builtin = builtin_counterpart(graph, source);
     if (builtin) {
         INCREF(builtin);
@@ -123,8 +133,8 @@ static object_t *copy_shell(copy_graph_t *graph, object_t *source) {
             copy_byte_array_storage(shell, source); /* Parent model lock also protects payload. */
         return shell;
     }
-    /* Function/procedure transfer and remaining native payloads belong to the
-     * following stages. Never invoke an arbitrary object's clone operation. */
+    /* Remaining native payloads belong to the following resource stage.
+     * Never invoke an arbitrary object's clone operation. */
     graph->status = PROCESS_ARGUMENTS_UNSUPPORTED;
     return NULL;
 }
@@ -190,6 +200,48 @@ static object_t **copy_positions(copy_graph_t *graph, object_array_t source) {
 
 static bool ordinary_storage(copy_graph_t *graph, object_t *source) {
     return source->vtbl->type == TYPE_USER_DEFINED_OBJECT && !builtin_counterpart(graph, source);
+}
+
+static void
+preflight_add(avl_tree_t *seen, vector_t *pending, process_t *parent, object_t *source) {
+    if (!object_belongs_to_process(parent, source) || avl_tree_contains(seen, source))
+        return;
+    set_in_avl_tree(seen, source, (value_t){.ptr = source});
+    append_to_vector(pending, source);
+}
+
+static void
+preflight_edges(avl_tree_t *seen, vector_t *pending, process_t *parent, object_array_t values) {
+    for (size_t i = 0; i < values.size; ++i)
+        preflight_add(seen, pending, parent, values.items[i]);
+}
+
+static void plan_function_graph(copy_graph_t *graph, object_array_t arguments) {
+    avl_tree_t *seen = create_avl_tree(compare_object_address_keys);
+    vector_t *pending = create_vector();
+    preflight_edges(seen, pending, graph->parent, arguments);
+    /* Resolve every reachable callable origin before storage metadata is mapped.
+       Its lexical closure itself is not a captured graph edge: only independently
+       reachable data storage may become a copied closure. */
+    for (size_t i = 0; i < pending->size; ++i) {
+        object_t *source = pending->data[i];
+        if (is_function_object(source))
+            plan_graph_function(&graph->functions, source);
+        else if (source->vtbl->type == TYPE_ARRAY)
+            preflight_edges(seen, pending, graph->parent, get_array_elements(source));
+        else if (ordinary_storage(graph, source)) {
+            preflight_edges(seen, pending, graph->parent, get_object_prototypes(source));
+            preflight_edges(seen, pending, graph->parent, get_object_topology(source));
+            for (size_t j = 0; j < get_object_field_count(source); ++j) {
+                field_cell_t *cell = get_object_field_at(source, j);
+                preflight_add(seen, pending, graph->parent, cell->key);
+                preflight_add(seen, pending, graph->parent, cell->object);
+            }
+        }
+    }
+    destroy_vector(pending);
+    destroy_avl_tree(seen);
+    prepare_graph_function_images(&graph->functions);
 }
 
 static bool discover_edges(copy_graph_t *graph, object_array_t edges) {
@@ -278,6 +330,69 @@ static void link_storage(copy_graph_t *graph, copy_node_t node) {
     }
 }
 
+static void link_graph_function(copy_graph_t *graph, copy_node_t node) {
+    if (!node.source->process || !is_function_object(node.source))
+        return;
+    object_t *old_closure = function_code_closure(node.source);
+    object_t *closure = function_code_closure(node.target);
+    function_access_t *access = get_function_access(node.target);
+    const function_access_t *old = get_function_access(node.source);
+    if (!closure || !access || !old) {
+        graph->status = PROCESS_ARGUMENTS_FAILED;
+        return;
+    }
+    module_t *module = access->module;
+    uint32_t file = access->file_id;
+    if (old_closure && graph->slot_count) {
+        size_t slot = find_slot(graph, old_closure);
+        /* A same-VM flat/clone transfer may have introduced an internal lexical
+           view. For a proven callable, its independently copied receiver storage
+           is sufficient; unrelated lexical fallback must not capture parent data. */
+        object_t *view_storage = get_transfer_view_storage(old_closure);
+        if (!graph->slots[slot] && view_storage)
+            slot = find_slot(graph, view_storage);
+        if (graph->slots[slot]) {
+            object_t *mapped = graph->nodes[graph->slots[slot] - 1].target;
+            if (get_object_module(mapped) == module && get_object_file_id(mapped) == file) {
+                if (!set_function_code_closure(node.target, mapped)) {
+                    graph->status = PROCESS_ARGUMENTS_FAILED;
+                    return;
+                }
+                closure = mapped;
+            }
+        }
+    }
+    retain_module_identity(module);
+    clear_function_access(access, true);
+    init_function_access_in_file(access, module, file);
+    release_module_identity(module);
+    access->process = graph->child;
+    access_domain_t *own = get_object_access_domain(closure);
+    if (own)
+        add_function_access_domain(access, own);
+    add_lexical_scope(access, closure);
+    /* Grant only domains with an independently copied counterpart. The positive
+       compiler proof excludes external captured cells; never copy those slots. */
+    for (size_t i = 0; i < old->domains->size; ++i) {
+        access_domain_t *domain =
+            argument_metadata_existing_domain(&graph->metadata, old->domains->data[i]);
+        if (domain)
+            add_function_access_domain(access, domain);
+    }
+    for (size_t i = 0; i < old->protected_domains->size; ++i) {
+        access_domain_t *domain =
+            argument_metadata_existing_domain(&graph->metadata, old->protected_domains->data[i]);
+        if (domain) {
+            bool exists = false;
+            for (size_t j = 0; j < access->protected_domains->size; ++j)
+                if (access->protected_domains->data[j] == domain)
+                    exists = true;
+            if (!exists)
+                append_to_vector(access->protected_domains, retain_access_domain(domain));
+        }
+    }
+}
+
 process_arguments_status_t
 copy_process_arguments_with_code(process_t *parent,
                                  process_t *child,
@@ -289,13 +404,20 @@ copy_process_arguments_with_code(process_t *parent,
                                  process_arguments_t *out) {
     if (!parent || !child || parent == child || !child->main_thread || child->execution
         || child->active_threads || !out || out->process || out->array || out->root.serial
-        || !os_mutex_depth(parent->execution_mutex) || (arguments.size && !arguments.items))
+        || !os_mutex_depth(parent->execution_mutex) || (arguments.size && !arguments.items)
+        || arguments.size > SIZE_MAX / sizeof(object_t *) || (uint64_t)arguments.size > INT64_MAX)
         return PROCESS_ARGUMENTS_INVALID;
     copy_graph_t graph = {.parent = parent,
                           .child = child,
                           .checkpoint = checkpoint,
                           .context = context};
-    init_argument_metadata(&graph.metadata, parent, child, source_code, target_code);
+    init_function_transfer_plan(&graph.functions, parent, child, source_code, target_code);
+    plan_function_graph(&graph, arguments);
+    init_argument_metadata(&graph.metadata,
+                           parent,
+                           child,
+                           graph.functions.source_code,
+                           graph.functions.target_code);
     object_t **positions = copy_positions(&graph, arguments);
     for (size_t i = 0; graph.status == PROCESS_ARGUMENTS_OK && i < graph.count; ++i) {
         /* Discovery can grow the work array: never keep a pointer into it. */
@@ -329,6 +451,8 @@ copy_process_arguments_with_code(process_t *parent,
                 && !graph.checkpoint(graph.context))
                 graph.status = PROCESS_ARGUMENTS_CANCELLED;
         }
+    for (size_t i = 0; graph.status == PROCESS_ARGUMENTS_OK && i < graph.count; ++i)
+        link_graph_function(&graph, graph.nodes[i]);
     if (graph.status == PROCESS_ARGUMENTS_OK) {
         object_t *array =
             create_read_only_array_object(child, (object_array_t){positions, arguments.size});
@@ -354,6 +478,7 @@ copy_process_arguments_with_code(process_t *parent,
      * cold VM is exclusively owned and all unrelated live state is rooted. */
     if (graph.status != PROCESS_ARGUMENTS_OK)
         collect_garbage(child);
+    finish_function_transfer_plan(&graph.functions, graph.status == PROCESS_ARGUMENTS_OK);
     return graph.status;
 }
 
