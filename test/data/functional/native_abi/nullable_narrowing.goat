@@ -1,0 +1,28 @@
+const f=func(k,x){if(k)return x;return null;};
+const useInt=func(x){if(x==null)return 0;if(null==x)return -99;return x+1;};
+const useReal=func(x){if(null!=x)return x+1.0;return 0.0;};
+const useBool=func(x){if(x==null)return true;if(null!=x)return x;return false;};
+const useChar=func(x){if(null==x)return '!';if(x==null)return '?';return x;};
+const useString=func(x){if(x!=null)return x;return "missing";};
+const useNumeric=func(x){if(x==null)return 0;return x+1;};
+const divide=func(a,b){if(b==0)return null;return a/b;};
+const local=func(k,x){var v=f(k,x);if(v==null)return 0;return v+1;};
+const plus=func(x){return x+2;};
+const nested=func(x){if(null==x)return 0;return plus(x);};
+const loop=func(x){var a=0;while(x!=null){a=x+1;x=null;}return a;};
+const recheck=func(x,k){if(x==null)return 0;if(k)x=null;if(x!=null)return x+1;return -1;};
+const effect=func(x,b){println(77);if(null==x)return 0;return x/b;};
+const effectOuter=func(k,x,b){var v=f(k,x);if(v==null)return 0;return effect(v,b);};
+const localValue=func(k,x){var v=f(k,x);if((null)==(v))return x;return v;};
+const localNumeric=func(a,b){var v=divide(a,b);if(v==null)return 0;return v+1;};
+const arm=func(k){var v=null;if(k){v=1;return v+2;}v=2.5;return v+1.0;};
+const post=func(x){var a=0;do{if(x==null)break;a=x+1;x=null;}while(x!=null);return a;};
+var flag=Process.current().arguments.length>0;
+println(useInt(f(flag,7)));println(useReal(f(flag,2.5)));println(useBool(f(flag,false)));println(useChar(f(flag,'A')));println(useString(f(flag,"")));println(useString(f(flag,"word")));
+println(useNumeric(divide(flag?4:5,flag?2:0)));println(useNumeric(divide(5,2)));println(useNumeric(divide(1,0)));println(useNumeric(divide(-9223372036854775808,-1)));
+println(local(flag,7));println(nested(f(flag,8)));println(loop(f(flag,9)));println(recheck(f(flag,10),true));println(recheck(f(flag,10),false));
+println(localValue(flag,7));println(localValue(flag,2.5));println(localValue(flag,false));println(localValue(flag,'A'));println(localValue(flag,""));
+println(localNumeric(4,2));println(localNumeric(5,2));println(localNumeric(1,0));
+println(arm(flag));println(post(f(flag,9)));
+println(effect(f(flag,4),2));println(effectOuter(flag,4,2));
+try{println(effect(f(flag,4),0));}catch(e){println(e==Exceptions.DIVISION_BY_ZERO);}

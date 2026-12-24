@@ -4,4 +4,4 @@ one c-blockers 3 0 nullable:integer none
 one function 5 0 nullable:integer analyzed:string
 one c-support 5 0 nullable:integer unknown
 one function 7 0 nullable:integer analyzed:integer
-one c-support 7 0 nullable:integer unknown
+one c-support 7 0 nullable:integer supported

@@ -1,0 +1,10 @@
+var k=input()=="x";
+const f=func(k,x){if(k)return x;return null;};
+const good=func(x){if(x==null)return 0;if(null==x)return -99;return x+1;};
+good(f(k,7));
+const recheck=func(x,k){if(x==null)return 0;if(k)x=null;if(x==null)return -1;return x+1;};
+recheck(f(k,7),k);
+const loop=func(x){var a=0;while(x!=null){a=x+1;x=null;}return a;};
+loop(f(k,7));
+const mutation=func(x,k){if(x==null)return 0;if(k)x=null;return x+1;};
+try{mutation(f(k,7),k);}catch(e){}

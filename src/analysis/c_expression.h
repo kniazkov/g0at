@@ -13,6 +13,7 @@ typedef struct c_expression_proof_t {
     const node_t *node;
     c_value_type_t type;
     c_value_type_t value_type;  /**< Generic value domain, even when C lowering is unavailable. */
+    bool scalar_or_null;        /**< Every visit stayed in a supported built-in scalar domain. */
     bool may_dispatch_operator; /**< Union of receiver possibilities across visits. */
     bool discardable;           /**< Total scalar evaluation with no writes or calls. */
     const lattice_element_t *constant; /**< Exact across every generic visit, or NULL. */
@@ -36,6 +37,9 @@ c_value_type_t c_expression_type(const c_expression_context_t *context, const no
 
 /** @brief Whether a value is directly consumed as a call argument. */
 bool c_expression_is_argument(const node_t *node);
+
+/** @brief True only for a direct lexical read or null literal in built-in null equality. */
+bool c_expression_is_null_comparison_operand(const node_t *node);
 
 /** @brief Whether a value initializes a declarator or is the RHS of a simple assignment. */
 bool c_expression_is_storage_value(const node_t *node);

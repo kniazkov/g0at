@@ -126,7 +126,9 @@ iterate(node_t *node, abstract_state_t *state, arena_t *arena, const lattice_ele
         } else if (!post) {
             abstract_truth_t truth = lattice_truth(
                 calculate_expression((expression_t *)get_child(node, 1), back, arena));
-            if (counter.binding && truth == ABSTRACT_EITHER && back->control_flow == FLOW_NORMAL) {
+            if (truth == ABSTRACT_EITHER && back->control_flow == FLOW_NORMAL
+                && (counter.binding
+                    || comparison_refines_nullable_scalar(get_child(node, 1), back))) {
                 abstract_state_t *done = clone_abstract_state(back);
                 refine_comparison_branches(get_child(node, 1), back, done);
                 accumulate(&exits, done);
@@ -149,7 +151,14 @@ iterate(node_t *node, abstract_state_t *state, arena_t *arena, const lattice_ele
             if (post) {
                 abstract_truth_t truth = lattice_truth(
                     calculate_expression((expression_t *)get_child(node, 1), back, arena));
-                if (truth != ABSTRACT_TRUE && truth != ABSTRACT_NEVER)
+                if (truth == ABSTRACT_EITHER && back->control_flow == FLOW_NORMAL
+                    && comparison_refines_nullable_scalar(get_child(node, 1), back)) {
+                    /* The next iteration sees the true branch, not the exit's null fact. */
+                    abstract_state_t *done = clone_abstract_state(back);
+                    refine_comparison_branches(get_child(node, 1), back, done);
+                    accumulate(&exits, done);
+                    destroy_abstract_state(done);
+                } else if (truth != ABSTRACT_TRUE && truth != ABSTRACT_NEVER)
                     accumulate(&exits, back);
                 if (truth == ABSTRACT_FALSE || truth == ABSTRACT_NEVER)
                     back->control_flow = FLOW_UNREACHABLE;

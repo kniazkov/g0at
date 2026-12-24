@@ -1,0 +1,4 @@
+var k=input()=="x";
+const f=func(k,x){if(k)return x;return null;};
+const bad=func(x,k){var v=x;const change=func(){if(k)v=null;};if(v==null)return 0;change();return v+1;};
+try{bad(f(k,7),k);}catch(e){}

@@ -56,7 +56,8 @@ static bool can_generate_c_code(const node_t *node,
                                 const c_expression_context_t *context) {
     (void)value;
     return context && context->graph
-           && (c_expression_is_argument(node) || c_expression_is_storage_value(node));
+           && (c_expression_is_argument(node) || c_expression_is_storage_value(node)
+               || c_expression_is_null_comparison_operand(node));
 }
 
 static c_generated_expression_t generate_c_code(const node_t *node,

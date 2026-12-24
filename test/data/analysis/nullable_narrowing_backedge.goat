@@ -1,0 +1,4 @@
+var k=input()=="x";
+const f=func(k,x){if(k)return x;return null;};
+const badLoop=func(x,k){if(x==null)return 0;while(k){x=null;k=false;}return x+1;};
+try{badLoop(f(k,7),k);}catch(e){}

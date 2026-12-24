@@ -60,6 +60,7 @@ static bool discardable(const node_t *node, const c_expression_context_t *contex
         case NODE_CHARACTER:
         case NODE_TRUE:
         case NODE_FALSE:
+        case NODE_NULL:
         case NODE_VARIABLE:
         case NODE_EXPRESSION_PARENTHESIZED:
         case NODE_UNARY_PLUS:
@@ -94,6 +95,23 @@ static const node_t *outer_parentheses(const node_t *node) {
     return node;
 }
 
+static const node_t *ungroup(const node_t *node) {
+    while (node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        node = get_node_child(node, 0);
+    return node;
+}
+
+bool c_expression_is_null_comparison_operand(const node_t *node) {
+    node = outer_parentheses(node);
+    const node_t *parent = node->parent;
+    if (!parent || (parent->vtbl->type != NODE_EQUAL && parent->vtbl->type != NODE_NOT_EQUAL))
+        return false;
+    const node_t *left = ungroup(get_node_child(parent, 0));
+    const node_t *right = ungroup(get_node_child(parent, 1));
+    return (left->vtbl->type == NODE_VARIABLE && right->vtbl->type == NODE_NULL)
+           || (right->vtbl->type == NODE_VARIABLE && left->vtbl->type == NODE_NULL);
+}
+
 bool c_expression_is_argument(const node_t *node) {
     node = outer_parentheses(node);
     return node->parent && node->parent->vtbl->type == NODE_FUNCTION_CALL
@@ -116,8 +134,7 @@ bool c_expression_is_storage_value(const node_t *node) {
     }
 }
 
-/** @brief A directly forwarded read or assignment has the physical wrapper type.
- * Keep its pointwise scalar/null value fact separate, never extract it here. */
+/** @brief Physical representation is independent of any current narrowing. */
 static c_value_type_t storage_expression_type(const c_expression_context_t *context,
                                               const node_t *node) {
     if (node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED) {
@@ -131,6 +148,34 @@ static c_value_type_t storage_expression_type(const c_expression_context_t *cont
     return C_VALUE_UNKNOWN;
 }
 
+/** @brief Keep whole wrappers when a destination itself has nullable storage.
+ * A scalar consumer instead requires its own pointwise proof on every visit. */
+static bool forwards_nullable(const c_expression_context_t *context,
+                              const node_t *node,
+                              c_value_type_t physical) {
+    node = outer_parentheses(node);
+    const node_t *parent = node->parent;
+    if (!parent)
+        return false;
+    if (parent->vtbl->type == NODE_RETURN)
+        return c_is_nullable(classify_c_result(context->summary->return_type));
+    if (parent->vtbl->type == NODE_STATEMENT_EXPRESSION)
+        return true;
+    const declarator_t *destination = NULL;
+    if (parent->vtbl->type == NODE_VARIABLE_DECLARATOR
+        || parent->vtbl->type == NODE_CONSTANT_DECLARATOR)
+        destination = (const declarator_t *)parent;
+    else if (parent->vtbl->type == NODE_SIMPLE_ASSIGNMENT) {
+        const node_t *target = get_node_child(parent, 0);
+        if (target == node)
+            return true;
+        if (target->vtbl->type == NODE_VARIABLE)
+            destination = ((const variable_t *)target)->declarator;
+    }
+    return destination
+           && c_argument_accepts(c_storage_type(context->storage, destination), physical);
+}
+
 void record_c_expression(c_expression_context_t *context,
                          const node_t *node,
                          const lattice_element_t *value) {
@@ -139,8 +184,8 @@ void record_c_expression(c_expression_context_t *context,
     c_value_type_t type = C_VALUE_UNKNOWN;
     if (!node_may_dispatch_operator(node, context) && node->vtbl->can_generate_c_code
         && node->vtbl->can_generate_c_code(node, value, context)) {
-        /* Physical nullable storage may be passed, returned or assigned whole.
-           Truth, arithmetic and narrowing remain outside this proof. */
+        /* Only a proven current scalar can be extracted from a lexical wrapper.
+           Comparison reads the discriminant, and nullable destinations copy the whole wrapper. */
         const node_t *parent = outer_parentheses(node)->parent;
         bool forwarding = c_expression_is_argument(node) || c_expression_is_storage_value(node)
                           || (parent
@@ -151,11 +196,26 @@ void record_c_expression(c_expression_context_t *context,
                       || node->vtbl->type == NODE_NULL
                       || node->vtbl->type == NODE_SIMPLE_ASSIGNMENT;
         c_value_type_t physical = storage_expression_type(context, node);
-        if (c_is_nullable(physical))
-            type = forwarding ? physical : C_VALUE_UNKNOWN;
-        else
-            type = forwarding && simple ? classify_c_result(value)
-                                        : classify_c_value_type(value->type);
+        if (node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+            type = c_expression_type(context, get_node_child(node, 0));
+        else if (c_is_nullable(physical)) {
+            c_value_type_t current = classify_c_result(value);
+            if (node->vtbl->type == NODE_SIMPLE_ASSIGNMENT)
+                type = forwarding ? physical : C_VALUE_UNKNOWN;
+            else if (c_expression_is_null_comparison_operand(node)
+                     || forwards_nullable(context, node, physical))
+                type = physical;
+            else if (current == C_VALUE_NULL || c_has_payload(current)
+                     || current == C_VALUE_NUMERIC)
+                type = c_argument_accepts(physical, current) ? current : C_VALUE_UNKNOWN;
+            else
+                type = forwarding ? physical : C_VALUE_UNKNOWN;
+        } else
+            type = (forwarding && simple)
+                           || (node->vtbl->type == NODE_NULL
+                               && c_expression_is_null_comparison_operand(node))
+                       ? classify_c_result(value)
+                       : classify_c_value_type(value->type);
         if (type == C_VALUE_UNSUPPORTED)
             type = C_VALUE_UNKNOWN;
     }
@@ -170,6 +230,7 @@ void record_c_expression(c_expression_context_t *context,
                 proof->type = C_VALUE_UNKNOWN;
             if (proof->value_type != value_type)
                 proof->value_type = C_VALUE_UNKNOWN;
+            proof->scalar_or_null &= c_result_supported(value_type);
             proof->may_dispatch_operator |= lattice_may_dispatch_operator(value);
             proof->discardable &= total;
             if (!c_constants_equal(proof->constant, constant))
@@ -181,6 +242,7 @@ void record_c_expression(c_expression_context_t *context,
     proof->node = node;
     proof->type = type;
     proof->value_type = value_type;
+    proof->scalar_or_null = c_result_supported(value_type);
     proof->may_dispatch_operator = lattice_may_dispatch_operator(value);
     proof->discardable = total;
     proof->constant = constant;
