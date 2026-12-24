@@ -4,7 +4,9 @@
  */
 #include "c_expression.h"
 
+#include "c_storage.h"
 #include "graph/node.h"
+#include "graph/variable.h"
 #include "lib/memory/arena.h"
 #include "operator.h"
 
@@ -98,6 +100,37 @@ bool c_expression_is_argument(const node_t *node) {
            && get_node_child(node->parent, 0) != node;
 }
 
+bool c_expression_is_storage_value(const node_t *node) {
+    node = outer_parentheses(node);
+    const node_t *parent = node->parent;
+    if (!parent)
+        return false;
+    switch (parent->vtbl->type) {
+        case NODE_VARIABLE_DECLARATOR:
+        case NODE_CONSTANT_DECLARATOR:
+            return get_node_child(parent, 0) == node;
+        case NODE_SIMPLE_ASSIGNMENT:
+            return get_node_child(parent, 1) == node;
+        default:
+            return false;
+    }
+}
+
+/** @brief A directly forwarded read or assignment has the physical wrapper type.
+ * Keep its pointwise scalar/null value fact separate, never extract it here. */
+static c_value_type_t storage_expression_type(const c_expression_context_t *context,
+                                              const node_t *node) {
+    if (node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED) {
+        c_value_type_t child = c_expression_type(context, get_node_child(node, 0));
+        return c_is_nullable(child) ? child : C_VALUE_UNKNOWN;
+    }
+    if (node->vtbl->type == NODE_SIMPLE_ASSIGNMENT)
+        node = get_node_child(node, 0);
+    if (node->vtbl->type == NODE_VARIABLE)
+        return c_storage_type(context->storage, ((const variable_t *)node)->declarator);
+    return C_VALUE_UNKNOWN;
+}
+
 void record_c_expression(c_expression_context_t *context,
                          const node_t *node,
                          const lattice_element_t *value) {
@@ -106,26 +139,31 @@ void record_c_expression(c_expression_context_t *context,
     c_value_type_t type = C_VALUE_UNKNOWN;
     if (!node_may_dispatch_operator(node, context) && node->vtbl->can_generate_c_code
         && node->vtbl->can_generate_c_code(node, value, context)) {
-        /* Only direct argument/return/discard forwarding may carry a wrapper.
-           Do not admit mutable storage, truth conversion, or arbitrary operators. */
+        /* Physical nullable storage may be passed, returned or assigned whole.
+           Truth, arithmetic and narrowing remain outside this proof. */
         const node_t *parent = outer_parentheses(node)->parent;
-        bool forwarding = c_expression_is_argument(node)
+        bool forwarding = c_expression_is_argument(node) || c_expression_is_storage_value(node)
                           || (parent
                               && (parent->vtbl->type == NODE_RETURN
                                   || parent->vtbl->type == NODE_STATEMENT_EXPRESSION));
         bool simple = node->vtbl->type == NODE_FUNCTION_CALL || node->vtbl->type == NODE_VARIABLE
                       || node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED
-                      || node->vtbl->type == NODE_NULL;
-        type = forwarding && simple ? classify_c_result(value) : classify_c_value_type(value->type);
-        if (value->type == LATTICE_TRUE || value->type == LATTICE_FALSE
-            || value->type == LATTICE_BOOLEAN)
-            type = C_VALUE_BOOL;
+                      || node->vtbl->type == NODE_NULL
+                      || node->vtbl->type == NODE_SIMPLE_ASSIGNMENT;
+        c_value_type_t physical = storage_expression_type(context, node);
+        if (c_is_nullable(physical))
+            type = forwarding ? physical : C_VALUE_UNKNOWN;
+        else
+            type = forwarding && simple ? classify_c_result(value)
+                                        : classify_c_value_type(value->type);
         if (type == C_VALUE_UNSUPPORTED)
             type = C_VALUE_UNKNOWN;
     }
-    c_value_type_t value_type = classify_c_value_type(value->type);
+    /* The generic value fact is independent of its physical storage representation. */
+    c_value_type_t value_type = classify_c_result(value);
     bool total = type != C_VALUE_UNKNOWN && discardable(node, context);
-    const lattice_element_t *constant = total && c_constants_equal(value, value) ? value : NULL;
+    const lattice_element_t *constant =
+        total && !c_is_nullable(type) && c_constants_equal(value, value) ? value : NULL;
     for (c_expression_proof_t *proof = context->head; proof; proof = proof->next) {
         if (proof->node == node) {
             if (proof->type != type)

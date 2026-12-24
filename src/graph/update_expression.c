@@ -5,6 +5,7 @@
 #include "update_expression.h"
 
 #include "analysis/c_body.h"
+#include "analysis/c_storage.h"
 #include "analysis/function_effects.h"
 #include "analysis/reachability.h"
 #include "analysis/update.h"
@@ -141,6 +142,7 @@ static bool can_generate_c_code(const node_t *node,
     const declarator_t *decl = var->declarator;
     c_value_type_t type = c_expression_type(context, target);
     return decl && decl->base.vtbl->type != NODE_CONSTANT_DECLARATOR
+           && !c_is_nullable(c_storage_type(context->storage, decl))
            && (type == C_VALUE_INT64 || type == C_VALUE_DOUBLE)
            && classify_c_value_type(value->type) == type && c_local_binding(context, decl, type);
 }

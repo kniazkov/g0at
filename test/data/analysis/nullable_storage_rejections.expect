@@ -1,0 +1,3 @@
+one function 2 0 boolean analyzed:not_null
+one c-support 2 0 boolean unknown
+one c-support 5 0 boolean,integer unknown

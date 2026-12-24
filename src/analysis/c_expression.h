@@ -24,7 +24,10 @@ typedef struct c_expression_context_t {
     c_expression_proof_t *head, *tail;
     struct function_call_graph_t *graph; /**< NULL for expression-only checking. */
     const function_summary_t *summary;
-    struct c_binding_t **bindings; /**< Borrowed storage accumulator; shared across paths. */
+    struct c_binding_t **bindings; /**< Borrowed scalar binding accumulator; shared across paths. */
+    struct c_storage_binding_t *storage_collection; /**< Mutable only during write collection. */
+    const struct c_storage_binding_t *storage;      /**< Frozen physical nullable storage. */
+    bool collect_storage;
     struct c_call_t *calls;
 } c_expression_context_t;
 
@@ -33,6 +36,9 @@ c_value_type_t c_expression_type(const c_expression_context_t *context, const no
 
 /** @brief Whether a value is directly consumed as a call argument. */
 bool c_expression_is_argument(const node_t *node);
+
+/** @brief Whether a value initializes a declarator or is the RHS of a simple assignment. */
+bool c_expression_is_storage_value(const node_t *node);
 
 /** @brief Records a virtual proof; repeated visits intersect, never promote unknown facts. */
 void record_c_expression(c_expression_context_t *context,

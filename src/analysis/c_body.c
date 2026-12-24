@@ -6,6 +6,7 @@
 
 #include "abstract_state.h"
 #include "builtins/registry.h"
+#include "c_storage.h"
 #include "codegen/c_string_methods.h"
 #include "codegen/c_switch.h"
 #include "function_return.h"
@@ -85,9 +86,13 @@ bool c_body_children(const node_t *node,
 bool c_local_binding(const c_expression_context_t *context,
                      const declarator_t *declaration,
                      c_value_type_t type) {
-    if (!context || !context->graph || !declaration || declaration == get_builtin_declarator()
-        || (type != C_VALUE_INT64 && type != C_VALUE_DOUBLE && type != C_VALUE_BOOL
-            && type != C_VALUE_STRING && type != C_VALUE_CHAR && type != C_VALUE_NUMERIC))
+    if (!context || !context->graph || !declaration || declaration == get_builtin_declarator())
+        return false;
+    const c_storage_binding_t *storage = c_storage_find(context->storage, declaration);
+    if (storage && storage->saw_null)
+        return !storage->invalid && c_argument_accepts(storage->type, type);
+    if (type != C_VALUE_INT64 && type != C_VALUE_DOUBLE && type != C_VALUE_BOOL
+        && type != C_VALUE_STRING && type != C_VALUE_CHAR && type != C_VALUE_NUMERIC)
         return false;
     const node_t *owner = declaration->base.parent;
     while (owner && owner->vtbl->type != NODE_FUNCTION_OBJECT)
@@ -126,6 +131,18 @@ bool c_parameter_binding(const c_expression_context_t *context,
     *binding = (c_binding_t){.next = *context->bindings, .declaration = declaration, .type = type};
     *context->bindings = binding;
     return true;
+}
+
+bool c_read_binding(const c_expression_context_t *context,
+                    const declarator_t *declaration,
+                    const lattice_element_t *value) {
+    if (!context || !context->graph || !value)
+        return false;
+    const c_storage_binding_t *storage = c_storage_find(context->storage, declaration);
+    if (storage && storage->saw_null)
+        return !storage->invalid && c_is_nullable(storage->type)
+               && function_summary_type_covers(storage->domain, function_summary_type(value));
+    return c_parameter_binding(context, declaration, classify_c_parameter(value));
 }
 
 /** @brief Check a candidate without using its current (iteratively solved) body flag. */
@@ -317,7 +334,20 @@ static bool check_body(function_call_graph_t *graph, function_summary_t *summary
     c_binding_t *bindings = NULL;
     c_expression_context_t context = make_context(graph, summary, &bindings);
     bool incomplete = false;
+    context.collect_storage = true;
     const lattice_element_t *result = evaluate_function_c_signature(summary, &context, &incomplete);
+    bool nullable = c_storage_freeze(&context);
+    const c_storage_binding_t *storage = context.storage;
+    if (nullable) {
+        /* Re-evaluate pointwise read proofs with the final write domain, never
+           a physical type chosen from whichever path happened to be visited first. */
+        bindings = NULL;
+        context = make_context(graph, summary, &bindings);
+        context.storage = storage;
+        incomplete = false;
+        result = evaluate_function_c_signature(summary, &context, &incomplete);
+    }
+    summary->c_storage = storage;
     summary->c_expressions = context.head;
     summary->c_calls = context.calls;
     return !incomplete && result->type == summary->return_type->type
@@ -330,8 +360,10 @@ void analyze_function_c_bodies(function_call_graph_t *graph, size_t max_iteratio
     for (function_call_graph_node_t *node = graph->head; node; node = node->next) {
         check_function_c_contract(node->summary);
         node->summary->c_calls = NULL;
-        if (!ready)
+        if (!ready) {
             node->summary->c_expressions = NULL;
+            node->summary->c_storage = NULL;
+        }
         if (ready && node->summary->c_blockers == C_BLOCKER_BODY)
             node->summary->c_support = FUNCTION_C_SUPPORTED;
     }

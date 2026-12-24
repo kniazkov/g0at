@@ -26,6 +26,11 @@ bool c_parameter_binding(const c_expression_context_t *context,
                          const declarator_t *declaration,
                          c_value_type_t type);
 
+/** @brief Check a read against frozen nullable storage or the old exact scalar binding. */
+bool c_read_binding(const c_expression_context_t *context,
+                    const declarator_t *declaration,
+                    const lattice_element_t *value);
+
 /** @brief Returns a known pure static callee's generic result; failed lookup forgets state. */
 const lattice_element_t *interpret_c_call(const node_t *site,
                                           const lattice_element_t *const *args,

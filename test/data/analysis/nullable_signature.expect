@@ -22,8 +22,8 @@ one function 11 0 boolean,object analyzed:top
 one function 11 0 boolean,array analyzed:top
 one function 13 0 boolean,boolean analyzed:top
 one c-support 13 0 boolean,boolean unknown
-# Nullable result representation does not authorize operands or mutable storage.
+# Nullable storage admits simple writes, not operands or narrowing.
 one c-support 15 0 boolean,integer unknown
-one c-support 17 0 boolean,integer unknown
+one c-support 17 0 boolean,integer supported
 one c-support 19 0 boolean,integer unknown
 one c-support 21 0 boolean,integer unknown
