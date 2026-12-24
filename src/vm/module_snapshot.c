@@ -7,12 +7,15 @@
 #include "goat/module_identity.h"
 #include "lib/memory/allocate.h"
 #include "model/process.h"
+#include "model/thread.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 struct module_snapshot {
     module_graph_t *graph;
+    struct module_snapshot *next;
+    bool attached;
     process_t *process;
     module_files_t **files;
     size_t count;
@@ -21,11 +24,7 @@ struct module_snapshot {
     void (*destroy_native)(void *);
 };
 
-void free_module_snapshot(module_snapshot_t *snapshot) {
-    if (!snapshot)
-        return;
-    if (snapshot->process)
-        destroy_process(snapshot->process);
+static void free_snapshot_storage(module_snapshot_t *snapshot) {
     if (snapshot->destroy_native)
         snapshot->destroy_native(snapshot->native_state);
     free(snapshot->files);
@@ -35,11 +34,40 @@ void free_module_snapshot(module_snapshot_t *snapshot) {
     free(snapshot);
 }
 
+void free_module_snapshot(module_snapshot_t *snapshot) {
+    if (!snapshot)
+        return;
+    if (snapshot->attached)
+        abort(); /* Attached graphs belong to the process. */
+    if (snapshot->process)
+        destroy_process(snapshot->process);
+    free_snapshot_storage(snapshot);
+}
+
+static void release_attached_graphs(process_t *process) {
+    while (process->attached_module_graphs) {
+        module_snapshot_t *snapshot = process->attached_module_graphs;
+        process->attached_module_graphs = snapshot->next;
+        free_snapshot_storage(snapshot);
+    }
+    process->release_attached_graphs = NULL;
+}
+
+static void rollback_snapshot(module_snapshot_t *snapshot, module_files_t *before) {
+    if (snapshot->attached) {
+        if (snapshot->process->module_files != before)
+            rollback_module_files_prefix(snapshot->process, before);
+        free_snapshot_storage(snapshot);
+    } else
+        free_module_snapshot(snapshot);
+}
+
 /* Consume a fully validated graph through the same all-or-nothing constructor
  * for file and memory roots. Diagnostic ownership on failure is identical. */
 static module_graph_status_t create_snapshot(module_graph_t *graph,
                                              module_graph_status_t status,
                                              const char *canonical_path,
+                                             process_t *attached,
                                              module_snapshot_t **out,
                                              module_graph_t **diagnostics) {
     if (status) {
@@ -98,9 +126,11 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
     free(positions);
     /* No process/scopes exist until every reachable archive has passed. The
        graph now owns all bytes; runtime views never reopen diagnostic paths. */
-    snapshot->process = create_process();
+    snapshot->process = attached ? attached : create_process();
+    snapshot->attached = attached != NULL;
+    module_files_t *before = attached ? attached->module_files : NULL;
     if (!snapshot->process) {
-        free_module_snapshot(snapshot);
+        rollback_snapshot(snapshot, before);
         return MODULE_GRAPH_MEMORY;
     }
     for (size_t i = 0; i < count; ++i) {
@@ -113,15 +143,16 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
         if (!created
             || !bind_module_files_resources(snapshot->files[i],
                                             validated_module_container(module))) {
-            free_module_snapshot(snapshot);
+            rollback_snapshot(snapshot, before);
             return MODULE_GRAPH_MEMORY;
         }
     }
-    if (!prepare_process_launch(snapshot->process,
-                                module_files_identity(snapshot->files[0]),
-                                module_file_id(module_files_main(snapshot->files[0])),
-                                canonical_path)) {
-        free_module_snapshot(snapshot);
+    if (!attached
+        && !prepare_process_launch(snapshot->process,
+                                   module_files_identity(snapshot->files[0]),
+                                   module_file_id(module_files_main(snapshot->files[0])),
+                                   canonical_path)) {
+        rollback_snapshot(snapshot, before);
         return MODULE_GRAPH_ARGUMENT;
     }
     /* Resolve only edges of this consumer, never the global snapshot inventory.
@@ -138,7 +169,7 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
                                                descriptor->count,
                                                &spec)
                 || !spec.has_version) {
-                free_module_snapshot(snapshot);
+                rollback_snapshot(snapshot, before);
                 return MODULE_GRAPH_INVALID;
             }
             char *name = encode_utf8_view((string_view_t){spec.name.data, spec.name.length}, NULL);
@@ -151,10 +182,15 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
                 || !bind_module_files_import(snapshot->files[i],
                                              instruction.arg1,
                                              snapshot->files[target])) {
-                free_module_snapshot(snapshot);
+                rollback_snapshot(snapshot, before);
                 return MODULE_GRAPH_INVALID;
             }
         }
+    }
+    if (attached) {
+        snapshot->next = attached->attached_module_graphs;
+        attached->attached_module_graphs = snapshot;
+        attached->release_attached_graphs = release_attached_graphs;
     }
     *out = snapshot;
     return MODULE_GRAPH_OK;
@@ -173,7 +209,7 @@ module_graph_status_t load_module_snapshot(const char *archive,
         return MODULE_GRAPH_ARGUMENT;
     module_graph_t *graph = NULL;
     module_graph_status_t status = validate_module_graph(archive, search, options, &graph);
-    return create_snapshot(graph, status, module_search_root(search), out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), NULL, out, diagnostics);
 }
 
 module_graph_status_t load_module_snapshot_memory(const void *data,
@@ -192,7 +228,7 @@ module_graph_status_t load_module_snapshot_memory(const void *data,
     module_graph_t *graph = NULL;
     module_graph_status_t status =
         validate_module_graph_memory(data, size, label, search, options, &graph);
-    return create_snapshot(graph, status, module_search_root(search), out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), NULL, out, diagnostics);
 }
 
 module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent,
@@ -207,8 +243,43 @@ module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent
     return create_snapshot(retain_module_snapshot_graph(parent),
                            MODULE_GRAPH_OK,
                            canonical_path,
+                           NULL,
                            out,
                            NULL);
+}
+
+module_graph_status_t
+attach_module_graph_cold(process_t *process, const module_graph_t *graph, module_snapshot_t **out) {
+    if (out)
+        *out = NULL;
+    if (!process || !graph || !out || process->destroying || process->execution
+        || process->active_threads || !process->main_thread || process->main_thread->finished
+        || process_stop_requested(process) || !module_graph_node_count(graph)
+        || module_graph_issue_count(graph))
+        return MODULE_GRAPH_ARGUMENT;
+    for (module_snapshot_t *item = process->attached_module_graphs; item; item = item->next)
+        if (item->graph == graph)
+            return MODULE_GRAPH_ARGUMENT;
+    /* Reject overlap of the exact image: one VM-local wrapper per image. Same
+       archive name/version loaded into a distinct immutable graph is independent. */
+    for (size_t i = 0; i < module_graph_node_count(graph); ++i) {
+        const validated_module_t *module = module_graph_node(graph, i)->snapshot;
+        if (!module
+            || find_module_files_by_image(
+                process,
+                bytecode_image_identity(validated_module_bytecode(module))))
+            return MODULE_GRAPH_ARGUMENT;
+    }
+    return create_snapshot(retain_module_graph(graph), MODULE_GRAPH_OK, NULL, process, out, NULL);
+}
+
+module_snapshot_t *find_attached_module_graph(process_t *process, const module_graph_t *graph) {
+    if (!process || !graph)
+        return NULL;
+    for (module_snapshot_t *item = process->attached_module_graphs; item; item = item->next)
+        if (item->graph == graph)
+            return item;
+    return NULL;
 }
 
 process_t *module_snapshot_process(module_snapshot_t *snapshot) {
@@ -308,5 +379,5 @@ module_graph_status_t load_module_snapshot_parts(validated_module_t *root,
     }
     module_graph_t *graph = NULL;
     module_graph_status_t status = validate_module_graph_parts(root, search, &graph);
-    return create_snapshot(graph, status, module_search_root(search), out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), NULL, out, diagnostics);
 }

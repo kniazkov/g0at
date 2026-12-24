@@ -147,6 +147,8 @@ void destroy_process(process_t *process) {
     destroy_all_objects_in_the_list(&process->objects);
     trim_process_object_pools(process);
     destroy_module_files(process);
+    if (process->release_attached_graphs)
+        process->release_attached_graphs(process);
     destroy_standalone_images(process);
     FREE(process->string_cache);
     release_module_identity(process->module);

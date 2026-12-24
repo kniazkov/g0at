@@ -157,6 +157,8 @@ struct process_t {
     object_t *standard_streams[STANDARD_ERROR + 1]; /**< Owned lazy GC roots. */
     /** Independent retained standalone callable images and their per-image caches. */
     struct standalone_image_t *standalone_images;
+    struct module_snapshot *attached_module_graphs; /**< Independent cold graph leases. */
+    void (*release_attached_graphs)(process_t *process);
 };
 
 /** @brief Creates a new process. */

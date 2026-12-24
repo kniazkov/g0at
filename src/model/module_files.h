@@ -109,6 +109,8 @@ context_t *create_module_file_context(module_file_t *file, context_t *caller);
 /** @brief Visits per-image cache entries, module scopes and saved exception values. */
 void visit_module_file_gc_roots(const process_t *process, gc_edge_visitor_t visit, void *data);
 void destroy_module_files(process_t *process);
+/** Roll back newly prepended unpublished module sets in an exclusively cold VM. */
+void rollback_module_files_prefix(process_t *process, module_files_t *before);
 
 /** @brief Runtime state, separate from immutable bytecode and shared by all includes. */
 typedef enum {

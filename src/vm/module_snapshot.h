@@ -61,6 +61,12 @@ process_t *module_snapshot_process(module_snapshot_t *snapshot);
 module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent,
                                                  const char *canonical_path,
                                                  module_snapshot_t **out);
+/** Retain an independent graph in an already-owned cold VM without altering its
+ * standalone launch identity/path. Returned snapshot is borrowed from the VM;
+ * do not free it separately. Failure rolls back newly staged module wrappers. */
+module_graph_status_t
+attach_module_graph_cold(process_t *process, const module_graph_t *graph, module_snapshot_t **out);
+module_snapshot_t *find_attached_module_graph(process_t *process, const module_graph_t *graph);
 size_t module_snapshot_count(const module_snapshot_t *snapshot);
 const module_graph_t *module_snapshot_graph(const module_snapshot_t *snapshot);
 /** Independent immutable graph lease, valid after this snapshot and its VM are

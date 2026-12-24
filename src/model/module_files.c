@@ -11,6 +11,7 @@
 #include "module_native.h"
 #include "module_resource_stream.h"
 #include "process.h"
+#include "vm/gc.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -335,27 +336,55 @@ module_resource_cache_t *module_files_resources(module_files_t *files) {
     return files ? files->resources : NULL;
 }
 
+static void free_module_file_set(module_files_t *set) {
+    for (size_t i = 0; i < set->code->file_count; ++i) {
+        FREE_STRING(set->files[i].name);
+        release_exception_trace(set->files[i].failure.trace);
+    }
+    destroy_module_resource_cache(set->resources);
+    destroy_module_native_binding(set->native);
+    FREE_STRING(set->name);
+    FREE_STRING(set->version);
+    FREE(set->strings);
+    yyjson_doc_free(set->analysis_metadata);
+    FREE(set->imports);
+    FREE(set->files);
+    free_bytecode(set->code);
+    release_module_identity(set->identity);
+    FREE(set);
+}
+
 void destroy_module_files(process_t *process) {
     /* Process teardown releases all managed objects without reference traversal.
        Keep image-backed strings alive until that sweep has finished. */
     while (process->module_files) {
         module_files_t *set = process->module_files;
         process->module_files = set->next;
+        free_module_file_set(set);
+    }
+}
+
+void rollback_module_files_prefix(process_t *process, module_files_t *before) {
+    /* Only newly staged, unpublished cold sets may be removed. Their scopes
+       cannot yet be reachable from preexisting roots. Detach their GC roots
+       before collecting, but keep all image/wrapper storage until afterwards. */
+    module_files_t *head = process->module_files;
+    process->module_files = before;
+    for (module_files_t *set = head; set != before; set = set->next) {
+        if (!set)
+            abort();
+        for (size_t i = 0; i < set->code->data_descriptor_count; ++i)
+            DECREFIF(set->strings[i]);
         for (size_t i = 0; i < set->code->file_count; ++i) {
-            FREE_STRING(set->files[i].name);
-            release_exception_trace(set->files[i].failure.trace);
+            DECREF(set->files[i].scope);
+            DECREFIF(set->files[i].failure.value);
         }
-        destroy_module_resource_cache(set->resources);
-        destroy_module_native_binding(set->native);
-        FREE_STRING(set->name);
-        FREE_STRING(set->version);
-        FREE(set->strings);
-        yyjson_doc_free(set->analysis_metadata);
-        FREE(set->imports);
-        FREE(set->files);
-        free_bytecode(set->code);
-        release_module_identity(set->identity);
-        FREE(set);
+    }
+    collect_garbage(process);
+    while (head != before) {
+        module_files_t *set = head;
+        head = set->next;
+        free_module_file_set(set);
     }
 }
 
