@@ -6,6 +6,12 @@
 
 #include <windows.h>
 
+// The independent Windows API compile probe has no per-target definition.
+// Actual CMake SDK kits supply MARK=1 or MARK=2, never this fallback.
+#ifndef MARK
+#    define MARK 0
+#endif
+
 __declspec(dllimport) int fixture_badge(void);
 __declspec(dllimport) int fixture_badge_path(int, wchar_t *, DWORD);
 
