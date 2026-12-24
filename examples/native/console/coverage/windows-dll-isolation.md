@@ -16,3 +16,11 @@
   Проверенные профили Windows и ссылки на логи указаны в руководствах.
 - The real `loader` mode still needs VM integration; no window opens here /
   Для режима `loader` ещё нужна интеграция с VM; стенд не открывает окно.
+
+- #1271 static graph qualification / Статическая проверка:
+  [EN](../../../../docs/windows-pe-qualification.md),
+  [RU](../../../../docs/windows-pe-qualification.ru.md).
+  `core.extension_pe_graph` checks portable PE32/PE32+ and real verified GBIN
+  leases; `core.extension_pe_real` qualifies real journal/badge/ink DLLs
+  without loading them. / Проверены граф, IAT, хеши и отрицательные случаи;
+  активация и действительная привязка относятся к #1273.

@@ -345,6 +345,14 @@ const goat_native_environment *goat_extension_lease_environment(const goat_exten
     return lease ? &lease->bundle->environment : NULL;
 }
 
+const yyjson_val *goat_extension_lease_variant(const goat_extension_lease *lease) {
+    return lease ? lease->bundle->variant : NULL;
+}
+
+bool goat_extension_lease_matches_directory(const goat_extension_lease *lease, fs_error_t *error) {
+    return lease && directory_matches(lease->bundle, error);
+}
+
 goat_elf_status goat_linux_elf_qualify_lease(const goat_extension_lease *lease,
                                              goat_elf_graph *out,
                                              goat_elf_error *error) {
