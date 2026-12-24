@@ -9,6 +9,7 @@
 #include "model/function_code.h"
 #include "model/process_entry.h"
 #include "model/thread.h"
+#include "vm.h"
 
 #include <stdlib.h>
 
@@ -20,6 +21,7 @@ struct cold_child_t {
     bytecode_t *code;              /**< Borrowed from standalone or snapshot. */
     object_t *entry;               /**< Borrowed from root once registered. */
     gc_root_handle_t root;
+    bool started;
 };
 
 void destroy_cold_child(cold_child_t *child) {
@@ -170,6 +172,64 @@ cancelled:
 failed:
     destroy_cold_child(child);
     return status;
+}
+
+int run_cold_child(cold_child_t *child,
+                   const module_loading_options_t *options,
+                   object_t *const *arguments,
+                   uint16_t count) {
+    if (!child || !options || child->started || options->mode < NATIVE_OFF
+        || options->mode > NATIVE_REQUIRED
+        || !objects_belong_to_process(child->process, (object_array_t){arguments, count}))
+        return 1;
+    process_t *process = child->process;
+    const bytecode_function_t *body =
+        resolve_parent_independent_function(child->entry, child->code);
+    if (!body)
+        return 1;
+    /* Explicit admission consumes the cold instance before any backend work.
+       Even a terminal loader failure cannot make this child start twice. */
+    child->started = true;
+    process_execution_enter(process);
+    if (process_stop_requested(process)) {
+        int stopped = process_stop_code(process);
+        process_execution_leave(process);
+        return stopped;
+    }
+    bool configured = configure_native_vm_exit(process);
+    process_execution_leave(process);
+    if (!configured)
+        return 1;
+    if (child->snapshot) {
+        size_t node = SIZE_MAX;
+        const module_t *module = get_object_module(child->entry);
+        for (size_t i = 0; i < module_snapshot_count(child->snapshot); ++i)
+            if (module_files_identity(module_snapshot_files(child->snapshot, i)) == module)
+                node = i;
+        if (node == SIZE_MAX)
+            return 1;
+        module_loading_result_t loading =
+            prepare_module_snapshot_native_for_entry(child->snapshot, options, node, body->id);
+        bool ok = loading.status == MODULE_LOADING_OK;
+        if (!ok) {
+            /* Preserve a child-owned diagnostic across loader rollback. */
+            FREE(process->main_thread->native_diagnostic);
+            process->main_thread->native_diagnostic = loading.diagnostic;
+            loading.diagnostic = NULL;
+        }
+        clear_module_loading_result(&loading);
+        if (!ok)
+            return 1;
+    } else if (options->mode == NATIVE_REQUIRED
+               && !get_bytecode_native_function(child->code, body->instruction)) {
+        return 1;
+    }
+    return run_vm_function_entry(process,
+                                 child->code,
+                                 child->entry,
+                                 arguments,
+                                 count,
+                                 options->mode == NATIVE_OFF);
 }
 
 process_t *cold_child_process(const cold_child_t *child) {

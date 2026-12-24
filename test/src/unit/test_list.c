@@ -173,6 +173,7 @@ static test_description_t test_list[] = {
     {"function proof modules", test_function_proof_modules},
     {"cold child standalone", test_cold_child_standalone},
     {"cold child module", test_cold_child_module},
+    {"cold child first call", test_cold_child_first_call},
     {"bitwise values", test_bitwise_values},
     {"bitwise errors", test_bitwise_errors},
     {"bitwise domains", test_bitwise_domains},

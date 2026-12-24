@@ -16,6 +16,7 @@
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
 #include "lib/process/process_registry.h"
+#include "lib/threads/os_thread.h"
 #include "model/context.h"
 #include "model/function_code.h"
 #include "model/module_files.h"
@@ -29,6 +30,7 @@
 #include "vm/vm.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void deferred(node_t *node, code_builder_t *code, data_builder_t *data) {
@@ -468,5 +470,269 @@ bool test_cold_child_module() {
     FREE(dir);
     FREE(prefix);
     FREE(tmp);
+    return true;
+}
+
+/** Controlled host launch: a cold preparation never creates this executor. */
+typedef struct {
+    cold_child_t *child;
+    object_t *argument;
+    process_registration_t registration;
+    os_mutex_t *mutex;
+    os_condition_t *condition;
+    bool waiting, admitted;
+    int status;
+} first_call_task_t;
+
+static void *first_call_executor(void *opaque) {
+    first_call_task_t *task = opaque;
+    if (lock_os_mutex(task->mutex) != OS_THREAD_OK)
+        abort();
+    task->waiting = true;
+    if (broadcast_os_condition(task->condition) != OS_THREAD_OK)
+        abort();
+    while (!task->admitted)
+        if (wait_os_condition(task->condition, task->mutex) != OS_THREAD_OK)
+            abort();
+    if (unlock_os_mutex(task->mutex) != OS_THREAD_OK)
+        abort();
+    module_loading_options_t options = {.mode = NATIVE_OFF};
+    task->status = run_cold_child(task->child, &options, &task->argument, 1);
+    return NULL;
+}
+
+static bool prepare_task(first_call_task_t *task,
+                         process_t *parent,
+                         bytecode_t *code,
+                         const gchar_t *name,
+                         int64_t argument) {
+    object_t *entry = property(parent, parent->main_thread->context->data, name);
+    ASSERT(entry
+           && !prepare_cold_child(parent,
+                                  entry,
+                                  code,
+                                  NULL,
+                                  "/test/worker.goat",
+                                  NULL,
+                                  NULL,
+                                  &task->child));
+    process_t *child = cold_child_process(task->child);
+    task->argument = create_integer_object(child, argument);
+    child->gc_force_boundaries = true;
+    child->resource_cleanup_enabled = true;
+    ASSERT(create_os_mutex(&task->mutex) == OS_THREAD_OK);
+    ASSERT(create_os_condition(&task->condition) == OS_THREAD_OK);
+    return true;
+}
+
+bool test_cold_child_first_call() {
+    bytecode_t *code =
+        compile_source(U"var worker=func(x){return x+1;};var quitter=func(x){exit(x);};"
+                       U"var faulty=func(x){throw x;};");
+    ASSERT(code);
+    process_t *parent = create_process();
+    ASSERT(parent && !run(parent, code));
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(registry);
+    process_execution_enter(parent);
+    first_call_task_t tasks[2] = {{0}, {0}};
+    ASSERT(prepare_task(tasks, parent, code, U"worker", 41));
+    ASSERT(prepare_task(tasks + 1, parent, code, U"quitter", 7));
+    cold_child_t *faulty = NULL, *cancelled = NULL, *required = NULL;
+    object_t *worker = property(parent, parent->main_thread->context->data, U"worker");
+    object_t *bad = property(parent, parent->main_thread->context->data, U"faulty");
+    ASSERT(!prepare_cold_child(parent, bad, code, NULL, "/test/worker.goat", NULL, NULL, &faulty));
+    ASSERT(!prepare_cold_child(parent,
+                               worker,
+                               code,
+                               NULL,
+                               "/test/worker.goat",
+                               NULL,
+                               NULL,
+                               &cancelled));
+    ASSERT(!prepare_cold_child(parent,
+                               worker,
+                               code,
+                               NULL,
+                               "/test/worker.goat",
+                               NULL,
+                               NULL,
+                               &required));
+    object_t *foreign = create_string_object(parent, STATIC_STRING(U"foreign"));
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    ASSERT(run_cold_child(tasks[0].child, &off, &foreign, 1) == 1);
+    DECREF(foreign);
+    /* Admission remains possible after a foreign-argument refusal. The test
+       host registers only on start; neither preparation reserved a registry. */
+    os_thread_t *executors[2];
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(reserve_process_registration(&initial, &tasks[i].registration));
+        ASSERT(commit_process_registration(&tasks[i].registration));
+        process_t *child = cold_child_process(tasks[i].child);
+        process_execution_enter(child);
+        ASSERT(configure_process_host_registration(child, &tasks[i].registration));
+        process_execution_leave(child);
+        ASSERT(create_os_thread(&executors[i], first_call_executor, tasks + i, 0) == OS_THREAD_OK);
+        ASSERT(lock_os_mutex(tasks[i].mutex) == OS_THREAD_OK);
+        while (!tasks[i].waiting)
+            ASSERT(wait_os_condition(tasks[i].condition, tasks[i].mutex) == OS_THREAD_OK);
+        ASSERT(!child->execution && !child->active_threads);
+        ASSERT(unlock_os_mutex(tasks[i].mutex) == OS_THREAD_OK);
+    }
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(code);
+    ASSERT(retire_process_registration(&initial, 3));
+    uint8_t host_code = 0;
+    ASSERT(!read_process_registry_code(registry, &host_code));
+    for (size_t i = 2; i-- > 0;) {
+        first_call_task_t *task = tasks + i;
+        ASSERT(lock_os_mutex(task->mutex) == OS_THREAD_OK);
+        task->admitted = true;
+        ASSERT(broadcast_os_condition(task->condition) == OS_THREAD_OK);
+        ASSERT(unlock_os_mutex(task->mutex) == OS_THREAD_OK);
+        ASSERT(join_os_thread(executors[i], NULL) == OS_THREAD_OK);
+        ASSERT(destroy_os_thread(executors[i]) == OS_THREAD_OK);
+        process_t *child = cold_child_process(task->child);
+        ASSERT(task->status == (i ? 7 : 0) && !child->execution && !child->active_threads);
+        ASSERT(!child->gc_session && !child->finished_workers);
+        if (!i) {
+            object_t *result = peek_object_from_stack(child->main_thread->data_stack, 0);
+            ASSERT(result && get_object_integer_value(result).value == 42);
+        } else {
+            ASSERT(child->explicit_vm_exit && process_stop_code(child) == 7);
+        }
+        ASSERT(run_cold_child(task->child, &off, &task->argument, 1) == 1);
+        DECREF(task->argument);
+        destroy_cold_child(task->child);
+        ASSERT(retire_process_registration(&task->registration, (uint8_t)task->status));
+        ASSERT(destroy_os_condition(task->condition) == OS_THREAD_OK);
+        ASSERT(destroy_os_mutex(task->mutex) == OS_THREAD_OK);
+        if (i)
+            ASSERT(!read_process_registry_code(registry, &host_code));
+    }
+    ASSERT(read_process_registry_code(registry, &host_code) && host_code == 3);
+    destroy_process_registry(registry);
+
+    object_t *arg = create_integer_object(cold_child_process(faulty), 11);
+    ASSERT(run_cold_child(faulty, &off, &arg, 1) == 1);
+    ASSERT(get_object_integer_value(cold_child_process(faulty)->main_thread->exception.value).value
+           == 11);
+    DECREF(arg);
+    destroy_cold_child(faulty);
+    ASSERT(request_process_stop(cold_child_process(cancelled), 9));
+    ASSERT(run_cold_child(cancelled, &off, NULL, 0) == 9);
+    destroy_cold_child(cancelled);
+    module_loading_options_t native_required = {.mode = NATIVE_REQUIRED};
+    ASSERT(run_cold_child(required, &native_required, NULL, 0) == 1);
+    ASSERT(!cold_child_process(required)->main_thread->finished);
+    ASSERT(run_cold_child(required, &off, NULL, 0) == 1);
+    destroy_cold_child(required);
+    return true;
+}
+
+/** CLI-generated real dependency native artifact; the root deliberately has no
+ * native variant, so required must select the actual worker's module. */
+bool test_cold_module_first_call(const char *root_path, const char *repository) {
+    module_search_t *search = NULL;
+    ASSERT(!prepare_module_search(root_path, repository, NULL, &search, NULL));
+    module_snapshot_t *parent_snapshot = NULL;
+    ASSERT(!load_module_snapshot(root_path, search, NULL, &parent_snapshot, NULL));
+    process_t *parent = module_snapshot_process(parent_snapshot);
+    module_file_t *root = module_files_main(module_snapshot_files(parent_snapshot, 0));
+    ASSERT(!run_module_file(parent, root));
+    object_t *entry = property(parent, module_file_scope(root), U"worker");
+    ASSERT(entry && object_function_has_parent_independence(entry));
+    size_t node = SIZE_MAX;
+    for (size_t i = 0; i < module_snapshot_count(parent_snapshot); ++i)
+        if (module_files_identity(module_snapshot_files(parent_snapshot, i))
+            == get_object_module(entry))
+            node = i;
+    ASSERT(node != SIZE_MAX && node != 0);
+    char *dependency = join_fs_path(repository, "colddep/1.gbin", NULL);
+    ASSERT(dependency);
+    cold_child_t *children[2];
+    process_execution_enter(parent);
+    ASSERT(!prepare_cold_child(parent,
+                               entry,
+                               NULL,
+                               parent_snapshot,
+                               module_search_root(search),
+                               NULL,
+                               NULL,
+                               children));
+    ASSERT(!prepare_cold_child(parent,
+                               entry,
+                               NULL,
+                               parent_snapshot,
+                               module_search_root(search),
+                               NULL,
+                               NULL,
+                               children + 1));
+    cold_child_t *missing = NULL;
+    object_t *local = property(parent, module_file_scope(root), U"local");
+    ASSERT(local
+           && !prepare_cold_child(parent,
+                                  local,
+                                  NULL,
+                                  parent_snapshot,
+                                  module_search_root(search),
+                                  NULL,
+                                  NULL,
+                                  &missing));
+    process_execution_leave(parent);
+    ASSERT(remove_fs_entry(root_path, NULL) && remove_fs_entry(dependency, NULL));
+    FREE(dependency);
+    free_module_snapshot(parent_snapshot);
+    free_module_search(search);
+    module_loading_options_t required = {.mode = NATIVE_REQUIRED};
+    object_t *value = create_integer_object(cold_child_process(missing), 41);
+    ASSERT(run_cold_child(missing, &required, &value, 1) == 1);
+    ASSERT(!cold_child_process(missing)->main_thread->finished);
+    DECREF(value);
+    destroy_cold_child(missing);
+    for (size_t i = 0; i < 2; ++i) {
+        cold_child_t *child = children[i];
+        process_t *process = cold_child_process(child);
+        process->gc_force_boundaries = true;
+        process->resource_cleanup_enabled = true;
+        module_loading_options_t options = {.mode = i ? NATIVE_REQUIRED : NATIVE_OFF};
+        object_t *arg = create_integer_object(process, 41);
+        int status = run_cold_child(child, &options, &arg, 1);
+        if (status) {
+            fprintf(stderr,
+                    "cold module mode=%zu status=%d native_failed=%d attempts=%zu diagnostic=%s\n",
+                    i,
+                    status,
+                    process->native_failed,
+                    process->main_thread->native_attempts,
+                    process->main_thread->native_diagnostic
+                        ? process->main_thread->native_diagnostic
+                        : "none");
+            if (process->main_thread->exception.value) {
+                string_value_t error =
+                    convert_object_to_string(process->main_thread->exception.value);
+                char *message = encode_utf8(error.data);
+                fprintf(stderr, "cold module exception: %s\n", message);
+                FREE(message);
+                FREE_STRING(error);
+            }
+        }
+        ASSERT(!status);
+        DECREF(arg);
+        object_t *result = peek_object_from_stack(process->main_thread->data_stack, 0);
+        ASSERT(result && get_object_integer_value(result).value == 42);
+        ASSERT(process->main_thread->native_attempts == i);
+        module_loading_statistics_t stats;
+        ASSERT(module_snapshot_native_statistics(cold_child_snapshot(child), node, &stats));
+        ASSERT(stats.loaded == (i != 0));
+        /* No initializer was needed to reconstruct or invoke this proven body. */
+        for (size_t j = 0; j < module_snapshot_count(cold_child_snapshot(child)); ++j)
+            ASSERT(module_file_state(
+                       module_files_main(module_snapshot_files(cold_child_snapshot(child), j)))
+                   == MODULE_FILE_UNINITIALIZED);
+        destroy_cold_child(child);
+    }
     return true;
 }

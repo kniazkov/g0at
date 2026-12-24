@@ -14,6 +14,7 @@
  * This test joins both APIs; keep the metadata enum local to this translation unit. */
 #define GOAT_NATIVE_OK GOAT_MODULE_NATIVE_OK
 #include "common/module_compilation.h"
+#include "vm/cold_child.h"
 #undef GOAT_NATIVE_OK
 #include "lib/memory/allocate.h"
 #include "model/context.h"
@@ -809,6 +810,58 @@ static void probe_dispose(void *payload) {
     (void)payload;
 }
 
+/** The descriptor and its mapped library remain valid for a real deferred
+ * standalone CALL after the creator VM and code wrapper have been destroyed. */
+static bool cold_child_native_output(void) {
+    static const byte_stream_backend_t backend = {.write_text = probe_write,
+                                                  .flush = probe_flush,
+                                                  .error = file_stream_error};
+    bytecode_t *code = compile(U"const f=func(n){println(n);return n;};");
+    ASSERT(code && bind_function(code, 0, 9));
+    process_t *parent = create_process();
+    ASSERT(parent && !run(parent, code));
+    object_t *entry = variable(parent, U"f");
+    cold_child_t *children[2];
+    process_execution_enter(parent);
+    for (size_t i = 0; i < 2; ++i)
+        ASSERT(!prepare_cold_child(parent,
+                                   entry,
+                                   code,
+                                   NULL,
+                                   "/test/cold.goat",
+                                   NULL,
+                                   NULL,
+                                   children + i));
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(code);
+#ifdef _WIN32
+    const char *line = "42\r\n";
+#else
+    const char *line = "42\n";
+#endif
+    for (size_t i = 0; i < 2; ++i) {
+        process_t *child = cold_child_process(children[i]);
+        output_probe_t probe = {0};
+        resource_control_t *control = create_resource_control(&probe, probe_close, probe_dispose);
+        ASSERT(control && !child->standard_streams[STANDARD_OUTPUT]);
+        child->standard_streams[STANDARD_OUTPUT] =
+            create_native_byte_stream(child, control, &backend, STREAM_WRITABLE, NULL);
+        ASSERT(!probe.length);
+        module_loading_options_t options = {.mode = i ? NATIVE_REQUIRED : NATIVE_OFF};
+        object_t *arg = create_integer_object(child, 42);
+        ASSERT(!run_cold_child(children[i], &options, &arg, 1));
+        DECREF(arg);
+        ASSERT(child->main_thread->native_attempts == i);
+        ASSERT(get_object_integer_value(peek_object_from_stack(child->main_thread->data_stack, 0))
+                   .value
+               == 42);
+        ASSERT(probe.length == strlen(line) && !memcmp(probe.bytes, line, probe.length));
+        destroy_cold_child(children[i]);
+    }
+    return true;
+}
+
 /** Compare unoptimized bytecode and a real shared-library call using the same stdout backend. */
 static bool integer_output(void) {
     static const byte_stream_backend_t backend = {.write_text = probe_write,
@@ -1092,6 +1145,8 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"noncanonical boolean results are rejected before commit", invalid_boolean_result},
         {"unmatched signature preserves bytecode throw/catch", fallback_exception},
         {"integer output matches VM on short writes and errors", integer_output},
+        {"standalone cold child executes retained native and VM output identically",
+         cold_child_native_output},
         {"closed stdout raises the same exception as bytecode", closed_output},
         {"legacy adapter ignores late success or service failure after VM stop",
          discard_legacy_late_return},

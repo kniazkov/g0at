@@ -29,6 +29,17 @@ int run(process_t *proc, bytecode_t *code);
 /** Borrow the running standalone image only for its owning module identity. */
 const bytecode_t *vm_entry_bytecode(const process_t *process, const module_t *module);
 
+/** Internal one-shot host function entry. Caller owns code/function/arguments,
+ * all managed values must belong to proc, and local VM exit is configured first.
+ * Bootstrap uses ordinary CALL dispatch, not a new OS worker or file initializer.
+ */
+int run_vm_function_entry(process_t *proc,
+                          bytecode_t *code,
+                          object_t *function,
+                          object_t *const *arguments,
+                          uint16_t count,
+                          bool native_disabled);
+
 /** @brief Execute one prepared module file through its once-only initialization gate.
  * The process retains the persistent scope and original failure. Included files
  * execute synchronously using fixed local links and never reopen source paths.
