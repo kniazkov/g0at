@@ -15,3 +15,7 @@ bool test_cold_child_first_call();
 bool test_cold_module_first_call(const char *root_path, const char *repository);
 
 bool test_cold_child_argument_graph();
+
+bool test_copied_goat_objects();
+
+bool test_object_copy_never_dispatches();

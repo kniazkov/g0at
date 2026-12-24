@@ -55,6 +55,10 @@ size_t module_files_count(const module_files_t *files);
 module_file_t *module_files_get(module_files_t *files, uint32_t id);
 /** @brief Borrowed file set for an exact process-owned module identity; no I/O. */
 module_files_t *find_module_files(process_t *process, const module_t *module);
+/** Exact immutable-image counterpart, never matched by path/name or wrapper address. */
+module_files_t *find_module_files_by_image(process_t *process, uint64_t image_id);
+/** Finds the file set that owns a live declaration-unit identity. */
+module_files_t *find_module_files_by_declaration_unit(process_t *process, const module_t *unit);
 module_file_t *module_files_main(module_files_t *files);
 /** The wire buffer is immutable; the wrapper's VM caches remain outside it. */
 bytecode_t *module_files_bytecode(module_files_t *files);

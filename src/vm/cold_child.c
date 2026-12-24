@@ -178,17 +178,20 @@ failed:
 
 process_arguments_status_t capture_cold_child_arguments(cold_child_t *child,
                                                         process_t *parent,
+                                                        const bytecode_t *source_code,
                                                         object_array_t arguments,
                                                         process_arguments_checkpoint_t checkpoint,
                                                         void *context) {
     if (!child || child->started || arguments.size > UINT16_MAX)
         return PROCESS_ARGUMENTS_INVALID;
-    return copy_process_arguments(parent,
-                                  child->process,
-                                  arguments,
-                                  checkpoint,
-                                  context,
-                                  &child->arguments);
+    return copy_process_arguments_with_code(parent,
+                                            child->process,
+                                            source_code,
+                                            child->code,
+                                            arguments,
+                                            checkpoint,
+                                            context,
+                                            &child->arguments);
 }
 
 object_array_t cold_child_arguments(const cold_child_t *child) {

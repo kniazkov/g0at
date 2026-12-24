@@ -52,6 +52,7 @@ cold_child_status_t prepare_cold_child(process_t *parent,
  */
 process_arguments_status_t capture_cold_child_arguments(cold_child_t *child,
                                                         process_t *parent,
+                                                        const bytecode_t *source_code,
                                                         object_array_t arguments,
                                                         process_arguments_checkpoint_t checkpoint,
                                                         void *context);

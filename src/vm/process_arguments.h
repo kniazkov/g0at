@@ -5,6 +5,7 @@
 #pragma once
 
 #include "gc.h"
+#include "vm/bytecode.h"
 
 /** A single rooted positional argument array in an exclusively owned cold VM. */
 typedef struct {
@@ -21,7 +22,8 @@ typedef enum {
     PROCESS_ARGUMENTS_FAILED
 } process_arguments_status_t;
 
-/** Test/host checkpoint after a new rooted node is registered. The parent lock
+/** Test/host checkpoint after a new rooted node is registered, or a user shell
+ * is linked. The parent lock
  * must not be released; the callback may collect the exclusively-owned child.
  * False cancels and rolls back the partial copy. Never execute Goat code here.
  */
@@ -38,6 +40,19 @@ process_arguments_status_t copy_process_arguments(process_t *parent,
                                                   process_arguments_checkpoint_t checkpoint,
                                                   void *context,
                                                   process_arguments_t *out);
+
+/** Also supply borrowed standalone images when available so field declaration
+ * units map to the exact corresponding child image. Module file sets are
+ * matched independently via their immutable image identity. */
+process_arguments_status_t
+copy_process_arguments_with_code(process_t *parent,
+                                 process_t *child,
+                                 const bytecode_t *source_code,
+                                 bytecode_t *target_code,
+                                 object_array_t arguments,
+                                 process_arguments_checkpoint_t checkpoint,
+                                 void *context,
+                                 process_arguments_t *out);
 
 /** Borrow the copied positions until release. */
 object_array_t process_argument_values(const process_arguments_t *arguments);

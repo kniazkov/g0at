@@ -7,8 +7,12 @@
 #include "model/array.h"
 #include "model/array_internal.h"
 #include "model/byte_array.h"
+#include "model/module_files.h"
+#include "model/stream.h"
+#include "model/string_builder.h"
 #include "model/thread.h"
 #include "model/transfer.h"
+#include "process_argument_metadata.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -30,6 +34,7 @@ typedef struct {
     process_arguments_checkpoint_t checkpoint;
     void *context;
     process_arguments_status_t status;
+    argument_metadata_t metadata;
 } copy_graph_t;
 
 static size_t hash_pointer(const void *pointer) {
@@ -75,17 +80,24 @@ static bool reserve_node(copy_graph_t *graph) {
     return true;
 }
 
-/* Only the built-in data payload is transferred here. Custom prototypes and
- * additional fields belong to the later object/declaration transfer stages;
- * rejecting them is preferable to silently discarding user-visible state. */
-static bool plain_byte_array(const object_t *source) {
-    object_array_t prototypes = get_object_prototypes(source);
-    if (prototypes.size != 1 || prototypes.items[0] != get_byte_array_proto()
-        || get_object_field_count(source) != 1 || get_transfer_view_storage(source))
-        return false;
-    field_cell_t *field = get_object_field_at(source, 0);
-    return field && field->is_constant && field->modifier == ACCESS_PUBLIC
-           && field->key == get_string_length() && get_byte_array_storage(source);
+/* Immortal built-in type prototypes are the same immutable object in both VMs.
+ * The builtins lookup object and Process prototype instead have one instance
+ * per VM; copying source fields from those would accidentally copy host state.
+ */
+static object_t *builtin_counterpart(copy_graph_t *graph, object_t *source) {
+    if (source == &graph->parent->builtins)
+        return &graph->child->builtins;
+    if (source == &graph->parent->process_proto.base)
+        return &graph->child->process_proto.base;
+    if (source == get_root_object() || source == get_array_proto() || source == get_boolean_proto()
+        || source == get_numeric_proto() || source == get_integer_proto()
+        || source == get_real_proto() || source == get_character_proto()
+        || source == get_string_proto() || source == get_function_proto()
+        || source == get_byte_array_proto() || source == get_string_builder_proto()
+        || source == get_closeable_proto() || source == get_stream_proto()
+        || source == get_byte_stream_proto() || source == get_string_stream_proto())
+        return source;
+    return NULL;
 }
 
 static object_t *copy_shell(copy_graph_t *graph, object_t *source) {
@@ -95,18 +107,24 @@ static object_t *copy_shell(copy_graph_t *graph, object_t *source) {
         return clone_object(graph->child, source);
     if (source->vtbl->type == TYPE_ARRAY)
         return create_array_object(graph->child, (object_array_t){0});
-    if (source->vtbl->type == TYPE_USER_DEFINED_OBJECT && plain_byte_array(source)) {
-        /* Parent execution lock covers both the length and bytes. All ordinary
-         * and native ByteArray writers use that same lock (#678). */
-        const byte_buffer_t *bytes = get_byte_array_storage(source);
-        operation_result_t result =
-            create_byte_array_literal(graph->child->main_thread, bytes->data, bytes->length);
-        if (!result.is_exception)
-            return result.value;
-        DECREF(result.value);
-        graph->status = PROCESS_ARGUMENTS_FAILED;
-        return NULL;
+    object_t *builtin = builtin_counterpart(graph, source);
+    if (builtin) {
+        INCREF(builtin);
+        return builtin;
     }
+    if (source->vtbl->type == TYPE_USER_DEFINED_OBJECT && !get_string_builder_storage(source)
+        && !module_scope_failure(source)) {
+        module_t *module = argument_metadata_module(&graph->metadata, get_object_module(source));
+        access_domain_t *domain =
+            argument_metadata_domain(&graph->metadata, get_object_access_domain(source));
+        object_t *shell =
+            create_transfer_storage_shell(graph->child, module, get_object_file_id(source), domain);
+        if (shell)
+            copy_byte_array_storage(shell, source); /* Parent model lock also protects payload. */
+        return shell;
+    }
+    /* Function/procedure transfer and remaining native payloads belong to the
+     * following stages. Never invoke an arbitrary object's clone operation. */
     graph->status = PROCESS_ARGUMENTS_UNSUPPORTED;
     return NULL;
 }
@@ -170,12 +188,105 @@ static object_t **copy_positions(copy_graph_t *graph, object_array_t source) {
     return positions;
 }
 
-process_arguments_status_t copy_process_arguments(process_t *parent,
-                                                  process_t *child,
-                                                  object_array_t arguments,
-                                                  process_arguments_checkpoint_t checkpoint,
-                                                  void *context,
-                                                  process_arguments_t *out) {
+static bool ordinary_storage(copy_graph_t *graph, object_t *source) {
+    return source->vtbl->type == TYPE_USER_DEFINED_OBJECT && !builtin_counterpart(graph, source);
+}
+
+static bool discover_edges(copy_graph_t *graph, object_array_t edges) {
+    for (size_t i = 0; i < edges.size; ++i)
+        if (!discover(graph, edges.items[i]))
+            return false;
+    return true;
+}
+
+static void discover_storage(copy_graph_t *graph, object_t *source) {
+    if (!discover_edges(graph, get_object_prototypes(source))
+        || !discover_edges(graph, get_object_topology(source)))
+        return;
+    for (size_t i = 0; i < get_object_field_count(source); ++i) {
+        field_cell_t *cell = get_object_field_at(source, i);
+        if (!discover(graph, cell->key) || !discover(graph, cell->object))
+            return;
+    }
+}
+
+static object_t *mapped_node(copy_graph_t *graph, object_t *source) {
+    size_t slot = find_slot(graph, source);
+    if (!graph->slots[slot])
+        abort(); /* The discovery pass must have visited every edge. */
+    return graph->nodes[graph->slots[slot] - 1].target;
+}
+
+static object_t **mapped_positions(copy_graph_t *graph, object_array_t source) {
+    if (!source.size)
+        return NULL;
+    if (source.size > SIZE_MAX / sizeof(object_t *)) {
+        graph->status = PROCESS_ARGUMENTS_FAILED;
+        return NULL;
+    }
+    object_t **positions = malloc(source.size * sizeof(*positions));
+    if (!positions) {
+        graph->status = PROCESS_ARGUMENTS_FAILED;
+        return NULL;
+    }
+    for (size_t i = 0; i < source.size; ++i)
+        positions[i] = mapped_node(graph, source.items[i]);
+    return positions;
+}
+
+static void link_storage(copy_graph_t *graph, copy_node_t node) {
+    object_array_t source_parents = get_object_prototypes(node.source);
+    object_array_t source_topology = get_object_topology(node.source);
+    object_t **parents = mapped_positions(graph, source_parents);
+    object_t **topology = mapped_positions(graph, source_topology);
+    if (graph->status == PROCESS_ARGUMENTS_OK
+        && !link_transfer_storage_shell(node.target,
+                                        (object_array_t){parents, source_parents.size},
+                                        (object_array_t){topology, source_topology.size},
+                                        get_inheritance_prototypes(node.source).size,
+                                        object_shadows_inherited(node.source),
+                                        get_transfer_view_storage(node.source) != NULL))
+        graph->status = PROCESS_ARGUMENTS_FAILED;
+    free(parents);
+    free(topology);
+    for (size_t i = 0;
+         graph->status == PROCESS_ARGUMENTS_OK && i < get_object_field_count(node.source);
+         ++i) {
+        field_cell_t *old = get_object_field_at(node.source, i);
+        module_t *module = argument_metadata_module(&graph->metadata, old->module);
+        access_domain_t *domain = argument_metadata_domain(&graph->metadata, old->domain);
+        field_cell_t *cell =
+            create_object_field_in_file(node.target,
+                                        mapped_node(graph, old->key),
+                                        mapped_node(graph, old->object),
+                                        old->is_constant,
+                                        old->modifier,
+                                        module,
+                                        old->file_id,
+                                        domain,
+                                        get_own_field_cell(node.source, old->key) == old);
+        if (!cell) {
+            graph->status = PROCESS_ARGUMENTS_FAILED;
+            return;
+        }
+        cell->binding_unit =
+            old->binding_unit ? retain_module_identity(
+                                    argument_metadata_module(&graph->metadata, old->binding_unit))
+                              : NULL;
+        cell->declaration_id = old->declaration_id;
+        cell->pending_initialization = old->pending_initialization;
+    }
+}
+
+process_arguments_status_t
+copy_process_arguments_with_code(process_t *parent,
+                                 process_t *child,
+                                 const bytecode_t *source_code,
+                                 bytecode_t *target_code,
+                                 object_array_t arguments,
+                                 process_arguments_checkpoint_t checkpoint,
+                                 void *context,
+                                 process_arguments_t *out) {
     if (!parent || !child || parent == child || !child->main_thread || child->execution
         || child->active_threads || !out || out->process || out->array || out->root.serial
         || !os_mutex_depth(parent->execution_mutex) || (arguments.size && !arguments.items))
@@ -184,10 +295,15 @@ process_arguments_status_t copy_process_arguments(process_t *parent,
                           .child = child,
                           .checkpoint = checkpoint,
                           .context = context};
+    init_argument_metadata(&graph.metadata, parent, child, source_code, target_code);
     object_t **positions = copy_positions(&graph, arguments);
     for (size_t i = 0; graph.status == PROCESS_ARGUMENTS_OK && i < graph.count; ++i) {
         /* Discovery can grow the work array: never keep a pointer into it. */
         copy_node_t node = graph.nodes[i];
+        if (ordinary_storage(&graph, node.source)) {
+            discover_storage(&graph, node.source);
+            continue;
+        }
         if (node.source->vtbl->type != TYPE_ARRAY)
             continue;
         object_array_t source = get_array_elements(node.source);
@@ -204,6 +320,15 @@ process_arguments_status_t copy_process_arguments(process_t *parent,
         }
         free(elements);
     }
+    /* Every user shell and all prototype/field target identities now exist.
+       Link storage in a separate pass, without recursively walking inheritance. */
+    for (size_t i = 0; graph.status == PROCESS_ARGUMENTS_OK && i < graph.count; ++i)
+        if (ordinary_storage(&graph, graph.nodes[i].source)) {
+            link_storage(&graph, graph.nodes[i]);
+            if (graph.status == PROCESS_ARGUMENTS_OK && graph.checkpoint
+                && !graph.checkpoint(graph.context))
+                graph.status = PROCESS_ARGUMENTS_CANCELLED;
+        }
     if (graph.status == PROCESS_ARGUMENTS_OK) {
         object_t *array =
             create_read_only_array_object(child, (object_array_t){positions, arguments.size});
@@ -218,6 +343,7 @@ process_arguments_status_t copy_process_arguments(process_t *parent,
             graph.status = PROCESS_ARGUMENTS_FAILED;
         }
     }
+    finish_argument_metadata(&graph.metadata, graph.status == PROCESS_ARGUMENTS_OK);
     free(positions);
     while (graph.count)
         if (!unregister_gc_root(child, graph.nodes[--graph.count].root))
@@ -229,6 +355,22 @@ process_arguments_status_t copy_process_arguments(process_t *parent,
     if (graph.status != PROCESS_ARGUMENTS_OK)
         collect_garbage(child);
     return graph.status;
+}
+
+process_arguments_status_t copy_process_arguments(process_t *parent,
+                                                  process_t *child,
+                                                  object_array_t arguments,
+                                                  process_arguments_checkpoint_t checkpoint,
+                                                  void *context,
+                                                  process_arguments_t *out) {
+    return copy_process_arguments_with_code(parent,
+                                            child,
+                                            NULL,
+                                            NULL,
+                                            arguments,
+                                            checkpoint,
+                                            context,
+                                            out);
 }
 
 object_array_t process_argument_values(const process_arguments_t *arguments) {

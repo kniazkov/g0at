@@ -38,3 +38,24 @@ void transfer_function_access(const transfer_t *transfer,
 /** @brief Internal dynamic-function allocation and environment linking; builtins are unchanged. */
 object_t *create_transferred_function(process_t *process, object_t *source);
 void link_transferred_function(object_t *destination, object_t *source, transfer_t *transfer);
+
+/** Cross-process graph transfer only: allocate an unpublished storage shell with
+ * its already remapped module/domain. The shell starts with a harmless Object
+ * parent and must be traced-rooted before discovering any graph edges.
+ */
+object_t *create_transfer_storage_shell(process_t *process,
+                                        module_t *module,
+                                        uint32_t file_id,
+                                        access_domain_t *domain);
+/** Replace the shell's initial prototype and cached topology with fully mapped
+ * child-owned references, preserving the source lookup order and flags. This does
+ * not run initializers, dispatch methods, or recursively sort the topology.
+ * Trusted caller supplies the exact corresponding cached topology, with all
+ * shells rooted until their links are complete.
+ */
+bool link_transfer_storage_shell(object_t *target,
+                                 object_array_t parents,
+                                 object_array_t topology,
+                                 size_t inheritance_count,
+                                 bool shadow,
+                                 bool lexical_view);

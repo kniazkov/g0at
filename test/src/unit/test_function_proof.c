@@ -650,9 +650,9 @@ bool test_cold_child_argument_graph() {
     ASSERT(!pushed.is_exception);
     DECREF(pushed.value);
     object_t *args[] = {array, array};
-    ASSERT(capture_cold_child_arguments(child, parent, (object_array_t){args, 2}, NULL, NULL)
+    ASSERT(capture_cold_child_arguments(child, parent, code, (object_array_t){args, 2}, NULL, NULL)
            == PROCESS_ARGUMENTS_OK);
-    ASSERT(capture_cold_child_arguments(child, parent, (object_array_t){args, 2}, NULL, NULL)
+    ASSERT(capture_cold_child_arguments(child, parent, code, (object_array_t){args, 2}, NULL, NULL)
            == PROCESS_ARGUMENTS_INVALID);
     object_t *zero = get_static_integer_object(0), *two = get_static_integer_object(2);
     operation_result_t changed =
@@ -677,6 +677,177 @@ bool test_cold_child_argument_graph() {
     destroy_process(parent);
     free_bytecode(code);
     destroy_cold_child(child);
+    return true;
+}
+
+typedef struct {
+    process_t *child;
+    bytecode_t *code;
+    bool saw_linked;
+} cancel_binding_t;
+
+static bool cancel_after_binding(void *context) {
+    cancel_binding_t *state = context;
+    if (state->code->declaration_unit)
+        abort(); /* Declaration identities must not be installed before commit. */
+    for (object_t *obj = state->child->objects.head; obj; obj = obj->next)
+        for (size_t i = 0; i < get_object_field_count(obj); ++i) {
+            field_cell_t *cell = get_object_field_at(obj, i);
+            if (cell->binding_unit && cell->declaration_id == 123) {
+                state->saw_linked = true;
+                collect_garbage(state->child);
+                return false;
+            }
+        }
+    return true;
+}
+
+bool test_copied_goat_objects() {
+    bytecode_t *code = compile_source(U"var base={var n=7;};var item=base->{var data=[1];};");
+    ASSERT(code);
+    process_t *parent = create_process(), *child = create_process();
+    ASSERT(parent && child && !run(parent, code));
+    bytecode_t *child_code = retain_standalone_bytecode(code);
+    ASSERT(child_code && !child_code->declaration_unit);
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *base = property(parent, scope, U"base"), *item = property(parent, scope, U"item");
+    ASSERT(base && item);
+    /* This non-optimized fixture need not emit bound declarations. Install a
+       model descriptor to exercise the same field metadata transport explicitly. */
+    object_t *parent_key = create_string_object(parent, STATIC_STRING(U"n"));
+    field_cell_t *parent_field = get_own_field_cell(base, parent_key);
+    ASSERT(parent_field && !parent_field->binding_unit);
+    if (!code->declaration_unit)
+        code->declaration_unit = create_module_identity();
+    parent_field->binding_unit = retain_module_identity(code->declaration_unit);
+    parent_field->declaration_id = 123;
+    DECREF(parent_key);
+    object_t *args[] = {item, base};
+    process_arguments_t arguments = {0};
+    size_t roots = child->gc_roots_size;
+    cancel_binding_t cancel = {.child = child, .code = child_code};
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            code,
+                                            child_code,
+                                            (object_array_t){args, 2},
+                                            cancel_after_binding,
+                                            &cancel,
+                                            &arguments)
+           == PROCESS_ARGUMENTS_CANCELLED);
+    ASSERT(cancel.saw_linked && !arguments.root.serial && !child_code->declaration_unit
+           && child->gc_roots_size == roots);
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            code,
+                                            child_code,
+                                            (object_array_t){args, 2},
+                                            NULL,
+                                            NULL,
+                                            &arguments)
+           == PROCESS_ARGUMENTS_OK);
+    object_array_t copies = process_argument_values(&arguments);
+    ASSERT(copies.size == 2
+           && get_inheritance_prototypes(copies.items[0]).items[0] == copies.items[1]);
+    ASSERT(get_inheritance_prototypes(copies.items[0]).size == 1);
+    ASSERT(child_code->declaration_unit && child_code->declaration_unit != code->declaration_unit);
+    object_t *key = create_string_object(child, STATIC_STRING(U"n"));
+    function_access_t access;
+    init_function_access_in_file(&access, child->module, 0);
+    property_lookup_t found = lookup_accessible_property(&access, copies.items[0], key, true);
+    ASSERT(found.status == MSTAT_OK && found.storage == copies.items[1]
+           && get_object_integer_value(found.value).value == 7);
+    ASSERT(found.cell->binding_unit == child_code->declaration_unit
+           && found.cell->declaration_id == 123);
+    property_lookup_t bound =
+        lookup_bound_property(&access, copies.items[1], child_code->declaration_unit, 123);
+    ASSERT(bound.status == MSTAT_OK && bound.cell == found.cell);
+    DECREF(key);
+    key = create_string_object(child, STATIC_STRING(U"data"));
+    found = lookup_accessible_property(&access, copies.items[0], key, true);
+    ASSERT(found.status == MSTAT_OK && found.value->process == child);
+    object_t *zero = get_static_integer_object(0), *nine = get_static_integer_object(9);
+    operation_result_t set =
+        found.value->vtbl->set_index(child, found.value, (object_array_t){&zero, 1}, nine);
+    ASSERT(!set.is_exception);
+    DECREF(set.value);
+    ASSERT(
+        get_object_integer_value(get_array_elements(property(parent, item, U"data")).items[0]).value
+        == 1);
+    DECREF(key);
+    clear_function_access(&access, true);
+    bytecode_t *different = compile_source(U"var base={var n=7;};var item=base->{var data=[1];};");
+    ASSERT(different && bytecode_image_identity(different) != bytecode_image_identity(code));
+    process_arguments_t unrelated = {0};
+    ASSERT(copy_process_arguments_with_code(parent,
+                                            child,
+                                            code,
+                                            different,
+                                            (object_array_t){args, 2},
+                                            NULL,
+                                            NULL,
+                                            &unrelated)
+           == PROCESS_ARGUMENTS_OK);
+    ASSERT(!different->declaration_unit);
+    key = create_string_object(child, STATIC_STRING(U"n"));
+    field_cell_t *other = get_own_field_cell(process_argument_values(&unrelated).items[1], key);
+    ASSERT(other && other->binding_unit && other->binding_unit != code->declaration_unit
+           && other->binding_unit != child_code->declaration_unit);
+    DECREF(key);
+    release_process_arguments(&unrelated);
+    free_bytecode(different);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(code);
+    ASSERT(get_object_integer_value(property(child, copies.items[1], U"n")).value == 7);
+    release_process_arguments(&arguments);
+    destroy_process(child);
+    free_bytecode(child_code);
+    return true;
+}
+
+static bool cancel_after_three_object_nodes(void *context) {
+    size_t *count = context;
+    return ++*count < 3;
+}
+
+bool test_object_copy_never_dispatches() {
+    bytecode_t *code = compile_source(
+        U"var calls=[0,0];var proto={const init=func(){calls[0]=calls[0]+1;};"
+        U"const method=func(){calls[1]=calls[1]+1;};};var item=proto->{var n=7;};item.method();");
+    ASSERT(code);
+    process_t *parent = create_process(), *child = create_process();
+    ASSERT(parent && child && !run(parent, code));
+    object_t *scope = parent->main_thread->context->data;
+    object_t *item = property(parent, scope, U"item");
+    ASSERT(item);
+    object_t *calls = property(parent, scope, U"calls");
+    ASSERT(calls && get_array_elements(calls).size == 2);
+    ASSERT(get_object_integer_value(get_array_elements(calls).items[0]).value == 1
+           && get_object_integer_value(get_array_elements(calls).items[1]).value == 1);
+    process_execution_enter(parent);
+    process_arguments_t arguments = {0};
+    size_t roots = child->gc_roots_size, checks = 0;
+    ASSERT(copy_process_arguments(parent,
+                                  child,
+                                  (object_array_t){&item, 1},
+                                  cancel_after_three_object_nodes,
+                                  &checks,
+                                  &arguments)
+           == PROCESS_ARGUMENTS_CANCELLED);
+    ASSERT(checks == 3 && !arguments.root.serial && child->gc_roots_size == roots);
+    ASSERT(get_object_integer_value(get_array_elements(calls).items[0]).value == 1
+           && get_object_integer_value(get_array_elements(calls).items[1]).value == 1);
+    ASSERT(copy_process_arguments(parent, child, (object_array_t){&item, 1}, NULL, NULL, &arguments)
+           == PROCESS_ARGUMENTS_UNSUPPORTED); /* Explicitly deferred function transfer (#1028). */
+    ASSERT(!arguments.root.serial && child->gc_roots_size == roots);
+    ASSERT(get_object_integer_value(get_array_elements(calls).items[0]).value == 1
+           && get_object_integer_value(get_array_elements(calls).items[1]).value == 1);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    destroy_process(child);
+    free_bytecode(code);
     return true;
 }
 
@@ -729,10 +900,58 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
                                   NULL,
                                   NULL,
                                   &missing));
+    /* The object metadata from the actual loaded dependency must use the
+       corresponding module identity in the independently cloned child graph. */
+    module_files_t *parent_files = module_snapshot_files(parent_snapshot, node);
+    module_files_t *child_files = module_snapshot_files(cold_child_snapshot(children[0]), node);
+    module_t *declaring = module_files_identity(parent_files),
+             *mapped = module_files_identity(child_files);
+    ASSERT(declaring != mapped);
+    object_t *root_proto = get_root_object();
+    object_t *owned =
+        create_user_defined_object_in_file(parent, (object_array_t){&root_proto, 1}, declaring, 0);
+    object_t *metadata_key = create_string_object(parent, STATIC_STRING(U"declared"));
+    field_cell_t *old = create_object_field_in_file(owned,
+                                                    metadata_key,
+                                                    get_static_integer_object(7),
+                                                    true,
+                                                    ACCESS_PUBLIC,
+                                                    declaring,
+                                                    0,
+                                                    get_object_access_domain(owned),
+                                                    true);
+    ASSERT(old);
+    bytecode_t *parent_image = module_files_bytecode(parent_files),
+               *child_image = module_files_bytecode(child_files);
+    if (!parent_image->declaration_unit)
+        parent_image->declaration_unit = create_module_identity();
+    old->binding_unit = retain_module_identity(parent_image->declaration_unit);
+    old->declaration_id = 999;
+    process_arguments_t transferred = {0};
+    process_t *child_process = cold_child_process(children[0]);
+    ASSERT(copy_process_arguments(parent,
+                                  child_process,
+                                  (object_array_t){&owned, 1},
+                                  NULL,
+                                  NULL,
+                                  &transferred)
+           == PROCESS_ARGUMENTS_OK);
+    object_t *copy = process_argument_values(&transferred).items[0];
+    object_t *child_key = create_string_object(child_process, STATIC_STRING(U"declared"));
+    field_cell_t *new_cell = get_own_field_cell(copy, child_key);
+    ASSERT(get_object_module(copy) == mapped && new_cell && new_cell->module == mapped
+           && new_cell->domain != old->domain
+           && new_cell->binding_unit == child_image->declaration_unit
+           && new_cell->binding_unit != old->binding_unit && new_cell->declaration_id == 999);
+    DECREF(child_key);
+    release_process_arguments(&transferred);
+    DECREF(metadata_key);
+    DECREF(owned);
     object_t *captured = create_integer_object(parent, 41);
     for (size_t i = 0; i < 2; ++i)
         ASSERT(capture_cold_child_arguments(children[i],
                                             parent,
+                                            NULL,
                                             (object_array_t){&captured, 1},
                                             NULL,
                                             NULL)

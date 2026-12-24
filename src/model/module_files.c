@@ -181,6 +181,28 @@ module_files_t *find_module_files(process_t *process, const module_t *module) {
     return NULL;
 }
 
+module_files_t *find_module_files_by_image(process_t *process, uint64_t image_id) {
+    if (!process || !image_id)
+        return NULL;
+    module_files_t *found = NULL;
+    for (module_files_t *files = process->module_files; files; files = files->next)
+        if (bytecode_image_identity(files->code) == image_id) {
+            if (found)
+                return NULL; /* Never grant equality on an ambiguous correspondence. */
+            found = files;
+        }
+    return found;
+}
+
+module_files_t *find_module_files_by_declaration_unit(process_t *process, const module_t *unit) {
+    if (!process || !unit)
+        return NULL;
+    for (module_files_t *files = process->module_files; files; files = files->next)
+        if (files->code->declaration_unit == unit)
+            return files;
+    return NULL;
+}
+
 module_file_t *module_files_main(module_files_t *files) {
     return files ? module_files_get(files, files->main) : NULL;
 }

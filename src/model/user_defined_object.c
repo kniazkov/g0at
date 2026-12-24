@@ -999,6 +999,55 @@ object_t *create_user_defined_object_in_file(process_t *process,
     return &obj->base;
 }
 
+object_t *create_transfer_storage_shell(process_t *process,
+                                        module_t *module,
+                                        uint32_t file_id,
+                                        access_domain_t *domain) {
+    if (!process || !module || !domain)
+        return NULL;
+    object_t *root = get_root_object();
+    object_user_defined_t *shell =
+        create_empty_user_defined_object(process, (object_array_t){&root, 1}, module);
+    shell->file_id = file_id;
+    release_access_domain(shell->domain);
+    shell->domain = retain_access_domain(domain);
+    return &shell->base;
+}
+
+bool link_transfer_storage_shell(object_t *target,
+                                 object_array_t parents,
+                                 object_array_t topology,
+                                 size_t inheritance_count,
+                                 bool shadow,
+                                 bool lexical_view) {
+    if (!target || target->vtbl->type != TYPE_USER_DEFINED_OBJECT || !parents.size
+        || inheritance_count > parents.size || !objects_belong_to_process(target->process, parents)
+        || !objects_belong_to_process(target->process, topology))
+        return false;
+    object_user_defined_t *shell = (object_user_defined_t *)target;
+    if (shell->fields->size || shell->proto->size != 1
+        || shell->proto->data[0] != get_root_object())
+        return false;
+    size_t before = gc_policy_object_bytes(target);
+    DECREF(shell->proto->data[0]);
+    clear_vector(shell->proto);
+    clear_vector(shell->topology);
+    for (size_t i = 0; i < parents.size; ++i) {
+        INCREF(parents.items[i]);
+        append_to_vector(shell->proto, parents.items[i]);
+    }
+    /* Cached topology entries are borrowed through the owning prototype edges.
+       Copy their already established order exactly; an independent recursive
+       sort of a deep diamond would consume the host stack. */
+    for (size_t i = 0; i < topology.size; ++i)
+        append_to_vector(shell->topology, topology.items[i]);
+    shell->inheritance_count = inheritance_count;
+    shell->shadow_inherited = shadow;
+    shell->transfer_view = lexical_view;
+    gc_policy_note_growth(target, before);
+    return true;
+}
+
 uint32_t get_object_file_id(const object_t *obj) {
     if (obj->vtbl->type == TYPE_USER_DEFINED_OBJECT)
         return ((const object_user_defined_t *)obj)->file_id;
