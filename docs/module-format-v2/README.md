@@ -526,3 +526,18 @@ versus explicit cleanup abandonment. It also verifies exact recovered bundle
 bytes and absence of the real SDK constructor marker. Linux runs the actual
 filesystem and OS-thread primitives; Windows runs the same hosted test. This is
 an image-owner/receiver stand, not real SDK ABI execution or VM state lifecycle.
+
+## Internal Linux isolation receiver (#1266, #1267)
+
+The verified lease now feeds the bounded
+[ELF dependency qualifier](../../examples/native/console/research/linux-loader/qualification.md)
+and the [actual glibc namespace receiver](../../examples/native/console/research/linux-loader/namespace.md).
+One explicit delivery context shares a namespace across groups; distinct
+deliveries remain independent even when their names and hashes match. Exact
+absolute dependency-first mapping and link-map identity checks reject foreign
+libraries; source leases remain held if a shared mapping has not retired.
+Unsupported libc/host, unsafe or conflicting dependency graphs, loader resource
+exhaustion and deferred cleanup have explicit failure diagnostics. This is the
+internal receiver and foreign handle lifetime only. The public VM policy,
+descriptor validation, extension dispatch and graphics integration remain
+separate milestones; no musl fallback or native-code sandbox is claimed.

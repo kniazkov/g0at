@@ -126,6 +126,18 @@ goat_scenario(framework.registry.scheduling "scenario-registry" TIMEOUT 180 COMM
   -P "${CMAKE_CURRENT_SOURCE_DIR}/check_scenario_scheduling.cmake")
 goat_suite(core.unit "core" $<TARGET_FILE:unit_testing>)
 goat_suite(core.json "core;json" $<TARGET_FILE:module_json_testing>)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND goat_loader_bash)
+  goat_suite(core.extension_namespace "core;extension-namespace" "${CMAKE_COMMAND}" -E env
+    "CC=${CMAKE_C_COMPILER}" "${goat_loader_bash}"
+    "${PROJECT_SOURCE_DIR}/examples/native/console/research/linux-loader/namespace.sh"
+    $<TARGET_FILE:module_linux_namespace_testing> "${CMAKE_BINARY_DIR}")
+elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  goat_suite(core.extension_namespace "core;extension-namespace" $<TARGET_FILE:module_linux_namespace_testing>
+    "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.gbin")
+endif()
+if(TEST core.extension_namespace)
+  set_tests_properties(core.extension_namespace PROPERTIES TIMEOUT 120)
+endif()
 goat_suite(core.extension_elf_graph "core;extension-elf" $<TARGET_FILE:module_linux_elf_testing>
   "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND goat_loader_bash)

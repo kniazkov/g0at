@@ -84,6 +84,10 @@ goat_extension_bundle_status goat_extension_bundle_acquire(goat_extension_bundle
  * release of the same lease; independent leases can be used on separate threads. */
 const char *goat_extension_lease_directory(const goat_extension_lease *lease);
 const char *goat_extension_lease_primary(const goat_extension_lease *lease);
+/** Borrow the exact immutable delivery identity and host selection facts.
+ * These are not interchangeable with another same-name/hash container. */
+const goat_module_container *goat_extension_lease_container(const goat_extension_lease *lease);
+const goat_native_environment *goat_extension_lease_environment(const goat_extension_lease *lease);
 
 /** Release exactly one lease, setting *lease=NULL when consumed. The last owner
  * removes only the matching owned directory (after users have stopped using it).

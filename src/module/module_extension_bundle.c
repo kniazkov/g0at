@@ -337,6 +337,14 @@ const char *goat_extension_lease_primary(const goat_extension_lease *lease) {
     return lease ? lease->bundle->primary : NULL;
 }
 
+const goat_module_container *goat_extension_lease_container(const goat_extension_lease *lease) {
+    return lease ? lease->bundle->container : NULL;
+}
+
+const goat_native_environment *goat_extension_lease_environment(const goat_extension_lease *lease) {
+    return lease ? &lease->bundle->environment : NULL;
+}
+
 goat_elf_status goat_linux_elf_qualify_lease(const goat_extension_lease *lease,
                                              goat_elf_graph *out,
                                              goat_elf_error *error) {
