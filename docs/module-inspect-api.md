@@ -282,3 +282,20 @@ the production utility. JSON is checked against the full report schema:
 ```sh
 ctest --test-dir build --output-on-failure -L inspect-probe-migration
 ```
+
+## Extension groups / Группы расширений (#1135)
+
+Text inspection shows the declared ABI and common function table (including
+optional signatures/effects), then every profile's target, minimum API revision,
+library and dependency records with exact names and hashes. JSON report v1
+already carries the same declarations in `modules[].metadata.extensions`;
+its schema is unchanged. The integrity verdict is separate from declarations:
+inspection never loads or executes extension libraries, even with native
+specialization probing enabled.
+
+Текстовый отчёт показывает ABI, общую таблицу функций (с сигнатурами и
+эффектами), требования каждого профиля, минимальную ревизию API, имена и
+хеши библиотеки и зависимостей. В JSON это `modules[].metadata.extensions`,
+схема отчёта не меняется. Проверка целостности отделена от объявлений:
+inspect не загружает и не исполняет расширения, даже при проверке нативных
+специализаций. [Пример и тест](module-format-v2/README.ru.md).

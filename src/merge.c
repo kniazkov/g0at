@@ -115,8 +115,10 @@ static bool interactive_input(void) {
 #endif
 }
 
-static yyjson_doc *
-merged_metadata(const yyjson_doc *base, const yyjson_doc *information, const yyjson_doc *native) {
+static yyjson_doc *merged_metadata(const yyjson_doc *base,
+                                   const yyjson_doc *information,
+                                   const yyjson_doc *native,
+                                   const yyjson_doc *extensions) {
     yyjson_mut_doc *doc = yyjson_doc_mut_copy((yyjson_doc *)base, NULL);
     if (!doc)
         return NULL;
@@ -137,6 +139,11 @@ merged_metadata(const yyjson_doc *base, const yyjson_doc *information, const yyj
     if (yyjson_arr_size(variants)) {
         yyjson_mut_val *copy = yyjson_val_mut_copy(doc, variants);
         ok = ok && copy && yyjson_mut_obj_add_val(doc, root, "native", copy);
+    }
+    if (extensions) {
+        yyjson_mut_obj_remove_str(root, "extensions");
+        yyjson_mut_val *copy = yyjson_val_mut_copy(doc, yyjson_doc_get_root(extensions));
+        ok = ok && copy && yyjson_mut_obj_add_val(doc, root, "extensions", copy);
     }
     yyjson_doc *out = ok ? yyjson_mut_doc_imut_copy(doc, NULL) : NULL;
     yyjson_mut_doc_free(doc);
@@ -217,6 +224,130 @@ static bool merge_resources(const goat_module_container *container,
     return true;
 }
 
+/* A profile is a single complete bundle, not a bag of interchangeable files.
+ * The common group declaration is already pinned by the verified mainHash.
+ * Retain each distinct profile exactly once, copying bytes only from its
+ * validated immutable snapshot. Writer normalization orders the final object. */
+typedef struct {
+    yyjson_doc *metadata;
+    module_writer_extension_t *parts;
+    size_t count, capacity;
+} extension_merge;
+
+static void clear_extensions(extension_merge *plan) {
+    for (size_t i = 0; i < plan->count; ++i)
+        free((void *)plan->parts[i].bytes.data);
+    free(plan->parts);
+    yyjson_doc_free(plan->metadata);
+}
+
+static bool
+copy_extension(extension_merge *plan, const goat_module_container *container, yyjson_val *file) {
+    yyjson_val *name = yyjson_obj_get(file, "name");
+    const char *path = yyjson_get_str(name);
+    size_t size = yyjson_get_len(name);
+    resource_buffer buffer = {0};
+    zip_status_t status =
+        goat_module_container_extension_visit(container,
+                                              (zip_view_t){(const uint8_t *)path, size},
+                                              append_resource,
+                                              &buffer);
+    if (status || buffer.failed || plan->count == plan->capacity) {
+        free(buffer.data);
+        fputs("goat-merge: extension copy failed: ", stderr);
+        quoted(stderr, path, size);
+        fputc('\n', stderr);
+        return false;
+    }
+    plan->parts[plan->count++] =
+        (module_writer_extension_t){path, size, {buffer.data, buffer.size}};
+    return true;
+}
+
+static bool merge_extensions(const goat_module_container *const *containers,
+                             size_t count,
+                             extension_merge *plan) {
+    const yyjson_doc *first = goat_module_container_metadata(containers[0]);
+    if (!yyjson_obj_get(yyjson_doc_get_root(first), "extensions"))
+        return true;
+    for (size_t i = 0; i < count; ++i) {
+        size_t files = goat_module_container_extension_count(containers[i]);
+        if (files > SIZE_MAX / sizeof(*plan->parts) - plan->capacity)
+            goto memory;
+        plan->capacity += files;
+    }
+    plan->parts = plan->capacity ? calloc(plan->capacity, sizeof(*plan->parts)) : NULL;
+    if (plan->capacity && !plan->parts)
+        goto memory;
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *groups = doc ? yyjson_mut_obj(doc) : NULL;
+    bool ok = false;
+    if (!groups)
+        goto finish;
+    yyjson_mut_doc_set_root(doc, groups);
+    for (size_t i = 0; i < count; ++i) {
+        const yyjson_doc *metadata = goat_module_container_metadata(containers[i]);
+        yyjson_val *source = yyjson_obj_get(yyjson_doc_get_root(metadata), "extensions");
+        yyjson_val *key, *group;
+        size_t j, n;
+        yyjson_obj_foreach(source, j, n, key, group) {
+            const char *group_name = yyjson_get_str(key);
+            yyjson_mut_val *merged = yyjson_mut_obj_get(groups, group_name);
+            if (!merged) {
+                merged = yyjson_val_mut_copy(doc, group);
+                yyjson_mut_val *empty = yyjson_mut_obj(doc);
+                if (!merged || !empty || !yyjson_mut_obj_add_val(doc, groups, group_name, merged))
+                    goto finish;
+                yyjson_mut_obj_remove_str(merged, "variants");
+                if (!yyjson_mut_obj_add_val(doc, merged, "variants", empty))
+                    goto finish;
+            }
+            yyjson_mut_val *variants = yyjson_mut_obj_get(merged, "variants");
+            yyjson_val *profile, *variant;
+            size_t k, m;
+            yyjson_obj_foreach(yyjson_obj_get(group, "variants"), k, m, profile, variant) {
+                const char *profile_name = yyjson_get_str(profile);
+                yyjson_mut_val *prior = yyjson_mut_obj_get(variants, profile_name);
+                yyjson_mut_val *copy = yyjson_val_mut_copy(doc, variant);
+                if (!copy)
+                    goto finish;
+                if (prior) {
+                    // The validator normalizes target and bundled file order;
+                    // structural equality ignores object key order, not fields.
+                    if (!yyjson_mut_equals(prior, copy)) {
+                        fputs("goat-merge: conflicting extension bundle for group ", stderr);
+                        quoted(stderr, group_name, yyjson_get_len(key));
+                        fputs(" profile ", stderr);
+                        quoted(stderr, profile_name, yyjson_get_len(profile));
+                        fputc('\n', stderr);
+                        goto finish;
+                    }
+                    continue;
+                }
+                if (!yyjson_mut_obj_add_val(doc, variants, profile_name, copy)
+                    || !copy_extension(plan, containers[i], yyjson_obj_get(variant, "library")))
+                    goto finish;
+                yyjson_val *bundled = yyjson_obj_get(variant, "bundledLibraries"), *file;
+                size_t l, files;
+                yyjson_arr_foreach(bundled, l, files, file) {
+                    if (!copy_extension(plan, containers[i], file))
+                        goto finish;
+                }
+            }
+        }
+    }
+    plan->metadata = yyjson_mut_doc_imut_copy(doc, NULL);
+    ok = plan->metadata != NULL;
+finish:
+    yyjson_mut_doc_free(doc);
+    if (!ok)
+        fputs("goat-merge: extension union failed.\n", stderr);
+    return ok;
+memory:
+    fputs("goat-merge: out of memory preparing extension union.\n", stderr);
+    return false;
+}
+
 static int merge_sources(const char *destination, const char **sources, size_t count) {
     int result = 1;
     validated_module_t **snapshots = calloc(count, sizeof(*snapshots));
@@ -224,6 +355,7 @@ static int merge_sources(const char *destination, const char **sources, size_t c
     const yyjson_doc **metadata = calloc(count, sizeof(*metadata));
     goat_information_merge *plan = NULL;
     goat_native_merge_result native = {0};
+    extension_merge extensions = {0};
     yyjson_doc *information = NULL, *output = NULL;
     module_writer_native_t *parts = NULL;
     module_writer_resource_t *resources = NULL;
@@ -252,10 +384,6 @@ static int merge_sources(const char *destination, const char **sources, size_t c
             goto done;
         containers[i] = validated_module_container(snapshots[i]);
         metadata[i] = goat_module_container_metadata(containers[i]);
-        if (yyjson_obj_get(yyjson_doc_get_root(metadata[i]), "extensions")) {
-            fputs("goat-merge: extension archive merging is not yet supported.\n", stderr);
-            goto done;
-        }
     }
     const char *hash =
         yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root((yyjson_doc *)metadata[0]), "mainHash"));
@@ -273,6 +401,8 @@ static int merge_sources(const char *destination, const char **sources, size_t c
         fprintf(stderr, "goat-merge: %s\n", goat_native_merge_status_string(native_error));
         goto done;
     }
+    if (!merge_extensions(containers, count, &extensions))
+        goto done;
     goat_information_merge_diagnostic diagnostic;
     goat_information_merge_error info_error =
         goat_information_merge_prepare(metadata, count, &plan, &diagnostic);
@@ -289,7 +419,7 @@ static int merge_sources(const char *destination, const char **sources, size_t c
         fputc('\n', stderr);
         goto done;
     }
-    output = merged_metadata(metadata[0], information, native.metadata);
+    output = merged_metadata(metadata[0], information, native.metadata, extensions.metadata);
     if (!output)
         goto memory;
     if (native.count) {
@@ -314,7 +444,9 @@ static int merge_sources(const char *destination, const char **sources, size_t c
                                    .native = parts,
                                    .native_count = native.count,
                                    .resources = resources,
-                                   .resource_count = resource_count};
+                                   .resource_count = resource_count,
+                                   .extensions = extensions.parts,
+                                   .extension_count = extensions.count};
     if (module_write_file(destination, &input, NULL, &write_error)) {
         fprintf(stderr,
                 "goat-merge: publication failed (writer %d, JSON %d, ZIP %d).\n",
@@ -352,6 +484,7 @@ done:
     yyjson_doc_free(information);
     goat_information_merge_free(plan);
     goat_native_merge_clear(&native);
+    clear_extensions(&extensions);
     if (snapshots)
         for (size_t i = 0; i < count; ++i)
             free_validated_module(snapshots[i]);

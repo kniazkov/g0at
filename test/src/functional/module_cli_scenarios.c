@@ -1272,8 +1272,11 @@ static const char *repack_resources(suite_t *s,
     return put(r, path(s, output), (bytes_t){result, size});
 }
 
-static scenario_command_result_t
-sibling_tool(suite_t *s, const char *tool, const char *const *tail, bool fail) {
+static scenario_command_result_t sibling_tool_env(suite_t *s,
+                                                  const char *tool,
+                                                  const char *const *tail,
+                                                  bool fail,
+                                                  const char *const *env) {
     scenario_run_t *r = s->r;
     const char *slash = strrchr(s->c->goat, '/');
 #ifdef _WIN32
@@ -1293,11 +1296,16 @@ sibling_tool(suite_t *s, const char *tool, const char *const *tail, bool fail) {
     child_options_t options = {.executable = exe,
                                .arguments = args,
                                .working_directory = s->cwd,
-                               .environment = environment(r, NULL),
+                               .environment = environment(r, env),
                                .empty_stdin = true};
     scenario_command_result_t result = scenario_command_capture(r, &options);
     REQUIRE(fail ? result.exit_code == 1 : result.exit_code == 0);
     return result;
+}
+
+static scenario_command_result_t
+sibling_tool(suite_t *s, const char *tool, const char *const *tail, bool fail) {
+    return sibling_tool_env(s, tool, tail, fail, NULL);
 }
 
 static void
@@ -1816,6 +1824,231 @@ static void extensions(suite_t *s) {
           member(r, altered.zip, "bytecode.bin"),
           member(r, packed.zip, "bytecode.bin"));
 
+    // Independently built host and two cross-profile bundles share one main
+    // identity. The original source naming and library load names are retained.
+    const char *third_profile =
+        !strcmp(profile, "linux-x86_64-gnu") ? "linux-aarch64-gnu" : "linux-x86_64-gnu";
+    const char *third_name = "libjournal-third.so.3";
+    const char *third_path = string(r, "extensions/journal/%s/%s", third_profile, third_name);
+    const char *third_variant =
+        string(r,
+               "\"%s\":{\"library\":\"foreign/%s\",\"bundledLibraries\":[],\"minApiRevision\":3}",
+               third_profile,
+               third_name);
+    const char *foreign_only = put(r, path(s, "foreign-only.gbin"), subset.zip);
+    const char *conflicting = put(r, path(s, "conflicting.gbin"), changed.zip);
+    const char *effects_conflict = put(r, path(s, "effects-conflict.gbin"), altered.zip);
+    text_file(r, first.descriptor, string(r, desc, functions, host));
+    build(s, first, NULL, "off", false, env);
+    archive_t host_only = archive(r, first.binary);
+    REQUIRE(!strcmp(main_hash, field(r, host_only.metadata, "mainHash")));
+    const char *host_archive = put(r, path(s, "host-only.gbin"), host_only.zip);
+    put(r, language_join(r, second.dir, string(r, "foreign/%s", third_name)), foreign_bytes);
+    text_file(r, second.descriptor, string(r, desc, functions, third_variant));
+    build(s, second, NULL, "off", false, env);
+    const char *third_archive = put(r, path(s, "third-only.gbin"), read_bytes(r, second.binary));
+    const char *inputs[] = {host_archive, foreign_only, third_archive};
+    const unsigned orders[][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    const char *merge_output = path(s, "extension-merge.gbin");
+    bytes_t merged_bytes = {0};
+    for (size_t i = 0; i < 6; ++i) {
+        sibling_tool_env(
+            s,
+            "goat-merge",
+            ARGS(merge_output, inputs[orders[i][0]], inputs[orders[i][1]], inputs[orders[i][2]]),
+            false,
+            env);
+        bytes_t bytes = read_bytes(r, merge_output);
+        if (i)
+            equal(r, "all input permutations produce identical archive", merged_bytes, bytes);
+        else
+            merged_bytes = bytes;
+    }
+    const char *duplicate = put(r, path(s, "host-repeat.gbin"), host_only.zip);
+    sibling_tool_env(s,
+                     "goat-merge",
+                     ARGS(merge_output, host_archive, foreign_only, duplicate, third_archive),
+                     false,
+                     env);
+    equal(r, "repeated bundle deduplicated", merged_bytes, read_bytes(r, merge_output));
+    archive_t unioned = archive(r, merge_output);
+    REQUIRE(!strcmp(main_hash, field(r, unioned.metadata, "mainHash")));
+    equal(r,
+          "common bytecode preserved",
+          member(r, packed.zip, "bytecode.bin"),
+          member(r, unioned.zip, "bytecode.bin"));
+    equal(r,
+          "shared resource preserved once",
+          (bytes_t){"resource", 8},
+          member(r, unioned.zip, "resources/title"));
+    yyjson_val *group = yyjson_obj_get(yyjson_obj_get(unioned.metadata, "extensions"), "journal");
+    yyjson_val *all_profiles = yyjson_obj_get(group, "variants");
+    REQUIRE(yyjson_obj_size(all_profiles) == 3);
+    REQUIRE(yyjson_obj_size(yyjson_obj_get(group, "functions")) == 1);
+    REQUIRE(yyjson_equals(
+        yyjson_obj_get(group, "functions"),
+        yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(packed.metadata, "extensions"), "journal"),
+                       "functions")));
+    const char *profiles[] = {profile, foreign, third_profile};
+    const char *paths[] = {host_path, foreign_path, third_path};
+    bytes_t expected[] = {sdk, foreign_bytes, foreign_bytes};
+    for (size_t i = 0; i < 3; ++i) {
+        yyjson_val *v = yyjson_obj_get(all_profiles, profiles[i]);
+        REQUIRE(yyjson_get_uint(yyjson_obj_get(v, "minApiRevision")) == (i == 2 ? 3 : 1));
+        extension_file(r, unioned, yyjson_obj_get(v, "library"), paths[i], expected[i]);
+    }
+    extension_file(
+        r,
+        unioned,
+        yyjson_arr_get(yyjson_obj_get(yyjson_obj_get(all_profiles, profile), "bundledLibraries"),
+                       0),
+        dep_path,
+        sdk);
+    REQUIRE(format_zip_inspect(unioned.zip.data,
+                               unioned.zip.size,
+                               SIZE_MAX,
+                               &info,
+                               error,
+                               sizeof(error)));
+    REQUIRE(info.count == 7);
+    scenario_command_result_t report =
+        sibling_tool_env(s, "goat-inspect", ARGS(merge_output), false, env);
+    REQUIRE(contains((bytes_t){report.out, report.out_size}, "Extensions (declared, not loaded):"));
+    REQUIRE(contains((bytes_t){report.out, report.out_size}, "goat_journal_count_v1"));
+    for (size_t i = 0; i < 3; ++i) {
+        REQUIRE(contains((bytes_t){report.out, report.out_size}, profiles[i]));
+        REQUIRE(contains((bytes_t){report.out, report.out_size}, paths[i]));
+        REQUIRE(contains((bytes_t){report.out, report.out_size},
+                         field(r,
+                               yyjson_obj_get(yyjson_obj_get(all_profiles, profiles[i]), "library"),
+                               "hash")));
+    }
+    report = sibling_tool_env(s, "goat-inspect", ARGS("--json", merge_output), false, env);
+    yyjson_doc *json = yyjson_read(report.out, report.out_size, 0);
+    REQUIRE(json);
+    scenario_defer(r, free_doc, json);
+    yyjson_val *reported = yyjson_obj_get(
+        yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(yyjson_doc_get_root(json), "modules"), 0),
+                       "metadata"),
+        "extensions");
+    REQUIRE(yyjson_equals(reported, yyjson_obj_get(unioned.metadata, "extensions")));
+    REQUIRE(!exists(r, sentinel));
+    // The dependent's existing pin accepts enriched platform sets; no Goat
+    // initializer runs, even when the main host library is a real SDK stub.
+    put(r, first.binary, merged_bytes);
+    report = sibling_tool_env(s,
+                              "goat-inspect",
+                              ARGS("--json", consumer_archive, "--module-dir", modules),
+                              false,
+                              env);
+    REQUIRE(!contains((bytes_t){report.out, report.out_size}, "MUST NOT RUN"));
+    REQUIRE(!exists(r, sentinel));
+    // Distinct bytes and/or minimum revision for one profile are a conflict,
+    // whereas changing any common declaration is a mainHash mismatch.
+    for (size_t i = 0; i < 2; ++i) {
+        rejected = sibling_tool_env(s,
+                                    "goat-merge",
+                                    i ? ARGS(merge_output, conflicting, foreign_only)
+                                      : ARGS(merge_output, foreign_only, conflicting),
+                                    true,
+                                    env);
+        REQUIRE(
+            contains((bytes_t){rejected.err, rejected.err_size}, "conflicting extension bundle"));
+        equal(r, "conflict preserves destination", merged_bytes, read_bytes(r, merge_output));
+    }
+    reject_resource_merge(s, merge_output, host_archive, effects_conflict);
+    // Test the same profile/revision with only different binary bytes.
+    text_file(r, second.descriptor, string(r, desc, functions, other));
+    build(s, second, NULL, "off", false, env);
+    rejected = sibling_tool_env(s,
+                                "goat-merge",
+                                ARGS(merge_output, foreign_only, second.binary),
+                                true,
+                                env);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size}, "conflicting extension bundle"));
+    equal(r, "different files preserve destination", merged_bytes, read_bytes(r, merge_output));
+    // Same file set and bytes, but a different minimum API revision still
+    // conflicts for this single profile key.
+    put(r, changed_file, foreign_bytes);
+    text_file(r, second.descriptor, string(r, desc, functions, revision));
+    build(s, second, NULL, "off", false, env);
+    rejected = sibling_tool_env(s,
+                                "goat-merge",
+                                ARGS(merge_output, foreign_only, second.binary),
+                                true,
+                                env);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size}, "conflicting extension bundle"));
+    equal(r, "different revision preserves destination", merged_bytes, read_bytes(r, merge_output));
+    const char *different_signature =
+        "\"functions\":{\"count\":{\"symbol\":\"goat_journal_count_v1\",\"arguments\":[],"
+        "\"returns\":\"Real\",\"effects\":[\"readState\"]}}";
+    text_file(r, second.descriptor, string(r, desc, different_signature, other));
+    build(s, second, NULL, "off", false, env);
+    reject_resource_merge(s, merge_output, host_archive, second.binary);
+    text_file(r, second.descriptor, string(r, desc, functions, other));
+    text_file(r, language_join(r, second.dir, "assets/title"), "different resource");
+    build(s, second, NULL, "off", false, env);
+    reject_resource_merge(s, merge_output, first.binary, second.binary);
+    // A malformed source must be validated before its payload can be copied.
+    rejected =
+        sibling_tool_env(s, "goat-merge", ARGS(merge_output, host_archive, foreign_bad), true, env);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size}, "validation failed"));
+    equal(r, "corruption preserves destination", merged_bytes, read_bytes(r, merge_output));
+
+    // A changed bundled dependency with the same main library and profile is
+    // also a bundle conflict; no partial combination of files is allowed.
+    const char *host_dep = language_join(r, first.dir, string(r, "dep/%s", dep_name));
+    text_file(r, host_dep, "changed dependency");
+    text_file(r, first.descriptor, string(r, desc, functions, host));
+    build(s, first, NULL, "off", false, env);
+    rejected = sibling_tool_env(s,
+                                "goat-merge",
+                                ARGS(merge_output, host_archive, first.binary),
+                                true,
+                                env);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size}, "conflicting extension bundle"));
+    equal(r,
+          "different dependency preserves destination",
+          merged_bytes,
+          read_bytes(r, merge_output));
+    put(r, host_dep, sdk);
+
+    // The namespace is group/profile: a second group may reuse exactly the
+    // same load names/profile without aliasing the first group's files.
+    const char *two_groups =
+        "{\"formatVersion\":2,\"name\":\"journal\",\"version\":\"1\",\"main\":\"main.goat\","
+        "\"resources\":\"assets\",\"extensions\":{\"journal\":{\"abi\":\"goat.extension.v1\",%s,"
+        "\"variants\":{%s}},"
+        "\"extra\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"write\":\"goat_journal_write_"
+        "v1\"},\"variants\":{%s}}}}";
+    text_file(r, language_join(r, second.dir, "assets/title"), "resource");
+    text_file(r, first.descriptor, string(r, two_groups, functions, host, host));
+    text_file(r, second.descriptor, string(r, two_groups, functions, other, other));
+    build(s, first, NULL, "off", false, env);
+    build(s, second, NULL, "off", false, env);
+    const char *group_union = path(s, "two-groups.gbin"),
+               *group_reverse = path(s, "two-groups-reverse.gbin");
+    sibling_tool_env(s, "goat-merge", ARGS(group_union, first.binary, second.binary), false, env);
+    sibling_tool_env(s, "goat-merge", ARGS(group_reverse, second.binary, first.binary), false, env);
+    equal(r,
+          "group union order independent",
+          read_bytes(r, group_union),
+          read_bytes(r, group_reverse));
+    archive_t groups = archive(r, group_union);
+    yyjson_val *group_map = yyjson_obj_get(groups.metadata, "extensions");
+    REQUIRE(yyjson_obj_size(group_map) == 2);
+    REQUIRE(yyjson_obj_size(yyjson_obj_get(yyjson_obj_get(group_map, "journal"), "variants")) == 2);
+    REQUIRE(yyjson_obj_size(yyjson_obj_get(yyjson_obj_get(group_map, "extra"), "variants")) == 2);
+    equal(r,
+          "second group has its own payload",
+          sdk,
+          member(r, groups.zip, string(r, "extensions/extra/%s/%s", profile, host_name)));
+    sibling_tool_env(s, "goat-inspect", ARGS(group_union), false, env);
+    // Restore original inputs for the independent packaging negative vectors.
+    put(r, first.binary, packed.zip);
+    text_file(r, first.descriptor, string(r, desc, functions, string(r, "%s,%s", host, other)));
+    REQUIRE(!exists(r, sentinel));
+
     // Native specialization coexists but remains separate from extension paths.
     invoke(s,
            ARGS("build", first.descriptor, "--native", "required", "--cc", s->c->cc),
@@ -1827,6 +2060,19 @@ static void extensions(suite_t *s) {
     REQUIRE(!strcmp(main_hash, field(r, native.metadata, "mainHash")));
     REQUIRE(yyjson_arr_size(yyjson_obj_get(native.metadata, "native")) == 1);
     equal(r, "native specialization preserves extension", sdk, member(r, native.zip, host_path));
+    // The existing specialization is merged independently from the extension
+    // profile map. The union also keeps the shared resource unchanged.
+    const char *mixed = path(s, "extension-native-union.gbin");
+    sibling_tool_env(s, "goat-merge", ARGS(mixed, first.binary, merge_output), false, env);
+    archive_t mixed_union = archive(r, mixed);
+    REQUIRE(yyjson_arr_size(yyjson_obj_get(mixed_union.metadata, "native")) == 1);
+    REQUIRE(yyjson_equals(yyjson_obj_get(mixed_union.metadata, "extensions"),
+                          yyjson_obj_get(unioned.metadata, "extensions")));
+    equal(r,
+          "native merge keeps ordinary resource",
+          (bytes_t){"resource", 8},
+          member(r, mixed_union.zip, "resources/title"));
+    sibling_tool_env(s, "goat-inspect", ARGS(mixed), false, env);
     REQUIRE(!exists(r, sentinel));
     // Negative paths and oversize input never replace a prior valid archive.
     bytes_t old = native.zip;
@@ -1877,15 +2123,6 @@ static void extensions(suite_t *s) {
     build(s, first, NULL, "off", true, env);
     equal(r, "oversize sparse dependency rejected", old, read_bytes(r, first.binary));
 #endif
-    // Extension merges are deliberately refused (no data loss before #1135).
-    const char *merge_output = text_file(r, path(s, "extension-merge.gbin"), "old");
-    rejected = sibling_tool(s, "goat-merge", ARGS(merge_output, first.binary, second.binary), true);
-    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "extension archive merging is not yet supported"));
-    equal(r,
-          "merge refusal preserves destination",
-          (bytes_t){"old", 3},
-          read_bytes(r, merge_output));
     REQUIRE(!exists(r, sentinel));
     (void)changed_file;
 }
