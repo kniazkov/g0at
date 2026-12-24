@@ -20,7 +20,8 @@ static bool same_signature(const function_summary_t *a, const function_summary_t
         return false;
     for (size_t i = 0; i < a->parameter_count; i++) {
         if (!a->parameter_types || !b->parameter_types || !a->parameter_types[i]
-            || !b->parameter_types[i] || a->parameter_types[i]->type != b->parameter_types[i]->type)
+            || !b->parameter_types[i]
+            || !c_same_result(a->parameter_types[i], b->parameter_types[i]))
             return false;
     }
     return true;
@@ -139,12 +140,11 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
             generate_c_code_from_node(get_node_child(node, i + 1), context);
         c_value_type_t formal =
             i < parameters ? c_generation_parameter_type(&target, i) : argument.type;
-        bool widen = formal == C_VALUE_NUMERIC
-                     && (argument.type == C_VALUE_INT64 || argument.type == C_VALUE_DOUBLE);
         success = argument.success;
         if (success
-            && (!c_type_name(argument.type) || c_is_nullable(argument.type)
-                || (!widen && argument.type != formal))) {
+            && (!c_argument_accepts(formal, argument.type)
+                || (i >= parameters
+                    && (c_is_nullable(argument.type) || argument.type == C_VALUE_NULL)))) {
             success = fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
         }
         if (success) {
@@ -166,7 +166,7 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
             if (count) {
                 bool tagged = false;
                 for (size_t i = 0; i < count; i++)
-                    tagged |= actuals[i] == C_VALUE_NUMERIC;
+                    tagged |= actuals[i] == C_VALUE_NUMERIC || c_is_nullable(actuals[i]);
                 if (tagged)
                     add_source(prelude,
                                0,
@@ -177,6 +177,30 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
                     add_source(prelude, 0, U"const goat_native_value_v2_t %s[] = {", vector.data);
                 for (size_t i = 0; i < count; i++) {
                     c_value_type_t argument_type = actuals[i];
+                    if (c_is_nullable(argument_type)) {
+                        if (argument_type == C_VALUE_NULLABLE_STRING) {
+                            string_value_t view =
+                                format_string(U"g_view%zu", context->temporary_count++);
+                            add_source(prelude, 0, U"goat_native_string_view_v2_t %s;", view.data);
+                            add_source(prelude,
+                                       0,
+                                       U"%s[%zu] = g_nullable_string_box(%s, &%s);",
+                                       vector.data,
+                                       i,
+                                       arguments[i].data,
+                                       view.data);
+                            FREE_STRING(view);
+                        } else {
+                            add_source(prelude,
+                                       0,
+                                       U"%s[%zu] = g_nullable_%s_box(%s);",
+                                       vector.data,
+                                       i,
+                                       c_nullable_suffix(argument_type),
+                                       arguments[i].data);
+                        }
+                        continue;
+                    }
                     if (argument_type == C_VALUE_NUMERIC) {
                         add_source(prelude,
                                    0,

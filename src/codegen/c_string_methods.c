@@ -103,7 +103,7 @@ bool c_string_method_supported(const node_t *site,
         return false;
     for (size_t i = 0; i < count; i++) {
         c_value_type_t type = c_expression_type(context, replacement_original(argument(site, i)));
-        if (!c_type_name(type))
+        if (!c_type_name(type) || c_is_nullable(type))
             return false;
         if (!i && type != C_VALUE_STRING)
             return false;

@@ -48,7 +48,7 @@ static bool prepare(const node_t *node,
         || node->vtbl->type == NODE_CONSTANT_DECLARATOR) {
         const node_t *initial = get_node_child(node, 0);
         c_value_type_t type = c_generation_expression_type(context, initial);
-        if (!initial || !c_type_name(type) || find_binding(context, node))
+        if (!initial || !c_type_name(type) || c_is_nullable(type) || find_binding(context, node))
             return fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
         string_value_t name = format_string(U"g_l%zu", context->local_count++);
         c_generation_binding_t *binding = ALLOC(sizeof(*binding));
@@ -150,7 +150,7 @@ c_generated_expression_t c_store_local(const node_t *node,
     }
     if (!right.success)
         return right;
-    if (right.type != binding->type
+    if (c_is_nullable(binding->type) || right.type != binding->type
         || c_generation_expression_type(context, node) != binding->type) {
         destroy_c_expression(&right);
         fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);

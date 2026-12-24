@@ -241,4 +241,96 @@ static inline goat_native_value_v2_t g_numeric_box(native_numeric_t value) {
                                         .value.integer = value.value.integer};
     return (goat_native_value_v2_t){.type = GOAT_NATIVE_F64, .value.real = value.value.real};
 }
+
+/** @brief Box/unbox a validated concrete slot without reading the absent payload. */
+static inline native_nullable_integer_t g_nullable_integer_unbox(goat_native_value_v2_t slot) {
+    if (slot.type == GOAT_NATIVE_NULL)
+        return (native_nullable_integer_t){.has_value = false};
+    return (native_nullable_integer_t){.has_value = true, .value = slot.value.integer};
+}
+
+static inline goat_native_value_v2_t g_nullable_integer_box(native_nullable_integer_t value) {
+    if (!value.has_value)
+        return (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_I64, .value.integer = value.value};
+}
+
+static inline native_nullable_real_t g_nullable_real_unbox(goat_native_value_v2_t slot) {
+    if (slot.type == GOAT_NATIVE_NULL)
+        return (native_nullable_real_t){.has_value = false};
+    return (native_nullable_real_t){.has_value = true, .value = slot.value.real};
+}
+
+static inline goat_native_value_v2_t g_nullable_real_box(native_nullable_real_t value) {
+    if (!value.has_value)
+        return (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_F64, .value.real = value.value};
+}
+
+static inline native_nullable_bool_t g_nullable_bool_unbox(goat_native_value_v2_t slot) {
+    if (slot.type == GOAT_NATIVE_NULL)
+        return (native_nullable_bool_t){.has_value = false};
+    return (native_nullable_bool_t){.has_value = true, .value = slot.value.boolean};
+}
+
+static inline goat_native_value_v2_t g_nullable_bool_box(native_nullable_bool_t value) {
+    if (!value.has_value)
+        return (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_BOOL, .value.boolean = value.value};
+}
+
+static inline native_nullable_char_t g_nullable_char_unbox(goat_native_value_v2_t slot) {
+    if (slot.type == GOAT_NATIVE_NULL)
+        return (native_nullable_char_t){.has_value = false};
+    return (native_nullable_char_t){.has_value = true, .value = slot.value.character};
+}
+
+static inline goat_native_value_v2_t g_nullable_char_box(native_nullable_char_t value) {
+    if (!value.has_value)
+        return (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_CHAR, .value.character = value.value};
+}
+
+static inline native_nullable_numeric_t g_nullable_numeric_unbox(goat_native_value_v2_t slot) {
+    if (slot.type == GOAT_NATIVE_NULL)
+        return (native_nullable_numeric_t){.has_value = false};
+    return (native_nullable_numeric_t){.has_value = true,
+                                       .value = slot.type == GOAT_NATIVE_I64
+                                                    ? g_numeric_integer(slot.value.integer)
+                                                    : g_numeric_real(slot.value.real)};
+}
+
+static inline goat_native_value_v2_t g_nullable_numeric_box(native_nullable_numeric_t value) {
+    if (!value.has_value)
+        return (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};
+    return g_numeric_box(value.value);
+}
+
+static inline native_nullable_numeric_t
+g_nullable_numeric_from_integer(native_nullable_integer_t value) {
+    if (!value.has_value)
+        return (native_nullable_numeric_t){.has_value = false};
+    return (native_nullable_numeric_t){.has_value = true, .value = g_numeric_integer(value.value)};
+}
+
+static inline native_nullable_numeric_t g_nullable_numeric_from_real(native_nullable_real_t value) {
+    if (!value.has_value)
+        return (native_nullable_numeric_t){.has_value = false};
+    return (native_nullable_numeric_t){.has_value = true, .value = g_numeric_real(value.value)};
+}
+
+static inline native_nullable_string_t g_nullable_string_unbox(goat_native_value_v2_t slot) {
+    if (slot.type == GOAT_NATIVE_NULL)
+        return (native_nullable_string_t){.has_value = false};
+    return g_nullable_string(*slot.value.string);
+}
+
+/** @brief The caller supplies storage for a present view; no pointer is required for null. */
+static inline goat_native_value_v2_t g_nullable_string_box(native_nullable_string_t value,
+                                                           goat_native_string_view_v2_t *view) {
+    if (!value.has_value)
+        return (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};
+    *view = (goat_native_string_view_v2_t){.data = value.value.data, .length = value.value.length};
+    return (goat_native_value_v2_t){.type = GOAT_NATIVE_STRING, .value.string = view};
+}
 #endif

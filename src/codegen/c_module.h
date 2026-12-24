@@ -24,6 +24,7 @@ struct c_module_function_t {
     c_module_dependency_t *dependencies;
     c_generation_callee_t *callees;
     bool available;
+    bool export_forbidden; /**< A pre-existing concrete module forward guard takes priority. */
 };
 
 /** @brief Arena-owned inventory borrowing AST and summaries; rebuild after reanalysis. */
@@ -31,6 +32,9 @@ typedef struct c_module_t {
     c_module_function_t *head, *tail;
     size_t count, available_count;
 } c_module_t;
+
+/** @brief Whether two typed guards for the same function have a common concrete-slot witness. */
+bool c_module_signatures_overlap(const function_summary_t *a, const function_summary_t *b);
 
 /** @brief Inventories original syntax in preorder and signatures in numeric-type order. */
 c_module_t *create_c_module(arena_t *arena, const node_t *root);

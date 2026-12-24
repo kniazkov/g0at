@@ -71,6 +71,29 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
         add_source(builder, 1, U"if (count < %zu) return GOAT_NATIVE_TYPE_MISMATCH;", count);
         for (size_t i = 0; i < count; i++) {
             add_source(builder, 1, U"if (args[%zu].reserved) return GOAT_NATIVE_BAD_REQUEST;", i);
+            c_value_type_t formal = c_generation_parameter_type(&context, i);
+            if (c_is_nullable(formal)) {
+                add_source(builder,
+                           1,
+                           U"if (!goat_native_contract_accepts(%s, args[%zu].type)) return "
+                           U"GOAT_NATIVE_TYPE_MISMATCH;",
+                           type_tag(formal),
+                           i);
+                add_source(
+                    builder,
+                    1,
+                    U"if (!goat_native_value_valid(&args[%zu])) return GOAT_NATIVE_BAD_REQUEST;",
+                    i);
+                if (formal == C_VALUE_NULLABLE_STRING)
+                    add_source(builder,
+                               1,
+                               U"if (args[%zu].type == GOAT_NATIVE_STRING && "
+                               U"args[%zu].value.string->length > GOAT_NATIVE_STRING_MAX) return "
+                               U"GOAT_NATIVE_BAD_REQUEST;",
+                               i,
+                               i);
+                continue;
+            }
             add_source(builder,
                        1,
                        U"if (args[%zu].type != %s) return GOAT_NATIVE_TYPE_MISMATCH;",
@@ -131,11 +154,14 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
     append_string(&call, U"(g_context, count, args");
     for (size_t i = 0; i < count; i++) {
         append_string(&call, U", ");
+        c_value_type_t param = c_generation_parameter_type(&context, i);
         string_value_t argument =
-            format_string(U"%sargs[%zu].value.%s",
-                          c_generation_parameter_type(&context, i) == C_VALUE_STRING ? U"*" : U"",
-                          i,
-                          value_field(c_generation_parameter_type(&context, i)));
+            c_is_nullable(param)
+                ? format_string(U"g_nullable_%s_unbox(args[%zu])", c_nullable_suffix(param), i)
+                : format_string(U"%sargs[%zu].value.%s",
+                                param == C_VALUE_STRING ? U"*" : U"",
+                                i,
+                                value_field(param));
         append_string_value(&call, argument);
         FREE_STRING(argument);
     }
@@ -150,32 +176,20 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
     add_static_source(builder, 1, U"g_guard = previous;");
     add_static_source(builder, 1, U"if (status != GOAT_NATIVE_OK) return status;");
     if (c_is_nullable(result_type)) {
-        /* Check the active arm only after the generated body has succeeded. */
-        add_static_source(builder, 1, U"if (!output.has_value) {");
-        add_static_source(builder,
-                          2,
-                          U"value = (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};");
-        add_static_source(builder, 1, U"} else {");
-        c_value_type_t payload = c_nullable_payload(result_type);
-        if (payload == C_VALUE_NUMERIC) {
-            add_static_source(builder, 2, U"value = g_numeric_box(output.value);");
+        /* Status has been checked above before reading even the discriminant. */
+        if (result_type == C_VALUE_NULLABLE_STRING) {
+            add_static_source(builder,
+                              1,
+                              U"goat_native_string_view_v2_t *string_result = "
+                              U"output.has_value ? goat_native_allocate(g_context, "
+                              U"sizeof(*string_result)) : NULL;");
+            add_static_source(builder, 1, U"value = g_nullable_string_box(output, string_result);");
         } else {
-            add_source(builder, 2, U"value.type = %s;", type_tag(payload));
-            if (payload == C_VALUE_STRING) {
-                add_static_source(builder,
-                                  2,
-                                  U"goat_native_string_view_v2_t *string_result = "
-                                  U"goat_native_allocate(g_context, sizeof(*string_result));");
-                add_static_source(builder,
-                                  2,
-                                  U"*string_result = (goat_native_string_view_v2_t){"
-                                  U".data = output.value.data, .length = output.value.length};");
-                add_static_source(builder, 2, U"value.value.string = string_result;");
-            } else {
-                add_source(builder, 2, U"value.value.%s = output.value;", value_field(payload));
-            }
+            add_source(builder,
+                       1,
+                       U"value = g_nullable_%s_box(output);",
+                       c_nullable_suffix(result_type));
         }
-        add_static_source(builder, 1, U"}");
     } else if (result_type == C_VALUE_STRING) {
         add_static_source(builder,
                           1,
@@ -195,7 +209,7 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
 
 void c_emit_native_module(source_builder_t *builder,
                           const c_module_t *module,
-                          const c_generation_result_t *results,
+                          const bool *exported,
                           size_t count) {
     add_static_source(builder, 0, U"");
     if (count) {
@@ -203,11 +217,9 @@ void c_emit_native_module(source_builder_t *builder,
                           0,
                           U"static const goat_native_entry_v2_t g_native_entries[] = {");
         for (const c_module_function_t *entry = module->head; entry; entry = entry->next) {
-            if (results[entry->id].status != C_GENERATION_OK)
+            if (!exported[entry->id])
                 continue;
             c_generation_context_t context = {.summary = entry->summary};
-            if (!c_has_only_concrete_parameters(&context))
-                continue;
             string_value_t parameters = entry->summary->parameter_count
                                             ? format_string(U"g_params_%zu", entry->id)
                                             : STATIC_STRING(U"0");

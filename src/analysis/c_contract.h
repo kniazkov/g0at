@@ -44,6 +44,9 @@ static inline c_value_type_t classify_c_result_type(lattice_type_t type) {
     return type == LATTICE_NULL ? C_VALUE_NULL : classify_c_value_type(type);
 }
 
+/** @brief Parameter classifier uses the complete scalar domain, excluding pure null. */
+c_value_type_t classify_c_parameter(const lattice_element_t *value);
+
 /** @brief Classifies a result using the complete abstract value, including nullable payload. */
 c_value_type_t classify_c_result(const lattice_element_t *value);
 
@@ -63,13 +66,21 @@ static inline bool c_is_nullable(c_value_type_t type) {
 /** @brief The result can accept this proved expression without discarding its language type. */
 bool c_result_accepts(c_value_type_t result, c_value_type_t expression);
 
+/** @brief Typed argument conversions preserve null and the integer/real tag. */
+bool c_argument_accepts(c_value_type_t formal, c_value_type_t actual);
+
 /** @brief Only concrete scalar types carry data in typed native calls. */
 static inline bool c_has_payload(c_value_type_t type) {
     return type == C_VALUE_BOOL || type == C_VALUE_CHAR || type == C_VALUE_INT64
            || type == C_VALUE_DOUBLE || type == C_VALUE_STRING;
 }
 
-/** @brief Null is supported only as a result. */
+/** @brief A parameter has typed storage, including a nullable scalar wrapper. */
+static inline bool c_parameter_supported(c_value_type_t type) {
+    return c_has_payload(type) || type == C_VALUE_NUMERIC || c_is_nullable(type);
+}
+
+/** @brief Null without a wrapper is still supported only as a result. */
 static inline bool c_result_supported(c_value_type_t type) {
     return type == C_VALUE_NULL || type == C_VALUE_NUMERIC || c_has_payload(type)
            || c_is_nullable(type);

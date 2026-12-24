@@ -95,6 +95,7 @@ static test_description_t test_list[] = {
     {"C control flow rejections", test_c_control_rejections},
     {"C local storage rejections", test_c_local_rejections},
     {"C static call rejections", test_c_call_rejections},
+    {"nullable export selection ignores observation order", test_nullable_export_order},
     {"C recursive bindings", test_c_recursive_bindings},
     {"C module identity", test_c_module_identity},
     {"C module output", test_c_module_output},

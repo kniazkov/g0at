@@ -86,6 +86,18 @@ static bool discardable(const node_t *node, const c_expression_context_t *contex
     return true;
 }
 
+static const node_t *outer_parentheses(const node_t *node) {
+    while (node->parent && node->parent->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        node = node->parent;
+    return node;
+}
+
+bool c_expression_is_argument(const node_t *node) {
+    node = outer_parentheses(node);
+    return node->parent && node->parent->vtbl->type == NODE_FUNCTION_CALL
+           && get_node_child(node->parent, 0) != node;
+}
+
 void record_c_expression(c_expression_context_t *context,
                          const node_t *node,
                          const lattice_element_t *value) {
@@ -94,15 +106,17 @@ void record_c_expression(c_expression_context_t *context,
     c_value_type_t type = C_VALUE_UNKNOWN;
     if (!node_may_dispatch_operator(node, context) && node->vtbl->can_generate_c_code
         && node->vtbl->can_generate_c_code(node, value, context)) {
-        /* Only a discarded or directly returned call may carry a nullable wrapper.
-           All other expression contexts retain the scalar-only classifier until their
-           storage, truth and operand semantics are explicitly implemented. */
-        const node_t *parent = node->parent;
-        type = node->vtbl->type == NODE_FUNCTION_CALL && parent
-                       && (parent->vtbl->type == NODE_RETURN
-                           || parent->vtbl->type == NODE_STATEMENT_EXPRESSION)
-                   ? classify_c_result(value)
-                   : classify_c_value_type(value->type);
+        /* Only direct argument/return/discard forwarding may carry a wrapper.
+           Do not admit mutable storage, truth conversion, or arbitrary operators. */
+        const node_t *parent = outer_parentheses(node)->parent;
+        bool forwarding = c_expression_is_argument(node)
+                          || (parent
+                              && (parent->vtbl->type == NODE_RETURN
+                                  || parent->vtbl->type == NODE_STATEMENT_EXPRESSION));
+        bool simple = node->vtbl->type == NODE_FUNCTION_CALL || node->vtbl->type == NODE_VARIABLE
+                      || node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED
+                      || node->vtbl->type == NODE_NULL;
+        type = forwarding && simple ? classify_c_result(value) : classify_c_value_type(value->type);
         if (value->type == LATTICE_TRUE || value->type == LATTICE_FALSE
             || value->type == LATTICE_BOOLEAN)
             type = C_VALUE_BOOL;

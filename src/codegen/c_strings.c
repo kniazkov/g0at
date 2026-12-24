@@ -58,7 +58,7 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
     c_value_type_t type = C_VALUE_UNKNOWN;
     for (size_t i = 1; i < get_node_child_count(node); i++) {
         c_generated_expression_t arg = generate_c_code_from_node(get_node_child(node, i), context);
-        if (!arg.success || !c_type_name(arg.type)) {
+        if (!arg.success || !c_type_name(arg.type) || c_is_nullable(arg.type)) {
             destroy_c_expression(&arg);
             FREE_STRING(first);
             destroy_source_builder(prelude);

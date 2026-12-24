@@ -1,0 +1,6 @@
+var k=input()=="x";
+const f=func(k,x){if(k)return x;return null;};
+const paramMut=func(x){x=x;return x;};
+paramMut(f(k,7));
+const narrow=func(x){if(x!=null)return x+1;return 0;};
+narrow(f(k,7));

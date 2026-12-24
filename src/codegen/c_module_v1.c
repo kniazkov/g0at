@@ -934,6 +934,28 @@ static bool has_resolved_import(const node_t *node) {
     return false;
 }
 
+/** @brief Retain the established import-forward contract and admission rule. */
+static bool find_forward_plan(arena_t *arena,
+                              const function_summary_t *s,
+                              bool allow_helpers,
+                              module_forward_t *forward,
+                              const import_call_plan_t **ordinary) {
+    *ordinary = NULL;
+    if (prove_forward(arena, s, forward))
+        return true;
+    if (!s->function->bytecode_function_id)
+        return false;
+    *ordinary = plan_direct_import_calls(arena, s);
+    if (!*ordinary && allow_helpers)
+        *ordinary = plan_import_helper_graph(arena, s);
+    if (!*ordinary)
+        return false;
+    for (size_t i = 0; i < (*ordinary)->helper_count; ++i)
+        if (!(*ordinary)->helpers[i].function->bytecode_function_id)
+            return false;
+    return true;
+}
+
 static void add_forward_plans(arena_t *arena,
                               const node_t *node,
                               source_builder_t *builder,
@@ -949,22 +971,12 @@ static void add_forward_plans(arena_t *arena,
         for (const function_summary_t *s = set ? set->head : NULL; s; s = s->next) {
             module_forward_t forward;
             const import_call_plan_t *ordinary = NULL;
-            if (!prove_forward(arena, s, &forward)) {
-                if (!node->bytecode_function_id)
-                    continue;
-                ordinary = plan_direct_import_calls(arena, s);
-                if (!ordinary && allow_helpers)
-                    ordinary = plan_import_helper_graph(arena, s);
-                if (!ordinary)
-                    continue;
-                bool compiled = true;
-                for (size_t i = 0; i < ordinary->helper_count; ++i)
-                    compiled &= ordinary->helpers[i].function->bytecode_function_id != 0;
-                if (!compiled)
-                    continue;
-            }
+            if (!find_forward_plan(arena, s, allow_helpers, &forward, &ordinary))
+                continue;
             yyjson_mut_val *types =
                 dependency_arguments(spec_doc, s->parameter_types, s->parameter_count);
+            if (!types)
+                continue; /* The existing import-plan wire grammar remains scalar-only. */
             bool already_exported = false;
             for (size_t i = 0; i < yyjson_mut_arr_size(specs); ++i) {
                 yyjson_mut_val *old = yyjson_mut_arr_get(specs, i);
@@ -1142,6 +1154,30 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
         if (!scalar_constructions(entry->summary, entry->summary->function)
             || !scalar_constants(entry->summary))
             entry->available = false;
+    /* A module-only concrete import-forward plan also has priority over a
+       nullable guard. Prove it before emitting the shared adapter selection. */
+    bool allow_helpers = false;
+    for (size_t i = 0; i < count; ++i)
+        allow_helpers |= roots[i] && has_resolved_import(roots[i]);
+    if (allow_helpers)
+        for (c_module_function_t *entry = module->head; entry; entry = entry->next) {
+            c_generation_context_t context = {.summary = entry->summary};
+            if (c_has_only_concrete_parameters(&context) || !c_has_exportable_parameters(&context))
+                continue;
+            const function_summary_set_t *set = get_function_summaries(entry->summary->function);
+            for (const function_summary_t *s = set ? set->head : NULL; s; s = s->next) {
+                c_generation_context_t other = {.summary = s};
+                if (!c_has_only_concrete_parameters(&other)
+                    || !c_module_signatures_overlap(entry->summary, s))
+                    continue;
+                module_forward_t forward;
+                const import_call_plan_t *ordinary;
+                if (find_forward_plan(arena, s, allow_helpers, &forward, &ordinary)) {
+                    entry->export_forbidden = true;
+                    break;
+                }
+            }
+        }
     c_module_output_t lowered = generate_c_module_implementation(arena, module);
     c_module_v1_output_t output = {.generated_count = lowered.generated_count,
                                    .omitted_count = lowered.omitted_count};
@@ -1155,7 +1191,7 @@ generate_c_module_v1(arena_t *arena, const node_t *const *roots, size_t count) {
         if (!emitted(&lowered, entry))
             continue;
         c_generation_context_t context = {.summary = entry->summary};
-        if (!c_has_only_concrete_parameters(&context)) {
+        if (!lowered.exported[entry->id]) {
             output.generated_count--;
             continue;
         }

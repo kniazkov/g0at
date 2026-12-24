@@ -21,6 +21,11 @@ bool c_local_binding(const c_expression_context_t *context,
                      const declarator_t *declaration,
                      c_value_type_t type);
 
+/** @brief Registers an immutable nullable parameter; local writes remain scalar-only. */
+bool c_parameter_binding(const c_expression_context_t *context,
+                         const declarator_t *declaration,
+                         c_value_type_t type);
+
 /** @brief Returns a known pure static callee's generic result; failed lookup forgets state. */
 const lattice_element_t *interpret_c_call(const node_t *site,
                                           const lattice_element_t *const *args,

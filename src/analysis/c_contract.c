@@ -74,6 +74,11 @@ c_value_type_t classify_c_result(const lattice_element_t *value) {
     }
 }
 
+c_value_type_t classify_c_parameter(const lattice_element_t *value) {
+    c_value_type_t type = classify_c_result(value);
+    return type == C_VALUE_NULL ? C_VALUE_UNSUPPORTED : type;
+}
+
 bool c_result_accepts(c_value_type_t result, c_value_type_t expression) {
     if (!c_result_supported(result))
         return false;
@@ -87,6 +92,14 @@ bool c_result_accepts(c_value_type_t result, c_value_type_t expression) {
            && (expression == C_VALUE_NULL || expression == payload
                || (payload == C_VALUE_NUMERIC
                    && (expression == C_VALUE_INT64 || expression == C_VALUE_DOUBLE)));
+}
+
+bool c_argument_accepts(c_value_type_t formal, c_value_type_t actual) {
+    if (!c_parameter_supported(formal))
+        return false;
+    return c_result_accepts(formal, actual)
+           || (formal == C_VALUE_NULLABLE_NUMERIC
+               && (actual == C_VALUE_NULLABLE_INT64 || actual == C_VALUE_NULLABLE_DOUBLE));
 }
 
 /** @brief A static function identity needs no captured data slot. */
@@ -128,7 +141,7 @@ void check_function_c_contract(function_summary_t *summary) {
         unsupported = true;
     }
     for (size_t i = 0; i < summary->parameter_count; i++) {
-        c_value_type_t type = classify_c_value_type(summary->parameter_types[i]->type);
+        c_value_type_t type = classify_c_parameter(summary->parameter_types[i]);
         if (type == C_VALUE_UNKNOWN || type == C_VALUE_UNSUPPORTED)
             blockers |= C_BLOCKER_PARAMETERS;
         unsupported |= type == C_VALUE_UNSUPPORTED;

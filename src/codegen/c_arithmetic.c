@@ -24,6 +24,12 @@ string_value_t c_capture_operand(source_builder_t *prelude,
         add_source(prelude, line->indent, U"%s", line->text.data);
     }
     string_value_t name = format_string(U"g_t%zu", context->temporary_count++);
+    if (c_is_nullable(type)) {
+        string_value_t wrapped = c_wrap_nullable(type, operand->type, operand->value.data);
+        add_source(prelude, 0, U"%s %s = %s;", c_type_name(type), name.data, wrapped.data);
+        FREE_STRING(wrapped);
+        return name;
+    }
     if (type == C_VALUE_NUMERIC) {
         string_value_t tagged = c_wrap_numeric(operand->type, operand->value.data);
         add_source(prelude, 0, U"native_numeric_t %s = %s;", name.data, tagged.data);

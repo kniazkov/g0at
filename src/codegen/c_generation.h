@@ -94,9 +94,11 @@ c_value_type_t c_generation_parameter_type(const c_generation_context_t *context
 c_value_type_t c_generation_return_type(const c_generation_context_t *context);
 /** @brief Validates the typed signature for definitions, calls and module selection. */
 bool c_generation_signature_supported(const c_generation_context_t *context);
-/** @brief Uses original proofs, with a scoped transfer for an equivalent replacement literal. */
-/** @brief External guards remain concrete even for internal tagged C callees. */
+/** @brief Whether all parameters carry an untagged concrete scalar guard. */
 bool c_has_only_concrete_parameters(const c_generation_context_t *context);
+/** @brief Guards have concrete scalar or nullable contracts; bare numeric stays internal. */
+bool c_has_exportable_parameters(const c_generation_context_t *context);
+/** @brief Uses original proofs, with a scoped transfer for an equivalent replacement literal. */
 c_value_type_t c_generation_expression_type(const c_generation_context_t *context,
                                             const node_t *node);
 

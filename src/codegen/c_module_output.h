@@ -18,6 +18,7 @@ typedef struct c_module_output_t {
     string_value_t source; /**< Release with FREE_STRING(). */
     size_t generated_count, omitted_count;
     c_module_failure_t *failures;
+    const bool *exported; /**< Arena-owned selection indexed by specialization id. */
 } c_module_output_t;
 
 /** @brief Emits closed successful dependencies without changing inventory or analysis proofs. */

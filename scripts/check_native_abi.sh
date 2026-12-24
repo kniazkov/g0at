@@ -258,6 +258,53 @@ for mode in source persisted module; do
     done
 done
 ok
+current='generated nullable parameters retain disjoint VM guards and nested payloads'
+params="$output_dir/nullable_parameters.goat"
+cp "$repo_root/test/data/functional/native_abi/nullable_parameters.goat" "$params"
+"$interpreter" --native off --optimize none "$params" > "$output_dir/nullable-params.vm"
+"$interpreter" --native off --optimize none "$params" present > "$output_dir/nullable-params-present.vm"
+"$interpreter" --native off --save-analysis "$output_dir/nullable-params.analysis" "$params" > "$output_dir/nullable-params.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/nullable-params.vm" "$output_dir/nullable-params.analysis.out"
+for domain in integer real numeric boolean char string; do
+    grep -F "analyzed (nullable(${domain})) -> nullable(${domain})" "$output_dir/nullable-params.analysis" | grep -q 'c=supported'
+done
+"$interpreter" --save-c "$params"
+for suffix in ni nr nn nb nc ns; do
+    test "$(grep -c "^__attribute__.*g_f3_${suffix}_(" "${params%.goat}.c")" -eq 1
+done
+cp "${params%.goat}.c" "$output_dir/nullable-params-first.c"
+"$interpreter" --save-c "$params"
+cmp "$output_dir/nullable-params-first.c" "${params%.goat}.c"
+compile "${params%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_parameters_driver.c" -lm -o "$output_dir/nullable-params.exe"
+"$output_dir/nullable-params.exe"
+"$interpreter" --compile --native required "$params"
+mkdir -p "$output_dir/nullable-params-module"
+cp "$params" "$output_dir/nullable-params-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"nullableparameters","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/nullable-params-module/program.gmod"
+for mode in source persisted module; do
+    args=("$params")
+    if [[ $mode == persisted ]]; then
+        args=(--run --cc goat-missing-compiler-for-test "${params%.goat}.gbin")
+    elif [[ $mode == module ]]; then
+        args=("$output_dir/nullable-params-module/program.gmod")
+    fi
+    for branch in absent present; do
+        extra=()
+        oracle="$output_dir/nullable-params.vm"
+        attempts=35; succeeded=34
+        if [[ $branch == present ]]; then
+            extra=(present)
+            oracle="$output_dir/nullable-params-present.vm"
+            attempts=38; succeeded=37
+        fi
+        "$interpreter" --native required --save-native "$output_dir/nullable-params.report" "${args[@]}" "${extra[@]}" > "$output_dir/nullable-params.out"
+        diff -b --strip-trailing-cr "$oracle" "$output_dir/nullable-params.out"
+        tr -d '\r' < "$output_dir/nullable-params.report" | grep -qx "attempts=$attempts"
+        tr -d '\r' < "$output_dir/nullable-params.report" | grep -qx "succeeded=$succeeded"
+        tr -d '\r' < "$output_dir/nullable-params.report" | grep -qx 'retries=0'
+    done
+done
+ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
     "$repo_root/test/src/functional/native_call/nullable_driver.c" \
