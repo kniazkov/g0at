@@ -31,3 +31,5 @@
   `core.extension_sxs` uses real SDK DLLs on Windows. Local cross compilation
   does not establish runtime acceptance. / Реальный прогон Windows обязателен;
   публичная интеграция VM остаётся отдельной задачей.
+
+- #1277 [qualified mapped exports](../../../../docs/native-extension-exports.md) / [проверенные экспорты](../../../../docs/native-extension-exports.ru.md): own symbol checks, no invocation; Linux actual and Windows hosted tests.

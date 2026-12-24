@@ -32,3 +32,19 @@ void *goat_linux_namespace_primary(const void *handle);
  * No concurrent receiver/create/destroy calls on owner lifetime. Failure
  * preserves context; no forcibly unloading live code. */
 bool goat_linux_namespace_destroy(goat_linux_namespace **context, char **diagnostic);
+
+/** Resolve an ordinary own symbol while the group handle remains pinned.
+ * No dependency search and no IFUNC lookup. Data extent is the ELF symbol
+ * size; the mapped exact primary must have appropriate access permissions.
+ */
+bool goat_linux_namespace_export(const void *handle,
+                                 const char *name,
+                                 bool function,
+                                 const void **address,
+                                 size_t *extent);
+/** Check a non-exported lifecycle callback or a borrowed data interval against
+ * the same mapped primary. Does not invoke the address. */
+bool goat_linux_namespace_contains(const void *handle,
+                                   const void *address,
+                                   size_t size,
+                                   bool function);

@@ -6,6 +6,7 @@
 
 #include "lib/hash/sha256.h"
 #include "lib/memory/allocate.h"
+#include "module_extension_bundle.h"
 #include "module_resource_path.h"
 
 #include <string.h>
@@ -19,7 +20,7 @@ typedef struct {
 } image;
 
 typedef struct {
-    uint32_t va, extent, raw, length;
+    uint32_t va, extent, raw, length, characteristics;
 } section;
 
 typedef struct {
@@ -266,7 +267,12 @@ static goat_pe_status resources(const reader *r, directory d, const char **reaso
     return GOAT_PE_OK;
 }
 
-static goat_pe_status exports(const reader *r, directory d, const char **reason) {
+static goat_pe_status exports(const reader *r,
+                              directory d,
+                              const char **reason,
+                              const char *query,
+                              bool function,
+                              goat_mapped_export *out) {
     if (!present(d))
         return GOAT_PE_OK;
     uint64_t at;
@@ -275,17 +281,38 @@ static goat_pe_status exports(const reader *r, directory d, const char **reason)
         return GOAT_PE_INVALID;
     }
     uint32_t count = (uint32_t)number(r->in, at + 20, 4);
+    uint32_t named = (uint32_t)number(r->in, at + 24, 4);
     uint32_t va = (uint32_t)number(r->in, at + 28, 4);
-    if (count > GOAT_PE_THUNK_LIMIT) {
+    uint32_t names = (uint32_t)number(r->in, at + 32, 4);
+    uint32_t ordinals = (uint32_t)number(r->in, at + 36, 4);
+    uint64_t eat = 0, nt = 0, ot = 0;
+    if (count > GOAT_PE_THUNK_LIMIT || named > GOAT_PE_THUNK_LIMIT) {
         *reason = "PE export table exceeds qualification limit";
         return GOAT_PE_LIMIT;
     }
-    if (count && !locate(r, va, (uint64_t)count * 4, &at, NULL)) {
-        *reason = "invalid PE export address table";
+    /* These arrays and strings are part of the export-directory evidence;
+     * require the protected directory extent to include them, so relocation
+     * and IAT validation also protect name-to-ordinal bindings. */
+    if ((count
+         && (!inside(d, va, (uint64_t)count * 4)
+             || !locate(r, va, (uint64_t)count * 4, &eat, NULL)))
+        || (named
+            && (!count || !inside(d, names, (uint64_t)named * 4)
+                || !inside(d, ordinals, (uint64_t)named * 2)
+                || !locate(r, names, (uint64_t)named * 4, &nt, NULL)
+                || !locate(r, ordinals, (uint64_t)named * 2, &ot, NULL)))) {
+        *reason = "invalid PE export name/address arrays";
+        return GOAT_PE_INVALID;
+    }
+    if (overlap(d.va, 40, va, count * 4u) || overlap(d.va, 40, names, named * 4u)
+        || overlap(d.va, 40, ordinals, named * 2u) || overlap(va, count * 4u, names, named * 4u)
+        || overlap(va, count * 4u, ordinals, named * 2u)
+        || overlap(names, named * 4u, ordinals, named * 2u)) {
+        *reason = "overlapping PE export tables";
         return GOAT_PE_INVALID;
     }
     for (uint32_t i = 0; i < count; ++i) {
-        uint32_t target = (uint32_t)number(r->in, at + 4u * i, 4);
+        uint32_t target = (uint32_t)number(r->in, eat + 4u * i, 4);
         if (target >= d.va && (uint64_t)target - d.va < d.size) {
             *reason = "private export forwarder is not qualified";
             return GOAT_PE_UNSUPPORTED;
@@ -293,6 +320,41 @@ static goat_pe_status exports(const reader *r, directory d, const char **reason)
         if (target >= r->image_size) {
             *reason = "PE export address outside image";
             return GOAT_PE_INVALID;
+        }
+    }
+    const char *previous = NULL;
+    for (uint32_t i = 0; i < named; ++i) {
+        uint32_t name_rva = (uint32_t)number(r->in, nt + 4u * i, 4);
+        uint32_t ordinal = (uint32_t)number(r->in, ot + 2u * i, 2);
+        const char *name = string_at(r, name_rva, PE_SYMBOL_LIMIT);
+        if (!symbol_name(name) || !inside(d, name_rva, strlen(name) + 1)
+            || (previous && strcmp(previous, name) >= 0) || ordinal >= count) {
+            *reason = "invalid, duplicate or unsorted PE export name/ordinal";
+            return GOAT_PE_INVALID;
+        }
+        uint32_t size = (uint32_t)strlen(name) + 1;
+        if (overlap(d.va, 40, name_rva, size) || overlap(va, count * 4u, name_rva, size)
+            || overlap(names, named * 4u, name_rva, size)
+            || overlap(ordinals, named * 2u, name_rva, size)) {
+            *reason = "PE export string overlaps tables";
+            return GOAT_PE_INVALID;
+        }
+        previous = name;
+        uint32_t target = (uint32_t)number(r->in, eat + 4u * ordinal, 4);
+        if (!target) {
+            *reason = "named PE export references empty address";
+            return GOAT_PE_INVALID;
+        }
+        if (!query || strcmp(query, name))
+            continue;
+        for (size_t j = 0; j < r->count; ++j) {
+            const section *s = &r->sections[j];
+            if (target < s->va || target - s->va >= s->length)
+                continue;
+            bool x = (s->characteristics & UINT32_C(0x20000000)) != 0;
+            bool readable = (s->characteristics & UINT32_C(0x40000000)) != 0;
+            if (function ? x : (readable && !x))
+                *out = (goat_mapped_export){target, s->length - (target - s->va)};
         }
     }
     return GOAT_PE_OK;
@@ -590,7 +652,10 @@ static goat_pe_status parse(image in,
                             const goat_native_environment *host,
                             goat_pe_file *file,
                             const char **reason,
-                            char **dependency) {
+                            char **dependency,
+                            const char *query,
+                            bool function,
+                            goat_mapped_export *out) {
 #define REJECT(code, text)                                                                         \
     do {                                                                                           \
         *reason = text;                                                                            \
@@ -643,7 +708,7 @@ static goat_pe_status parse(image in,
             if (overlap(va, extent, r.sections[j].va, r.sections[j].extent)
                 || overlap(raw, length, r.sections[j].raw, r.sections[j].length))
                 REJECT(GOAT_PE_INVALID, "ambiguous overlapping PE sections");
-        r.sections[i] = (section){va, extent, raw, length};
+        r.sections[i] = (section){va, extent, raw, length, (uint32_t)number(in, p + 36, 4)};
     }
     if (present(dir_at(in, dirs, 11)) || present(dir_at(in, dirs, 13)))
         REJECT(GOAT_PE_UNSUPPORTED, "bound or delay-loaded PE dependencies are not qualified");
@@ -658,7 +723,7 @@ static goat_pe_status parse(image in,
               resource_dir = dir_at(in, dirs, 2), relocation = dir_at(in, dirs, 5);
     goat_pe_status status = resources(&r, resource_dir, reason);
     if (!status)
-        status = exports(&r, export_dir, reason);
+        status = exports(&r, export_dir, reason, query, function, out);
     if (!status)
         status = imports(&r, import_dir, iat, file, reason, dependency);
     directory protected[] = {export_dir, import_dir, resource_dir, relocation, iat};
@@ -801,7 +866,7 @@ goat_pe_status goat_windows_pe_qualify(const char *module,
         else {
             const char *reason = NULL;
             char *dependency = NULL;
-            status = parse(in, host, f, &reason, &dependency);
+            status = parse(in, host, f, &reason, &dependency, NULL, false, NULL);
             if (status)
                 fail(error, status, module, f->name, dependency, reason);
             FREE(dependency);
@@ -913,4 +978,53 @@ goat_pe_status goat_windows_pe_qualify_lease(const goat_extension_lease *lease,
             fail(error, GOAT_PE_FILES, module, NULL, NULL, "owned extraction directory changed");
     }
     return status;
+}
+
+bool goat_windows_pe_export(const goat_extension_lease *lease,
+                            const char *name,
+                            bool function,
+                            goat_mapped_export *out) {
+    if (out)
+        *out = (goat_mapped_export){0};
+    if (!out || !lease || !name || !*name || !goat_extension_lease_matches_directory(lease, NULL))
+        return false;
+    const goat_native_environment *host = goat_extension_lease_environment(lease);
+    if (!host || host->os != GOAT_OS_WINDOWS || !host->little_endian
+        || (host->architecture != GOAT_ARCH_X86 && host->architecture != GOAT_ARCH_X86_64)
+        || host->bits != (host->architecture == GOAT_ARCH_X86 ? 32u : 64u)
+        || (host->runtime != GOAT_RUNTIME_MSVCRT && host->runtime != GOAT_RUNTIME_UCRT))
+        return false;
+    const yyjson_val *record = yyjson_obj_get(goat_extension_lease_variant(lease), "library");
+    const char *name_path = yyjson_get_str(yyjson_obj_get(record, "name"));
+    const char *hash = yyjson_get_str(yyjson_obj_get(record, "hash"));
+    if (!name_path || !valid_hash(hash))
+        return false;
+    const char *base = strrchr(name_path, '/');
+    void *data;
+    size_t size;
+    if (!base
+        || !read_fs_relative_regular_file(goat_extension_lease_directory(lease),
+                                          base + 1,
+                                          GOAT_PE_IMAGE_LIMIT,
+                                          &data,
+                                          &size,
+                                          NULL))
+        return false;
+    image in = {data, size};
+    goat_pe_file file = {0};
+    goat_mapped_export candidate = {0};
+    const char *reason = NULL;
+    char *dependency = NULL;
+    bool ok =
+        matches_hash(in, hash)
+        && parse(in, host, &file, &reason, &dependency, name, function, &candidate) == GOAT_PE_OK
+        && candidate.extent;
+    for (size_t i = 0; i < file.import_count; ++i)
+        FREE(file.imports[i].name);
+    FREE(file.imports);
+    FREE(dependency);
+    FREE(data);
+    if (ok)
+        *out = candidate;
+    return ok;
 }

@@ -22,12 +22,15 @@ for kit in A B system; do
     flags=(-std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared "-DMARKER=$marker")
     "$cc" "${flags[@]}" -nostdlib "${atomic[@]}" -Wl,-z,defs,-soname,libink.so "$src/ink.c" -o "$dir/libink.so"
     "$cc" "${flags[@]}" -nostdlib -Wl,-z,defs,-soname,libbadge.so '-Wl,-rpath,$ORIGIN' "$src/badge.c" -L"$dir" -link -o "$dir/libbadge.so"
+    hashstyle=gnu
+    [[ $kit != B ]] || hashstyle=sysv
+    [[ $kit != system ]] || hashstyle=both
     for name in libjournal.so libextra.so; do
         extra=(-nostdlib)
         if [[ $kit == system ]]; then
             extra=("$root/test/src/functional/module_extension_sentinel.c" "$root/test/src/component/module_namespace_math.c" -lm);
         fi
-        "$cc" "${flags[@]}" "${extra[@]}" -I"$root/include" "-Wl,-z,defs,-soname,$name" '-Wl,-rpath,$ORIGIN' "$src/journal.c" -L"$dir" -lbadge -Wl,-rpath-link,"$dir" -o "$dir/$name"
+        "$cc" "${flags[@]}" "${extra[@]}" -DGOAT_TEST_IFUNC "-Wl,--hash-style=$hashstyle" -I"$root/include" "-Wl,-z,defs,-soname,$name" '-Wl,-rpath,$ORIGIN' "$src/journal.c" -L"$dir" -lbadge -Wl,-rpath-link,"$dir" -o "$dir/$name"
     done
 done
 mkdir "$work/extract"
