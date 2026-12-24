@@ -31,6 +31,7 @@
 #include "lib/memory/arena.h"
 #include "model/context.h"
 #include "model/object.h"
+#include "process_entry.h"
 #include "properties.h"
 #include "reachability.h"
 #include "resources/messages.h"
@@ -599,7 +600,9 @@ compilation_error_t *analyze(node_t *root_node,
     if (get_most_severe_compilation_error(errors) > WARNING)
         return errors;
     prove_parent_independence(root_node);
-    if (options->optimization_level == OPTIMIZATION_NONE)
+    validate_process_create_entries(root_node, memory->errors, &errors);
+    if (get_most_severe_compilation_error(errors) > WARNING
+        || options->optimization_level == OPTIMIZATION_NONE)
         return errors;
 
     if (options->module_source)

@@ -167,6 +167,7 @@ static test_description_t test_list[] = {
     {"function call budget", test_function_call_budget},
     {"function call state", test_function_call_state},
     {"function parent independence", test_function_parent_independence},
+    {"process entry analysis", test_process_entry_analysis},
     {"function proof images", test_function_proof_images},
     {"function proof modules", test_function_proof_modules},
     {"bitwise values", test_bitwise_values},

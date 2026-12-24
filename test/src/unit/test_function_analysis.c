@@ -15,6 +15,7 @@
 #include "graph/declarations.h"
 #include "graph/expression.h"
 #include "lib/strings/string_ext.h"
+#include "resources/messages.h"
 #include "test_macro.h"
 
 #include <stdio.h>
@@ -220,6 +221,76 @@ bool test_function_parent_independence() {
                 // Lexical proof must not change generic analysis flag events.
                 ASSERT(!(functions[j]->flags
                          & ~(NODE_FLAG_UNREACHABLE | NODE_FLAG_PURE | NODE_FLAG_C_COMPATIBLE)));
+            }
+            destroy_options(options);
+            destroy_arena(arena);
+        }
+    }
+    return true;
+}
+
+/** Admission diagnostics use bound identities, not names or optimization rewrites. */
+bool test_process_entry_analysis() {
+    const struct {
+        const gchar_t *source;
+        const gchar_t *diagnostic_at;
+    } cases[] = {
+        {U"const x=1;const bad=func(){println(x);};\nProcess.create(bad);", U"Process.create(bad)"},
+        {U"const x=1;const bad=func(){return func(){return x;};};\nProcess.create(bad);",
+         U"Process.create(bad)"},
+        {U"const x=1;const bad=func(){return x;};const alias=bad;const "
+         U"P=Process;\nP.create((alias));",
+         U"P.create((alias))"},
+        {U"const x=1;\nProcess.create(func(){return x;});", U"Process.create(func(){return x;})"},
+        {U"const f=func(){return 1;};Process.create(f);", NULL},
+        {U"const f=func(){const x=1;return func(){return x;};};Process.create(f);", NULL},
+        {U"Process.create(\"child.goat\");", NULL},
+        {U"const x=1;const bad=func(){return x;};const good=func(){return 1;};const "
+         U"funcs=[bad,good];Process.create(funcs[input()]);",
+         NULL},
+        {U"const x=1;const bad=func(){return x;};bad();", NULL},
+        {U"const x=1;const bad=func(){return x;};const p={public create=func(f){return "
+         U"f();};};p.create(bad);",
+         NULL},
+        {U"const x=1;const bad=func(){return x;};const Process={public create=func(f){return "
+         U"f();};};Process.create(bad);",
+         NULL},
+        {U"const x=1;const bad=func(){return x;};const f=func(Process){Process.create(bad);};",
+         NULL},
+        {U"const x=1;const bad=func(){return x;};const p={public Process={public "
+         U"create=func(f){return f();};};};const o=p -> {public f=func(){Process.create(bad);};};",
+         NULL},
+        {U"const x=1;const bad=func(){return x;};const f=func(){const bad=func(){return "
+         U"2;};Process.create(bad);};",
+         NULL}};
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        for (size_t optimized = 0; optimized < 2; ++optimized) {
+            arena_t *arena = create_arena(16);
+            parser_memory_t memory = {arena, arena, arena, arena};
+            node_t *root = parse_analysis_test_program(
+                &memory,
+                (string_value_t){cases[i].source, STRLEN(cases[i].source), false});
+            ASSERT(root);
+            options_t *options = create_options();
+            options->enable_warnings = false;
+            options->optimization_level = optimized ? OPTIMIZATION_ALL : OPTIMIZATION_NONE;
+            compilation_error_t *error = analyze(root, &memory, options, NULL);
+            if (cases[i].diagnostic_at) {
+                ASSERT(error && error->severity == ERROR && !error->next);
+                const gchar_t *message = get_messages()->process_entry_requires_independence;
+                ASSERT(
+                    string_view_equals(error->message, (string_view_t){message, STRLEN(message)}));
+                const gchar_t *expected = STRSTR(cases[i].source, cases[i].diagnostic_at);
+                ASSERT(expected && error->position && error->position->begin);
+                ASSERT(error->position->begin->offset == (size_t)(expected - cases[i].source));
+            } else {
+                if (error)
+                    fprintf(stderr,
+                            "unexpected process entry diagnosis in case %zu optimized=%zu\n",
+                            i,
+                            optimized);
+                ASSERT(!error);
             }
             destroy_options(options);
             destroy_arena(arena);

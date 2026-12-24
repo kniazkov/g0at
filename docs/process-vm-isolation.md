@@ -192,3 +192,49 @@ FUNC переносит это доказательство и идентифи�
 `integration.module_bytecode` покрывает несовпадение тел, неверные поля и
 флаги; `native.native_call` проверяет тот же положительный и отрицательный
 признак у объектов функций с нативными привязками.
+
+## Entry admission before child creation (#1024)
+
+After binding and lexical proof, the compiler recognizes a direct `create`
+member call on the real root `Process` prototype, including an eagerly
+initialized immutable alias. A known function literal or immutable alias of a
+function without positive independence evidence is an error at the call site,
+with or without optimizations. A shadowed `Process`, user-defined `create`, or
+prototype-dependent lookup is not mistaken for the builtin. Ordinary calls of
+closures remain valid. Unknown values (including runtime array indexing and
+mutable bindings) still require runtime admission; a string entry follows the
+separate filename path.
+
+The VM-side gate validates the actual borrowed parent value before any child
+allocation, transfer, file access or execution. A function needs a real
+non-lazy executable identity and positive transported proof in that VM;
+legacy zero flags, captured closures, builtin functions, foreign VM objects and
+other non-string values yield `Exceptions.INVALID_ARGUMENT` in the parent.
+A filename string and a proven function are distinct successful classifications.
+This gate does not execute either entry, grant a new runtime callable, or
+implement public `Process.create` itself; the later creation implementation
+must invoke it before allocating the child and propagate its operation result.
+
+## Допуск точки входа до создания дочернего процесса (#1024)
+
+После привязки имён и лексической проверки компилятор распознаёт прямой
+вызов метода `create` у настоящего корневого прототипа `Process`, в том числе
+через заранее вычисленную неизменяемую ссылку. Если известная функция (литерал
+или неизменяемая ссылка) не обладает доказательством независимости, выдаётся
+ошибка в месте вызова при любой настройке оптимизации. Затенённый `Process`,
+пользовательский `create` и динамический поиск через прототипы не считаются
+встроенным методом. Обычные вызовы замыканий разрешены. Неизвестные значения
+(в том числе индекс массива во время исполнения и изменяемые переменные)
+обязательно проверяются при исполнении; строковый вход означает отдельный
+путь обработки файла.
+
+Внутренняя проверка VM принимает заимствованное фактическое значение родителя
+до выделения дочерней VM, переноса, обращения к файлу или выполнения кода.
+Функция должна иметь настоящий идентификатор исполняемого нелени́вого тела и
+положительный признак независимости в этой VM. Старый нулевой флаг, захват,
+встроенная функция, объект другой VM и иное нестроковое значение приводят к
+`Exceptions.INVALID_ARGUMENT` у родителя. Имя файла и доказанная функция
+различаются при успешной проверке. Она не выполняет вход, не вводит новую
+встроенную функцию и не реализует публичный `Process.create`; будущая
+реализация создания вызывает её перед выделением дочерней VM и передаёт
+родителю результат проверки.
