@@ -91,6 +91,33 @@ static void refine_integer(const declarator_t *decl,
     refine_abstract_binding(no, decl, paths[false]);
 }
 
+static bool lexical_read(const variable_t *variable) {
+    return !variable->dynamic_lookup && variable->declarator
+           && variable->declarator != get_builtin_declarator() && !is_arguments_name(variable->name)
+           && !is_launch_constant_name(variable->name)
+           && !(variable->name.length == 4 && !MEMCMP(variable->name.data, U"this", 4));
+}
+
+bool comparison_refines_nullable_scalar(node_t *condition, abstract_state_t *state) {
+    condition = ungroup(condition);
+    if (condition->vtbl->type != NODE_EQUAL && condition->vtbl->type != NODE_NOT_EQUAL)
+        return false;
+    node_t *left = ungroup(get_node_child(condition, 0));
+    node_t *right = ungroup(get_node_child(condition, 1));
+    if (left->vtbl->type == NODE_NULL) {
+        node_t *swap = left;
+        left = right;
+        right = swap;
+    }
+    if (left->vtbl->type != NODE_VARIABLE || right->vtbl->type != NODE_NULL)
+        return false;
+    const variable_t *variable = (const variable_t *)left;
+    if (!lexical_read(variable))
+        return false;
+    const lattice_element_t *value = get_from_abstract_state(state, variable->declarator);
+    return value && c_is_nullable(classify_c_result(value));
+}
+
 /** Refine only a direct lexical read compared with a literal. */
 void refine_comparison_branches(node_t *condition, abstract_state_t *yes, abstract_state_t *no) {
     condition = ungroup(condition);
@@ -105,10 +132,7 @@ void refine_comparison_branches(node_t *condition, abstract_state_t *yes, abstra
     if (binding->vtbl->type != NODE_VARIABLE)
         return;
     const variable_t *variable = (const variable_t *)binding;
-    if (variable->dynamic_lookup || !variable->declarator
-        || variable->declarator == get_builtin_declarator() || is_arguments_name(variable->name)
-        || is_launch_constant_name(variable->name)
-        || (variable->name.length == 4 && !MEMCMP(variable->name.data, U"this", 4)))
+    if (!lexical_read(variable))
         return;
     const lattice_element_t *current = get_from_abstract_state(yes, variable->declarator);
     if (!current)
@@ -155,6 +179,10 @@ static bool can_generate_c_code(const node_t *node,
                                 const c_expression_context_t *context) {
     c_value_type_t left = c_expression_type(context, get_node_child(node, 0));
     c_value_type_t right = c_expression_type(context, get_node_child(node, 1));
+    if (c_expression_is_null_comparison_operand(get_node_child(node, 0))
+        && ((left == C_VALUE_NULL && c_result_supported(right))
+            || (right == C_VALUE_NULL && c_result_supported(left))))
+        return true;
     if (left == right && (left == C_VALUE_BOOL || left == C_VALUE_CHAR))
         return true;
     if ((node->vtbl->type == NODE_EQUAL || node->vtbl->type == NODE_NOT_EQUAL)

@@ -117,11 +117,23 @@ A T/null join chooses one wrapper for the entire lifetime; branch and loop
 visits cannot change this physical type. A separate expression pass tracks
 the pointwise read facts, and the analysis report lists the selected
 nullable locals as `c-storage`. Initialization, simple assignments and
-direct reads/returns/calls copy or construct the whole wrapper. A fixed
+reads/returns/calls can copy or construct the whole wrapper. A fixed
 nullable parameter may likewise be assigned a compatible value; widening
 its ABI representation or changing a concrete formal to nullable is not
 supported (use a local instead). Absent payloads are never extracted or
-inspected. The old scalar-only storage rules are unchanged. Null
-comparisons, narrowing, truth/other operators on nullable storage and
-arbitrary heterogeneous unions remain outside the C subset until the
-separate path-proof implementation.
+inspected. The old scalar-only storage rules are unchanged.
+
+Built-in `v == null` and `null != v` (in either operand order) are
+available when the direct lexical read is proved to belong to a supported
+scalar/null domain. The C condition reads only `has_value`. A subsequent
+read may extract the payload when the pointwise domain is non-null at
+**every** reachable visit, independently of the frozen storage type.
+The tagged numeric payload preserves its active integer/real arm;
+string extraction borrows the existing view, including an empty string.
+An unchanged proven comparison may be removed; an assignment, unresolved
+call, branch join or loop back edge must be reanalyzed and can invalidate
+that proof. A supported loop guard refines its continuation and exit
+separately. No check is removed solely because a wrapper was initialized.
+An overloaded comparison, unproved nullable arithmetic/truth test or
+arbitrary heterogeneous union still cannot enter the generated C body.
+The existing checked call/status boundary and no-replay rule are unchanged.

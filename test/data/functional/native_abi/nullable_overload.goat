@@ -1,0 +1,6 @@
+var flag=Process.current().arguments.length>0;
+const scalar=func(k,x){if(k)return x;return 0;};
+println(scalar(true,7));
+var calls=0;var obj={};obj["=="]=func(rhs){calls++;return true;};
+const overloaded=func(x){return x==null;};
+println(overloaded(flag?obj:null));println(calls);

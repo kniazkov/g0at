@@ -56,8 +56,13 @@ bool node_may_dispatch_operator(const node_t *node, const c_expression_context_t
     const node_t *receiver = get_node_child(node, 0);
     if (context) {
         for (const c_expression_proof_t *proof = context->head; proof; proof = proof->next) {
-            if (proof->node == receiver)
+            if (proof->node == receiver) {
+                /* Null equality is built-in for these closed scalar domains only.
+                   All other nullable operators retain their conservative dispatch proof. */
+                if (c_expression_is_null_comparison_operand(receiver) && proof->scalar_or_null)
+                    return false;
                 return proof->may_dispatch_operator;
+            }
         }
     } else if (is_expression(receiver->vtbl->type)
                && ((const expression_t *)receiver)->immediate_value) {

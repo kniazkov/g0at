@@ -37,6 +37,30 @@ c_generated_expression_t c_comparison(const node_t *node, c_generation_context_t
     bool right_number = right.type == C_VALUE_INT64 || right.type == C_VALUE_DOUBLE;
     bool same_domain = (left_number && right_number) || left.type == right.type;
     bool equality = node->vtbl->type == NODE_EQUAL || node->vtbl->type == NODE_NOT_EQUAL;
+    if (equality && (left.type == C_VALUE_NULL || right.type == C_VALUE_NULL)
+        && c_generation_expression_type(context, node) == C_VALUE_BOOL) {
+        source_builder_t *prelude = create_source_builder();
+        c_emit_prelude(left.prelude, prelude, 0);
+        c_emit_prelude(right.prelude, prelude, 0);
+        const c_generated_expression_t *other = left.type == C_VALUE_NULL ? &right : &left;
+        bool not_equal = node->vtbl->type == NODE_NOT_EQUAL;
+        string_value_t value;
+        if (c_is_nullable(other->type)) {
+            /* This comparison reads only presence, never an inactive payload. */
+            value = format_string(U"(%s%s.has_value)", not_equal ? U"" : U"!", other->value.data);
+        } else {
+            bool present = other->type != C_VALUE_NULL;
+            if (present)
+                add_source(prelude, 0, U"(void)(%s);", other->value.data);
+            value = format_string(U"%s", present == not_equal ? U"true" : U"false");
+        }
+        destroy_c_expression(&left);
+        destroy_c_expression(&right);
+        return (c_generated_expression_t){.success = true,
+                                          .type = C_VALUE_BOOL,
+                                          .value = value,
+                                          .prelude = prelude};
+    }
     if (!c_type_name(left.type) || !c_type_name(right.type) || c_is_nullable(left.type)
         || c_is_nullable(right.type)
         || (same_domain && !numeric(left.type) && left.type != C_VALUE_BOOL)

@@ -102,6 +102,11 @@ const lattice_element_t *lattice_compare(const lattice_element_t *left,
         return make_boolean_element();
     bool equality = kind == COMPARE_EQUAL || kind == COMPARE_NOT_EQUAL;
     if (equality) {
+        /* Character values are distinct from null even though character ordering
+           uses a different domain than the generic numeric/string interval code. */
+        if ((left->type == LATTICE_NULL && is_character_lattice_element(right))
+            || (right->type == LATTICE_NULL && is_character_lattice_element(left)))
+            return result(kind == COMPARE_NOT_EQUAL);
         const lattice_element_t *range = left->type == LATTICE_INTEGER_RANGE ? left : right;
         const lattice_element_t *constant = range == left ? right : left;
         if (range->type == LATTICE_INTEGER_RANGE && constant->type == LATTICE_INTEGER_CONSTANT) {

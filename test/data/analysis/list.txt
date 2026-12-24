@@ -270,6 +270,9 @@ mutual_nullable
 nullable_signature
 nullable_parameter_rejections
 nullable_storage_rejections
+nullable_narrowing
+nullable_narrowing_backedge
+nullable_narrowing_call
 nullable_recursive
 effects_locals
 effects_captures

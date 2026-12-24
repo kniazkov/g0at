@@ -193,8 +193,30 @@ static c_generated_expression_t generate_c_code(const node_t *node,
     for (const c_generation_binding_t *binding = context->bindings; binding;
          binding = binding->next) {
         if (variable->declarator && binding->declaration == &variable->declarator->base) {
-            if (binding->type != c_generation_expression_type(context, node))
-                break;
+            c_value_type_t current = c_generation_expression_type(context, node);
+            if (binding->type != current) {
+                /* The frozen physical slot never changes. The per-visit read proof
+                   is the only authority for accessing an active union member. */
+                if (!c_is_nullable(binding->type) || !c_argument_accepts(binding->type, current))
+                    break;
+                if (current == C_VALUE_NULL)
+                    return (c_generated_expression_t){.success = true, .type = C_VALUE_NULL};
+                string_value_t value;
+                if (current == C_VALUE_STRING)
+                    value = format_string(
+                        U"((goat_native_string_view_v2_t){%s.value.data, %s.value.length})",
+                        binding->name.data,
+                        binding->name.data);
+                else if (binding->type == C_VALUE_NULLABLE_NUMERIC && current == C_VALUE_INT64)
+                    value = format_string(U"%s.value.value.integer", binding->name.data);
+                else if (binding->type == C_VALUE_NULLABLE_NUMERIC && current == C_VALUE_DOUBLE)
+                    value = format_string(U"%s.value.value.real", binding->name.data);
+                else if (current == c_nullable_payload(binding->type))
+                    value = format_string(U"%s.value", binding->name.data);
+                else
+                    break;
+                return (c_generated_expression_t){.success = true, .type = current, .value = value};
+            }
             string_builder_t text;
             init_string_builder(&text, binding->name.length);
             return (c_generated_expression_t){
