@@ -43,6 +43,13 @@ before publication. Modules lacking resources retain their original hash and
 output format. An existing consumer's pinned mainHash also rejects a
 resource-only replacement, when validated by the loader or inspector.
 
+Since #1135, v2 extension groups retain the common declarations pinned by
+mainHash and union their profile maps. A repeated profile must have identical
+normalized target, minimum API revision, filenames and hashes; otherwise the
+merge fails before publication. Payloads are copied only from verified immutable
+snapshots. Native specializations and shared resources remain independent.
+See [extension format v2](module-format-v2/README.md#merging-and-inspecting-extension-profiles-1135).
+
 This archive-local check validates the shape and constraints of `functionRef`,
 not the existence of an external target function or its reachability. Those are
 full-graph checks performed by the compiler, loader and `goat-inspect`. Missing
@@ -192,3 +199,11 @@ EOF или недоступность терминального ввода пр
 строку с путём, именем/версией модуля и общим числом native-вариантов, включая ноль.
 Бинарный архив в stdout не пишется. При отказе сообщения об успехе нет; причина
 объясняется диагностикой.
+
+### Расширения v2 (#1135)
+
+При совпадении `mainHash` объединяются карты профилей групп расширений; общие
+объявления сохраняются. Повтор профиля требует полного равенства нормализованных
+требований, ревизии API, имён и хешей файлов. Конфликт отклоняется до публикации;
+байты берутся только из проверенных неизменяемых снимков. Ресурсы и нативные
+специализации остаются независимыми. [Формат v2](module-format-v2/README.ru.md).

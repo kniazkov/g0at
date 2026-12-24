@@ -240,7 +240,7 @@ extension library under `extensions/<group>/<profile>/<load-name>`. The second
 command deliberately fails with `Extension execution is not yet supported.`
 This applies to the whole reachable graph, even if no extension is called.
 The writer and graph checker never run an initializer or load a DLL/SO.
-`goat-merge` rejects such archives until #1135; no payload is silently dropped.
+`goat-merge` combines matching common declarations and retains each distinct extension profile (#1135).
 
 The basename is preserved exactly, including DLL spelling and versioned SO
 load names. Each listed file is opened beneath the descriptor directory
@@ -280,7 +280,7 @@ successful container is exposed. A valid foreign-only archive can be verified
 without making it executable. An absent, extra, case-colliding, malformed or
 CRC-correct but SHA-invalid member is an archive error. The existing
 native-payload diagnostic records the precise extension member; a dedicated
-extension inspection presentation follows #1135.
+extension inspection now shows the declaration and all profile records (#1135).
 
 On successful validation a single owned compressed archive snapshot backs
 ordinary resources **and** extension files (also when there are no ordinary
@@ -315,3 +315,35 @@ checks that a corrupted unused foreign-profile payload in a reachable
 dependency is reported before any consumer or initializer output; a load
 sentinel remains absent. Linux local tests verify this behavior; Windows
 hosted CI is required for its runtime-independent acceptance.
+
+## Merging and inspecting extension profiles (#1135)
+
+Build the same `journal` declaration separately for Windows x86-64, Linux
+x86-64 and Linux AArch64. Provide each profile's actual files on its build
+machine (the regression uses one real SDK stub and synthetic foreign files).
+Then use the existing nonexecuting tools:
+
+```sh
+goat-merge journal.gbin journal-windows.gbin journal-linux.gbin journal-arm.gbin
+goat-inspect journal.gbin
+goat-inspect --json journal.gbin
+```
+
+Expected: one `journal.functions` table, three `variants` records with their
+own target and `minApiRevision`, original library and bundled file names and
+SHA-256 digests. Equal repeat profiles collapse; a different complete bundle
+or minimum for the same group/profile fails, preserving any destination.
+Input order does not affect canonical output. Different signatures, effects,
+ABI, or ordinary resources change `mainHash` and reject the merge even when
+bytecode is identical. An existing consumer pinned to the common `mainHash`
+can inspect the enriched archive without rebuilding. All input files and the
+published result are checked by the shared validator; expanded bytes are
+owned temporarily by the synchronous merger and released on every exit.
+Neither tool selects or loads an extension, extracts it, starts a Goat thread
+or invokes an initializer. The execution guard remains unchanged.
+
+`integration.module_cli.extensions` checks the six input permutations, a
+repeated profile, exact archive digests and resource/specialization coexistence,
+common-declaration/bundle conflicts, an existing dependency pin and both
+inspection formats. Linux runs this against a real host SDK stub; Windows
+coverage is the same hosted integration scenario, not foreign DLL execution.

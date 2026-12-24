@@ -258,6 +258,36 @@ static void module_text(const module_graph_node_t *node,
         field(resource, "hash");
         putchar('\n');
     }
+    // These are declarations, not loaded libraries or a compatibility verdict.
+    // JSON reports already expose exactly the same metadata unchanged.
+    yyjson_val *groups = yyjson_obj_get(metadata, "extensions"), *group_key, *group;
+    if (groups) {
+        fputs("  Extensions (declared, not loaded):\n", stdout);
+        yyjson_obj_foreach(groups, index, maximum, group_key, group) {
+            fputs("    Group ", stdout);
+            value(group_key);
+            fputs(" ABI ", stdout);
+            field(group, "abi");
+            fputs("\n      Functions: ", stdout);
+            field(group, "functions");
+            putchar('\n');
+            yyjson_val *profiles = yyjson_obj_get(group, "variants"), *profile, *variant;
+            size_t j, n;
+            yyjson_obj_foreach(profiles, j, n, profile, variant) {
+                fputs("      Profile ", stdout);
+                value(profile);
+                fputs(" target: ", stdout);
+                field(variant, "target");
+                fputs("\n        minApiRevision: ", stdout);
+                field(variant, "minApiRevision");
+                fputs("\n        Library: ", stdout);
+                field(variant, "library");
+                fputs("\n        Bundled libraries: ", stdout);
+                field(variant, "bundledLibraries");
+                putchar('\n');
+            }
+        }
+    }
     exports(metadata);
     variants(metadata, target, node->snapshot != NULL);
 }
