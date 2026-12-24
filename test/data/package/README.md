@@ -60,3 +60,10 @@ for nested module delivery. Failures, process cleanup errors and timeouts fail
 closed. Package payload execution stays outside the checkout, with spaces in
 paths; the source fixtures are read-only inputs. No language, binary-format,
 compiler optimization or native-success criterion is relaxed by this migration.
+
+
+The additional `shared-sdk.c.txt` fixture (#875) is not part of the original
+parity snapshot. It links the relocated static archive using only its installed
+headers, with a standalone host that provides just the existing memory-service
+prefix. It checks original-pointer release through the new shared-block helpers.
+The frozen `sdk.c.txt` probe and its original hash are unchanged.

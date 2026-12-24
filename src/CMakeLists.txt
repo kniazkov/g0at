@@ -38,7 +38,7 @@ file(GLOB core_sources
 )
 list(REMOVE_ITEM core_sources "${CMAKE_CURRENT_SOURCE_DIR}/common/module_build.c" "${CMAKE_CURRENT_SOURCE_DIR}/common/module_compilation.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_validation.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_writer.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_search.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_dependencies.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_graph.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_graph_diagnostics.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_snapshot.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_loading.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_native_links.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/cold_child.c")
 # Build the native runtime separately; never depend on VM internals or its allocator.
-add_library(goat_native STATIC native/strings.c native/str.c ../lib/numbers/number_format.c ../lib/strings/unicode.c)
+add_library(goat_native STATIC native/strings.c native/str.c native/shared.c ../lib/numbers/number_format.c ../lib/strings/unicode.c)
 set_target_properties(goat_native PROPERTIES
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   OUTPUT_NAME goat_native PREFIX "lib" SUFFIX ".a"
@@ -62,10 +62,12 @@ add_custom_command(
     "${native_headers_dir}/native_services.def"
     "${native_headers_dir}/native_runtime.h"
     "${native_headers_dir}/native_strings.h"
+    "${native_headers_dir}/native_shared.h"
     "${native_headers_dir}/native_types.h"
     "${native_headers_dir}/module_abi.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/strings.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/str.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/shared.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/../lib/numbers/number_format.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/../lib/numbers/number_format.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/../lib/strings/unicode.c"

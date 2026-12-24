@@ -267,6 +267,7 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     const char *required[] = {"include/goat/native_abi.h",
                               "include/goat/native_runtime.h",
                               "include/goat/native_strings.h",
+                              "include/goat/native_shared.h",
                               "include/goat/native_types.h",
                               "include/goat/native_services.def",
                               "lib/libgoat_native.a",
@@ -334,27 +335,31 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
             env,
             90);
     const char *probe_source = join(r, work, "sdk.c"), *probe = join(r, work, "sdk.exe");
-    copy(r, join(r, c->source, "test/data/package/sdk.c.txt"), probe_source);
-    command(r,
-            c->cc,
-            ARGS("-std=c11",
-                 "-O2",
-                 "-I",
-                 join(r, package, "include"),
-                 probe_source,
-                 join(r, package, "lib/libgoat_native.a"),
-                 "-o",
-                 probe,
+    const char *sdk_fixtures[] = {"test/data/package/sdk.c.txt",
+                                  "test/data/package/shared-sdk.c.txt"};
+    for (size_t i = 0; i < sizeof(sdk_fixtures) / sizeof(*sdk_fixtures); ++i) {
+        copy(r, join(r, c->source, sdk_fixtures[i]), probe_source);
+        command(r,
+                c->cc,
+                ARGS("-std=c11",
+                     "-O2",
+                     "-I",
+                     join(r, package, "include"),
+                     probe_source,
+                     join(r, package, "lib/libgoat_native.a"),
+                     "-o",
+                     probe,
 #ifdef _WIN32
-                 "-static",
-                 "-static-libgcc",
+                     "-static",
+                     "-static-libgcc",
 #endif
-                 NULL),
-            work,
-            env,
-            90);
-    language_remove(r, probe_source);
-    command(r, probe, ARGS(NULL), work, isolated, 30);
+                     NULL),
+                work,
+                env,
+                90);
+        language_remove(r, probe_source);
+        command(r, probe, ARGS(NULL), work, isolated, 30);
+    }
     output(r, RUN(env, "--save-c", source), "");
     require_absent(r, join(r, work, "native_continuation.h"));
     equal(r, join(r, work, "libgoat_native.a"), join(r, package, "lib/libgoat_native.a"));
@@ -362,6 +367,7 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     const char *headers[] = {"native_abi.h",
                              "native_runtime.h",
                              "native_strings.h",
+                             "native_shared.h",
                              "native_types.h",
                              "native_services.def"};
     for (size_t i = 0; i < sizeof(headers) / sizeof(*headers); i++) {

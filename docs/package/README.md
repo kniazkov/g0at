@@ -5,7 +5,7 @@
 Распакуй архив в любой каталог. Исходники Goat, CMake и Python для использования
 пакета не нужны. `bin/goat` (Windows: `bin/goat.exe`) — релизный интерпретатор;
 `include/goat` — публичные заголовки ABI и библиотеки поддержки нативного кода;
-`lib/libgoat_native.a` — статическая библиотека строковых операций.
+`lib/libgoat_native.a` — статическая библиотека нативных строковых операций и общего владения.
 В `examples` лежат примеры, в `docs` — описание ABI, в `build-info.txt` — ревизия
 и сведения о сборке. Можно добавить `bin` в PATH.
 
@@ -48,7 +48,7 @@ glibc (и libm) либо musl. Исполняемые файлы и статич
 
 Extract anywhere; no Goat checkout, CMake or Python is needed. `bin` contains
 the Release interpreter, `include/goat` the public headers, `lib/libgoat_native.a`
-the static support library, `examples`
+the static string and shared-ownership support library, `examples`
 sample programs, `docs` ABI documentation, and `build-info.txt` build identity.
 The commands above work from the package root; use `bin\goat.exe` on Windows.
 
