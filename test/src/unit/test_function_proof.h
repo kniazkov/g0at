@@ -19,3 +19,5 @@ bool test_cold_child_argument_graph();
 bool test_copied_goat_objects();
 
 bool test_object_copy_never_dispatches();
+
+bool test_retained_standalone_dispatch();

@@ -20,6 +20,7 @@
 #include "vm/gc.h"
 #include "vm/gc_protocol.h"
 #include "vm/gc_stats.h"
+#include "vm/standalone_images.h"
 
 #include <assert.h>
 #include <stdatomic.h>
@@ -141,10 +142,12 @@ void destroy_process(process_t *process) {
     DECREFIF(process->current_process.arguments);
     DECREFIF(process->process_proto.arguments);
     release_module_identity(process->launch_module);
+    clear_standalone_image_caches(process);
     clear_gc_roots(process);
     destroy_all_objects_in_the_list(&process->objects);
     trim_process_object_pools(process);
     destroy_module_files(process);
+    destroy_standalone_images(process);
     FREE(process->string_cache);
     release_module_identity(process->module);
     process->destruction_batch = NULL;

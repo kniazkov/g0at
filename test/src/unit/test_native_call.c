@@ -19,6 +19,7 @@
 #include "lib/memory/allocate.h"
 #include "model/context.h"
 #include "model/file_stream.h"
+#include "model/function_code.h"
 #include "model/module_files.h"
 #include "model/native_library.h"
 #include "model/object.h"
@@ -28,6 +29,7 @@
 #include "test_native_call.h"
 #include "test_output.h"
 #include "vm/gc.h"
+#include "vm/standalone_images.h"
 #include "vm/vm.h"
 
 #include <math.h>
@@ -862,6 +864,71 @@ static bool cold_child_native_output(void) {
     return true;
 }
 
+static bool retained_cross_image_native(void) {
+    static const byte_stream_backend_t backend = {.write_text = probe_write,
+                                                  .flush = probe_flush,
+                                                  .error = file_stream_error};
+    bytecode_t *a = compile(U"const f=func(n){println(n);return n;};");
+    bytecode_t *b = compile(U"const invoke=func(f){return f(42);};");
+    ASSERT(a && b && bind_function(a, 0, 9));
+    process_t *parent = create_process(), *child = create_process();
+    ASSERT(parent && child && !run(parent, a));
+    const bytecode_function_t *body =
+        resolve_parent_independent_function(variable(parent, U"f"), a);
+    ASSERT(body && body->parameter_count == 1);
+    standalone_image_t *image = prepare_standalone_image(a);
+    ASSERT(image && attach_standalone_image(child, image));
+    object_t *builtin = &child->builtins;
+    object_t *closure = create_user_defined_object_in_file(child,
+                                                           (object_array_t){&builtin, 1},
+                                                           standalone_image_module(image),
+                                                           0);
+    object_t **names = ALLOC(sizeof(*names));
+    names[0] = create_string_object(child, STATIC_STRING(U"n"));
+    bytecode_t *code = standalone_image_code(image);
+    object_t *function =
+        create_function_object(child,
+                               names,
+                               1,
+                               body->body,
+                               closure,
+                               get_bytecode_native_function(code, body->instruction),
+                               false);
+    ASSERT(function);
+    DECREF(names[0]);
+    DECREF(closure);
+    set_function_code_identity(function, bytecode_image_identity(code), body->id, true);
+    gc_root_handle_t root = register_gc_root(child, function);
+    ASSERT(root.serial);
+    DECREF(function);
+    destroy_process(parent);
+    free_bytecode(a);
+    output_probe_t probe = {0};
+    resource_control_t *control = create_resource_control(&probe, probe_close, probe_dispose);
+    ASSERT(control);
+    child->standard_streams[STANDARD_OUTPUT] =
+        create_native_byte_stream(child, control, &backend, STREAM_WRITABLE, NULL);
+    process_execution_enter(child);
+    ASSERT(configure_native_vm_exit(child));
+    process_execution_leave(child);
+    ASSERT(!run(child, b));
+    ASSERT(!run_vm_function_entry(child, b, variable(child, U"invoke"), &function, 1, false));
+    ASSERT(
+        child->main_thread->native_attempts == 1
+        && get_object_integer_value(peek_object_from_stack(child->main_thread->data_stack, 0)).value
+               == 42);
+#ifdef _WIN32
+    const char *line = "42\r\n";
+#else
+    const char *line = "42\n";
+#endif
+    ASSERT(probe.length == strlen(line) && !memcmp(probe.bytes, line, probe.length));
+    ASSERT(unregister_gc_root(child, root));
+    destroy_process(child);
+    free_bytecode(b);
+    return true;
+}
+
 /** Compare unoptimized bytecode and a real shared-library call using the same stdout backend. */
 static bool integer_output(void) {
     static const byte_stream_backend_t backend = {.write_text = probe_write,
@@ -1145,6 +1212,7 @@ bool test_native_calls(const char *provider, const char *generated, const char *
         {"noncanonical boolean results are rejected before commit", invalid_boolean_result},
         {"unmatched signature preserves bytecode throw/catch", fallback_exception},
         {"integer output matches VM on short writes and errors", integer_output},
+        {"retained cross-image native output", retained_cross_image_native},
         {"standalone cold child executes retained native and VM output identically",
          cold_child_native_output},
         {"closed stdout raises the same exception as bytecode", closed_output},

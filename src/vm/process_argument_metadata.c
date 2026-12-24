@@ -7,6 +7,7 @@
 #include "lib/memory/allocate.h"
 #include "model/common_methods.h"
 #include "model/module_files.h"
+#include "standalone_images.h"
 
 #include <stdlib.h>
 
@@ -55,6 +56,11 @@ static bytecode_t *matching_declaration_code(argument_metadata_t *map, module_t 
         && bytecode_image_identity(map->source_code)
         && bytecode_image_identity(map->source_code) == bytecode_image_identity(map->target_code))
         return map->target_code;
+    standalone_image_t *retained = find_standalone_image_declaration_unit(map->parent, source);
+    if (retained)
+        return standalone_image_code(
+            find_standalone_image(map->child,
+                                  bytecode_image_identity(standalone_image_code(retained))));
     module_files_t *file = find_module_files_by_declaration_unit(map->parent, source);
     module_files_t *target = matching_files(map, file);
     return target ? module_files_bytecode(target) : NULL;
@@ -70,11 +76,27 @@ module_t *argument_metadata_module(argument_metadata_t *map, module_t *source) {
     bytecode_t *pending = NULL;
     if (source == map->parent->module) {
         target = map->child->module;
+        if (map->source_code && map->target_code
+            && bytecode_image_identity(map->source_code)
+                   == bytecode_image_identity(map->target_code)) {
+            standalone_image_t *retained =
+                find_standalone_image(map->child, bytecode_image_identity(map->target_code));
+            if (retained && standalone_image_code(retained) == map->target_code)
+                target = standalone_image_module(retained);
+        }
     } else {
+        standalone_image_t *source_image = find_standalone_image_module(map->parent, source);
+        standalone_image_t *target_image =
+            source_image ? find_standalone_image(
+                               map->child,
+                               bytecode_image_identity(standalone_image_code(source_image)))
+                         : NULL;
+        if (target_image)
+            target = standalone_image_module(target_image);
         module_files_t *file = matching_files(map, find_module_files(map->parent, source));
         if (file) {
             target = module_files_identity(file);
-        } else {
+        } else if (!target) {
             bytecode_t *code = matching_declaration_code(map, source);
             if (code) {
                 target = code->declaration_unit;

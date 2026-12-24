@@ -8,8 +8,11 @@
 #include "lib/memory/allocate.h"
 #include "module_files.h"
 #include "native_trace.h"
+#include "vm/standalone_images.h"
 
+#include <inttypes.h>
 #include <stdatomic.h>
+#include <stdio.h>
 
 struct exception_trace_t {
     atomic_size_t references;
@@ -161,8 +164,11 @@ string_value_t format_exception_trace(process_t *process, const exception_trace_
         module_files_t *files = find_module_files(process, frame->module);
         const bytecode_t *code = module_files_bytecode(files);
         module_file_t *file = module_files_get(files, frame->file_id);
+        standalone_image_t *retained = find_standalone_image_module(process, frame->module);
+        if (retained)
+            code = standalone_image_code(retained);
         append_static_string(&builder, U"  at ");
-        if (!file || !code) {
+        if (!code || (!file && !retained) || frame->file_id >= code->file_count) {
             string_value_t unknown = format_string(U"<unknown module>: file #%u, instruction %u\n",
                                                    frame->file_id,
                                                    frame->instruction);
@@ -170,15 +176,27 @@ string_value_t format_exception_trace(process_t *process, const exception_trace_
             FREE_STRING(unknown);
             continue;
         }
-        append_trace_label(&builder, module_files_name(files));
-        append_char(&builder, '@');
-        append_trace_label(&builder, module_files_version(files));
-        append_static_string(&builder, U": ");
-        append_trace_label(&builder, module_file_name(file));
-        if (module_file_external(file)) {
-            string_value_t suffix = format_string(U" (external file #%u)", frame->file_id);
-            append_string_value(&builder, suffix);
-            FREE_STRING(suffix);
+        if (retained) {
+            /* Standalone wire images do not contain a source filename. Show the
+               actual retained identity and checked location, never the entry path. */
+            char label[128];
+            snprintf(label,
+                     sizeof(label),
+                     "<retained standalone image #%" PRIu64 ">: file #%u",
+                     bytecode_image_identity(code),
+                     frame->file_id);
+            append_ascii_string(&builder, label);
+        } else {
+            append_trace_label(&builder, module_files_name(files));
+            append_char(&builder, '@');
+            append_trace_label(&builder, module_files_version(files));
+            append_static_string(&builder, U": ");
+            append_trace_label(&builder, module_file_name(file));
+            if (module_file_external(file)) {
+                string_value_t suffix = format_string(U" (external file #%u)", frame->file_id);
+                append_string_value(&builder, suffix);
+                FREE_STRING(suffix);
+            }
         }
         /* Checked location runs partition the image; do not guess a nearest line. */
         const bytecode_location_t *location = NULL;

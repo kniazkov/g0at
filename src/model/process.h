@@ -155,6 +155,8 @@ struct process_t {
     object_t *process_topology[2];                  /**< Lookup order, Process then Object. */
     object_t builtins;                              /**< Process-bound root property lookup. */
     object_t *standard_streams[STANDARD_ERROR + 1]; /**< Owned lazy GC roots. */
+    /** Independent retained standalone callable images and their per-image caches. */
+    struct standalone_image_t *standalone_images;
 };
 
 /** @brief Creates a new process. */
