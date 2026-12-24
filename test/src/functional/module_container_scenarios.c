@@ -517,6 +517,166 @@ static void resource_hashes(scenario_run_t *r, configuration_t *c) {
     expect(r, c, pack(r, entries, 5, false, NULL, 0), RESOURCE_HASH);
 }
 
+/* Independently build extension-only and mixed archives. The v2 main hashes
+ * below were computed from the literal canonical projection (group ABI and
+ * functions, no variants) and framed bytecode using Python hashlib. The old
+ * frozen v1 vectors remain untouched. */
+static void extension_hashes(scenario_run_t *r, configuration_t *c) {
+    const char *windows = "extensions/journal/windows-x86_64-mingw64/Primary.DLL";
+    const char *linux_name = "extensions/journal/linux-aarch64-musl/libjournal.so";
+    const char *foreign_dep = "extensions/journal/linux-aarch64-musl/libsupport.so.0";
+    const size_t size = 18 * 1024 * 1024;
+    unsigned char *payload = owned(r, malloc(size));
+    memset(payload, 'A', size);
+    payload[size - 1] = 'Z';
+    char windows_hash[65], linux_hash[65], foreign_hash[65];
+    format_binary_sha256("WINDLL", 6, windows_hash);
+    format_binary_sha256("SO", 2, linux_hash);
+    format_binary_sha256(payload, size, foreign_hash);
+    char json[4096];
+    int length = snprintf(
+        json,
+        sizeof(json),
+        "{\"journal\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"line\":\"goat_journal_line_"
+        "v1\"},"
+        "\"variants\":{\"windows-x86_64-mingw64\":{\"minApiRevision\":1,"
+        "\"target\":{\"os\":\"windows\",\"architecture\":\"x86_64\",\"bits\":64,"
+        "\"endian\":\"little\",\"cpuFeatures\":[\"sse2\"],\"minimumOs\":[10],"
+        "\"runtime\":{\"family\":\"msvcrt\"}},\"library\":{\"name\":\"%s\",\"hash\":\"%s\"},"
+        "\"bundledLibraries\":[]},\"linux-aarch64-musl\":{\"minApiRevision\":2,"
+        "\"target\":{\"os\":\"linux\",\"architecture\":\"aarch64\",\"bits\":64,"
+        "\"endian\":\"little\",\"cpuFeatures\":[\"fp\",\"neon\"],\"runtime\":{\"family\":\"musl\"}}"
+        ","
+        "\"library\":{\"name\":\"%s\",\"hash\":\"%s\"},"
+        "\"bundledLibraries\":[{\"name\":\"%s\",\"hash\":\"%s\"}]}}}}",
+        windows,
+        windows_hash,
+        linux_name,
+        linux_hash,
+        foreign_dep,
+        foreign_hash);
+    scenario_require(r,
+                     length > 0 && (size_t)length < sizeof(json),
+                     "extension fixture JSON length");
+    yyjson_mut_doc *groups = parse_mut(r, (bytes_t){(unsigned char *)json, (size_t)length});
+    yyjson_mut_doc *d = clone(r, c->base);
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(d);
+    set(r, d, root, "formatVersion", yyjson_mut_uint(d, 2));
+    set(r, d, root, "extensions", yyjson_mut_val_mut_copy(d, yyjson_mut_doc_get_root(groups)));
+    str(r, d, root, "mainHash", "9efda97aba40fe87a131e75d16f634d228dce0dde3874bf1bad51ce0c152b17d");
+
+    format_zip_entry_t entries[6];
+    parts(r, d, c->bytecode, entries, 8);
+    // Deliberately not path-sorted; lookup must use the verified portable index.
+    entries[2] = entry(windows, "WINDLL", 6, 0);
+    entries[3] = entry(foreign_dep, payload, size, 8);
+    entries[4] = entry(linux_name, "SO", 2, 0);
+    bytes_t good = pack(r, entries, 5, false, NULL, 0);
+    expect(r, c, good, OK);
+    check(r, c, good, 1u << LIMIT, "1024", -1);
+
+    // Missing primary/dependency, duplicate (including ASCII-fold collision),
+    // extra and invalid path are rejected without exposing any partial output.
+    format_zip_entry_t changed[6];
+    memcpy(changed, entries, 5 * sizeof(*entries));
+    expect(r, c, pack(r, changed, 4, false, NULL, 0), UNDECLARED);
+    changed[3] = entries[4];
+    expect(r, c, pack(r, changed, 4, false, NULL, 0), UNDECLARED);
+    memcpy(changed, entries, 5 * sizeof(*entries));
+    changed[5] = entries[2];
+    expect(r, c, pack(r, changed, 6, false, NULL, 0), DUPLICATE);
+    changed[5] = entry("extensions/journal/windows-x86_64-mingw64/primary.dll", "X", 1, 0);
+    expect(r, c, pack(r, changed, 6, false, NULL, 0), DUPLICATE);
+    changed[5] = entry("extensions/journal/linux-aarch64-musl/extra.so", "X", 1, 0);
+    expect(r, c, pack(r, changed, 6, false, NULL, 0), UNDECLARED);
+    changed[5] = entry("extensions/journal/linux-aarch64-musl/../extra.so", "X", 1, 0);
+    expect(r, c, pack(r, changed, 6, false, NULL, 0), PATH);
+    changed[2] = entry("extensions/journal/windows-x86_64-mingw64/primary.dll", "WINDLL", 6, 0);
+    expect(r, c, pack(r, changed, 5, false, NULL, 0), UNDECLARED);
+
+    memcpy(changed, entries, 5 * sizeof(*entries));
+    changed[2] = entry(windows, "WINDLX", 6, 0);
+    expect(r, c, pack(r, changed, 5, false, NULL, 0), NATIVE_HASH);
+    unsigned char *bad = owned(r, malloc(size));
+    memcpy(bad, payload, size);
+    bad[size - 1] = 'X';
+    changed[2] = entries[2];
+    changed[3] = entry(foreign_dep, bad, size, 8);
+    // Independent ZIP writer recomputes CRC; only manifest SHA can catch it.
+    expect(r, c, pack(r, changed, 5, false, NULL, 0), NATIVE_HASH);
+    bytes_t bad_crc = copy(r, good.data, good.size);
+    format_zip_info_t dep_info = info(r, bad_crc, 3);
+    patch(r, bad_crc, dep_info.local_offset + 14, dep_info.crc ^ 1, 4);
+    patch(r, bad_crc, dep_info.central_offset + 16, dep_info.crc ^ 1, 4);
+    expect(r, c, bad_crc, ZIP);
+
+    for (unsigned resources = 0; resources <= 1; ++resources) {
+        bytes_t archive = good;
+        if (resources) {
+            yyjson_mut_val *array = yyjson_mut_arr(d), *resource = yyjson_mut_obj(d);
+            set(r, d, root, "resources", array);
+            str(r, d, resource, "name", "title");
+            str(r,
+                d,
+                resource,
+                "hash",
+                "5de95319f17467ed6dc58e4e0b16c1193a13b35d60dc48bcf06bf6b7beebbe6c");
+            scenario_require(r, yyjson_mut_arr_append(array, resource), "resource declaration");
+            str(r,
+                d,
+                root,
+                "mainHash",
+                "9abb0ab7008be49b06b07385f3f070c24938f2de1ad81a1bd0f5c318e32a533a");
+            parts(r, d, c->bytecode, entries, 8);
+            entries[5] = entry("resources/title", "resource", 8, 8);
+            archive = pack(r, entries, 6, false, NULL, 0);
+            expect(r, c, archive, OK);
+        }
+        const char *path = language_join(r,
+                                         scenario_work_directory(scenario_run_context(r)),
+                                         resources ? "mixed-extension-snapshot.gbin"
+                                                   : "extension-only-snapshot.gbin");
+        language_write(r, path, archive.data, archive.size);
+        const char *args[] = {c->exe,
+                              "extension-snapshot",
+                              path,
+                              resources ? "1" : "0",
+                              windows,
+                              foreign_dep,
+                              linux_name,
+                              NULL};
+        child_options_t options = {.executable = c->exe, .arguments = args};
+        scenario_command_result_t result = scenario_command_capture(r, &options);
+        char expected[1024];
+        snprintf(
+            expected,
+            sizeof(expected),
+            "3/%u\n%s/6/0/%s\n%s/%zu/8/%s\n%s/2/0/%s\n%s",
+            resources,
+            windows,
+            windows_hash,
+            foreign_dep,
+            size,
+            foreign_hash,
+            linux_name,
+            linux_hash,
+            resources
+                ? "resource/8/5de95319f17467ed6dc58e4e0b16c1193a13b35d60dc48bcf06bf6b7beebbe6c\n"
+                : "");
+        scenario_require(r, !result.exit_code, "extension snapshot after file replacement");
+        scenario_require_bytes(r,
+                               "all extension digests and lengths after replacement",
+                               expected,
+                               strlen(expected),
+                               result.out,
+                               result.out_size,
+                               true);
+        c->count++;
+    }
+
+    puts("Extension-only and mixed snapshot, foreign dependency SHA and portable names verified");
+}
+
 static void metadata_paths_types(scenario_run_t *r, configuration_t *c) {
     format_zip_entry_t e[4];
     parts(r, c->base, c->bytecode, e, 8);
@@ -790,6 +950,7 @@ static void body(scenario_run_t *r, void *user) {
     positive(r, c);
     native_and_limits(r, c);
     resource_hashes(r, c);
+    extension_hashes(r, c);
     metadata_paths_types(r, c);
     structural(r, c);
     damage(r, c);

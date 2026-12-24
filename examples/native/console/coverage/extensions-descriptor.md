@@ -25,3 +25,5 @@ no archive publication, loading or extension invocation. /
 не влияют на него; упаковка и проверка архивов — #1245/#1134.
 
 | [#1245](https://github.com/kniazkov/g0at/issues/1245), [§§65–66,108](https://github.com/kniazkov/g0at/issues/1010) | Real journal SDK stub, deterministic .gbin v2 with all declared payloads, independent SHA/ZIP, native/resources coexist; no load/initializer and merge refused. / Детерминированная упаковка, без исполнения. | `integration.module_cli.extensions`, `integration.module_cli.basic`, `core.json` |
+
+| [#1134](https://github.com/kniazkov/g0at/issues/1134), [§§8–9,16,65](https://github.com/kniazkov/g0at/issues/1010) | All-profile CRC/SHA before graph execution; one immutable extension-only/mixed archive, exact bounded visits after buffer/file replacement. Foreign dependency modified with valid CRC fails before any initializer, no load/extract. / Неизменяемый снимок и целостность всех профилей до VM без извлечения/загрузки. | `integration.module_container`, `integration.module_cli.extensions` |

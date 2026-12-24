@@ -17,10 +17,12 @@ struct goat_module_container {
     zip_view_t bytecode;
     goat_container_native *native;
     size_t native_count;
-    void *resource_archive_bytes;
-    zip_archive_t *resource_archive;
+    void *payload_archive_bytes;
+    zip_archive_t *payload_archive;
     size_t *resource_indices;
     size_t resource_count;
+    size_t *extension_indices;
+    size_t extension_count;
 };
 
 typedef enum {
@@ -104,9 +106,10 @@ void goat_module_container_free(goat_module_container *c) {
     for (size_t i = 0; i < c->native_count; i++)
         free((void *)c->native[i].bytes.data);
     free(c->native);
-    zip_archive_close(c->resource_archive);
-    free(c->resource_archive_bytes);
+    zip_archive_close(c->payload_archive);
+    free(c->payload_archive_bytes);
     free(c->resource_indices);
+    free(c->extension_indices);
     free(c);
 }
 
@@ -314,15 +317,14 @@ zip_status_t goat_module_container_resource_info(const goat_module_container *c,
                                                  uint16_t *method) {
     if (!c || !name.data || !name.size || !index || !size || !method)
         return ZIP_INVALID;
-    if (!c->resource_archive)
+    if (!c->payload_archive)
         return ZIP_NOT_FOUND;
     yyjson_val *resources = yyjson_obj_get(yyjson_doc_get_root(c->metadata), "resources");
     size_t found = resource_index(resources, name);
     if (found == SIZE_MAX)
         return ZIP_NOT_FOUND;
     zip_entry_t entry;
-    zip_status_t status =
-        zip_archive_entry(c->resource_archive, c->resource_indices[found], &entry);
+    zip_status_t status = zip_archive_entry(c->payload_archive, c->resource_indices[found], &entry);
     if (!status) {
         *index = found;
         *size = entry.size;
@@ -337,13 +339,74 @@ zip_status_t goat_module_container_resource_visit(const goat_module_container *c
                                                   void *context) {
     if (!c || !name.data || !name.size || !on_chunk)
         return ZIP_INVALID;
-    if (!c->resource_archive)
+    if (!c->payload_archive)
         return ZIP_NOT_FOUND;
     yyjson_val *resources = yyjson_obj_get(yyjson_doc_get_root(c->metadata), "resources");
     size_t index = resource_index(resources, name);
     if (index == SIZE_MAX)
         return ZIP_NOT_FOUND;
-    return zip_archive_visit(c->resource_archive, c->resource_indices[index], on_chunk, context);
+    return zip_archive_visit(c->payload_archive, c->resource_indices[index], on_chunk, context);
+}
+
+size_t goat_module_container_extension_count(const goat_module_container *c) {
+    return c ? c->extension_count : 0;
+}
+
+/* The index uses the portable folded ordering of the verified ZIP entries; the
+ * final equality check is byte-exact. No fallback to another spelling/profile. */
+static size_t extension_index(const goat_module_container *c, zip_view_t name) {
+    size_t low = 0, high = c->extension_count;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        zip_entry_t entry;
+        if (zip_archive_entry(c->payload_archive, c->extension_indices[mid], &entry))
+            return SIZE_MAX; // A successfully verified immutable archive cannot change.
+        int cmp = name_compare(name, entry.name);
+        if (!cmp)
+            return name.size == entry.name.size && !memcmp(name.data, entry.name.data, name.size)
+                       ? mid
+                       : SIZE_MAX;
+        if (cmp < 0)
+            high = mid;
+        else
+            low = mid + 1;
+    }
+    return SIZE_MAX;
+}
+
+zip_status_t goat_module_container_extension_info(const goat_module_container *c,
+                                                  zip_view_t name,
+                                                  size_t *index,
+                                                  size_t *size,
+                                                  uint16_t *method) {
+    if (!c || !name.data || !name.size || !index || !size || !method)
+        return ZIP_INVALID;
+    size_t found = extension_index(c, name);
+    if (found == SIZE_MAX)
+        return ZIP_NOT_FOUND;
+    zip_entry_t entry;
+    zip_status_t status =
+        zip_archive_entry(c->payload_archive, c->extension_indices[found], &entry);
+    if (!status) {
+        *index = found;
+        *size = entry.size;
+        *method = entry.method;
+    }
+    return status;
+}
+
+zip_status_t goat_module_container_extension_visit(const goat_module_container *c,
+                                                   zip_view_t name,
+                                                   zip_chunk_fn on_chunk,
+                                                   void *context) {
+    if (!c || !name.data || !name.size || !on_chunk)
+        return ZIP_INVALID;
+    size_t found = extension_index(c, name);
+    return found == SIZE_MAX ? ZIP_NOT_FOUND
+                             : zip_archive_visit(c->payload_archive,
+                                                 c->extension_indices[found],
+                                                 on_chunk,
+                                                 context);
 }
 
 static goat_container_status headers(zip_archive_t *zip, record *r, goat_container_error *error) {
@@ -508,9 +571,8 @@ json_report(goat_module_json_error status, const char *path, size_t length, void
                  length);
 }
 
-/* Minimal packing-stage validation: match every declared extension path once.
- * Hashes are verified from streamed bytes; no library bytes are extracted,
- * retained as an executable payload, probed or loaded here. */
+/* Match every declared extension path once. Hashes are verified from streamed
+ * bytes; no library bytes are extracted as files, probed or loaded here. */
 static bool declare_extension(record **order, size_t count, yyjson_val *file) {
     yyjson_val *name = yyjson_obj_get(file, "name");
     record *r = find_record(order, count, yyjson_get_str(name), yyjson_get_len(name));
@@ -523,6 +585,7 @@ static bool declare_extension(record **order, size_t count, yyjson_val *file) {
 }
 
 static bool declare_extensions(record **order, size_t count, yyjson_val *groups) {
+    bool valid = true;
     if (groups) {
         size_t i, n;
         yyjson_val *key, *group;
@@ -531,20 +594,20 @@ static bool declare_extensions(record **order, size_t count, yyjson_val *groups)
             size_t j, m;
             yyjson_obj_foreach(variants, j, m, key, variant) {
                 if (!declare_extension(order, count, yyjson_obj_get(variant, "library")))
-                    return false;
+                    valid = false;
                 yyjson_val *files = yyjson_obj_get(variant, "bundledLibraries"), *file;
                 size_t k, total;
-                yyjson_arr_foreach(files,
-                                   k,
-                                   total,
-                                   file) if (!declare_extension(order, count, file)) return false;
+                yyjson_arr_foreach(files, k, total, file) {
+                    if (!declare_extension(order, count, file))
+                        valid = false;
+                }
             }
         }
     }
     for (size_t i = 0; i < count; ++i)
         if (order[i]->kind == PART_EXTENSION && !order[i]->extension_hash)
-            return false;
-    return true;
+            valid = false;
+    return valid;
 }
 
 goat_container_status goat_module_container_read_report(const void *data,
@@ -738,10 +801,11 @@ goat_container_status goat_module_container_read_report(const void *data,
             if (r->resource_index == SIZE_MAX)
                 fail(&local, GOAT_CONTAINER_UNDECLARED, r->index, 0, 0);
         }
-        if (!local.status
-            && !declare_extensions(order,
-                                   layout.count,
-                                   yyjson_obj_get(yyjson_doc_get_root(c->metadata), "extensions")))
+        bool extensions_ok =
+            declare_extensions(order,
+                               layout.count,
+                               yyjson_obj_get(yyjson_doc_get_root(c->metadata), "extensions"));
+        if (!local.status && !extensions_ok)
             fail(&local, GOAT_CONTAINER_UNDECLARED, SIZE_MAX, 0, 0);
         checked(&rs, GOAT_CONTAINER_CHECK_DECLARATIONS, &local, NULL);
         bool declarations_ok = !local.status;
@@ -795,24 +859,28 @@ goat_container_status goat_module_container_read_report(const void *data,
             else
                 checked(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, NULL, NULL);
         }
-        // Reuse the native-payload hash stage until #1134 introduces its
-        // complete extension integrity/snapshot contract.
-        if (extension_count && !declarations_ok) {
-            skipped(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, GOAT_CONTAINER_CHECK_DECLARATIONS, NULL);
-        } else if (extension_count) {
-            for (size_t i = 0; i < layout.count; ++i) {
-                record *r = records + i;
-                if (r->kind != PART_EXTENSION)
-                    continue;
-                if (!r->readable) {
-                    skipped(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, GOAT_CONTAINER_CHECK_CONTENT, r);
-                    continue;
-                }
-                local = (goat_container_error){.entry_index = SIZE_MAX};
-                if (!digest_matches(r->digest, r->extension_hash))
-                    fail(&local, GOAT_CONTAINER_NATIVE_HASH, i, 0, 0);
-                checked(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, &local, r);
+        // The existing native-payload diagnostic stage identifies the exact
+        // extension member as well. Verify every independently matched record,
+        // including foreign variants; no selected-platform policy is involved.
+        for (size_t i = 0; i < layout.count; ++i) {
+            record *r = records + i;
+            if (r->kind != PART_EXTENSION)
+                continue;
+            if (!r->extension_hash) {
+                skipped(&rs,
+                        GOAT_CONTAINER_CHECK_NATIVE_HASH,
+                        GOAT_CONTAINER_CHECK_DECLARATIONS,
+                        r);
+                continue;
             }
+            if (!r->readable) {
+                skipped(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, GOAT_CONTAINER_CHECK_CONTENT, r);
+                continue;
+            }
+            local = (goat_container_error){.entry_index = SIZE_MAX};
+            if (!digest_matches(r->digest, r->extension_hash))
+                fail(&local, GOAT_CONTAINER_NATIVE_HASH, i, 0, 0);
+            checked(&rs, GOAT_CONTAINER_CHECK_NATIVE_HASH, &local, r);
         }
         if (resource_count && !declarations_ok) {
             skipped(&rs,
@@ -869,28 +937,39 @@ goat_container_status goat_module_container_read_report(const void *data,
         if (resource_count)
             skipped(&rs, GOAT_CONTAINER_CHECK_RESOURCE_HASH, GOAT_CONTAINER_CHECK_JSON, json);
     }
-    if (!rs.first.status && resource_count) {
-        /* Retain only the original archive representation. Never retain the
-         * expanded resource chunks or borrow the caller's archive pointer. */
-        c->resource_indices = calloc(resource_count, sizeof(*c->resource_indices));
-        c->resource_archive_bytes = malloc(size);
-        if (!c->resource_indices || !c->resource_archive_bytes) {
+    if (!rs.first.status && (resource_count || extension_count)) {
+        /* A single owned compressed archive backs both kinds of immutable
+         * payload. Extension-only archives also need this snapshot, even if
+         * nothing is ever loaded. Never retain expanded chunks or reopen a path.
+         * Both indexes are installed only after every declaration/CRC/SHA check. */
+        c->resource_indices =
+            resource_count ? calloc(resource_count, sizeof(*c->resource_indices)) : NULL;
+        c->extension_indices =
+            extension_count ? calloc(extension_count, sizeof(*c->extension_indices)) : NULL;
+        c->payload_archive_bytes = malloc(size);
+        goat_container_check check =
+            resource_count ? GOAT_CONTAINER_CHECK_RESOURCE_HASH : GOAT_CONTAINER_CHECK_NATIVE_HASH;
+        if ((resource_count && !c->resource_indices) || (extension_count && !c->extension_indices)
+            || !c->payload_archive_bytes) {
             fail(&local, GOAT_CONTAINER_MEMORY, SIZE_MAX, 0, 0);
-            checked(&rs, GOAT_CONTAINER_CHECK_RESOURCE_HASH, &local, NULL);
+            checked(&rs, check, &local, NULL);
             goto done;
         }
-        memcpy(c->resource_archive_bytes, data, size);
-        zip_status_t status =
-            zip_archive_open(c->resource_archive_bytes, size, &c->resource_archive);
+        memcpy(c->payload_archive_bytes, data, size);
+        zip_status_t status = zip_archive_open(c->payload_archive_bytes, size, &c->payload_archive);
         if (status) {
             zip_failure(&local, status, SIZE_MAX);
-            checked(&rs, GOAT_CONTAINER_CHECK_RESOURCE_HASH, &local, NULL);
+            checked(&rs, check, &local, NULL);
             goto done;
         }
         c->resource_count = resource_count;
-        for (size_t i = 0; i < layout.count; ++i)
+        for (size_t i = 0; i < layout.count; ++i) {
             if (records[i].kind == PART_RESOURCE)
                 c->resource_indices[records[i].resource_index] = i;
+            // order is sorted by name, with all folded collisions rejected.
+            if (order[i]->kind == PART_EXTENSION)
+                c->extension_indices[c->extension_count++] = order[i]->index;
+        }
     }
     if (inspect && c->metadata)
         inspect(c, context);

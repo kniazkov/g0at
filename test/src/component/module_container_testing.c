@@ -38,6 +38,7 @@ static void api_checks(void) {
     assert(!goat_module_container_metadata(NULL));
     assert(!goat_module_container_bytecode(NULL).data);
     assert(!goat_module_container_native_count(NULL));
+    assert(!goat_module_container_extension_count(NULL));
     goat_container_native item;
     assert(!goat_module_container_native_at(NULL, 0, &item) && !item.bytes.data);
     puts("Container API checks passed");
@@ -89,6 +90,93 @@ static int snapshot(const char *file, const char *name) {
     return 0;
 }
 
+static zip_view_t name_view(const char *name) {
+    return (zip_view_t){(const uint8_t *)name, strlen(name)};
+}
+
+static int extension_snapshot(const char *file, size_t resources, int count, char **names) {
+    void *bytes = NULL;
+    size_t size = 0;
+    assert(read_fs_regular_file(file, 32 * 1024 * 1024, &bytes, &size, NULL));
+    goat_module_container *c = NULL;
+    assert(goat_module_container_read(bytes, size, SIZE_MAX, &c, NULL) == GOAT_CONTAINER_OK);
+    memset(bytes, 0xff, size);
+    FREE(bytes);
+    assert(goat_module_container_extension_count(c) == (size_t)count);
+    assert(goat_module_container_resource_count(c) == resources);
+    assert(!goat_module_container_native_count(c));
+    // Replace the archive by a different file identity after successful verification.
+    assert(remove_fs_entry(file, NULL));
+    FILE *replacement = FOPEN(file, "wb");
+    assert(replacement && FWRITE("different", 1, 9, replacement) == 9);
+    assert(!FCLOSE(replacement));
+    printf("%zu/%zu\n",
+           goat_module_container_extension_count(c),
+           goat_module_container_resource_count(c));
+    for (int i = 0; i < count; ++i) {
+        size_t index = SIZE_MAX, length = 0;
+        uint16_t method = UINT16_MAX;
+        zip_view_t name = name_view(names[i]);
+        assert(goat_module_container_extension_info(c, name, &index, &length, &method)
+               == ZIP_SUCCESS);
+        assert(index < (size_t)count && (method == 0 || method == 8));
+        snapshot_visit_t read = {0};
+        sha256_init(&read.hash);
+        assert(goat_module_container_extension_visit(c, name, snapshot_chunk, &read)
+               == ZIP_SUCCESS);
+        assert(read.size == length && read.largest <= 16 * 1024);
+        uint8_t digest[SHA256_SIZE];
+        sha256_finish(&read.hash, digest);
+        printf("%s/%zu/%u/", names[i], length, method);
+        hex((zip_view_t){digest, sizeof(digest)});
+        puts("");
+        // Resource API must never expose executable extension payloads.
+        assert(goat_module_container_resource_visit(c, name, snapshot_chunk, &read)
+               == ZIP_NOT_FOUND);
+        // Repeated independent visits are not stateful, including after replacement.
+        snapshot_visit_t again = {0};
+        sha256_init(&again.hash);
+        assert(goat_module_container_extension_visit(c, name, snapshot_chunk, &again)
+               == ZIP_SUCCESS);
+        uint8_t repeated[SHA256_SIZE];
+        sha256_finish(&again.hash, repeated);
+        assert(again.size == length && !memcmp(digest, repeated, sizeof(digest)));
+    }
+    snapshot_visit_t missing = {0};
+    assert(goat_module_container_extension_visit(
+               c,
+               name_view("extensions/journal/windows-x86_64-mingw64/primary.dll"),
+               snapshot_chunk,
+               &missing)
+           == ZIP_NOT_FOUND);
+    assert(goat_module_container_extension_visit(c,
+                                                 name_view("resources/title"),
+                                                 snapshot_chunk,
+                                                 &missing)
+           == ZIP_NOT_FOUND);
+    assert(
+        goat_module_container_extension_visit(c,
+                                              name_view("extensions/journal/unknown/Primary.DLL"),
+                                              snapshot_chunk,
+                                              &missing)
+        == ZIP_NOT_FOUND);
+    assert(!missing.size);
+    if (resources) {
+        snapshot_visit_t read = {0};
+        sha256_init(&read.hash);
+        assert(goat_module_container_resource_visit(c, name_view("title"), snapshot_chunk, &read)
+               == ZIP_SUCCESS);
+        assert(read.size == 8);
+        uint8_t digest[SHA256_SIZE];
+        sha256_finish(&read.hash, digest);
+        printf("resource/%zu/", read.size);
+        hex((zip_view_t){digest, sizeof(digest)});
+        puts("");
+    }
+    goat_module_container_free(c);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 1) {
         api_checks();
@@ -100,6 +188,8 @@ int main(int argc, char **argv) {
 #endif
     if (argc == 4 && !strcmp(argv[1], "snapshot"))
         return snapshot(argv[2], argv[3]);
+    if (argc >= 5 && !strcmp(argv[1], "extension-snapshot"))
+        return extension_snapshot(argv[2], (size_t)strtoull(argv[3], NULL, 10), argc - 4, argv + 4);
     size_t capacity = 32 * 1024 * 1024;
     void *input = malloc(capacity);
     assert(input);

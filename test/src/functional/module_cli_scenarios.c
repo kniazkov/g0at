@@ -1756,6 +1756,21 @@ static void extensions(suite_t *s) {
                      "Extension execution is not yet supported"));
     REQUIRE(!exists(r, sentinel));
 
+    // Corrupt an unused foreign-profile payload in a dependency archive with
+    // corrected ZIP CRC. Graph integrity must fail before any consumer or
+    // initializer output, even with native specialization disabled.
+    const char *foreign_bad = extension_mutation(s, packed, foreign_path, "foreign-bad.gbin", 1);
+    put(r, first.binary, read_bytes(r, foreign_bad));
+    rejected = invoke(s,
+                      ARGS("run", consumer_archive, "--module-dir", modules, "--native", "off"),
+                      "",
+                      true,
+                      env,
+                      NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size}, "Module graph validation failed"));
+    REQUIRE(!exists(r, sentinel));
+    put(r, first.binary, packed.zip);
+
     // A foreign-only variant set is a valid packaging target, and changing
     // variant bytes or API revision cannot change the common main identity.
     text_file(r, second.descriptor, string(r, desc, functions, other));

@@ -42,9 +42,10 @@ typedef struct {
 
 /** Validate the entire .gbin before exposing any contents. Input is borrowed and
  * immutable only during this call; successful result owns the bytecode, native
- * payloads and an immutable compressed snapshot of any resource archive. V2 extension
- * files are checked for packing only, not exposed or retained separately; creating
- * a runtime snapshot of any graph using extensions is forbidden until #1134.
+ * payloads and one immutable compressed snapshot of any resource or extension
+ * archive. All extension profiles are checked and retained before the result
+ * escapes, without extracting or loading files. Execution remains gated until
+ * extension binding/policy and loader support are implemented.
  * max_expanded limits the sum of declared uncompressed sizes, before allocation.
  * Use SIZE_MAX for the address-space limit. Failure clears *out; error is optional.
  * No filesystem operations, OS loading, bytecode semantics or graph validation.
@@ -136,6 +137,27 @@ zip_status_t goat_module_container_resource_visit(const goat_module_container *c
                                                   zip_view_t name,
                                                   zip_chunk_fn on_chunk,
                                                   void *context);
+
+/** Number of declared, verified extension payload files. A container owns a
+ * single compressed snapshot even if it contains extensions and no resources.
+ * The caller must keep the container alive for every concurrent visit. */
+size_t goat_module_container_extension_count(const goat_module_container *container);
+/** Resolve an exact full UTF-8 extensions/group/profile/load-name. Stable index
+ * and expanded size/method; no allocation, I/O, decompression or profile selection.
+ * A different spelling, resource path, or undeclared name returns ZIP_NOT_FOUND. */
+zip_status_t goat_module_container_extension_info(const goat_module_container *container,
+                                                  zip_view_t name,
+                                                  size_t *index,
+                                                  size_t *size,
+                                                  uint16_t *method);
+/** Stream the verified bytes of one exact extension member in fixed-size chunks.
+ * Callbacks borrow each chunk only during the call. Independent visits may run
+ * concurrently with separate callback state. No file is reopened or created,
+ * no OS loader is called and no executable pointer is returned. */
+zip_status_t goat_module_container_extension_visit(const goat_module_container *container,
+                                                   zip_view_t name,
+                                                   zip_chunk_fn on_chunk,
+                                                   void *context);
 
 /** Build an owned container directly from compiler output, without ZIP encoding.
  * Metadata, bytecode, native payloads and their hashes are checked as for an
