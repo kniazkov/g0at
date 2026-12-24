@@ -8,6 +8,7 @@
 #include "lib/memory/allocate.h"
 #include "module/module_json_internal.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,6 +20,7 @@ typedef struct {
 } node_t;
 
 struct module_graph {
+    atomic_size_t references;
     node_t *nodes;
     size_t node_count, node_capacity;
     module_graph_edge_t *edges;
@@ -465,6 +467,7 @@ static module_graph_status_t validate_root(const char *archive,
     if (!archive || !*archive || !search || !out || (from_memory && !bytes && length))
         return MODULE_GRAPH_ARGUMENT;
     module_graph_t *graph = CALLOC(sizeof(*graph));
+    atomic_init(&graph->references, 1);
     add_node(graph, NULL, NULL);
     module_graph_node_t *node = &graph->nodes[0].view;
     node->archive = copy_text(archive);
@@ -558,6 +561,7 @@ module_graph_status_t validate_source_graph(const module_imports_t *imports,
         return MODULE_GRAPH_ARGUMENT;
     }
     module_graph_t *graph = CALLOC(sizeof(*graph));
+    atomic_init(&graph->references, 1);
     add_node(graph, NULL, NULL);
     graph->nodes[0].view.archive = copy_text(module_search_root(search));
     add_edges(graph, 0, requests, imports->count);
@@ -565,8 +569,16 @@ module_graph_status_t validate_source_graph(const module_imports_t *imports,
     return finish(graph, search, options, out);
 }
 
+module_graph_t *retain_module_graph(const module_graph_t *graph) {
+    /* The returned graph remains immutable; only its owner count changes. */
+    module_graph_t *owned = (module_graph_t *)graph;
+    if (owned && atomic_fetch_add(&owned->references, 1) == SIZE_MAX)
+        abort();
+    return owned;
+}
+
 void free_module_graph(module_graph_t *graph) {
-    if (!graph)
+    if (!graph || atomic_fetch_sub(&graph->references, 1) != 1)
         return;
     for (size_t i = 0; i < graph->node_count; i++) {
         module_graph_node_t *node = &graph->nodes[i].view;
@@ -720,6 +732,7 @@ module_graph_status_t validate_module_graph_parts(validated_module_t *snapshot,
         return MODULE_GRAPH_ARGUMENT;
     }
     module_graph_t *graph = CALLOC(sizeof(*graph));
+    atomic_init(&graph->references, 1);
     yyjson_val *root = metadata(snapshot);
     add_node(graph,
              yyjson_get_str(yyjson_obj_get(root, "name")),

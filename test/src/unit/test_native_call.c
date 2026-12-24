@@ -119,6 +119,14 @@ static bool metadata(void) {
     ASSERT(!memcmp(copy, code->buffer, code->buffer_size));
     ASSERT(get_bytecode_native_function(code, instruction) == function);
     ASSERT(!get_bytecode_native_function(code, code->instructions_count));
+    /* A malformed internal slot must fail without leaking a partially retained
+       image or descriptor. Never execute this intentionally inconsistent wrapper. */
+    code->native_functions[instruction - 1] = retain_native_function_descriptor(function);
+    size_t before = get_allocated_memory_size();
+    ASSERT(!retain_standalone_bytecode(code));
+    ASSERT(get_allocated_memory_size() == before);
+    release_native_function_descriptor(code->native_functions[instruction - 1]);
+    code->native_functions[instruction - 1] = NULL;
     ASSERT(bind_bytecode_native_function(code, instruction, NULL));
     ASSERT(!get_bytecode_native_function(code, instruction));
     FREE(copy);
@@ -682,6 +690,47 @@ static long unload_count(const char *path) {
     return size;
 }
 
+/** Native descriptors keep actual library code mapped even after the parent
+ * wrapper and VM have gone. Slot arrays are independent, not shared bindings. */
+static bool standalone_image_lease(const char *path, const char *marker) {
+    for (size_t reverse = 0; reverse < 2; ++reverse) {
+        long before = unload_count(marker);
+        native_library_result_t loaded = load_native_library(path);
+        ASSERT(loaded.status == NATIVE_LIBRARY_OK);
+        library = loaded.library;
+        bytecode_t *parent = compile(U"var f=func(n){return n;};");
+        ASSERT(parent && bind_function(parent, 0, 1));
+        instr_index_t instruction = function_instruction(parent, 0);
+        native_function_descriptor_t *descriptor =
+            get_bytecode_native_function(parent, instruction);
+        bytecode_t *leases[] = {retain_standalone_bytecode(parent),
+                                retain_standalone_bytecode(parent)};
+        ASSERT(leases[0] && leases[1]);
+        ASSERT(leases[0]->buffer == parent->buffer && leases[1]->buffer == parent->buffer);
+        ASSERT(leases[0]->native_functions != parent->native_functions
+               && leases[1]->native_functions != leases[0]->native_functions);
+        ASSERT(get_bytecode_native_function(leases[0], instruction) == descriptor
+               && get_bytecode_native_function(leases[1], instruction) == descriptor);
+        process_t *owner = create_process();
+        ASSERT(!run(owner, parent));
+        destroy_native_library_result(&loaded);
+        library = NULL;
+        collect_garbage(owner);
+        destroy_process(owner);
+        free_bytecode(parent);
+        ASSERT(unload_count(marker) == before);
+        ASSERT(!leases[0]->declaration_unit && !leases[1]->declaration_unit);
+        ASSERT(validate_bytecode_image(leases[0]) && validate_bytecode_image(leases[1]));
+        free_bytecode(leases[reverse]);
+        ASSERT(unload_count(marker) == before);
+        ASSERT(get_bytecode_native_function(leases[1 - reverse], instruction) == descriptor);
+        ASSERT(get_native_function_entry_count(descriptor) > 0);
+        free_bytecode(leases[1 - reverse]);
+        ASSERT(unload_count(marker) == before + 1);
+    }
+    return true;
+}
+
 static bool lifetime(const char *path, const char *marker) {
     for (int route = 0; route < 3; route++) {
         long before = unload_count(marker);
@@ -1065,6 +1114,12 @@ bool test_native_calls(const char *provider, const char *generated, const char *
     ok = ok && memory == get_allocated_memory_size();
     test_output_case(ok,
                      "library survives metadata, then unloads on DECREF, GC and process release");
+    passed += ok;
+    failed += !ok;
+    memory = get_allocated_memory_size();
+    ok = standalone_image_lease(provider, marker);
+    ok = ok && memory == get_allocated_memory_size();
+    test_output_case(ok, "immutable standalone code and native lease outlive parent VM");
     passed += ok;
     failed += !ok;
     loaded = load_native_library(generated);

@@ -11,7 +11,10 @@
 #include "model/access.h"
 #include "model/native_library.h"
 
+#include <assert.h>
+#include <stdatomic.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
 /** @brief Describes the properties of a bytecode instruction. */
@@ -207,9 +210,26 @@ string_value_t bytecode_to_text(const bytecode_t *code) {
     return append_char(&builder, U'\n');
 }
 
+struct bytecode_image_owner_t {
+    atomic_size_t references;
+    void *buffer;
+};
+
+void adopt_bytecode_image(bytecode_t *code, void *buffer, size_t size) {
+    assert(code && !code->image_owner && !code->buffer && buffer && size);
+    bytecode_image_owner_t *owner = ALLOC(sizeof(*owner));
+    atomic_init(&owner->references, 1);
+    owner->buffer = buffer;
+    code->buffer = buffer;
+    code->buffer_size = size;
+    code->image_owner = owner;
+}
+
 bytecode_t *borrow_bytecode_image(const bytecode_t *source) {
-    if (!source)
+    if (!source || !source->image_owner)
         return NULL;
+    if (atomic_fetch_add(&source->image_owner->references, 1) == SIZE_MAX)
+        abort();
     bytecode_t *code = ALLOC(sizeof(*code));
     *code = *source;
     code->borrowed_buffer = true;
@@ -218,15 +238,36 @@ bytecode_t *borrow_bytecode_image(const bytecode_t *source) {
     return code;
 }
 
+bytecode_t *retain_standalone_bytecode(const bytecode_t *source) {
+    bytecode_t *copy = borrow_bytecode_image(source);
+    if (!copy)
+        return NULL;
+    if (source->native_functions) {
+        for (size_t i = 0; i < source->instructions_count; ++i) {
+            native_function_descriptor_t *descriptor = source->native_functions[i];
+            if (descriptor && !bind_bytecode_native_function(copy, i, descriptor)) {
+                free_bytecode(copy);
+                return NULL;
+            }
+        }
+    }
+    return copy;
+}
+
 void free_bytecode(bytecode_t *code) {
+    if (!code)
+        return;
     release_module_identity(code->declaration_unit);
     if (code->native_functions) {
         for (size_t i = 0; i < code->instructions_count; i++)
             release_native_function_descriptor(code->native_functions[i]);
         FREE(code->native_functions);
     }
-    if (!code->borrowed_buffer)
-        FREE((void *)code->buffer);
+    bytecode_image_owner_t *owner = code->image_owner;
+    if (owner && atomic_fetch_sub(&owner->references, 1) == 1) {
+        FREE(owner->buffer);
+        FREE(owner);
+    }
     FREE(code);
 }
 

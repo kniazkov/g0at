@@ -44,8 +44,9 @@ module_graph_status_t load_module_snapshot_memory(const void *data,
                                                   module_snapshot_t **out,
                                                   module_graph_t **diagnostics);
 /** Call only after all execution/threads/callbacks have stopped. Frees managed
- * objects and runtime wrappers BEFORE the borrowed immutable images. No module
- * can be unloaded individually. NULL is allowed.
+ * objects and runtime wrappers BEFORE releasing its immutable graph lease.
+ * Other graph or image owners may survive it. No module can be unloaded
+ * individually. NULL is allowed.
  */
 void free_module_snapshot(module_snapshot_t *snapshot);
 /** Borrowed views last until free_module_snapshot. Do not destroy the process,
@@ -55,6 +56,11 @@ void free_module_snapshot(module_snapshot_t *snapshot);
 process_t *module_snapshot_process(module_snapshot_t *snapshot);
 size_t module_snapshot_count(const module_snapshot_t *snapshot);
 const module_graph_t *module_snapshot_graph(const module_snapshot_t *snapshot);
+/** Independent immutable graph lease, valid after this snapshot and its VM are
+ * destroyed. Does not retain the snapshot, per-VM native loader or scopes.
+ * Caller releases with free_module_graph; NULL returns NULL.
+ */
+module_graph_t *retain_module_snapshot_graph(const module_snapshot_t *snapshot);
 const validated_module_t *module_snapshot_module(const module_snapshot_t *snapshot, size_t node);
 module_files_t *module_snapshot_files(module_snapshot_t *snapshot, size_t node);
 /** Exact immutable build identity within this launch. Physical archive paths,

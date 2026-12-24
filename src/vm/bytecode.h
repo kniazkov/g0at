@@ -4,9 +4,9 @@
  * @brief Defines the structure and operations for bytecode in the Goat virtual machine.
  *
  * The immutable wire buffer is distinct from its mutable runtime wrapper. Native
- * function bindings and declaration identities belong outside the image. Borrowing
- * an image does not extend its lifetime; its owner must outlive wrappers and every
- * runtime object that points into its data.
+ * function bindings and declaration identities belong outside the image. Every
+ * wrapper retains the immutable allocation independently; the last owner frees
+ * the bytes. Keep a wrapper live while any runtime objects reference its data.
  * @see decode_bytecode_image, borrow_bytecode_image, free_bytecode
  */
 #pragma once
@@ -90,6 +90,7 @@ _Static_assert(_Alignof(instruction_t) <= 8 && _Alignof(data_descriptor_t) <= 8
                "image alignment");
 
 typedef struct native_function_descriptor_t native_function_descriptor_t;
+typedef struct bytecode_image_owner_t bytecode_image_owner_t;
 
 /** @brief File-local declaration identity is its data descriptor index, never a C address.
  * file is the local file-table index; runtime identities live outside the image.
@@ -111,7 +112,10 @@ typedef struct {
     /** @brief The buffer (file) size in bytes. */
     size_t buffer_size;
 
-    /** @brief True only for wrappers borrowing a separately owned immutable image. */
+    /** @brief Shared immutable allocation; one retained reference per wrapper. */
+    bytecode_image_owner_t *image_owner;
+
+    /** @brief True for wrappers made from another image, not the initial producer. */
     bool borrowed_buffer;
 
     /** @brief Pointer to the list of instructions (type: instruction_t*). */
@@ -151,15 +155,28 @@ bool get_bytecode_declaration(const bytecode_t *code,
  */
 string_value_t bytecode_to_text(const bytecode_t *code);
 
-/** @brief Creates a runtime wrapper over a trusted, validated immutable image.
- * The source buffer must outlive the wrapper and all its image-backed objects.
- * Native bindings and declaration identity start empty and are owned separately;
- * neither mutable state nor ownership is inherited from source. NULL yields NULL.
- * Release the wrapper with free_bytecode, which does not release its borrowed image.
+/** @brief Adopt a newly allocated aligned buffer into an empty producer wrapper.
+ * The producer fills or validates views before publishing the image. No subsequent
+ * mutation of the wire bytes is allowed once another wrapper has been created.
+ */
+void adopt_bytecode_image(bytecode_t *code, void *buffer, size_t size);
+
+/** @brief Creates a fresh runtime wrapper retaining a trusted immutable image.
+ * Source need only remain live during this call. Both wrappers may be released
+ * independently; the last releases the wire allocation. Native bindings and
+ * declaration identity start empty. NULL or unowned images yield NULL.
  */
 bytecode_t *borrow_bytecode_image(const bytecode_t *source);
 
-/** @brief Frees the runtime wrapper and its owned resources, including an owned image. */
+/** @brief Retain standalone image and immutable native descriptors in fresh slots.
+ * Source must be stable during the call (parent executor lock where applicable).
+ * Each descriptor owns its library; no parent declaration identity, closure,
+ * module loader, or managed object is retained. On refusal release all new slots.
+ * Module images use the graph lease and empty runtime wrappers instead.
+ */
+bytecode_t *retain_standalone_bytecode(const bytecode_t *source);
+
+/** @brief Releases the wrapper, its bindings, and one immutable image reference. */
 void free_bytecode(bytecode_t *code);
 
 /** @brief Binds or clears FUNC metadata before execution; retains the descriptor on success. */

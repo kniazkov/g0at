@@ -86,6 +86,12 @@ module_graph_status_t validate_source_graph(const module_imports_t *imports,
                                             const module_search_t *search,
                                             const module_validation_options_t *options,
                                             module_graph_t **out);
+/** Retain an immutable, fully constructed graph while a live owner is held.
+ * Keeps all validated module containers, bytecode, metadata and native payloads
+ * without any VM scopes or process-specific loader state. NULL is allowed.
+ */
+module_graph_t *retain_module_graph(const module_graph_t *graph);
+/** Release one graph reference; the last frees all nested immutable storage. */
 void free_module_graph(module_graph_t *graph);
 size_t module_graph_node_count(const module_graph_t *graph);
 size_t module_graph_edge_count(const module_graph_t *graph);
