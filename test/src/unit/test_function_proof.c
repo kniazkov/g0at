@@ -17,6 +17,7 @@
 #include "model/context.h"
 #include "model/module_files.h"
 #include "model/process.h"
+#include "model/process_entry.h"
 #include "model/thread.h"
 #include "model/transfer.h"
 #include "test_macro.h"
@@ -62,6 +63,19 @@ static object_t *property(process_t *process, object_t *scope, const gchar_t *na
     return result;
 }
 
+/* The future caller uses the operation exception in its parent thread. Admission
+ * itself must not execute the selected function or allocate another process. */
+static bool accepts_entry(process_t *parent, object_t *value, process_entry_kind_t expected) {
+    process_entry_kind_t kind = PROCESS_ENTRY_FILE;
+    operation_result_t result = validate_process_entry(parent, value, &kind);
+    ASSERT(kind == expected);
+    ASSERT(result.is_exception == (expected == PROCESS_ENTRY_INVALID));
+    ASSERT(result.value
+           == (result.is_exception ? get_exception_invalid_argument() : get_null_object()));
+    DECREF(result.value);
+    return true;
+}
+
 /** Every value is borrowed from the live VM. No proof is inferred from a
  * callable name, native descriptor, enclosing function or a previous object. */
 static bool check_values(process_t *process, object_t *scope, bool proved) {
@@ -81,6 +95,21 @@ static bool check_values(process_t *process, object_t *scope, bool proved) {
     ASSERT(answer && is_integer_object(answer) && get_object_integer_value(answer).value == 5);
     ASSERT(!object_function_has_parent_independence(answer));
     ASSERT(!object_function_has_parent_independence(NULL));
+    ASSERT(accepts_entry(process,
+                         items.items[0],
+                         proved ? PROCESS_ENTRY_FUNCTION : PROCESS_ENTRY_INVALID));
+    ASSERT(accepts_entry(process, items.items[1], PROCESS_ENTRY_INVALID));
+    ASSERT(accepts_entry(process, answer, PROCESS_ENTRY_INVALID));
+    ASSERT(accepts_entry(process, NULL, PROCESS_ENTRY_INVALID));
+    object_t *filename = create_string_object(process, STATIC_STRING(U"child.goat"));
+    ASSERT(accepts_entry(process, filename, PROCESS_ENTRY_FILE));
+    DECREF(filename);
+    ASSERT(accepts_entry(process,
+                         property(process, &process->builtins, U"println"),
+                         PROCESS_ENTRY_INVALID));
+    process_t *foreign = create_process();
+    ASSERT(accepts_entry(foreign, safe, PROCESS_ENTRY_INVALID));
+    destroy_process(foreign);
 
     // This existing same-VM transfer constructor clones code identity; it is
     // not the future child copier and does not grant access to a parent VM.

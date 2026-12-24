@@ -122,6 +122,8 @@ static messages_t english = {
     .reserved_arguments_name = U"Built-in constant 'arguments' cannot be assigned or redeclared",
     .arguments_outside_function = U"Built-in 'arguments' is only available inside a function",
     .reserved_launch_constant = U"Built-in constant '%s' cannot be assigned or redeclared",
+    .process_entry_requires_independence =
+        U"Process.create requires a function independent of its parent process",
     .variable_used_before_declaration = U"Variable '%s' is used before its declaration",
     .implicit_constant_declaration_invalid =
         U"Implicit declaration of constant '%s' is only allowed for a standalone assignment",
@@ -263,6 +265,8 @@ static messages_t russian = {
     .arguments_outside_function = U"Встроенное имя 'arguments' доступно только внутри функции",
     .reserved_launch_constant =
         U"Встроенная константа '%s' не допускает присваивания или переобъявления",
+    .process_entry_requires_independence =
+        U"Process.create требует функцию, независимую от родительского процесса",
     .variable_used_before_declaration = U"Переменная '%s' используется до ее объявления",
     .implicit_constant_declaration_invalid = U"Неявное объявление константы '%s' допустимо только "
                                              U"в виде отдельного оператора присваивания",

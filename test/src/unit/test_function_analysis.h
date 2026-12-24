@@ -10,3 +10,5 @@ bool test_function_call_budget();
 bool test_function_call_state();
 
 bool test_function_parent_independence();
+
+bool test_process_entry_analysis();
