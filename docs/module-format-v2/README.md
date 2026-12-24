@@ -455,3 +455,74 @@ by condition signals. Timeout is only a deadlock detector; the SDK load marker
 must remain absent. Linux local tests exercise real filesystem operations;
 Windows follows the same hosted scenario. No actual OS library loading or
 VM function lifetime is asserted by this test.
+
+## Delivery-owned extension images and VM-local pins (#1142)
+
+The internal `module_extension_image.h` layer owns a selected bundle from
+#1141 and a receiver-supplied opaque image handle. It is **not** the platform
+loader: #1143/#1144 implement isolation, #1145 verifies the actual descriptor,
+#1146 creates and disposes extension state, and #1137/#1138 bind runtime policy
+and calls. The receiver in this regression only reads files and allocates a
+fake handle. Neither Goat bytecode nor DLL/SO code executes here.
+
+A delivery/group owner is explicit, never a global lookup by name or hash.
+The host that shares one verified immutable graph may share its corresponding
+extension image owner between VMs, retaining the graph/container until owner
+teardown. The immutable graph itself contains no mutable image state or managed
+VM pointers. Different deliveries get independent owners even if all bytes,
+names and hashes match. Each VM/module instance has an independent handle;
+repeat import retains the same instance, while creating a child VM's instance
+never transfers any parent GC references. This layer allocates no SDK state and
+retains no VM pointer; later #1146 supplies independent state and init/dispose.
+
+Creation and repeat import do not open anything. A denied call cannot start
+extraction or an open attempt. The first allowed entry claims the single
+`OPENING` phase; extraction and the receiver's potentially blocking open run
+outside the image lock. Other first entries wait on a condition. `READY`
+publishes a unique image and one retained bundle lease; `FAILED` caches the
+original cause and independently copies diagnostic text for later callers.
+A stopped waiter is woken without cancelling another VM's open. If the opener
+stops while foreign code is still running, the attempt may complete and publish
+its shared image, but that instance receives `STOPPED`, not a call-use token.
+No late result is admitted by a stopped instance. The host must use the real
+#1019 foreign-activation pin and suspend its VM execution lock around blocking
+entry/unwind; it must still check process stop under the execution lock before
+publishing a result. This internal API does not mark a VM complete or claim
+physical cancellation of arbitrary native code.
+
+The image, VM-local instance and individual code-use pin have separate
+lifetimes. An ordinary call pins its instance and image until the actual return,
+including a late return after stop. The later state layer retains the instance
+until its successfully prepared state has been finalized; it can acquire one
+cleanup/dispose code pin only after stopping and draining ordinary uses. That
+pin also keeps image and instance alive even after the last explicit VM instance
+reference is dropped. It does not execute a destructor automatically or claim
+state was initialized. Releasing an instance or stopping it never unloads code
+used by another VM. The explicit delivery-owner teardown returns busy while any
+instance/pin remains; callers serialize final owner destruction, and unload
+occurs only before releasing the bundle lease, never the opposite order.
+
+The receiver may report rejection after acquiring a handle; it still transfers
+the handle for checked unload. A successful close consumes it; a failed close
+must retain it and permit explicit retry, so the owner keeps the lease and will
+not erase files of possibly live code. Failed open is cached with no automatic
+retry, even when the rejected handle is later unloaded. On final explicit retry,
+no successful unload is repeated. A cleanup failure after unload keeps the
+bundle obligation; retry checks owned directory identity, or after failed
+cleanup the trusted caller may explicitly take the residual diagnostic path
+without deletion, never abandoning a live image. Returned error text/paths are
+owned, while a use's image handle is borrowed only for that token's lifetime.
+
+`core.extension_image_lifetime` uses the verified journal SDK bytes as data,
+not as an executable library. The fake per-image atomic counter gives A/B/A
+values **1, 2, 3**, the stand's independently managed VM-local counters give
+**1, 1, 2**, and another delivery starts at 1. The stand orders first-open
+waiters by condition signals, stops a waiter while the opener is still blocked,
+then stops the opener and allows its late return while a peer receives the
+ready image. It exercises repeated import, stopping a VM during an active use,
+release while a fake destructor pin is live, one checked unload, rejection
+before/after handle acquisition, retained handle on failed unload and retry
+versus explicit cleanup abandonment. It also verifies exact recovered bundle
+bytes and absence of the real SDK constructor marker. Linux runs the actual
+filesystem and OS-thread primitives; Windows runs the same hosted test. This is
+an image-owner/receiver stand, not real SDK ABI execution or VM state lifecycle.

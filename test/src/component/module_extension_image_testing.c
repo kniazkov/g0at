@@ -1,0 +1,601 @@
+/** @file module_extension_image_testing.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Synchronized fake extension image receiver: shared code, local instances and pins.
+ */
+#ifdef NDEBUG
+#    undef NDEBUG
+#endif
+#include "lib/files/file_system.h"
+#include "lib/memory/allocate.h"
+#include "lib/process/child_process.h"
+#include "lib/threads/os_thread.h"
+#include "module_extension_image.h"
+
+#include <assert.h>
+#include <goat/extension.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+static const char *primary = "Journal DLL.dll", *badge = "Badge Unicode \xd0\xb1.dll",
+                  *ink = "Ink.dll";
+#else
+static const char *primary = "lib journal.so", *badge = "libbadge \xd0\xb1.so.1",
+                  *ink = "libink.so.2";
+#endif
+
+typedef struct fake_receiver fake_receiver;
+
+typedef struct {
+    fake_receiver *receiver;
+    atomic_uint shared_counter;
+    char *directory;
+} fake_image;
+
+struct fake_receiver {
+    os_mutex_t *mutex;
+    os_condition_t *condition;
+    const void *sdk;
+    size_t sdk_size;
+    const char *badge_bytes, *ink_bytes;
+    size_t opens, close_attempts, closes, waiters, disposers;
+    bool block_open, entered, release_open, reject, reject_handle, fail_close, replace_on_close;
+    char *original, *moved;
+    fs_info_t moved_identity;
+};
+
+static char *copy(const char *text) {
+    char *out = ALLOC(strlen(text) + 1);
+    strcpy(out, text);
+    return out;
+}
+
+static char *join(const char *dir, const char *name) {
+    char *result = join_fs_path(dir, name, NULL);
+    assert(result);
+    return result;
+}
+
+static size_t entries(const char *dir) {
+    fs_entries_t list;
+    assert(list_fs_directory(dir, &list, NULL));
+    size_t count = list.count;
+    clear_fs_entries(&list);
+    return count;
+}
+
+static void contents(const char *dir, const char *name, const void *expected, size_t size) {
+    void *bytes = NULL;
+    size_t n = 0;
+    assert(read_fs_relative_regular_file(dir, name, 64 * 1024 * 1024, &bytes, &n, NULL));
+    assert(n == size && !memcmp(bytes, expected, size));
+    FREE(bytes);
+}
+
+static void verify_files(fake_receiver *receiver, const char *dir) {
+    assert(entries(dir) == 3);
+    contents(dir, primary, receiver->sdk, receiver->sdk_size);
+    contents(dir, badge, receiver->badge_bytes, strlen(receiver->badge_bytes));
+    contents(dir, ink, receiver->ink_bytes, strlen(receiver->ink_bytes));
+}
+
+static void lock(fake_receiver *receiver) {
+    assert(lock_os_mutex(receiver->mutex) == OS_THREAD_OK);
+}
+
+static void unlock(fake_receiver *receiver) {
+    assert(unlock_os_mutex(receiver->mutex) == OS_THREAD_OK);
+}
+
+static void signal(fake_receiver *receiver) {
+    assert(broadcast_os_condition(receiver->condition) == OS_THREAD_OK);
+}
+
+static void wait_flag(fake_receiver *r, const bool *flag) {
+    uint64_t deadline = child_monotonic_ms() + 10000;
+    while (!*flag)
+        assert(wait_os_condition_until(r->condition, r->mutex, deadline) == OS_THREAD_OK);
+}
+
+static void wait_waiters(fake_receiver *r, size_t count) {
+    uint64_t deadline = child_monotonic_ms() + 10000;
+    while (r->waiters < count)
+        assert(wait_os_condition_until(r->condition, r->mutex, deadline) == OS_THREAD_OK);
+}
+
+static goat_extension_open_result
+fake_open(void *context, const char *directory, const char *library) {
+    fake_receiver *r = context;
+    verify_files(r, directory);
+    char *expected = join(directory, primary);
+    assert(!strcmp(library, expected));
+    FREE(expected);
+    lock(r);
+    ++r->opens;
+    r->entered = true;
+    signal(r);
+    if (r->block_open)
+        wait_flag(r, &r->release_open);
+    unlock(r);
+    if (r->reject && !r->reject_handle)
+        return (goat_extension_open_result){.diagnostic = copy("fake open rejected before handle")};
+    fake_image *image = ALLOC(sizeof(*image));
+    image->receiver = r;
+    image->directory = copy(directory);
+    atomic_init(&image->shared_counter, 0);
+    return (goat_extension_open_result){
+        .handle = image,
+        .ready = !r->reject,
+        .diagnostic = r->reject ? copy("fake descriptor rejected after handle") : NULL};
+}
+
+static bool fake_close(void *context, void *handle, char **diagnostic) {
+    fake_receiver *r = context;
+    fake_image *image = handle;
+    assert(image->receiver == r);
+    verify_files(r, image->directory);
+    ++r->close_attempts;
+    if (r->fail_close) {
+        *diagnostic = copy("fake unload deliberately retained handle");
+        return false;
+    }
+    if (r->replace_on_close) {
+        // Simulate an independently detected cleanup failure after unload. The
+        // trusted test caller can later restore its own displaced root.
+        r->original = copy(image->directory);
+        r->moved = ALLOC(strlen(r->original) + 8);
+        sprintf(r->moved, "%s-moved", r->original);
+        assert(inspect_fs_path(r->original, false, &r->moved_identity, NULL));
+        assert(rename_fs_path(r->original, r->moved, NULL));
+        assert(create_fs_directory(r->original, NULL));
+        char *marker = join(r->original, "unrelated-marker");
+        FILE *f = FOPEN(marker, "wbx");
+        assert(f && write_fs_file(f, "safe", 4, marker, NULL) && close_fs_file(f, marker, NULL));
+        FREE(marker);
+    }
+    ++r->closes;
+    FREE(image->directory);
+    FREE(image);
+    return true;
+}
+
+static void fake_wait(void *context) {
+    fake_receiver *r = context;
+    lock(r);
+    ++r->waiters;
+    signal(r);
+    unlock(r);
+}
+
+static void setup(fake_receiver *r, const void *sdk, size_t size, const char *b, const char *i) {
+    *r = (fake_receiver){.sdk = sdk, .sdk_size = size, .badge_bytes = b, .ink_bytes = i};
+    assert(create_os_mutex(&r->mutex) == OS_THREAD_OK);
+    assert(create_os_condition(&r->condition) == OS_THREAD_OK);
+}
+
+static void finish_receiver(fake_receiver *r) {
+    assert(!r->original && !r->moved);
+    assert(destroy_os_condition(r->condition) == OS_THREAD_OK
+           && destroy_os_mutex(r->mutex) == OS_THREAD_OK);
+}
+
+static goat_extension_image *
+image_for(const goat_module_container *container, const char *parent, fake_receiver *r) {
+    goat_native_environment host = {.os =
+#ifdef _WIN32
+                                        GOAT_OS_WINDOWS,
+                                    .runtime = GOAT_RUNTIME_MSVCRT,
+                                    .os_version = {.known = true, .components = {10}},
+#else
+                                        GOAT_OS_LINUX,
+                                    .runtime = GOAT_RUNTIME_GLIBC,
+                                    .os_version = {.known = true, .components = {4, 4}},
+                                    .runtime_version = {.known = true, .components = {2, 17}},
+#endif
+                                    .architecture = GOAT_ARCH_X86_64,
+                                    .bits = 64,
+                                    .little_endian = true,
+                                    .cpu_features = GOAT_CPU_SSE2};
+    goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, 1};
+    goat_extension_bundle *bundle = NULL;
+    assert(goat_extension_bundle_create(container,
+                                        "journal",
+                                        &host,
+                                        &support,
+                                        1,
+                                        parent,
+                                        &bundle,
+                                        NULL)
+           == GOAT_BUNDLE_OK);
+    goat_extension_image_receiver receiver = {fake_open, fake_close, fake_wait, r};
+    goat_extension_image *image = NULL;
+    assert(goat_extension_image_create(&bundle, &receiver, &image) == GOAT_IMAGE_OK && image
+           && !bundle);
+    return image;
+}
+
+static goat_extension_instance *instance(goat_extension_image *image) {
+    goat_extension_instance *out = NULL;
+    assert(goat_extension_instance_create(image, &out) == GOAT_IMAGE_OK && out);
+    return out;
+}
+
+static goat_extension_code_use *begin(goat_extension_instance *instance) {
+    goat_extension_code_use *use = NULL;
+    assert(goat_extension_instance_begin_call(instance, true, &use, NULL) == GOAT_IMAGE_OK && use);
+    return use;
+}
+
+static fake_image *handle(goat_extension_code_use *use) {
+    fake_image *image = goat_extension_code_use_handle(use);
+    assert(image);
+    verify_files(image->receiver, image->directory);
+    return image;
+}
+
+static void end(goat_extension_code_use **use, bool accepted) {
+    bool actual = !accepted;
+    assert(goat_extension_code_use_end(use, &actual) == GOAT_IMAGE_OK && !*use
+           && actual == accepted);
+}
+
+// Local state below is a receiver-test variable, not production SDK state.
+static void
+step(goat_extension_instance *vm, unsigned *local, unsigned common, unsigned expected_local) {
+    goat_extension_code_use *use = begin(vm);
+    fake_image *image = handle(use);
+    assert(atomic_fetch_add(&image->shared_counter, 1) + 1 == common && ++*local == expected_local);
+    end(&use, true);
+}
+
+static void fake_dispose(goat_extension_instance *vm) {
+    goat_extension_code_use *use = NULL;
+    assert(goat_extension_instance_begin_dispose(vm, &use) == GOAT_IMAGE_OK && use);
+    ++handle(use)->receiver->disposers;
+    end(&use, false);
+    assert(goat_extension_instance_begin_dispose(vm, &use) == GOAT_IMAGE_ARGUMENT && !use);
+}
+
+static void stats(goat_extension_image *image,
+                  goat_extension_image_phase phase,
+                  size_t opens,
+                  size_t instances,
+                  size_t pins) {
+    goat_extension_image_statistics s;
+    assert(goat_extension_image_read_statistics(image, &s));
+    assert(s.phase == phase && s.open_attempts == opens && s.instances == instances
+           && s.active_pins == pins);
+}
+
+static void shared_and_dispose(const goat_module_container *a,
+                               const goat_module_container *b,
+                               const char *parent,
+                               const void *sdk,
+                               size_t size) {
+    fake_receiver r, s;
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    setup(&s, sdk, size, "badge-B", "ink-B");
+    goat_extension_image *image = image_for(a, parent, &r), *other = image_for(b, parent, &s);
+    goat_extension_instance *vm_a = instance(image), *vm_b = instance(image),
+                            *vm_other = instance(other);
+    assert(goat_extension_instance_retain(vm_a) == GOAT_IMAGE_OK);
+    goat_extension_instance *reimport = vm_a;
+    assert(goat_extension_instance_release(&reimport) == GOAT_IMAGE_OK && !reimport);
+    stats(image, GOAT_IMAGE_COLD, 0, 2, 0);
+    assert(!entries(parent) && !r.opens);
+    goat_extension_code_use *denied = NULL;
+    assert(goat_extension_instance_begin_call(vm_a, false, &denied, NULL) == GOAT_IMAGE_DENIED
+           && !denied && !entries(parent));
+    unsigned local_a = 0, local_b = 0, local_other = 0;
+    step(vm_a, &local_a, 1, 1);
+    step(vm_b, &local_b, 2, 1);
+    assert(goat_extension_instance_stop(vm_b) == GOAT_IMAGE_OK);
+    fake_dispose(vm_b);
+    assert(goat_extension_instance_release(&vm_b) == GOAT_IMAGE_OK && !vm_b && !r.closes);
+    step(vm_a, &local_a, 3, 2);
+    step(vm_other, &local_other, 1, 1);
+    assert(r.opens == 1 && s.opens == 1 && entries(parent) == 2 && r.disposers == 1);
+    goat_extension_code_use *call = begin(vm_a), *dispose = NULL;
+    assert(goat_extension_instance_stop(vm_a) == GOAT_IMAGE_OK);
+    assert(goat_extension_instance_begin_call(vm_a, true, &denied, NULL) == GOAT_IMAGE_STOPPED
+           && !denied);
+    assert(goat_extension_instance_begin_dispose(vm_a, &dispose) == GOAT_IMAGE_BUSY && !dispose);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_BUSY && image && !r.closes);
+    assert(atomic_fetch_add(&handle(call)->shared_counter, 1) + 1 == 4); // late physical return
+    end(&call, false);                                                   // do not resume stopped VM
+    assert(goat_extension_instance_begin_dispose(vm_a, &dispose) == GOAT_IMAGE_OK && dispose);
+    assert(goat_extension_instance_release(&vm_a) == GOAT_IMAGE_OK && !vm_a);
+    stats(image, GOAT_IMAGE_READY, 1, 1, 1);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_BUSY && entries(parent) == 2);
+    ++handle(dispose)->receiver->disposers;
+    end(&dispose, false);
+    stats(image, GOAT_IMAGE_READY, 1, 0, 0);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_OK && !image
+           && r.close_attempts == 1 && r.closes == 1 && r.disposers == 2 && entries(parent) == 1);
+    step(vm_other, &local_other, 2, 2); // independent delivery survived teardown
+    assert(goat_extension_instance_stop(vm_other) == GOAT_IMAGE_OK);
+    fake_dispose(vm_other);
+    assert(goat_extension_instance_release(&vm_other) == GOAT_IMAGE_OK);
+    assert(goat_extension_image_destroy(&other, NULL) == GOAT_IMAGE_OK && s.closes == 1
+           && !entries(parent));
+    finish_receiver(&r);
+    finish_receiver(&s);
+}
+
+typedef struct {
+    goat_extension_instance *vm;
+    goat_extension_code_use *use;
+    goat_extension_image_status result;
+    goat_extension_image_error error;
+    fake_receiver *receiver;
+    bool done;
+} pending_call;
+
+static void *first_entry(void *opaque) {
+    pending_call *call = opaque;
+    call->result = goat_extension_instance_begin_call(call->vm, true, &call->use, &call->error);
+    lock(call->receiver);
+    call->done = true;
+    signal(call->receiver);
+    unlock(call->receiver);
+    return NULL;
+}
+
+static os_thread_t *start(pending_call *call) {
+    os_thread_t *thread = NULL;
+    assert(create_os_thread(&thread, first_entry, call, 0) == OS_THREAD_OK);
+    return thread;
+}
+
+static void join_thread(os_thread_t *thread) {
+    assert(join_os_thread(thread, NULL) == OS_THREAD_OK
+           && destroy_os_thread(thread) == OS_THREAD_OK);
+}
+
+static void
+concurrent_stop(const goat_module_container *a, const char *parent, const void *sdk, size_t size) {
+    fake_receiver r;
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    r.block_open = true;
+    goat_extension_image *image = image_for(a, parent, &r);
+    pending_call opener = {.vm = instance(image), .receiver = &r},
+                 live = {.vm = instance(image), .receiver = &r},
+                 stopped = {.vm = instance(image), .receiver = &r};
+    os_thread_t *t1 = start(&opener);
+    lock(&r);
+    wait_flag(&r, &r.entered);
+    unlock(&r);
+    os_thread_t *t2 = start(&live), *t3 = start(&stopped);
+    lock(&r);
+    wait_waiters(&r, 2);
+    unlock(&r);
+    goat_extension_image_statistics s;
+    assert(goat_extension_image_read_statistics(image, &s));
+    assert(s.phase == GOAT_IMAGE_OPENING && s.open_attempts == 1 && s.instances == 3
+           && s.active_pins == 3 && s.waiters == 2);
+    assert(goat_extension_instance_stop(stopped.vm) == GOAT_IMAGE_OK);
+    // The stopped waiter must return before the opener is unblocked, not just
+    // observe the eventual result. The test condition ordering detects deadlock.
+    lock(&r);
+    wait_flag(&r, &stopped.done);
+    unlock(&r);
+    join_thread(t3);
+    assert(stopped.result == GOAT_IMAGE_STOPPED && !stopped.use);
+    assert(goat_extension_instance_release(&stopped.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_instance_stop(opener.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_BUSY && !r.closes
+           && entries(parent) == 1);
+    lock(&r);
+    r.release_open = true;
+    signal(&r);
+    unlock(&r);
+    join_thread(t1);
+    join_thread(t2);
+    assert(opener.result == GOAT_IMAGE_STOPPED && !opener.use && live.result == GOAT_IMAGE_OK
+           && live.use);
+    assert(goat_extension_instance_release(&opener.vm) == GOAT_IMAGE_OK);
+    assert(atomic_fetch_add(&handle(live.use)->shared_counter, 1) + 1 == 1);
+    assert(goat_extension_instance_stop(live.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_instance_release(&live.vm) == GOAT_IMAGE_OK && !live.vm);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_BUSY && entries(parent) == 1);
+    end(&live.use, false);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_OK && r.opens == 1
+           && r.closes == 1 && !entries(parent));
+    goat_extension_image_clear_error(&opener.error);
+    goat_extension_image_clear_error(&live.error);
+    goat_extension_image_clear_error(&stopped.error);
+    finish_receiver(&r);
+}
+
+static void concurrent_rejection(const goat_module_container *a,
+                                 const char *parent,
+                                 const void *sdk,
+                                 size_t size) {
+    fake_receiver r;
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    r.block_open = r.reject = r.reject_handle = true;
+    goat_extension_image *image = image_for(a, parent, &r);
+    pending_call opener = {.vm = instance(image), .receiver = &r};
+    pending_call waiter = {.vm = instance(image), .receiver = &r};
+    os_thread_t *first = start(&opener);
+    lock(&r);
+    wait_flag(&r, &r.entered);
+    unlock(&r);
+    os_thread_t *second = start(&waiter);
+    lock(&r);
+    wait_waiters(&r, 1);
+    r.release_open = true;
+    signal(&r);
+    unlock(&r);
+    join_thread(first);
+    join_thread(second);
+    assert(opener.result == GOAT_IMAGE_OPEN_FAILED && waiter.result == GOAT_IMAGE_OPEN_FAILED
+           && !opener.use && !waiter.use && r.opens == 1 && r.closes == 1 && !entries(parent));
+    assert(opener.error.open_diagnostic && waiter.error.open_diagnostic
+           && opener.error.open_diagnostic != waiter.error.open_diagnostic
+           && !strcmp(opener.error.open_diagnostic, waiter.error.open_diagnostic));
+    goat_extension_image_clear_error(&opener.error);
+    goat_extension_image_clear_error(&waiter.error);
+    assert(goat_extension_instance_release(&opener.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_instance_release(&waiter.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_OK && r.close_attempts == 1);
+    finish_receiver(&r);
+}
+
+static void
+cached_failures(const goat_module_container *a, const char *parent, const void *sdk, size_t size) {
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        fake_receiver r;
+        setup(&r, sdk, size, "badge-A", "ink-A");
+        r.reject = true;
+        r.reject_handle = mode != 0;
+        r.fail_close = mode == 2;
+        goat_extension_image *image = image_for(a, parent, &r);
+        goat_extension_instance *vm = instance(image), *second = instance(image);
+        goat_extension_image_error error = {0};
+        goat_extension_code_use *use = NULL;
+        assert(goat_extension_instance_begin_call(vm, true, &use, &error) == GOAT_IMAGE_OPEN_FAILED
+               && !use && error.open_diagnostic);
+        const char *expected =
+            mode ? "fake descriptor rejected after handle" : "fake open rejected before handle";
+        assert(!strcmp(error.open_diagnostic, expected));
+        if (mode == 2)
+            assert(error.unload_diagnostic && entries(parent) == 1 && r.close_attempts == 1
+                   && !r.closes);
+        else
+            assert(!error.unload_diagnostic && !entries(parent) && r.closes == (mode == 1));
+        // Diagnostic ownership is independent; repeated attempts return the
+        // same cached cause, not the same mutable/error allocation.
+        error.open_diagnostic[0] = 'X';
+        goat_extension_image_clear_error(&error);
+        assert(goat_extension_instance_begin_call(second, true, &use, &error)
+                   == GOAT_IMAGE_OPEN_FAILED
+               && !use && !strcmp(error.open_diagnostic, expected) && r.opens == 1);
+        assert(goat_extension_instance_begin_call(vm, false, &use, &error) == GOAT_IMAGE_DENIED
+               && !use && !error.open_diagnostic && r.opens == 1);
+        assert(goat_extension_instance_stop(second) == GOAT_IMAGE_OK);
+        assert(goat_extension_instance_begin_dispose(second, &use) == GOAT_IMAGE_UNAVAILABLE
+               && !use);
+        assert(goat_extension_instance_release(&vm) == GOAT_IMAGE_OK
+               && goat_extension_instance_release(&second) == GOAT_IMAGE_OK);
+        if (mode == 2) {
+            assert(goat_extension_image_destroy(&image, &error) == GOAT_IMAGE_UNLOAD_FAILED && image
+                   && error.unload_diagnostic && entries(parent) == 1);
+            assert(r.close_attempts == 2 && !r.closes);
+            assert(error.open_diagnostic && !strcmp(error.open_diagnostic, expected));
+            char *residual = NULL;
+            assert(goat_extension_image_abandon_failed_cleanup(&image, &residual) == GOAT_IMAGE_BUSY
+                   && image && !residual);
+            r.fail_close = false;
+        }
+        assert(goat_extension_image_destroy(&image, &error) == GOAT_IMAGE_OK && !image
+               && !entries(parent));
+        assert(r.opens == 1 && r.closes == (mode != 0) && (mode != 2 || r.close_attempts == 3));
+        goat_extension_image_clear_error(&error);
+        finish_receiver(&r);
+    }
+    // Missing extraction parent is a cached bundle failure with no loader entry.
+    fake_receiver r;
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    char *missing = join(parent, "missing-parent");
+    goat_extension_image *image = image_for(a, missing, &r);
+    FREE(missing);
+    goat_extension_instance *vm = instance(image);
+    goat_extension_image_error error = {0};
+    goat_extension_code_use *use = NULL;
+    for (unsigned i = 0; i < 2; ++i)
+        assert(goat_extension_instance_begin_call(vm, true, &use, &error)
+                   == GOAT_IMAGE_BUNDLE_FAILED
+               && !use && error.bundle.status == GOAT_BUNDLE_FILESYSTEM && !r.opens);
+    stats(image, GOAT_IMAGE_FAILED, 1, 1, 0);
+    assert(goat_extension_instance_release(&vm) == GOAT_IMAGE_OK
+           && goat_extension_image_destroy(&image, &error) == GOAT_IMAGE_OK);
+    assert(!entries(parent) && !r.closes);
+    goat_extension_image_clear_error(&error);
+    finish_receiver(&r);
+}
+
+static void ready_unload_failure(const goat_module_container *a,
+                                 const char *parent,
+                                 const void *sdk,
+                                 size_t size) {
+    fake_receiver r;
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    goat_extension_image *image = image_for(a, parent, &r);
+    goat_extension_instance *vm = instance(image);
+    goat_extension_code_use *use = begin(vm);
+    end(&use, true);
+    assert(goat_extension_instance_release(&vm) == GOAT_IMAGE_OK);
+    r.fail_close = true;
+    goat_extension_image_error error = {0};
+    assert(goat_extension_image_destroy(&image, &error) == GOAT_IMAGE_UNLOAD_FAILED && image
+           && error.unload_diagnostic && entries(parent) == 1);
+    assert(goat_extension_instance_create(image, &vm) == GOAT_IMAGE_BUSY && !vm);
+    char *residual = NULL;
+    assert(goat_extension_image_abandon_failed_cleanup(&image, &residual) == GOAT_IMAGE_BUSY
+           && !residual && r.close_attempts == 1 && !r.closes);
+    r.fail_close = false;
+    assert(goat_extension_image_destroy(&image, &error) == GOAT_IMAGE_OK && !image
+           && r.close_attempts == 2 && r.closes == 1 && !entries(parent));
+    goat_extension_image_clear_error(&error);
+    finish_receiver(&r);
+}
+
+static void
+cleanup_failure(const goat_module_container *a, const char *parent, const void *sdk, size_t size) {
+    for (unsigned abandon = 0; abandon < 2; ++abandon) {
+        fake_receiver r;
+        setup(&r, sdk, size, "badge-A", "ink-A");
+        r.replace_on_close = true;
+        goat_extension_image *image = image_for(a, parent, &r);
+        goat_extension_instance *vm = instance(image);
+        goat_extension_code_use *use = begin(vm);
+        end(&use, true);
+        assert(goat_extension_instance_release(&vm) == GOAT_IMAGE_OK);
+        goat_extension_image_error error = {0};
+        assert(goat_extension_image_destroy(&image, &error) == GOAT_IMAGE_CLEANUP_FAILED && image
+               && r.closes == 1 && error.bundle.cleanup.status == FS_CHANGED);
+        contents(r.original, "unrelated-marker", "safe", 4);
+        verify_files(&r, r.moved);
+        if (abandon) {
+            char *residual = NULL;
+            assert(goat_extension_image_abandon_failed_cleanup(&image, &residual) == GOAT_IMAGE_OK
+                   && !image && residual && !strcmp(residual, r.original));
+            FREE(residual);
+            assert(remove_fs_owned_tree(r.moved, &r.moved_identity, NULL));
+        }
+        char *marker = join(r.original, "unrelated-marker");
+        assert(remove_fs_entry(marker, NULL));
+        FREE(marker);
+        assert(remove_fs_entry(r.original, NULL));
+        if (!abandon) {
+            assert(rename_fs_path(r.moved, r.original, NULL));
+            assert(goat_extension_image_destroy(&image, &error) == GOAT_IMAGE_OK && !image
+                   && r.close_attempts == 1);
+        }
+        FREE(r.original);
+        FREE(r.moved);
+        r.original = r.moved = NULL;
+        assert(!entries(parent));
+        goat_extension_image_clear_error(&error);
+        finish_receiver(&r);
+    }
+}
+
+/** Called only by the independently verified archive fixture harness. */
+void test_extension_image_lifetime(const goat_module_container *a,
+                                   const goat_module_container *b,
+                                   const char *parent,
+                                   const void *sdk,
+                                   size_t size) {
+    shared_and_dispose(a, b, parent, sdk, size);
+    concurrent_stop(a, parent, sdk, size);
+    concurrent_rejection(a, parent, sdk, size);
+    cached_failures(a, parent, sdk, size);
+    ready_unload_failure(a, parent, sdk, size);
+    cleanup_failure(a, parent, sdk, size);
+    puts("Fake extension image: shared static 1/2/3, VM-local 1/1/2, independent delivery 1; stop "
+         "and one-time unload verified");
+}

@@ -367,8 +367,14 @@ static void *second_request(void *context) {
     return NULL;
 }
 
+void test_extension_image_lifetime(const goat_module_container *a,
+                                   const goat_module_container *b,
+                                   const char *parent,
+                                   const void *sdk,
+                                   size_t size);
+
 int main(int argc, char **argv) {
-    assert(argc == 4);
+    assert(argc == 4 || (argc == 5 && !strcmp(argv[4], "image-lifetime")));
     char *prefix =
         path(argv[3], "extension bundles \xd0\xae\xd0\xbd\xd0\xb8\xd0\xba\xd0\xbe\xd0\xb4");
     char *root = create_fs_temporary(prefix, true, NULL, NULL);
@@ -416,6 +422,10 @@ int main(int argc, char **argv) {
                 "badge-B",
                 "ink-B");
     FREE(bytecode);
+    if (argc == 5) {
+        test_extension_image_lifetime(a, b, parent, sdk, sdk_size);
+        goto cleanup_fixture;
+    }
     goat_extension_bundle *one = owner(a, parent), *two = owner(b, parent);
     goat_extension_bundle_error error = {0};
     goat_extension_lease *lease = NULL;
@@ -596,6 +606,7 @@ int main(int argc, char **argv) {
     assert(goat_extension_bundle_destroy(&one, &error) == GOAT_BUNDLE_OK
            && goat_extension_bundle_destroy(&two, &error) == GOAT_BUNDLE_OK);
     goat_extension_bundle_clear_error(&error);
+cleanup_fixture:
     goat_module_container_free(a);
     goat_module_container_free(b);
     FREE(sdk);
@@ -604,7 +615,8 @@ int main(int argc, char **argv) {
     FREE(parent);
     assert(remove_fs_owned_tree(root, &root_identity, NULL));
     FREE(root);
-    puts("Verified extraction, rollback, identity, denial, shared leases and zero load sentinel "
-         "passed");
+    if (argc == 4)
+        puts("Verified extraction, rollback, identity, denial, shared leases and zero load "
+             "sentinel passed");
     return 0;
 }

@@ -132,6 +132,9 @@ goat_suite(core.extension_selection "core;extension-selection" $<TARGET_FILE:mod
 goat_suite(core.extension_bundle "core;extension-bundle" $<TARGET_FILE:module_extension_bundle_testing>
   "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin"
   "$<TARGET_FILE:extension_journal_fixture>" "${CMAKE_BINARY_DIR}")
+goat_suite(core.extension_image_lifetime "core;extension-image-lifetime" $<TARGET_FILE:module_extension_bundle_testing>
+  "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin"
+  "$<TARGET_FILE:extension_journal_fixture>" "${CMAKE_BINARY_DIR}" image-lifetime)
 goat_suite(core.analysis "core;analysis" $<TARGET_FILE:analysis_testing> "${PROJECT_SOURCE_DIR}/test/data/analysis")
 goat_suite(core.functional "core;functional" "${CMAKE_COMMAND}"
   "-DGOAT=$<TARGET_FILE:goat>" "-DRUNNER=$<TARGET_FILE:functional_testing>"
