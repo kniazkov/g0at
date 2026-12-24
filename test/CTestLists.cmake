@@ -138,6 +138,13 @@ endif()
 if(TEST core.extension_namespace)
   set_tests_properties(core.extension_namespace PROPERTIES TIMEOUT 120)
 endif()
+goat_suite(core.extension_pe_graph "core;extension-pe" $<TARGET_FILE:module_windows_pe_testing>
+  "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin")
+if(WIN32)
+  goat_suite(core.extension_pe_real "core;extension-pe" $<TARGET_FILE:module_windows_pe_testing>
+    "$<TARGET_FILE_DIR:pe_qualification_journal_1>" "$<TARGET_FILE_DIR:pe_qualification_journal_2>"
+    auto auto "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin")
+endif()
 goat_suite(core.extension_elf_graph "core;extension-elf" $<TARGET_FILE:module_linux_elf_testing>
   "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND goat_loader_bash)

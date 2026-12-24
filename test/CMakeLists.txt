@@ -452,6 +452,25 @@ set_target_properties(extension_journal_fixture PROPERTIES PREFIX ""
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(module_cli_scenarios extension_journal_fixture)
+add_executable(module_windows_pe_testing src/component/module_windows_pe_testing.c)
+target_link_libraries(module_windows_pe_testing PRIVATE goat_module goat_format_oracle)
+# Real static-import fixtures from the accepted Windows SxS investigation.
+# The qualifier reads these DLLs as bytes only, never LoadLibrary.
+if(WIN32)
+  foreach(mark IN ITEMS 1 2)
+    foreach(role IN ITEMS ink badge journal)
+      set(t "pe_qualification_${role}_${mark}")
+      add_library("${t}" SHARED windows_isolation/fixture.c)
+      target_compile_definitions("${t}" PRIVATE "ROLE_${role}=1" "MARK=${mark}")
+      set_target_properties("${t}" PROPERTIES PREFIX "" OUTPUT_NAME "${role}"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/PE qualification/${mark}"
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/PE imports/${mark}")
+    endforeach()
+    target_link_libraries(pe_qualification_badge_${mark} PRIVATE pe_qualification_ink_${mark})
+    target_link_libraries(pe_qualification_journal_${mark} PRIVATE pe_qualification_badge_${mark})
+    add_dependencies(module_windows_pe_testing pe_qualification_journal_${mark})
+  endforeach()
+endif()
 add_executable(module_linux_namespace_testing src/component/module_linux_namespace_testing.c)
 target_link_libraries(module_linux_namespace_testing PRIVATE goat_module goat_format_oracle ${CMAKE_DL_LIBS})
 add_executable(module_linux_elf_testing src/component/module_linux_elf_testing.c)

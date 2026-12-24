@@ -88,6 +88,10 @@ const char *goat_extension_lease_primary(const goat_extension_lease *lease);
  * These are not interchangeable with another same-name/hash container. */
 const goat_module_container *goat_extension_lease_container(const goat_extension_lease *lease);
 const goat_native_environment *goat_extension_lease_environment(const goat_extension_lease *lease);
+/** Borrow the exact selected variant declaration from this live lease. */
+const yyjson_val *goat_extension_lease_variant(const goat_extension_lease *lease);
+/** Check the captured owned directory identity. Does not mutate or load. */
+bool goat_extension_lease_matches_directory(const goat_extension_lease *lease, fs_error_t *error);
 
 /** Release exactly one lease, setting *lease=NULL when consumed. The last owner
  * removes only the matching owned directory (after users have stopped using it).
