@@ -398,3 +398,60 @@ payloads are never executed). Linux local checks exercise the host detector
 only for actual facts, not to fill missing requirement minima. Runtime policy,
 `native(name)`, actual table/descriptor validation and lazy loading are later
 work; no promise of extension callability is made here.
+
+## Deferred extraction and bundle leases (#1141)
+
+The internal `module_extension_bundle.h` API is a shared preparation layer,
+not an extension loader. Create an owner for one verified module/group and
+its actual host/ABI facts; the metadata selector must find exactly one profile.
+Creation only allocates the owner. A denied request does not touch files, even
+if a bundle already exists. Import, `callable` and `goat-inspect` are not callers
+of this extraction API; runtime call binding and `--extensions` remain later
+work. Its future caller must explicitly authorize extraction.
+
+An allowed first acquisition creates a fresh random owned directory in a
+trusted existing parent and captures its filesystem identity. The selected
+primary library and every declared bundled library are streamed from the
+verified immutable snapshot; the original `.gbin` is never reopened. Only the
+exact load-name basename is used, after portable archive path validation.
+Exclusive single-file creation is anchored to the opened matching directory
+(`openat` on Linux, `NtCreateFile` RootDirectory on Windows), refuses an existing
+file/link, and never falls back to a reconstructed pathname. Unselected profiles
+and unrelated resources are not extracted. Each output is closed and the root
+identity checked before any complete bundle path is returned. A replaced root
+is not recursively removed; cleanup also checks identity on the anchored handle.
+The caller supplies a stable, trusted parent hierarchy and must prevent arbitrary
+same-user modifications for the lifetime of the leased paths. This is not an
+OS filesystem sandbox or a claim of DLL/SO loader isolation; those stages follow.
+
+A per-owner mutex serializes concurrent first acquisitions. Overlapping leases
+share one complete directory; distinct module/group owners never share a
+bundle, even if names and hashes coincide. Keep a lease until all future OS
+loader/receiver use finishes. Last release removes its owned directory; a later
+acquisition may create a new one. The container must remain alive until owner
+destruction succeeds. Destruction with active leases reports busy. No concurrent
+destruction is permitted. Cancellation is cooperative before creation/files and
+chunks; the callback must not reenter the same owner, and a ZIP visitor may
+finish decompressing remaining chunks without writing. On cancellation or any
+filesystem/snapshot failure, no lease escapes and partial output is removed.
+If cleanup fails, the original cause and a separate owned cleanup diagnostic
+are retained; the next authorized acquisition or destroy retries the owned
+cleanup, never deleting a substituted directory. A failed destroy keeps the
+owner for retry. Only after failed cleanup and without leases, the caller may
+explicitly abandon the obligation: the residual pathname is transferred as
+diagnostic evidence, not authority to delete a possible replacement. This
+operation performs no filesystem deletion. Errors and paths are explicitly
+owned and cleared by the caller.
+
+`core.extension_bundle` uses the real journal SDK stub solely as data, two
+independently hashed modules with same library names and different dependency
+markers, and two profile records. A test receiver sees exactly three selected
+files (journal, badge, ink) after the source archive has been overwritten.
+It checks Unicode/space load names and directory paths, denial with empty and
+live cache, second-file cancellation and an exclusive-create collision,
+substitution before second creation and before last-owner deletion,
+traversal/overwrite refusal, repeated lease and two concurrent requests ordered
+by condition signals. Timeout is only a deadlock detector; the SDK load marker
+must remain absent. Linux local tests exercise real filesystem operations;
+Windows follows the same hosted scenario. No actual OS library loading or
+VM function lifetime is asserted by this test.
