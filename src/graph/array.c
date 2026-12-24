@@ -104,13 +104,19 @@ const lattice_element_t *calculate_array_literal(node_t *node,
                                                  const lattice_element_t **items) {
     const array_literal_t *expr = (const array_literal_t *)node;
     const lattice_element_t *elements = make_bottom_element();
+    if (node->vtbl->type == NODE_ARRAY)
+        native_ownership_begin_container(state, node);
     for (size_t i = 0; i < expr->count && state->control_flow == FLOW_NORMAL; i++) {
         const lattice_element_t *value = calculate_expression(expr->elements[i], state, arena);
         if (items)
             items[i] = value;
+        if (node->vtbl->type == NODE_ARRAY)
+            native_ownership_capture_element(state, node, i, &expr->elements[i]->base, value);
         elements = lattice_join_coarse(arena, elements, element_domain(value));
     }
     const lattice_element_t *result = literal_result(node, state, elements);
+    if (node->vtbl->type == NODE_ARRAY)
+        native_ownership_finish_container(state, node, result);
     if (node->vtbl->type == NODE_ARRAY && state->control_flow == FLOW_NORMAL)
         add_analysis_event(state->collector, ANALYSIS_LITERAL_VALUE, node, NULL, result);
     return result;

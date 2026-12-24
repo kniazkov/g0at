@@ -467,8 +467,9 @@ cp "$repo_root/test/data/functional/native_abi/string_ownership_escape.goat" "$e
 "$interpreter" --native off --save-analysis "$output_dir/string-ownership-escape.analysis" "$escape" > "$output_dir/string-ownership-escape.out"
 diff -b --strip-trailing-cr "$output_dir/string-ownership-escape.vm" "$output_dir/string-ownership-escape.out"
 grep -Eq '1\.15: function-summary .*c-ownership=unknown' "$output_dir/string-ownership-escape.analysis"
-grep -Fq 'read:a@2.54:unknown/unknown' "$output_dir/string-ownership-escape.analysis"
-grep -Fq 'read:a@3.59:unknown/unknown' "$output_dir/string-ownership-escape.analysis"
+# Known construction retains rather than escapes; captured cells above remain unknown.
+grep -Fq 'read:a@2.54:shared/allocation' "$output_dir/string-ownership-escape.analysis"
+grep -Fq 'read:a@3.59:shared/allocation' "$output_dir/string-ownership-escape.analysis"
 ok
 current='flat composite ownership proves aliases without admitting composite C bodies'
 composite="$output_dir/composite_ownership.goat"
@@ -487,9 +488,9 @@ for fact in \
     'write:b@3.46:no-storage/absent' 'read:a@3.60:may-share/allocation' \
     'write:a@4.14:borrowed/parameter' 'write:b@4.22:borrowed/parameter' \
     'read:a@5.56:exclusive/allocation' 'read:a@6.72:exclusive/allocation' \
-    'read:a@7.61:unknown/unknown' 'write:arr@8.38:unknown/unknown' \
-    'read:a@8.57:unknown/unknown' 'write:obj@9.30:unknown/unknown' \
-    'read:a@9.56:unknown/unknown' 'read:a@10.57:unknown/unknown' \
+    'read:a@7.61:unknown/unknown' 'write:arr@8.38:exclusive/allocation' \
+    'read:a@8.57:shared/allocation' 'write:obj@9.30:exclusive/allocation' \
+    'read:a@9.56:shared/allocation' 'read:a@10.57:unknown/unknown' \
     'write:a@11.25:exclusive/allocation' 'write:a@12.26:exclusive/allocation' \
     'expr@14.58:unknown/unknown' 'read:a@14.76:unknown/unknown' \
     'read:a@15.58:unknown/unknown' 'read:a@18.57:unknown/unknown' \
@@ -509,6 +510,41 @@ tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'bound=1'
 tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'attempts=1'
 tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'succeeded=1'
 tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'retries=0'
+ok
+current='constructor retention captures evaluated identities and releases unreachable alias paths'
+retained="$output_dir/retained_ownership.goat"
+cp "$repo_root/test/data/functional/native_abi/retained_ownership.goat" "$retained"
+"$interpreter" --native off --optimize none "$retained" > "$output_dir/retained-ownership.vm"
+"$interpreter" --native off --save-analysis "$output_dir/retained-ownership.analysis" "$retained" > "$output_dir/retained-ownership.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/retained-ownership.vm" "$output_dir/retained-ownership.analysis.out"
+"$interpreter" --native off --save-analysis "$output_dir/retained-ownership-repeat.analysis" "$retained" > "$output_dir/retained-ownership-repeat.out"
+cmp "$output_dir/retained-ownership.analysis" "$output_dir/retained-ownership-repeat.analysis"
+# Evaluation order: two slots retain different allocation sites even after rebinding a.
+for fact in \
+    'retain:element:0@1.58:shared/allocation:source@1.30' 'write:c@1.73:shared/allocation' \
+    'read:a@2.71:shared/allocation' 'read:a@3.77:exclusive/allocation' \
+    'retain:element:0@4.41:shared/allocation:source@4.28' \
+    'retain:element:1@4.40:shared/allocation:source@4.46' \
+    'retain:field:p@5.45:shared/allocation:source@5.26' 'read:a@5.56:shared/allocation' \
+    'retain:element:0@6.43:shared/allocation:source@6.27' \
+    'retain:element:0@6.42:exclusive/allocation:source@6.42' 'read:a@6.54:shared/allocation' \
+    'retain:element:0@7.43:shared/allocation:source@7.30' \
+    'retain:element:1@7.45:shared/allocation:source@7.30' 'read:a@7.55:shared/allocation' \
+    'read:a@8.51:exclusive/allocation' 'read:a@11.61:unknown/unknown' \
+    'read:a@12.74:may-share/allocation'; do
+    grep -Fq "$fact" "$output_dir/retained-ownership.analysis"
+done
+grep -Eq '10\.14: function-summary .*c-ownership=unknown' "$output_dir/retained-ownership.analysis"
+grep -Eq '13\.17: function-summary .*c-ownership=unknown' "$output_dir/retained-ownership.analysis"
+"$interpreter" --save-c "$retained"
+grep -q 'Goat function: control' "${retained%.goat}.c"
+test "$(grep -c 'Goat function:' "${retained%.goat}.c")" = 1
+"$interpreter" --native required --save-native "$output_dir/retained-ownership.report" "$retained" > "$output_dir/retained-ownership.out"
+diff -b --strip-trailing-cr "$output_dir/retained-ownership.vm" "$output_dir/retained-ownership.out"
+tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'bound=1'
+tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'attempts=1'
+tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'succeeded=1'
+tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'retries=0'
 ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \

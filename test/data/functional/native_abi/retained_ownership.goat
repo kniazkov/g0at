@@ -1,0 +1,17 @@
+const original=func(k){var a={var p=1;};var b=a;var arr=[a];if(k)b=null;var c=a;return arr;};
+const retained=func(){var a=[1];var arr=[a];var c=arr;arr=null;return a;};
+const dropped=func(){var a=[1];var arr=[a];var c=arr;arr=null;c=null;return a;};
+const ordered=func(){var a=[1];var arr=[a,(a=[2])];return arr;};
+const field=func(){var a=[1];var obj={var p=a;};return a;};
+const nested=func(){var a=[1];var outer=[[a]];return a;};
+const duplicate=func(){var a=[1];var arr=[a,a];return a;};
+const scope=func(){var a=[1];{var arr=[a];}return a;};
+const unknown=func(x){return x;};
+const effect=func(){var a=[1];var arr=[a,unknown(a)];return a;};
+const conditional=func(k){var a=[1];var arr=k?[a]:[];return a;};
+const loop=func(n){var a=[1];var arr=[];while(n>0){arr=[a];n=n-1;}return a;};
+const temporary=func(){var a=[1];var r=unknown([a],a);return a;};
+const control=func(n){return n+1;};
+println(control(4));println(original(true)[0].p);println(original(false)[0].p);println(retained().length);println(dropped().length);
+var pair=ordered();println(pair[0][0]);println(pair[1][0]);println(field().length);println(nested().length);println(duplicate().length);println(scope().length);
+println(effect().length);println(conditional(true).length);println(conditional(false).length);println(loop(0).length);println(loop(2).length);println(temporary().length);

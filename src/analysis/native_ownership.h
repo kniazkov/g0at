@@ -7,6 +7,7 @@
 #include "goat/unicode.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct abstract_state_t abstract_state_t;
@@ -34,16 +35,47 @@ typedef enum {
     NATIVE_OWNERSHIP_ORIGIN_ABSENT,
 } native_ownership_origin_t;
 
-/** @brief Fresh token for one abstract allocation, not merely a repeated AST site. */
-typedef struct {
-    const node_t *site;
-} native_ownership_identity_t;
+typedef struct native_ownership_identity_t native_ownership_identity_t;
 
 typedef struct {
     native_ownership_kind_t kind;
     native_ownership_origin_t origin;
     const native_ownership_identity_t *identity;
 } native_ownership_fact_t;
+
+/** @brief Slot identity independent of the value retained at the slot. */
+typedef enum {
+    NATIVE_OWNERSHIP_SLOT_NONE,
+    NATIVE_OWNERSHIP_SLOT_ELEMENT,
+    NATIVE_OWNERSHIP_SLOT_FIELD,
+} native_ownership_slot_kind_t;
+
+typedef struct {
+    native_ownership_slot_kind_t kind;
+    size_t index;
+    const declarator_t *field;
+} native_ownership_slot_t;
+
+/** @brief Immutable captured value; storing it never reevaluates a lexical binding. */
+typedef struct native_ownership_edge_t {
+    const struct native_ownership_edge_t *next;
+    native_ownership_slot_t slot;
+    native_ownership_fact_t fact;
+} native_ownership_edge_t;
+
+/** @brief Fresh token for one abstract allocation, not merely a repeated AST site. */
+struct native_ownership_identity_t {
+    const node_t *site;
+    const native_ownership_edge_t *edges; /**< Finalized immutable constructor slots. */
+};
+
+/** @brief Immutable pending constructor; cloned paths share earlier snapshots. */
+typedef struct native_ownership_builder_t {
+    const struct native_ownership_builder_t *outer;
+    const node_t *site;
+    const native_ownership_edge_t *edges;
+    bool valid;
+} native_ownership_builder_t;
 
 /** @brief Immutable arena-owned association; cloned path states share their old lists. */
 typedef struct native_ownership_binding_t {
@@ -59,6 +91,8 @@ typedef struct native_ownership_event_t {
     const declarator_t *declaration;
     bool write;
     native_ownership_fact_t fact;
+    native_ownership_slot_t retained; /**< NONE for ordinary read/write/expression events. */
+    const node_t *allocation_site;    /**< Diagnostic origin, never a memory address. */
 } native_ownership_event_t;
 
 /** @brief Active only inside the final isolated specialization proof. */
@@ -88,6 +122,25 @@ void native_ownership_assign(abstract_state_t *state,
                              const lattice_element_t *value,
                              const node_t *expression,
                              const node_t *write);
+
+/** @brief Start a constructor before its element/field evaluation. */
+void native_ownership_begin_container(abstract_state_t *state, const node_t *node);
+
+/** @brief Capture an evaluated array element before evaluating the next. */
+void native_ownership_capture_element(abstract_state_t *state,
+                                      const node_t *array,
+                                      size_t index,
+                                      const node_t *expression,
+                                      const lattice_element_t *value);
+
+/** @brief Finalize an allocation token only after successful construction. */
+void native_ownership_finish_container(abstract_state_t *state,
+                                       const node_t *node,
+                                       const lattice_element_t *value);
+
+/** @brief Effective class accounts for lexical, reachable and pending retained owners. */
+native_ownership_fact_t native_ownership_effective(const abstract_state_t *state,
+                                                   native_ownership_fact_t fact);
 
 /** @brief Unknown effects cannot establish ownership or uniqueness. */
 void native_ownership_invalidate(abstract_state_t *state);
