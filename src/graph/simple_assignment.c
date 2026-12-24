@@ -51,11 +51,16 @@ typedef struct {
 static void store_property(abstract_state_t *state,
                            const node_t *assignment,
                            const declarator_t *retained,
-                           const lattice_element_t *value) {
+                           const lattice_element_t *value,
+                           bool ownership_known) {
     const node_t *target = get_node_child(assignment, 0);
     if (retained && retained->base.vtbl->type == NODE_VARIABLE_DECLARATOR
-        && tracked_own_field(target, state) == retained)
+        && tracked_own_field(target, state) == retained) {
+        state->ownership_explicit_write = ownership_known;
         set_in_abstract_state_at(state, retained, value, assignment);
+        state->ownership_explicit_write = false;
+    } else if (ownership_known)
+        forget_abstract_values_after_ownership_slot(state);
     else
         forget_abstract_values(state);
 }
@@ -64,13 +69,20 @@ static void store_property(abstract_state_t *state,
 static const lattice_element_t *calculate(node_t *node, abstract_state_t *state, arena_t *arena) {
     const assignment_t *expr = (const assignment_t *)node;
     node_t *target = &expr->left_operand->base.base;
+    const native_ownership_receiver_t *receiver = NULL;
+    const lattice_element_t *key = NULL;
     if (target->vtbl->type != NODE_VARIABLE) {
         for (size_t i = 0; i < get_node_child_count(target); i++) {
-            calculate_expression((expression_t *)get_node_child(target, i), state, arena);
-            if (state->control_flow != FLOW_NORMAL)
+            key = calculate_expression((expression_t *)get_node_child(target, i), state, arena);
+            if (state->control_flow != FLOW_NORMAL) {
+                native_ownership_read_slot(state, receiver, (native_ownership_slot_t){0});
                 return make_bottom_element();
+            }
+            if (i == 0)
+                receiver = native_ownership_begin_access(state, target);
         }
     }
+    const native_ownership_slot_t slot = native_ownership_access_slot(state, receiver, key, true);
     const declarator_t *retained = tracked_own_field(target, state);
     const lattice_element_t *value = calculate_expression(expr->right_operand, state, arena);
     if (state->control_flow == FLOW_NORMAL
@@ -88,9 +100,15 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
                                      var->dynamic_lookup ? NULL : &expr->right_operand->base,
                                      node);
     }
-    if (state->control_flow == FLOW_NORMAL
-        && expr->left_operand->base.base.vtbl->type != NODE_VARIABLE) {
-        store_property(state, node, retained, value);
+    if (target->vtbl->type != NODE_VARIABLE) {
+        bool known = native_ownership_write_slot(state,
+                                                 receiver,
+                                                 slot,
+                                                 node,
+                                                 &expr->right_operand->base,
+                                                 value);
+        if (state->control_flow == FLOW_NORMAL)
+            store_property(state, node, retained, value, known);
     }
     return value;
 }
@@ -171,7 +189,7 @@ analyze_reachability(node_t *node, abstract_state_t **state, analysis_collector_
                     ((variable_t *)target)->dynamic_lookup ? NULL : get_node_child(node, 1),
                     &decl->base);
         } else {
-            store_property(*state, node, retained, value);
+            store_property(*state, node, retained, value, false);
         }
     }
     return value;

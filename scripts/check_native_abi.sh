@@ -472,6 +472,7 @@ grep -Fq 'read:a@2.54:shared/allocation' "$output_dir/string-ownership-escape.an
 grep -Fq 'read:a@3.59:shared/allocation' "$output_dir/string-ownership-escape.analysis"
 ok
 current='flat composite ownership proves aliases without admitting composite C bodies'
+# Known p and constant i=0 are now independent slot proofs; truly dynamic indices are tested below.
 composite="$output_dir/composite_ownership.goat"
 cp "$repo_root/test/data/functional/native_abi/composite_ownership.goat" "$composite"
 "$interpreter" --native off --optimize none "$composite" > "$output_dir/composite-ownership.vm"
@@ -490,10 +491,10 @@ for fact in \
     'read:a@5.56:exclusive/allocation' 'read:a@6.72:exclusive/allocation' \
     'read:a@7.61:unknown/unknown' 'write:arr@8.38:exclusive/allocation' \
     'read:a@8.57:shared/allocation' 'write:obj@9.30:exclusive/allocation' \
-    'read:a@9.56:shared/allocation' 'read:a@10.57:unknown/unknown' \
+    'read:a@9.56:shared/allocation' 'read:a@10.57:exclusive/allocation' \
     'write:a@11.25:exclusive/allocation' 'write:a@12.26:exclusive/allocation' \
     'expr@14.58:unknown/unknown' 'read:a@14.76:unknown/unknown' \
-    'read:a@15.58:unknown/unknown' 'read:a@18.57:unknown/unknown' \
+    'read:a@15.58:exclusive/allocation' 'read:a@18.57:unknown/unknown' \
     'write:b@19.31:unknown/unknown' 'read:a@19.50:unknown/unknown'; do
     grep -Fq "$fact" "$output_dir/composite-ownership.analysis"
 done
@@ -545,6 +546,57 @@ tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'bound=1'
 tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'attempts=1'
 tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'succeeded=1'
 tr -d '\r' < "$output_dir/retained-ownership.report" | grep -qx 'retries=0'
+ok
+current='slot ownership transfers retain the evaluated receiver and key across RHS effects'
+slots="$output_dir/slot_ownership.goat"
+cp "$repo_root/test/data/functional/native_abi/slot_ownership.goat" "$slots"
+"$interpreter" --native off --optimize none "$slots" > "$output_dir/slot-ownership.vm"
+"$interpreter" --native off --save-analysis "$output_dir/slot-ownership.analysis" "$slots" > "$output_dir/slot-ownership.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/slot-ownership.vm" "$output_dir/slot-ownership.analysis.out"
+"$interpreter" --native off --save-analysis "$output_dir/slot-ownership-repeat.analysis" "$slots" > "$output_dir/slot-ownership-repeat.out"
+cmp "$output_dir/slot-ownership.analysis" "$output_dir/slot-ownership-repeat.analysis"
+# Assert receiver and value origins independently: rebinding must not retarget the write.
+for fact in \
+    'slot-read:element:0@1.64:shared/allocation:source@1.32:receiver@1.54' \
+    'slot-write:element:0@1.71:shared/allocation:source@1.42:receiver@1.54' \
+    'write:r@1.58:shared/allocation' 'read:a@1.86:shared/allocation' 'read:a@1.124:exclusive/allocation' \
+    'slot-read:field:p@2.74:shared/allocation:source@2.32:receiver@2.57' \
+    'slot-write:field:p@2.83:shared/allocation:source@2.42:receiver@2.57' \
+    'write:q@2.68:shared/allocation' 'read:a@2.100:shared/allocation' 'read:a@2.138:exclusive/allocation' \
+    'slot-write:element:0@3.57:shared/allocation:source@3.39:receiver@3.51' \
+    'slot-write:element:1@3.74:shared/allocation:source@3.39:receiver@3.51' \
+    'read:a@3.72:shared/allocation' 'read:a@3.112:exclusive/allocation' \
+    'slot-write:element:0@4.61:shared/allocation:source@4.35:receiver@4.47' \
+    'slot-write:element:0@5.67:shared/allocation:source@5.79:receiver@5.49' \
+    'slot-read:element:0@6.55:exclusive/allocation:source@6.50:receiver@6.49' \
+    'slot-write:element:0@6.55:shared/allocation:source@6.37:receiver@6.50' \
+    'read:a@6.74:exclusive/allocation' 'read:a@7.71:unknown/unknown' \
+    'read:a@8.75:unknown/unknown' 'read:a@9.86:unknown/unknown' \
+    'read:a@17.112:unknown/unknown' 'read:a@18.95:unknown/unknown' \
+    'read:a@22.63:shared/allocation' 'read:a@22.76:exclusive/allocation' \
+    'slot-write:element:0@23.35:shared/allocation:source@23.28:receiver@23.28' \
+    'read:a@23.72:shared/allocation' 'write:r@24.51:shared/allocation' \
+    'slot-write:element:0@24.64:no-storage/absent:source=unknown:receiver@24.47' \
+    'read:a@24.90:exclusive/allocation'; do
+    grep -Fq "$fact" "$output_dir/slot-ownership.analysis"
+done
+for position in '11\.14' '12\.17' '19\.16' '20\.17'; do
+    grep -Eq "$position: function-summary .*c-ownership=unknown" "$output_dir/slot-ownership.analysis"
+done
+# Truly dynamic/prototype/overloaded receivers must not acquire a proved slot write.
+if grep -Eq 'slot-write:[^@]*@(7|11|12|17|18|19|20)\.' "$output_dir/slot-ownership.analysis"; then
+    echo 'Unproved dynamic or escaped slot gained a write proof' >&2
+    exit 1
+fi
+"$interpreter" --save-c "$slots"
+grep -q 'Goat function: control' "${slots%.goat}.c"
+test "$(grep -c 'Goat function:' "${slots%.goat}.c")" = 1
+"$interpreter" --native required --save-native "$output_dir/slot-ownership.report" "$slots" > "$output_dir/slot-ownership.out"
+diff -b --strip-trailing-cr "$output_dir/slot-ownership.vm" "$output_dir/slot-ownership.out"
+tr -d '\r' < "$output_dir/slot-ownership.report" | grep -qx 'bound=1'
+tr -d '\r' < "$output_dir/slot-ownership.report" | grep -qx 'attempts=1'
+tr -d '\r' < "$output_dir/slot-ownership.report" | grep -qx 'succeeded=1'
+tr -d '\r' < "$output_dir/slot-ownership.report" | grep -qx 'retries=0'
 ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \

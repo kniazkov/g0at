@@ -103,6 +103,7 @@ static test_description_t test_list[] = {
      test_native_composite_ownership},
     {"retained composite edges count reachable containers and pending owners",
      test_native_retained_ownership},
+    {"retained slot replacement preserves independent path snapshots", test_native_slot_ownership},
     {"C recursive bindings", test_c_recursive_bindings},
     {"C module identity", test_c_module_identity},
     {"C module output", test_c_module_output},

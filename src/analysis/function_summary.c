@@ -227,11 +227,16 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
         append_string(&builder, any_ownership ? U"," : U" c-ownership=[");
         any_ownership = true;
         if (event->retained.kind == NATIVE_OWNERSHIP_SLOT_ELEMENT) {
-            string_value_t slot = format_string(U"retain:element:%zu", event->retained.index);
+            const gchar_t *prefix =
+                event->slot_access ? (event->write ? U"slot-write" : U"slot-read") : U"retain";
+            string_value_t slot = format_string(U"%s:element:%zu", prefix, event->retained.index);
             append_string_value(&builder, slot);
             FREE_STRING(slot);
         } else if (event->retained.kind == NATIVE_OWNERSHIP_SLOT_FIELD) {
-            append_static_string(&builder, U"retain:field:");
+            append_string(&builder,
+                          event->slot_access
+                              ? (event->write ? U"slot-write:field:" : U"slot-read:field:")
+                              : U"retain:field:");
             append_string_view(&builder, event->retained.field->name);
         } else if (event->declaration) {
             append_string(&builder, event->write ? U"write:" : U"read:");
@@ -262,6 +267,19 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
                 FREE_STRING(location);
             } else
                 text = append_static_string(&builder, U":source=unknown");
+            if (event->slot_access) {
+                source = event->receiver_site;
+                while (source && (!source->position || !source->position->begin))
+                    source = source->parent;
+                allocation = source ? source->position->begin : NULL;
+                if (allocation) {
+                    string_value_t location =
+                        format_string(U":receiver@%zu.%zu", allocation->row, allocation->column);
+                    text = append_string_value(&builder, location);
+                    FREE_STRING(location);
+                } else
+                    text = append_static_string(&builder, U":receiver=unknown");
+            }
         }
     }
     if (summary->c_ownership_inconclusive)

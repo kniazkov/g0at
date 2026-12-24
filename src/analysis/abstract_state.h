@@ -114,6 +114,8 @@ struct abstract_state_t {
     /** Independent diagnostic-only ownership state; never consulted by VM identity analysis. */
     const native_ownership_binding_t *ownership;
     const native_ownership_builder_t *ownership_builder;
+    const native_ownership_overlay_t *ownership_overlay;
+    const native_ownership_receiver_t *ownership_receiver;
     bool ownership_explicit_write; /**< Generic setter is followed by a proved RHS transfer. */
     const node_t *ownership_last_node;
     native_ownership_fact_t ownership_last;
@@ -208,6 +210,9 @@ void refine_abstract_binding(abstract_state_t *state,
 
 /** @brief Invalidates facts after an operation with unbounded effects. */
 void forget_abstract_values(abstract_state_t *state);
+
+/** @brief Same VM forget operation, after a separately proven ownership-only slot transfer. */
+void forget_abstract_values_after_ownership_slot(abstract_state_t *state);
 
 /** Forget caller-visible facts, preserving only proven private scalar cells at this call site. */
 void forget_unknown_call_values(abstract_state_t *state, const struct node_t *site);

@@ -5,10 +5,12 @@
 #include "native_ownership.h"
 
 #include "abstract_state.h"
+#include "access.h"
 #include "builtins/registry.h"
 #include "c_expression.h"
 #include "c_storage.h"
 #include "codegen/c_string_methods.h"
+#include "graph/member_access.h"
 #include "graph/variable.h"
 #include "native_builtin.h"
 
@@ -161,6 +163,7 @@ static void set(abstract_state_t *state, const declarator_t *decl, native_owners
 
 /** @brief Count each retained slot once, no matter how many aliases reach its container. */
 typedef struct {
+    const abstract_state_t *state;
     const native_ownership_identity_t *target;
     const native_ownership_identity_t *visited[128];
     size_t count, owners;
@@ -191,14 +194,14 @@ static void visit_identity(ownership_walk_t *walk, const native_ownership_identi
         return;
     }
     walk->visited[walk->count++] = identity;
-    visit_edges(walk, identity->edges);
+    visit_edges(walk, native_ownership_edges(walk->state, identity));
 }
 
 native_ownership_fact_t native_ownership_effective(const abstract_state_t *state,
                                                    native_ownership_fact_t fact) {
     if (!fact.identity || !(fact.kind & NATIVE_OWNERSHIP_EXCLUSIVE))
         return fact;
-    ownership_walk_t walk = {.target = fact.identity};
+    ownership_walk_t walk = {.state = state, .target = fact.identity};
     for (const native_ownership_binding_t *entry = state->ownership;
          entry && walk.owners < 2 && !walk.overflow;
          entry = entry->next) {
@@ -213,6 +216,16 @@ native_ownership_fact_t native_ownership_effective(const abstract_state_t *state
          builder = builder->outer)
         if (builder->valid)
             visit_edges(&walk, builder->edges);
+    /* Pending receivers retain their object even if the source binding is overwritten. */
+    for (const native_ownership_receiver_t *receiver = state->ownership_receiver;
+         receiver && walk.owners < 2 && !walk.overflow;
+         receiver = receiver->outer) {
+        if (!receiver->valid)
+            continue;
+        if (receiver->identity == fact.identity)
+            ++walk.owners;
+        visit_identity(&walk, receiver->identity);
+    }
     if (walk.owners >= 2)
         fact.kind = (fact.kind & ~NATIVE_OWNERSHIP_EXCLUSIVE) | NATIVE_OWNERSHIP_SHARED;
     else if (walk.overflow)
@@ -248,6 +261,8 @@ static void record_event(abstract_state_t *state,
                          const declarator_t *decl,
                          bool write,
                          native_ownership_slot_t slot,
+                         bool slot_access,
+                         const node_t *receiver_site,
                          native_ownership_fact_t fact) {
     if (!native_ownership_active(state))
         return;
@@ -258,10 +273,12 @@ static void record_event(abstract_state_t *state,
     fact.identity = NULL;
     for (native_ownership_event_t *item = context->ownership_head; item; item = item->next)
         if (item->node == node && item->declaration == decl && item->write == write
-            && same_slot(item->retained, slot)) {
+            && item->slot_access == slot_access && same_slot(item->retained, slot)) {
             item->fact = join_fact(item->fact, fact);
             if (item->allocation_site != site)
                 item->allocation_site = NULL;
+            if (item->receiver_site != receiver_site)
+                item->receiver_site = NULL;
             return;
         }
     if (context->ownership_event_count == 1024) {
@@ -273,9 +290,11 @@ static void record_event(abstract_state_t *state,
     *item = (native_ownership_event_t){.node = node,
                                        .declaration = decl,
                                        .write = write,
+                                       .slot_access = slot_access,
                                        .fact = fact,
                                        .retained = slot,
-                                       .allocation_site = site};
+                                       .allocation_site = site,
+                                       .receiver_site = receiver_site};
     if (context->ownership_tail)
         context->ownership_tail->next = item;
     else
@@ -288,7 +307,7 @@ static void event(abstract_state_t *state,
                   const declarator_t *decl,
                   bool write,
                   native_ownership_fact_t fact) {
-    record_event(state, node, decl, write, (native_ownership_slot_t){0}, fact);
+    record_event(state, node, decl, write, (native_ownership_slot_t){0}, false, NULL, fact);
 }
 
 static bool scalar_domain(const lattice_element_t *value) {
@@ -302,6 +321,18 @@ static bool duplicate_field(native_ownership_slot_t a, native_ownership_slot_t b
            && !MEMCMP(a.field->name.data, b.field->name.data, a.field->name.length);
 }
 
+static native_ownership_fact_t evaluated_fact(const abstract_state_t *state,
+                                              const node_t *expression,
+                                              const lattice_element_t *value) {
+    if (scalar_domain(value))
+        return no_storage();
+    if (expression && state->ownership_last_node == expression && state->ownership_last.kind
+        && (reference_domain(value) || value->type == LATTICE_TOP
+            || value->type == LATTICE_NOT_NULL))
+        return state->ownership_last;
+    return unknown();
+}
+
 /** @brief Capture immediately after evaluation. Never look up the source cell again. */
 static void capture_slot(abstract_state_t *state,
                          native_ownership_slot_t slot,
@@ -312,12 +343,7 @@ static void capture_slot(abstract_state_t *state,
     if (!native_ownership_active(state) || !builder || !builder->valid
         || state->control_flow != FLOW_NORMAL)
         return;
-    native_ownership_fact_t fact = unknown();
-    if (scalar_domain(value))
-        fact = no_storage();
-    else if (reference_domain(value) && expression && state->ownership_last_node == expression
-             && state->ownership_last.kind)
-        fact = state->ownership_last;
+    native_ownership_fact_t fact = evaluated_fact(state, expression, value);
     if (fact.kind == NATIVE_OWNERSHIP_UNKNOWN) {
         native_ownership_invalidate(state);
         return;
@@ -340,8 +366,8 @@ static void capture_slot(abstract_state_t *state,
     *next = *builder;
     next->edges = edge;
     state->ownership_builder = next;
-    if (reference_domain(value))
-        record_event(state, position, NULL, false, slot, fact);
+    if (fact.kind != NATIVE_OWNERSHIP_NONE)
+        record_event(state, position, NULL, false, slot, false, NULL, fact);
 }
 
 void native_ownership_reset_binding(abstract_state_t *state,
@@ -417,10 +443,7 @@ void native_ownership_assign(abstract_state_t *state,
             set(state, decl, (native_ownership_fact_t){0});
         return;
     }
-    native_ownership_fact_t fact = value->type == LATTICE_NULL ? no_storage() : unknown();
-    if (reference_domain(value) && expression && state->ownership_last_node == expression
-        && state->ownership_last.kind)
-        fact = state->ownership_last;
+    native_ownership_fact_t fact = evaluated_fact(state, expression, value);
     if (captured(state->c_expressions->summary->function,
                  decl,
                  state->c_expressions->summary->function))
@@ -450,6 +473,20 @@ invalidate_builders(arena_t *arena, const native_ownership_builder_t *builder) {
     return copy;
 }
 
+static const native_ownership_receiver_t *
+invalidate_receivers(arena_t *arena, const native_ownership_receiver_t *receiver) {
+    if (!receiver)
+        return NULL;
+    const native_ownership_receiver_t *outer = invalidate_receivers(arena, receiver->outer);
+    if (!receiver->valid && receiver->outer == outer)
+        return receiver;
+    native_ownership_receiver_t *copy = alloc_from_arena(arena, sizeof(*copy));
+    *copy = *receiver;
+    copy->outer = outer;
+    copy->valid = false;
+    return copy;
+}
+
 void native_ownership_invalidate(abstract_state_t *state) {
     if (!native_ownership_active(state))
         return;
@@ -457,6 +494,8 @@ void native_ownership_invalidate(abstract_state_t *state) {
     for (const native_ownership_binding_t *entry = state->ownership; entry; entry = entry->next)
         set(state, entry->declaration, unknown());
     state->ownership_builder = invalidate_builders(state->arena, state->ownership_builder);
+    state->ownership_receiver = invalidate_receivers(state->arena, state->ownership_receiver);
+    state->ownership_overlay = NULL;
     state->ownership_last_node = NULL;
     state->ownership_last = unknown();
 }
@@ -541,15 +580,205 @@ static bool tracked_consumer(const abstract_state_t *state, const node_t *node) 
         case NODE_RETURN:
         case NODE_STATEMENT_EXPRESSION:
             return true;
-        case NODE_SIMPLE_ASSIGNMENT:
-            return get_node_child(parent, 1) == node
-                   && get_node_child(parent, 0)->vtbl->type == NODE_VARIABLE;
+        case NODE_SIMPLE_ASSIGNMENT: {
+            if (get_node_child(parent, 1) != node)
+                return false;
+            const node_t *target = get_node_child(parent, 0);
+            if (target->vtbl->type == NODE_VARIABLE) {
+                const variable_t *variable = (const variable_t *)target;
+                return !variable->dynamic_lookup && lexical(state, variable->declarator);
+            }
+            return state->ownership_receiver && state->ownership_receiver->valid
+                   && state->ownership_receiver->access == target;
+        }
+        case NODE_MEMBER_ACCESS:
+        case NODE_INDEX_ACCESS:
+            return get_node_child(parent, 0) == node;
         case NODE_ARRAY:
             return state->ownership_builder && state->ownership_builder->site == parent
                    && state->ownership_builder->valid;
         default:
             return false;
     }
+}
+
+const native_ownership_edge_t *native_ownership_edges(const abstract_state_t *state,
+                                                      const native_ownership_identity_t *identity) {
+    for (const native_ownership_overlay_t *entry = state->ownership_overlay; entry;
+         entry = entry->next)
+        if (entry->identity == identity)
+            return entry->edges;
+    return identity->edges;
+}
+
+const native_ownership_receiver_t *native_ownership_begin_access(abstract_state_t *state,
+                                                                 const node_t *access) {
+    if (!native_ownership_active(state) || state->control_flow != FLOW_NORMAL
+        || state->ownership_last_node != get_node_child(access, 0))
+        return NULL;
+    const native_ownership_identity_t *identity = state->ownership_last.identity;
+    if (!identity || !identity->site
+        || (identity->site->vtbl->type != NODE_ARRAY
+            && identity->site->vtbl->type != NODE_STATEMENT_LIST))
+        return NULL;
+    size_t depth = 0;
+    for (const native_ownership_receiver_t *entry = state->ownership_receiver; entry;
+         entry = entry->outer)
+        if (++depth == 32) {
+            state->c_expressions->ownership_limited = true;
+            return NULL;
+        }
+    native_ownership_receiver_t *receiver = alloc_from_arena(state->arena, sizeof(*receiver));
+    *receiver = (native_ownership_receiver_t){.outer = state->ownership_receiver,
+                                              .access = access,
+                                              .identity = identity,
+                                              .valid = true};
+    state->ownership_receiver = receiver;
+    return receiver;
+}
+
+static const native_ownership_edge_t *find_slot(const abstract_state_t *state,
+                                                const native_ownership_identity_t *identity,
+                                                native_ownership_slot_t slot) {
+    for (const native_ownership_edge_t *edge = native_ownership_edges(state, identity); edge;
+         edge = edge->next)
+        if (same_slot(edge->slot, slot))
+            return edge;
+    return NULL;
+}
+
+static bool live_receiver(const abstract_state_t *state,
+                          const native_ownership_receiver_t *receiver) {
+    return receiver && native_ownership_active(state) && state->control_flow == FLOW_NORMAL
+           && state->ownership_receiver == receiver && receiver->valid;
+}
+
+native_ownership_slot_t native_ownership_access_slot(const abstract_state_t *state,
+                                                     const native_ownership_receiver_t *receiver,
+                                                     const lattice_element_t *key,
+                                                     bool write) {
+    native_ownership_slot_t slot = {0};
+    if (!live_receiver(state, receiver))
+        return slot;
+    const node_t *access = receiver->access;
+    const node_t *site = receiver->identity->site;
+    if (access->vtbl->type == NODE_MEMBER_ACCESS && site->vtbl->type == NODE_STATEMENT_LIST) {
+        const declarator_t *decl =
+            readable_own_field(site, access, ((const member_access_t *)access)->name);
+        if (decl && (!write || decl->base.vtbl->type == NODE_VARIABLE_DECLARATOR))
+            slot = (native_ownership_slot_t){.kind = NATIVE_OWNERSHIP_SLOT_FIELD, .field = decl};
+    } else if (access->vtbl->type == NODE_INDEX_ACCESS && site->vtbl->type == NODE_ARRAY
+               && get_node_child_count(access) == 2 && key
+               && key->type == LATTICE_INTEGER_CONSTANT) {
+        int64_t index = ((const integer_constant_element_t *)key)->value;
+        if (index >= 0 && (uint64_t)index <= SIZE_MAX)
+            slot = (native_ownership_slot_t){.kind = NATIVE_OWNERSHIP_SLOT_ELEMENT,
+                                             .index = (size_t)index};
+    }
+    return slot.kind && find_slot(state, receiver->identity, slot) ? slot
+                                                                   : (native_ownership_slot_t){0};
+}
+
+static void end_access(abstract_state_t *state, const native_ownership_receiver_t *receiver) {
+    if (receiver && state->ownership_receiver
+        && state->ownership_receiver->access == receiver->access)
+        state->ownership_receiver = state->ownership_receiver->outer;
+}
+
+bool native_ownership_read_slot(abstract_state_t *state,
+                                const native_ownership_receiver_t *receiver,
+                                native_ownership_slot_t slot) {
+    const native_ownership_edge_t *edge = slot.kind && live_receiver(state, receiver)
+                                              ? find_slot(state, receiver->identity, slot)
+                                              : NULL;
+    end_access(state, receiver);
+    if (!edge)
+        return false;
+    record_event(state,
+                 receiver->access,
+                 NULL,
+                 false,
+                 slot,
+                 true,
+                 receiver->identity->site,
+                 edge->fact);
+    native_ownership_fact_t fact = edge->fact;
+    if (fact.identity && !tracked_consumer(state, receiver->access)) {
+        /* Untracked operand-stack consumers can retain a read across sibling effects. */
+        native_ownership_invalidate(state);
+        fact = unknown();
+    }
+    state->ownership_last_node = receiver->access;
+    state->ownership_last = fact;
+    return true;
+}
+
+static const native_ownership_edge_t *replace_slot(arena_t *arena,
+                                                   const native_ownership_edge_t *edges,
+                                                   native_ownership_slot_t slot,
+                                                   native_ownership_fact_t fact) {
+    native_ownership_edge_t *copy = alloc_from_arena(arena, sizeof(*copy));
+    *copy = *edges;
+    if (same_slot(edges->slot, slot))
+        copy->fact = fact;
+    else
+        copy->next = replace_slot(arena, edges->next, slot, fact);
+    return copy;
+}
+
+static const native_ownership_overlay_t *update_overlay(arena_t *arena,
+                                                        const native_ownership_overlay_t *list,
+                                                        const native_ownership_identity_t *identity,
+                                                        const native_ownership_edge_t *edges) {
+    native_ownership_overlay_t *copy = alloc_from_arena(arena, sizeof(*copy));
+    if (!list || list->identity == identity) {
+        *copy = (native_ownership_overlay_t){.next = list ? list->next : NULL,
+                                             .identity = identity,
+                                             .edges = edges};
+    } else {
+        *copy = *list;
+        copy->next = update_overlay(arena, list->next, identity, edges);
+    }
+    return copy;
+}
+
+bool native_ownership_write_slot(abstract_state_t *state,
+                                 const native_ownership_receiver_t *receiver,
+                                 native_ownership_slot_t slot,
+                                 const node_t *assignment,
+                                 const node_t *rhs,
+                                 const lattice_element_t *value) {
+    const native_ownership_edge_t *old = slot.kind && live_receiver(state, receiver)
+                                             ? find_slot(state, receiver->identity, slot)
+                                             : NULL;
+    native_ownership_fact_t fact = evaluated_fact(state, rhs, value);
+    if (!old || fact.kind == NATIVE_OWNERSHIP_UNKNOWN) {
+        end_access(state, receiver);
+        return false;
+    }
+    size_t count = 0;
+    for (const native_ownership_overlay_t *entry = state->ownership_overlay; entry;
+         entry = entry->next)
+        if (++count == 128) {
+            state->c_expressions->ownership_limited = true;
+            end_access(state, receiver);
+            return false;
+        }
+    /* The retained token, not a second receiver lookup, selects the same object.
+       An invalidating RHS or incompatible path join has already killed that token. */
+    const native_ownership_edge_t *edges =
+        replace_slot(state->arena, native_ownership_edges(state, receiver->identity), slot, fact);
+    state->ownership_overlay =
+        update_overlay(state->arena, state->ownership_overlay, receiver->identity, edges);
+    end_access(state, receiver);
+    record_event(state, assignment, NULL, true, slot, true, receiver->identity->site, fact);
+    if (fact.identity && !tracked_consumer(state, assignment)) {
+        native_ownership_invalidate(state);
+        fact = unknown();
+    }
+    state->ownership_last_node = assignment;
+    state->ownership_last = fact;
+    return true;
 }
 
 void native_ownership_finish_container(abstract_state_t *state,
@@ -602,6 +831,11 @@ void native_ownership_observe(abstract_state_t *state,
         state->ownership_last = unknown();
         return;
     }
+    if (previous_node == node && previous.kind
+        && (type == NODE_MEMBER_ACCESS || type == NODE_INDEX_ACCESS
+            || (type == NODE_SIMPLE_ASSIGNMENT
+                && get_node_child(node, 0)->vtbl->type != NODE_VARIABLE)))
+        return; /* The slot hook already recorded the actual evaluated backing fact. */
     if (type == NODE_FUNCTION_CALL) {
         const builtin_function_t *builtin = resolve_native_builtin(get_node_child(node, 0));
         const builtin_function_t *method = resolve_native_string_method(node, context);
@@ -692,13 +926,22 @@ void native_ownership_observe(abstract_state_t *state,
             reported.identity = NULL;
         }
         event(state, node, decl, false, reported);
-    } else if (type == NODE_VARIABLE
-               && (value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL)) {
-        const variable_t *variable = (const variable_t *)node;
-        if (!variable->dynamic_lookup && lexical(state, variable->declarator)
-            && lookup(state->ownership, variable->declarator).kind) {
-            fact = unknown();
-            event(state, node, variable->declarator, false, fact);
+    } else if (value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL) {
+        if (type == NODE_VARIABLE) {
+            const variable_t *variable = (const variable_t *)node;
+            if (!variable->dynamic_lookup && lexical(state, variable->declarator)) {
+                fact = lookup(state->ownership, variable->declarator);
+                if (fact.kind)
+                    event(state, node, variable->declarator, false, fact);
+            }
+        } else if (type == NODE_EXPRESSION_PARENTHESIZED
+                   && previous_node == get_node_child(node, 0))
+            fact = previous;
+        else if (type == NODE_SIMPLE_ASSIGNMENT
+                 && get_node_child(node, 0)->vtbl->type == NODE_VARIABLE) {
+            const variable_t *variable = (const variable_t *)get_node_child(node, 0);
+            if (!variable->dynamic_lookup && lexical(state, variable->declarator))
+                fact = lookup(state->ownership, variable->declarator);
         }
     } else if (value->type == LATTICE_NULL) {
         fact = no_storage();
@@ -721,15 +964,22 @@ void native_ownership_join(abstract_state_t *result,
     if (left->control_flow != FLOW_NORMAL) {
         result->ownership = right->ownership;
         result->ownership_builder = right->ownership_builder;
+        result->ownership_overlay = right->ownership_overlay;
+        result->ownership_receiver = right->ownership_receiver;
         return;
     }
     if (right->control_flow != FLOW_NORMAL) {
         result->ownership = left->ownership;
         result->ownership_builder = left->ownership_builder;
+        result->ownership_overlay = left->ownership_overlay;
+        result->ownership_receiver = left->ownership_receiver;
         return;
     }
     result->ownership_builder =
         left->ownership_builder ? left->ownership_builder : right->ownership_builder;
+    result->ownership_overlay = left->ownership_overlay;
+    result->ownership_receiver =
+        left->ownership_receiver ? left->ownership_receiver : right->ownership_receiver;
     for (const native_ownership_binding_t *entry = left->ownership; entry; entry = entry->next) {
         native_ownership_fact_t a = native_ownership_effective(left, entry->fact);
         native_ownership_fact_t b =
@@ -739,13 +989,18 @@ void native_ownership_join(abstract_state_t *result,
     for (const native_ownership_binding_t *entry = right->ownership; entry; entry = entry->next)
         if (!lookup(left->ownership, entry->declaration).kind)
             set(result, entry->declaration, unknown());
-    if (left->ownership_builder != right->ownership_builder)
+    if (left->ownership_builder != right->ownership_builder
+        || left->ownership_overlay != right->ownership_overlay
+        || left->ownership_receiver != right->ownership_receiver)
         native_ownership_invalidate(result);
 }
 
 bool native_ownership_equal(const abstract_state_t *a, const abstract_state_t *b) {
     if (!native_ownership_active(a))
         return true;
+    if (a->ownership_overlay != b->ownership_overlay
+        || a->ownership_receiver != b->ownership_receiver)
+        return false;
     for (const native_ownership_binding_t *entry = a->ownership; entry; entry = entry->next)
         if (!same_fact(entry->fact, lookup(b->ownership, entry->declaration)))
             return false;

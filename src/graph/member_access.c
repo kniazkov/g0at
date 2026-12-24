@@ -160,6 +160,9 @@ static const lattice_element_t *calculate(node_t *node, abstract_state_t *state,
     if (arguments_length(node))
         return make_integer_element();
     const lattice_element_t *value = calculate_expression(member->object, state, arena);
+    const native_ownership_receiver_t *retained = native_ownership_begin_access(state, node);
+    const native_ownership_slot_t slot = native_ownership_access_slot(state, retained, NULL, false);
+    native_ownership_read_slot(state, retained, slot);
     if (!STRCMP(member->name.data, U"length")) {
         if (value->type == LATTICE_STRING_CONSTANT)
             return make_integer_constant_element(
