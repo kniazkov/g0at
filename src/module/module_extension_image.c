@@ -223,10 +223,7 @@ static open_attempt open_image(goat_extension_image *image) {
         result.error.status = GOAT_IMAGE_BUNDLE_FAILED;
         return result;
     }
-    goat_extension_open_result opened =
-        image->receiver.open(image->receiver.context,
-                             goat_extension_lease_directory(result.lease),
-                             goat_extension_lease_primary(result.lease));
+    goat_extension_open_result opened = image->receiver.open(image->receiver.context, result.lease);
     result.handle = opened.handle;
     if (opened.ready && opened.handle) {
         FREE(opened.diagnostic);

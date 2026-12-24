@@ -41,7 +41,7 @@ typedef struct {
     char *diagnostic;
 } goat_extension_open_result;
 
-/** Internal loader boundary, fake receiver until OS loaders are implemented.
+/** Internal loader boundary; the live lease is borrowed until close consumes any handle.
  * Open/close execute outside the image mutex and must not reenter this owner.
  * A successful close consumes the handle. A failed close MUST retain it and
  * permit explicit retry; never report failure after consuming the handle.
@@ -50,7 +50,7 @@ typedef struct {
  * Context remains owned by the caller until successful destruction.
  */
 typedef struct {
-    goat_extension_open_result (*open)(void *context, const char *directory, const char *primary);
+    goat_extension_open_result (*open)(void *context, const goat_extension_lease *lease);
     bool (*close)(void *context, void *handle, char **diagnostic);
     void (*waiting)(void *context);
     void *context;

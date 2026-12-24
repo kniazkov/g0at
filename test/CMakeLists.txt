@@ -452,6 +452,8 @@ set_target_properties(extension_journal_fixture PROPERTIES PREFIX ""
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(module_cli_scenarios extension_journal_fixture)
+add_executable(module_linux_namespace_testing src/component/module_linux_namespace_testing.c)
+target_link_libraries(module_linux_namespace_testing PRIVATE goat_module goat_format_oracle ${CMAKE_DL_LIBS})
 add_executable(module_linux_elf_testing src/component/module_linux_elf_testing.c)
 target_link_libraries(module_linux_elf_testing PRIVATE goat_module goat_format_oracle)
 add_executable(module_extension_testing src/component/module_extension_testing.c)

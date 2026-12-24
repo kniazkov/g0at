@@ -12,3 +12,7 @@ are not implemented or tested here. / Только отдельный стенд
 | Spec / Спецификация | Guide / Руководство | Reproducible example / Стенд |
 | --- | --- | --- |
 | [#1266](https://github.com/kniazkov/g0at/issues/1266), §106.2–106.3 | [EN](../research/linux-loader/qualification.md), [RU](../research/linux-loader/qualification.ru.md) | `core.extension_elf_graph` portable synthetic ELF32/64 + verified GBIN leases; `core.extension_elf_real` builds actual SDK journal/badge/ink chains A, B, identical A and proves no constructor executes. Qualification only, actual namespace loading #1267. / Только проверка без загрузки. |
+
+| Spec / Спецификация | Guide / Руководство | Reproducible example / Стенд |
+| --- | --- | --- |
+| [#1267](https://github.com/kniazkov/g0at/issues/1267), §105.1, §106.2–106.3 | [EN](../research/linux-loader/namespace.md), [RU](../research/linux-loader/namespace.ru.md) | `core.extension_namespace`: real SDK A/B/A, reverse, same bytes, shared groups/deferred cleanup, active callback and simultaneous first calls, foreign path and wrong delivery denial, capacity/reopen. Actual glibc namespace receiver; no public VM/graphics yet. / Реальный получатель glibc; публичная VM/окна позже. |

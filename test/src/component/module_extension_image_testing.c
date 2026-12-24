@@ -105,8 +105,9 @@ static void wait_waiters(fake_receiver *r, size_t count) {
         assert(wait_os_condition_until(r->condition, r->mutex, deadline) == OS_THREAD_OK);
 }
 
-static goat_extension_open_result
-fake_open(void *context, const char *directory, const char *library) {
+static goat_extension_open_result fake_open(void *context, const goat_extension_lease *lease) {
+    const char *directory = goat_extension_lease_directory(lease);
+    const char *library = goat_extension_lease_primary(lease);
     fake_receiver *r = context;
     verify_files(r, directory);
     char *expected = join(directory, primary);
