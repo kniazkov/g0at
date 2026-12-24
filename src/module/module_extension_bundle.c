@@ -6,6 +6,7 @@
 
 #include "lib/memory/allocate.h"
 #include "lib/threads/os_thread.h"
+#include "module_linux_elf.h"
 #include "module_resource_path.h"
 
 #include <string.h>
@@ -13,6 +14,7 @@
 struct goat_extension_bundle {
     const goat_module_container *container;
     const yyjson_val *variant;
+    goat_native_environment environment;
     os_mutex_t *mutex;
     char *parent, *directory, *primary;
     fs_info_t identity;
@@ -126,6 +128,7 @@ goat_extension_bundle_create(const goat_module_container *container,
     }
     bundle->container = container;
     bundle->variant = selection.variant;
+    bundle->environment = *environment;
     bundle->parent = absolute;
     *out = bundle;
     return finish(error, GOAT_BUNDLE_OK);
@@ -332,6 +335,57 @@ const char *goat_extension_lease_directory(const goat_extension_lease *lease) {
 
 const char *goat_extension_lease_primary(const goat_extension_lease *lease) {
     return lease ? lease->bundle->primary : NULL;
+}
+
+goat_elf_status goat_linux_elf_qualify_lease(const goat_extension_lease *lease,
+                                             goat_elf_graph *out,
+                                             goat_elf_error *error) {
+    if (!lease)
+        return goat_linux_elf_qualify(NULL, NULL, NULL, 0, NULL, out, error);
+    goat_extension_bundle *bundle = lease->bundle;
+    const yyjson_doc *doc = goat_module_container_metadata(bundle->container);
+    const char *module = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "name"));
+    goat_linux_elf_clear_error(error);
+    if (out)
+        *out = (goat_elf_graph){0};
+    if (!out)
+        return goat_linux_elf_qualify(NULL, NULL, NULL, 0, NULL, out, error);
+    // A live lease prevents normal cleanup, but do not inspect a replaced
+    // directory if the original owned identity no longer matches.
+    if (!directory_matches(bundle, error ? &error->filesystem : NULL)) {
+        if (error) {
+            error->status = GOAT_ELF_FILES;
+            error->module = copy_text(module);
+            error->reason = "extracted bundle directory identity changed";
+        }
+        return GOAT_ELF_FILES;
+    }
+    yyjson_val *dependencies = yyjson_obj_get(bundle->variant, "bundledLibraries");
+    size_t count = yyjson_arr_size(dependencies) + 1;
+    goat_elf_declaration declared[GOAT_ELF_GRAPH_LIMIT] = {0};
+    // Count is checked before reading declarations by the bounded graph reader.
+    if (count > GOAT_ELF_GRAPH_LIMIT)
+        return goat_linux_elf_qualify(module,
+                                      bundle->directory,
+                                      declared,
+                                      count,
+                                      &bundle->environment,
+                                      out,
+                                      error);
+    for (size_t i = 0; i < count; ++i) {
+        yyjson_val *record =
+            i ? yyjson_arr_get(dependencies, i - 1) : yyjson_obj_get(bundle->variant, "library");
+        const char *path = yyjson_get_str(yyjson_obj_get(record, "name"));
+        declared[i].name = strrchr(path, '/') + 1; // verified immutable record
+        declared[i].hash = yyjson_get_str(yyjson_obj_get(record, "hash"));
+    }
+    return goat_linux_elf_qualify(module,
+                                  bundle->directory,
+                                  declared,
+                                  count,
+                                  &bundle->environment,
+                                  out,
+                                  error);
 }
 
 goat_extension_bundle_status goat_extension_lease_release(goat_extension_lease **lease,
