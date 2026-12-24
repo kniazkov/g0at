@@ -555,3 +555,49 @@ remain separate tasks.
 содержит имени исходного файла, поэтому используется явная метка удержанного
 образа, а не ошибочный путь прямого входа. Публичное создание процесса и
 восстановление функций из графа аргументов остаются отдельными задачами.
+
+## Independent cold module graphs (#1272)
+
+A standalone VM may retain an independently validated module graph before
+launch. Attachment uses only an immutable graph lease; it builds new file
+wrappers, scopes, imports, caches, and resource views in the destination heap.
+It does not set or replace the direct-entry module, startup path, or directory.
+Exact graph/image duplication is rejected; independently validated graphs with
+the same names and versions retain distinct module and access identities.
+Native preparation is separate and occurs on admission, for the actual declaring
+module and function when required. No constructor or file initializer is run by
+attachment. The ordinary frame and diagnostic dispatch resolve modules by the
+VM-local identity, so a standalone entry may call a retained module even after
+all source archives and the originating VM are gone.
+
+Attachment publishes only after all graph bindings succeed. Rollback detaches
+only newly prepended file sets from the tracing roots, releases their references,
+collects unreachable partial storage, then releases the wrapper and image bytes.
+Existing graph roots and launch metadata remain unchanged. Attached snapshots
+belong to the VM and cannot be independently freed; managed objects and module
+wrappers are released before the attached graph's native loader and immutable
+lease. A cold child can be abandoned without loading native payloads, executing
+initializers, or retaining mutable parent state.
+
+## Независимые холодные графы модулей (#1272)
+
+Standalone VM может удерживать независимо проверенный граф модулей до запуска.
+Присоединяется только неизменяемый lease графа; в дочерней куче создаются новые
+файловые обёртки, хранилища, импорты, кэши и представления ресурсов. Модуль прямого
+входа, исходный путь запуска и каталог не устанавливаются и не меняются.
+Точное дублирование графа/образа отвергается; независимо проверенные графы с
+одинаковыми именами и версиями сохраняют разные идентичности модулей и доступа.
+Нативная подготовка отделена и происходит при допуске исполнения; required
+проверяет фактический объявляющий модуль и функцию. Присоединение не исполняет
+конструкторы или файловые инициализаторы. Обычная диспетчеризация кадров и
+диагностика используют VM-local идентичность модуля, поэтому standalone вход
+может вызывать удержанный модуль после уничтожения родителя и архивов.
+
+Присоединение публикуется только после успешной установки всех связей графа.
+Откат отсоединяет от корней GC только новые файловые наборы, снимает их ссылки,
+собирает недостижимые частичные хранилища, затем освобождает обёртки и образы.
+Имеющиеся корни графов и данные запуска не меняются. Присоединённые снимки
+принадлежат VM и не освобождаются отдельно: сначала уничтожаются управляемые
+объекты и файловые обёртки, затем нативный загрузчик и неизменяемый lease.
+Холодного ребёнка можно отменить без загрузки нативных payload, исполнения
+инициализаторов и удержания мутабельных данных родителя.

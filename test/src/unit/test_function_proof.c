@@ -1015,6 +1015,143 @@ bool test_retained_standalone_dispatch() {
     return true;
 }
 
+typedef struct {
+    process_t *process;
+    module_snapshot_t *graphs[2];
+    object_t *functions[2];
+    gc_root_handle_t roots[2];
+} attached_graph_task_t;
+
+static bool prepare_attached_task(attached_graph_task_t *task,
+                                  module_snapshot_t *first,
+                                  module_snapshot_t *second,
+                                  size_t node,
+                                  uint32_t function_id) {
+    task->process = create_process();
+    ASSERT(task->process
+           && prepare_process_launch(task->process,
+                                     task->process->module,
+                                     0,
+                                     "/independent/entry.goat"));
+    const module_graph_t *graphs[] = {module_snapshot_graph(first), module_snapshot_graph(second)};
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(!attach_module_graph_cold(task->process, graphs[i], task->graphs + i));
+        ASSERT(find_attached_module_graph(task->process, graphs[i]) == task->graphs[i]);
+        module_snapshot_t *duplicate = NULL;
+        ASSERT(attach_module_graph_cold(task->process, graphs[i], &duplicate)
+                   == MODULE_GRAPH_ARGUMENT
+               && !duplicate);
+        ASSERT(!module_snapshot_native_state(task->graphs[i]));
+        module_files_t *files = module_snapshot_files(task->graphs[i], node);
+        bytecode_t *code = module_files_bytecode(files);
+        const bytecode_function_t *body = NULL;
+        for (size_t j = 0; j < code->function_count; ++j)
+            if (code->functions[j].id == function_id)
+                body = code->functions + j;
+        ASSERT(body && body->parameter_count == 1
+               && (code->instructions[body->instruction].flags & FUNC_FLAG_PARENT_INDEPENDENT));
+        object_t **names = ALLOC(sizeof(*names));
+        names[0] = create_string_object(task->process, STATIC_STRING(U"x"));
+        object_t *closure = module_file_scope(module_files_get(files, body->file));
+        task->functions[i] =
+            create_function_object(task->process, names, 1, body->body, closure, NULL, false);
+        ASSERT(task->functions[i]);
+        DECREF(names[0]);
+        set_function_code_identity(task->functions[i],
+                                   bytecode_image_identity(code),
+                                   body->id,
+                                   true);
+        task->roots[i] = register_gc_root(task->process, task->functions[i]);
+        ASSERT(task->roots[i].serial);
+        DECREF(task->functions[i]);
+    }
+    ASSERT(get_object_module(task->functions[0]) != get_object_module(task->functions[1]));
+    ASSERT(task->process->launch_module == task->process->module
+           && text_is(task->process->launch_directory, U"/independent"));
+    /* Simulate the recoverable constructor failure boundary: staged module-file
+       roots must disappear without disturbing existing attached graph identities. */
+    module_files_t *before = task->process->module_files, *staged = NULL;
+    const validated_module_t *source = module_snapshot_module(first, node);
+    ASSERT(create_module_files_from_snapshot(
+        task->process,
+        goat_module_container_metadata(validated_module_container(source)),
+        validated_module_bytecode(source),
+        &staged));
+    ASSERT(staged && task->process->module_files != before);
+    rollback_module_files_prefix(task->process, before);
+    ASSERT(task->process->module_files == before
+           && find_module_files(task->process, get_object_module(task->functions[0]))
+                  == module_snapshot_files(task->graphs[0], node));
+    return true;
+}
+
+static bool run_attached_task(attached_graph_task_t *task,
+                              bytecode_t *entry_code,
+                              size_t node,
+                              uint32_t function_id,
+                              native_execution_mode_t mode) {
+    process_t *process = task->process;
+    module_loading_options_t options = {.mode = mode};
+    for (size_t i = 0; i < 2; ++i) {
+        module_loading_result_t loading =
+            prepare_module_snapshot_native_for_entry(task->graphs[i], &options, node, function_id);
+        ASSERT(loading.status == MODULE_LOADING_OK);
+        clear_module_loading_result(&loading);
+    }
+    process_execution_enter(process);
+    ASSERT(configure_native_vm_exit(process));
+    process_execution_leave(process);
+    process->gc_force_boundaries = true;
+    process->resource_cleanup_enabled = true;
+    ASSERT(!run(process, entry_code));
+    module_snapshot_t *refused = NULL;
+    ASSERT(attach_module_graph_cold(process, module_snapshot_graph(task->graphs[0]), &refused)
+               == MODULE_GRAPH_ARGUMENT
+           && !refused);
+    object_t *entry = property(process, process->main_thread->context->data, U"invoke");
+    ASSERT(entry
+           && !run_vm_function_entry(process,
+                                     entry_code,
+                                     entry,
+                                     task->functions,
+                                     2,
+                                     mode == NATIVE_OFF));
+    object_t *returned = pop_object_from_stack(process->main_thread->data_stack);
+    object_array_t values = get_array_elements(returned);
+    ASSERT(values.size == 2 && get_object_integer_value(values.items[0]).value == 42
+           && get_object_integer_value(values.items[1]).value == 41);
+    DECREF(returned);
+    ASSERT(process->main_thread->native_attempts == (mode == NATIVE_OFF ? 0 : 2));
+    for (size_t i = 0; i < 2; ++i) {
+        module_loading_statistics_t stats;
+        ASSERT(module_snapshot_native_statistics(task->graphs[i], node, &stats));
+        ASSERT(stats.loaded == (mode != NATIVE_OFF));
+        ASSERT(stats.loader_attempts == (mode == NATIVE_OFF ? 0 : 1));
+    }
+    ASSERT(process->launch_module == process->module
+           && text_is(process->launch_directory, U"/independent"));
+    if (mode == NATIVE_OFF) {
+        object_t *fail = property(process, process->main_thread->context->data, U"fail");
+        ASSERT(fail
+               && run_vm_function_entry(process, entry_code, fail, task->functions + 1, 1, true)
+                      == 1);
+        ASSERT(process->main_thread->exception.value == get_exception_invalid_operation());
+        const exception_trace_t *trace = process->main_thread->exception.trace;
+        ASSERT(trace && exception_trace_size(trace) >= 2
+               && exception_trace_frame(trace, 0)->module == get_object_module(task->functions[1]));
+        string_value_t formatted = format_exception_trace(process, trace);
+        char *diagnostic = encode_utf8(formatted.data);
+        ASSERT(diagnostic && strstr(diagnostic, "colddep@1") && strstr(diagnostic, "worker"));
+        FREE(diagnostic);
+        FREE_STRING(formatted);
+    }
+    for (size_t i = 0; i < 2; ++i)
+        ASSERT(unregister_gc_root(process, task->roots[i]));
+    destroy_process(process);
+    task->process = NULL;
+    return true;
+}
+
 /** CLI-generated real dependency native artifact; the root deliberately has no
  * native variant, so required must select the actual worker's module. */
 bool test_cold_module_first_call(const char *root_path, const char *repository) {
@@ -1121,11 +1258,33 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
                                             NULL)
                == PROCESS_ARGUMENTS_OK);
     DECREF(captured);
+    module_snapshot_t *second_snapshot = NULL;
+    ASSERT(!load_module_snapshot(root_path, search, NULL, &second_snapshot, NULL));
+    const bytecode_function_t *worker_body =
+        resolve_parent_independent_function(entry, module_files_bytecode(parent_files));
+    ASSERT(worker_body);
+    uint32_t function_id = worker_body->id;
+    attached_graph_task_t attached[4] = {{0}};
+    for (size_t i = 0; i < 4; ++i)
+        ASSERT(prepare_attached_task(attached + i,
+                                     parent_snapshot,
+                                     second_snapshot,
+                                     node,
+                                     function_id));
+    destroy_process(attached[3].process); /* Cancel before launch. */
+    free_module_snapshot(second_snapshot);
+    bytecode_t *file_entry =
+        compile_source(U"var invoke=func(f,g){return [f(41),g(40)];};var fail=func(f){f(null);};");
+    ASSERT(file_entry);
     process_execution_leave(parent);
     ASSERT(remove_fs_entry(root_path, NULL) && remove_fs_entry(dependency, NULL));
     FREE(dependency);
     free_module_snapshot(parent_snapshot);
     free_module_search(search);
+    native_execution_mode_t modes[] = {NATIVE_OFF, NATIVE_AUTO, NATIVE_REQUIRED};
+    for (size_t i = 0; i < 3; ++i)
+        ASSERT(run_attached_task(attached + i, file_entry, node, function_id, modes[i]));
+    free_bytecode(file_entry);
     module_loading_options_t required = {.mode = NATIVE_REQUIRED};
     object_t *value = create_integer_object(cold_child_process(missing), 41);
     ASSERT(run_cold_child(missing, &required, &value, 1) == 1);
