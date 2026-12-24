@@ -10,6 +10,7 @@
 #include "graph/declarations.h"
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
+#include "native_ownership.h"
 
 #include <assert.h>
 #include <string.h>
@@ -44,6 +45,8 @@ void reset_function_summary(function_summary_t *summary) {
     summary->c_blockers = C_BLOCKER_ANALYSIS;
     summary->operator_proofs_complete = false;
     summary->c_expressions = NULL;
+    summary->c_ownership = NULL;
+    summary->c_ownership_inconclusive = false;
     summary->c_storage = NULL;
     summary->c_calls = NULL;
     summary->iterations = 0;
@@ -81,6 +84,14 @@ const function_summary_t *snapshot_function_summary(arena_t *arena,
         call_tail = &(*call_tail)->next;
     }
     *call_tail = NULL;
+    native_ownership_event_t *ownership = NULL, **ownership_tail = &ownership;
+    for (const native_ownership_event_t *event = summary->c_ownership; event; event = event->next) {
+        *ownership_tail = alloc_from_arena(arena, sizeof(**ownership_tail));
+        **ownership_tail = *event;
+        ownership_tail = &(*ownership_tail)->next;
+    }
+    *ownership_tail = NULL;
+    copy->c_ownership = ownership;
     c_expression_proof_t **proof_tail = &copy->c_expressions;
     for (const c_expression_proof_t *proof = summary->c_expressions; proof; proof = proof->next) {
         *proof_tail = alloc_from_arena(arena, sizeof(**proof_tail));
@@ -209,7 +220,33 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
         text = append_string_value(&builder, item);
         FREE_STRING(item);
     }
-    return any_storage ? append_char(&builder, U']') : text;
+    if (any_storage)
+        text = append_char(&builder, U']');
+    bool any_ownership = false;
+    for (const native_ownership_event_t *event = summary->c_ownership; event; event = event->next) {
+        append_string(&builder, any_ownership ? U"," : U" c-ownership=[");
+        any_ownership = true;
+        if (event->declaration) {
+            append_string(&builder, event->write ? U"write:" : U"read:");
+            append_string_view(&builder, event->declaration->name);
+        } else {
+            append_string(&builder, U"expr");
+        }
+        const node_t *node = event->node;
+        while (node && (!node->position || !node->position->begin))
+            node = node->parent;
+        const full_position_t *position = node ? node->position->begin : NULL;
+        string_value_t item = format_string(U"@%zu.%zu:%s/%s",
+                                            position ? position->row : 0,
+                                            position ? position->column : 0,
+                                            native_ownership_kind_name(event->fact.kind),
+                                            native_ownership_origin_name(event->fact.origin));
+        text = append_string_value(&builder, item);
+        FREE_STRING(item);
+    }
+    if (summary->c_ownership_inconclusive)
+        return append_static_string(&builder, U" c-ownership=unknown");
+    return any_ownership ? append_char(&builder, U']') : text;
 }
 
 function_summary_set_t *

@@ -6,6 +6,7 @@
 
 #include "analysis/analysis.h"
 #include "analysis/c_storage.h"
+#include "analysis/native_ownership.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
 #include "codegen/c_control.h"
@@ -422,6 +423,50 @@ bool test_nullable_storage_proof(void) {
         }
     }
     ASSERT(count == 2);
+    destroy_arena(arena);
+    return true;
+}
+
+/** @brief Finds a diagnostic event by lexical name without relying on pointer order. */
+static bool ownership_event(const function_summary_t *summary,
+                            const gchar_t *name,
+                            bool write,
+                            native_ownership_kind_t kind) {
+    for (const native_ownership_event_t *event = summary->c_ownership; event; event = event->next)
+        if (event->declaration && event->write == write && event->fact.kind == kind
+            && event->declaration->name.length == STRLEN(name)
+            && !MEMCMP(event->declaration->name.data, name, STRLEN(name)))
+            return true;
+    return false;
+}
+
+bool test_native_ownership_proofs(void) {
+    arena_t *arena = create_arena(32);
+    node_t *root = analyzed(arena,
+                            U"const f=func(k,s){var a=s+\"x\";var b=a;if(k)b=s;return a;};"
+                            U"f(true,\"\");f(false,\"abc\");");
+    ASSERT(root);
+    c_module_t *module = create_c_module(arena, root);
+    ASSERT(module->count == 1 && module->available_count == 1);
+    const function_summary_t *summary = module->head->summary;
+    ASSERT(ownership_event(summary, U"s", true, NATIVE_OWNERSHIP_BORROWED));
+    ASSERT(ownership_event(summary, U"a", true, NATIVE_OWNERSHIP_EXCLUSIVE));
+    ASSERT(ownership_event(summary, U"b", true, NATIVE_OWNERSHIP_SHARED));
+    ASSERT(ownership_event(summary, U"b", true, NATIVE_OWNERSHIP_BORROWED));
+    ASSERT(ownership_event(summary,
+                           U"a",
+                           false,
+                           NATIVE_OWNERSHIP_EXCLUSIVE | NATIVE_OWNERSHIP_SHARED));
+    const function_summary_t *snapshot = snapshot_function_summary(arena, summary);
+    ASSERT(snapshot->c_ownership && snapshot->c_ownership != summary->c_ownership);
+    string_value_t original = function_summary_to_string(summary),
+                   copied = function_summary_to_string(snapshot);
+    ASSERT(original.length == copied.length
+           && !MEMCMP(original.data, copied.data, original.length));
+    ASSERT(STRSTR(original.data, U"c-ownership=[")
+           && STRSTR(original.data, U"may-share/allocation"));
+    FREE_STRING(original);
+    FREE_STRING(copied);
     destroy_arena(arena);
     return true;
 }

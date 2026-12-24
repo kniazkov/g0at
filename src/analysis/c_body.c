@@ -330,7 +330,8 @@ static bool refine_returns(function_call_graph_t *graph, size_t max_iterations) 
 }
 
 /** @brief Checks reachable syntax against generic signature proofs. */
-static bool check_body(function_call_graph_t *graph, function_summary_t *summary) {
+static bool
+check_body(function_call_graph_t *graph, function_summary_t *summary, bool collect_ownership) {
     c_binding_t *bindings = NULL;
     c_expression_context_t context = make_context(graph, summary, &bindings);
     bool incomplete = false;
@@ -350,6 +351,27 @@ static bool check_body(function_call_graph_t *graph, function_summary_t *summary
     summary->c_storage = storage;
     summary->c_expressions = context.head;
     summary->c_calls = context.calls;
+    if (collect_ownership && native_ownership_relevant(&context)) {
+        summary->c_ownership = NULL;
+        summary->c_ownership_inconclusive = true;
+        if (!incomplete && summary->status == FUNCTION_ANALYZED) {
+            /* The supplemental pass may need additional ownership loop convergence.
+               Its expression/type facts never replace the ordinary lowering proof. */
+            c_binding_t *ownership_bindings = NULL;
+            c_expression_context_t ownership = make_context(graph, summary, &ownership_bindings);
+            ownership.storage = storage;
+            ownership.collect_ownership = true;
+            bool ownership_incomplete = false;
+            evaluate_function_c_signature(summary, &ownership, &ownership_incomplete);
+            summary->c_ownership_inconclusive =
+                ownership.ownership_limited || ownership_incomplete || !ownership.ownership_head;
+            summary->c_ownership =
+                summary->c_ownership_inconclusive ? NULL : ownership.ownership_head;
+        }
+    } else if (collect_ownership) {
+        summary->c_ownership = NULL;
+        summary->c_ownership_inconclusive = false;
+    }
     return !incomplete && result->type == summary->return_type->type
            && classify_c_result(result) == classify_c_result(summary->return_type)
            && c_body_node_supported(get_node_child(summary->function, 1), &context);
@@ -363,6 +385,9 @@ void analyze_function_c_bodies(function_call_graph_t *graph, size_t max_iteratio
         if (!ready) {
             node->summary->c_expressions = NULL;
             node->summary->c_storage = NULL;
+            node->summary->c_ownership = NULL;
+            c_expression_context_t unavailable = {.summary = node->summary};
+            node->summary->c_ownership_inconclusive = native_ownership_relevant(&unavailable);
         }
         if (ready && node->summary->c_blockers == C_BLOCKER_BODY)
             node->summary->c_support = FUNCTION_C_SUPPORTED;
@@ -373,7 +398,7 @@ void analyze_function_c_bodies(function_call_graph_t *graph, size_t max_iteratio
             bool changed = false;
             for (function_call_graph_node_t *node = graph->head; node; node = node->next) {
                 function_summary_t *s = node->summary;
-                if (s->c_support == FUNCTION_C_SUPPORTED && !check_body(graph, s)) {
+                if (s->c_support == FUNCTION_C_SUPPORTED && !check_body(graph, s, false)) {
                     s->c_support = FUNCTION_C_UNKNOWN;
                     changed = true;
                 }
@@ -394,6 +419,6 @@ void analyze_function_c_bodies(function_call_graph_t *graph, size_t max_iteratio
     /* Publish expressions only after tentative recursive assumptions are settled. */
     if (ready) {
         for (function_call_graph_node_t *node = graph->head; node; node = node->next)
-            check_body(graph, node->summary);
+            check_body(graph, node->summary, true);
     }
 }

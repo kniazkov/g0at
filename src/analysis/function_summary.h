@@ -97,6 +97,8 @@ typedef struct function_summary_t {
     function_c_support_t c_support;
     bool
         operator_proofs_complete; /**< Unvisited receiver sites are infeasible in this signature. */
+    bool c_ownership_inconclusive; /**< Relevant pass stopped before complete evidence. */
+    const struct native_ownership_event_t *c_ownership; /**< Diagnostic-only ownership facts. */
     struct c_expression_proof_t *c_expressions; /**< Arena-owned pointwise expression proofs. */
     const struct c_storage_binding_t
         *c_storage;      /**< Frozen physical nullable storage; not wire facts. */

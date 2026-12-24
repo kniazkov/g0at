@@ -94,6 +94,10 @@ abstract_state_t *create_abstract_state(arena_t *arena) {
     state->call_graph_node = NULL;
     state->recursive_group = NULL;
     state->c_expressions = NULL;
+    state->ownership = NULL;
+    state->ownership_explicit_write = false;
+    state->ownership_last_node = NULL;
+    state->ownership_last = (native_ownership_fact_t){0};
     state->call_budget = alloc_from_arena(arena, sizeof(size_t));
     *state->call_budget = 1024;
     return state;
@@ -123,6 +127,10 @@ abstract_state_t *clone_abstract_state(const abstract_state_t *state) {
     copy->call_graph_node = state->call_graph_node;
     copy->recursive_group = state->recursive_group;
     copy->c_expressions = state->c_expressions;
+    copy->ownership = state->ownership;
+    copy->ownership_explicit_write = false;
+    copy->ownership_last_node = state->ownership_last_node;
+    copy->ownership_last = state->ownership_last;
     return copy;
 }
 
@@ -324,6 +332,7 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
         value = make_top_element();
     if (state->c_expressions)
         c_storage_record_write(state->c_expressions, declarator, value, node);
+    native_ownership_reset_binding(state, declarator, value);
     lattice_pair_t *pair =
         (lattice_pair_t *)get_from_avl_tree(state->values, (void *)declarator).ptr;
     if (pair) {
@@ -463,6 +472,7 @@ abstract_state_t *join_abstract_states(const abstract_state_t *left,
     join_context_t context = {left, right, result};
     avl_tree_for_each(left->values, join_abstract_state_entry, &context);
     avl_tree_for_each(right->values, join_abstract_state_entry, &context);
+    native_ownership_join(result, left, right);
     return result;
 }
 
@@ -553,6 +563,7 @@ static void forget_reachable_binding(void *context, void *key, value_t value) {
 }
 
 void forget_unknown_call_values(abstract_state_t *state, const node_t *site) {
+    native_ownership_invalidate(state);
     const node_t *function = declaration_owner(site);
     if (!function || state->concurrent_bindings
         || !function_keeps_scope_private(get_function_summaries(function))) {
@@ -566,6 +577,7 @@ void forget_unknown_call_values(abstract_state_t *state, const node_t *site) {
 }
 
 void forget_abstract_values(abstract_state_t *state) {
+    native_ownership_invalidate(state);
     state->cells.count = 0;
     state->builtin_bindings_unknown = true;
     avl_tree_for_each(state->values, forget_entry, state);
@@ -602,6 +614,8 @@ void apply_abstract_call_state(abstract_state_t *caller,
     caller->concurrent_bindings |= result->concurrent_bindings;
     call_copy_t copy = {caller, function, keep_identities};
     avl_tree_for_each(result->values, copy_call_entry, &copy);
+    /* A caller's ownership cannot be recovered from copied VM values. */
+    native_ownership_invalidate(caller);
 }
 
 static void reset_local(void *context, void *key, value_t value) {
@@ -696,6 +710,6 @@ abstract_state_t *widen_loop_state(const abstract_state_t *head,
     avl_tree_for_each(joined->values, widen_loop_entry, &context);
     /* Re-evaluate the loop without assuming a single activation across iterations. */
     joined->cells.count = 0;
-    *stable = context.stable && !head->cells.count;
+    *stable = context.stable && !head->cells.count && native_ownership_equal(head, joined);
     return joined;
 }

@@ -1,0 +1,16 @@
+const paths=func(k,s){var a=s+"x";var b=a;if(k)b=s;return a;};
+const shadow=func(s){var a=s+"x";{var a=s+"y";var b=a;}return a;};
+const overwrite=func(s){var a=s+"x";var b=a;b=s;return a;};
+const borrow=func(s){var a=str(s);return a;};
+const allocate=func(n){var a=str(n);return a;};
+const slice=func(s){var a=s.substring(0,0);return a;};
+const loop=func(n,s){var a=s+"x";while(n>0){a=s+"y";n=n-1;}return a;};
+const conditional=func(k,s){var a=s+"x";var b=k?a:s;return a;};
+const empty=func(){var a=""+"";return a;};
+const id=func(s){return s;};
+const user=func(s){var a=s+"x";var b=id(a);return a;};
+const nullable=func(k,s){var a=null;if(k)a=s+"x";if(a==null)return a;return a;};
+const alias=func(s){var a=s+"x";var b=str(a);return a;};
+const two=func(a,b){return a+b;};
+var flag=Process.current().arguments.length>0;
+println(paths(flag,"abc"));println(shadow("abc"));println(overwrite("abc"));println(borrow(""));println(allocate(42));println(slice("abc"));println(loop(flag?2:0,"abc"));println(conditional(flag,"abc"));println(empty());println(user("abc"));println(nullable(flag,"abc"));println(alias("abc"));println(two("a","b"));
