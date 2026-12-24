@@ -84,7 +84,9 @@ typedef enum {
     GOAT_NATIVE_REASON_UNKNOWN_RUNTIME_VERSION = 1u << 8,
     GOAT_NATIVE_REASON_CPU = 1u << 9,
     GOAT_NATIVE_REASON_UNKNOWN_CPU = 1u << 10,
-    GOAT_NATIVE_REASON_ABI = 1u << 11
+    GOAT_NATIVE_REASON_ABI = 1u << 11,
+    GOAT_NATIVE_REASON_UNKNOWN_REQUIRED_OS_VERSION = 1u << 12,
+    GOAT_NATIVE_REASON_UNKNOWN_REQUIRED_RUNTIME_VERSION = 1u << 13
 } goat_native_compatibility_reason;
 
 typedef struct {
@@ -101,6 +103,13 @@ goat_native_status goat_module_native_compatibility(const yyjson_val *variant,
                                                     const goat_native_environment *environment,
                                                     const uint32_t *supported_abis,
                                                     size_t abi_count,
+                                                    goat_native_compatibility_result *out);
+/** Compare an already schema-validated target object (native or extension).
+ * Absent requirement minima are unknown and never silently satisfied. An
+ * explicit runtime [0] means no additional floor, as in v1. No host query,
+ * loading, ABI selection or mutation. Reports independent platform reasons. */
+goat_native_status goat_module_target_compatibility(const yyjson_val *target,
+                                                    const goat_native_environment *environment,
                                                     goat_native_compatibility_result *out);
 /** Stable English explanation of one reason bit, or unknown for invalid input. */
 const char *goat_native_compatibility_reason_string(goat_native_compatibility_reason reason);

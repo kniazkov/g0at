@@ -202,8 +202,7 @@ explicit numeric version tuples are normalized just as in v1. The profile
 determines its CPU baseline and suffix, OS, architecture, bitness, endian and
 runtime family. The portable helper establishes Windows 10 as the existing
 Windows alias floor; no Linux kernel or runtime minimum is guessed. MinGW
-MSVCRT and UCRT stay distinct. Unknown required versions must not imply
-compatibility when variant selection is implemented (#1136).
+MSVCRT and UCRT stay distinct. Unknown required versions produce no match in the metadata-only selector (#1136).
 
 Each archive file record pairs the exact load name (including a Linux
 SONAME suffix, e.g. `libSDL3.so.0`) with SHA-256. Names are confined to the
@@ -347,3 +346,55 @@ repeated profile, exact archive digests and resource/specialization coexistence,
 common-declaration/bundle conflicts, an existing dependency pin and both
 inspection formats. Linux runs this against a real host SDK stub; Windows
 coverage is the same hosted integration scenario, not foreign DLL execution.
+
+## Metadata-only extension selection (#1136)
+
+`goat_module_extension_select` in `src/module/module_extension.h` accepts an
+already verified immutable archive, an exact group name, measured host facts,
+and the VM's supported **extension** ABI/revision pairs. It reuses the existing
+platform compatibility rules for OS, architecture, process bitness, endian,
+CPU baseline and prerequisites, runtime family, and version floors. It never
+queries or modifies the archive payloads. The API is synchronous, borrows the
+container and host facts, and returns borrowed profile/variant pointers only
+on unique selection. No allocation, extraction, loader, initialization or
+Goat execution occurs. Separate concurrent callers may use the same immutable
+container with separate result and callback state.
+
+For two otherwise compatible bundles of `goat.extension.v1`, the matrix in
+#1010 §107.2 is:
+
+| Minimum required | VM revision 1 | VM revision 2 |
+| --- | --- | --- |
+| 1 | selected | selected |
+| 2 | no match (requires 2, available 1) | selected |
+
+The tested revision 2 host is synthetic; the actual shipped SDK header
+currently declares revision 1. Producer SDK version is not a selection input.
+An unknown ABI is unavailable. Missing host facts for an explicit minimum
+are distinct from missing minimum requirements. An explicit runtime `[0]`
+means no additional runtime version floor, as in v1; **absence is unknown**,
+and remains incompatible even if the host reports a high version. In particular
+Windows aliases currently carry known OS 10 but no runtime minimum, and Linux
+aliases carry neither minimum. Ordinary packaged archives using these defaults
+are verified but not selectable until explicit required minima can be supplied
+by the descriptor/packer; this task changes no schema and invents no values.
+
+Two compatible profiles in one group (for example baseline x86-64 and AVX2
+on a sufficiently capable host) are ambiguous, never ranked. A different
+extension group remains independent. The optional synchronous callback gives
+every candidate's platform reason mask, missing CPU prerequisite bits, required
+ABI and API revision, available revision (zero if ABI absent), and match verdict.
+No match, ambiguity, unknown group and invalid arguments are distinct statuses;
+non-success returns no variant pointer. A later caller can retain scalar
+failure details for call diagnostics without touching the OS loader.
+
+`core.extension_selection` constructs an independently hashed v2 ZIP with a
+real SDK stub bearing a load sentinel and explicit synthetic platform facts.
+It tests all four API revision combinations, native target mismatches, unknown
+required and host versions, AVX2 prerequisites, independent groups and ambiguity.
+The linker-instrumented visitor must see zero calls; the SDK load sentinel
+must remain absent. The same test runs on Linux and Windows hosted CI (foreign
+payloads are never executed). Linux local checks exercise the host detector
+only for actual facts, not to fill missing requirement minima. Runtime policy,
+`native(name)`, actual table/descriptor validation and lazy loading are later
+work; no promise of extension callability is made here.
