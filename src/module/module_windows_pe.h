@@ -65,6 +65,9 @@ typedef struct {
     fs_error_t filesystem;
 } goat_pe_error;
 
+/** A safe qualified private basename, excluding reserved system CRT names.
+ * Used by SxS manifest construction, not proof of a file or its PE contents. */
+bool goat_windows_pe_private_basename(const char *name);
 void goat_windows_pe_clear_graph(goat_pe_graph *graph);
 void goat_windows_pe_clear_error(goat_pe_error *error);
 

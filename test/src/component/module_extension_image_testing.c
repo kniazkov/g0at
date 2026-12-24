@@ -299,6 +299,13 @@ static void shared_and_dispose(const goat_module_container *a,
     step(vm_other, &local_other, 1, 1);
     assert(r.opens == 1 && s.opens == 1 && entries(parent) == 2 && r.disposers == 1);
     goat_extension_code_use *call = begin(vm_a), *dispose = NULL;
+    assert(goat_extension_code_use_begin_platform_scope(call));
+    assert(!goat_extension_code_use_begin_platform_scope(call));
+    bool accepted = true;
+    assert(goat_extension_code_use_end(&call, &accepted) == GOAT_IMAGE_BUSY && call && !accepted);
+    stats(image, GOAT_IMAGE_READY, 1, 1, 1);
+    assert(goat_extension_code_use_end_platform_scope(call));
+    assert(!goat_extension_code_use_end_platform_scope(call));
     assert(goat_extension_instance_stop(vm_a) == GOAT_IMAGE_OK);
     assert(goat_extension_instance_begin_call(vm_a, true, &denied, NULL) == GOAT_IMAGE_STOPPED
            && !denied);

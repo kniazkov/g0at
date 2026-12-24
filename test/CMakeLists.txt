@@ -452,6 +452,8 @@ set_target_properties(extension_journal_fixture PROPERTIES PREFIX ""
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(module_cli_scenarios extension_journal_fixture)
+add_executable(module_windows_sxs_testing src/component/module_windows_sxs_testing.c)
+target_link_libraries(module_windows_sxs_testing PRIVATE goat_module goat_format_oracle)
 add_executable(module_windows_pe_testing src/component/module_windows_pe_testing.c)
 target_link_libraries(module_windows_pe_testing PRIVATE goat_module goat_format_oracle)
 # Real static-import fixtures from the accepted Windows SxS investigation.
@@ -469,6 +471,25 @@ if(WIN32)
     target_link_libraries(pe_qualification_badge_${mark} PRIVATE pe_qualification_ink_${mark})
     target_link_libraries(pe_qualification_journal_${mark} PRIVATE pe_qualification_badge_${mark})
     add_dependencies(module_windows_pe_testing pe_qualification_journal_${mark})
+    # Genuine SDK journal/extra exports over the already qualified research
+    # native import chain. Same names in distinct kits, no vendor rewriting.
+    foreach(role IN ITEMS journal extra)
+      set(t "sxs_sdk_${role}_${mark}")
+      add_library("${t}" SHARED src/component/module_windows_sxs_fixture.c)
+      target_compile_definitions("${t}" PRIVATE "MARK=${mark}")
+      target_link_libraries("${t}" PRIVATE pe_qualification_badge_${mark})
+      set_target_properties("${t}" PROPERTIES PREFIX "" OUTPUT_NAME "${role}"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS SDK/${mark}"
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS imports/${mark}")
+      add_dependencies(module_windows_sxs_testing "${t}")
+    endforeach()
+    add_custom_command(TARGET sxs_sdk_journal_${mark} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:pe_qualification_ink_${mark}>" "$<TARGET_FILE_DIR:sxs_sdk_journal_${mark}>"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:pe_qualification_badge_${mark}>" "$<TARGET_FILE_DIR:sxs_sdk_journal_${mark}>"
+      VERBATIM)
+
   endforeach()
 endif()
 add_executable(module_linux_namespace_testing src/component/module_linux_namespace_testing.c)

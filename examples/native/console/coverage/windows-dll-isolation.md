@@ -24,3 +24,10 @@
   leases; `core.extension_pe_real` qualifies real journal/badge/ink DLLs
   without loading them. / Проверены граф, IAT, хеши и отрицательные случаи;
   активация и действительная привязка относятся к #1273.
+
+- #1273 internal SxS receiver / Внутренний приёмник SxS:
+  [EN](../../../../docs/windows-sxs-receiver.md),
+  [RU](../../../../docs/windows-sxs-receiver.ru.md).
+  `core.extension_sxs` uses real SDK DLLs on Windows. Local cross compilation
+  does not establish runtime acceptance. / Реальный прогон Windows обязателен;
+  публичная интеграция VM остаётся отдельной задачей.
