@@ -75,10 +75,11 @@ module_t *argument_metadata_module(argument_metadata_t *map, module_t *source) {
     module_t *target = NULL;
     bytecode_t *pending = NULL;
     if (source == map->parent->module) {
-        target = map->child->module;
+        target = map->source_code ? NULL : map->child->module;
         if (map->source_code && map->target_code
             && bytecode_image_identity(map->source_code)
                    == bytecode_image_identity(map->target_code)) {
+            target = map->child->module;
             standalone_image_t *retained =
                 find_standalone_image(map->child, bytecode_image_identity(map->target_code));
             if (retained && standalone_image_code(retained) == map->target_code)
@@ -127,6 +128,11 @@ access_domain_t *argument_metadata_domain(argument_metadata_t *map, access_domai
         set_in_avl_tree(map->domains, source, (value_t){.ptr = target});
     }
     return target;
+}
+
+access_domain_t *argument_metadata_existing_domain(argument_metadata_t *map,
+                                                   access_domain_t *source) {
+    return source ? get_from_avl_tree(map->domains, source).ptr : NULL;
 }
 
 static void commit_module_mapping(void *unused, void *source, value_t value) {

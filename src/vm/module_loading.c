@@ -87,6 +87,25 @@ result(module_loading_status_t status, size_t node, const char *diagnostic) {
     return (module_loading_result_t){status, node, diagnostic ? copy_text(diagnostic) : NULL};
 }
 
+module_loading_result_t prepare_attached_graph_native(process_t *process,
+                                                      const module_loading_options_t *options) {
+    if (!process || !options)
+        return result(MODULE_LOADING_ARGUMENT, SIZE_MAX, "invalid retained graph admission");
+    module_loading_options_t dependency = *options;
+    if (dependency.mode == NATIVE_REQUIRED)
+        dependency.mode = NATIVE_AUTO;
+    for (module_snapshot_t *snapshot = process->attached_module_graphs; snapshot;
+         snapshot = next_attached_module_graph(snapshot)) {
+        if (module_snapshot_native_state(snapshot))
+            continue;
+        module_loading_result_t loading = prepare_module_snapshot_native(snapshot, &dependency);
+        if (loading.status != MODULE_LOADING_OK)
+            return loading;
+        clear_module_loading_result(&loading);
+    }
+    return result(MODULE_LOADING_OK, SIZE_MAX, NULL);
+}
+
 void clear_module_loading_result(module_loading_result_t *value) {
     if (value) {
         FREE(value->diagnostic);

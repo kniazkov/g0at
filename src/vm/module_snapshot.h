@@ -67,6 +67,14 @@ module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent
 module_graph_status_t
 attach_module_graph_cold(process_t *process, const module_graph_t *graph, module_snapshot_t **out);
 module_snapshot_t *find_attached_module_graph(process_t *process, const module_graph_t *graph);
+/** Borrow exact graph/source provenance in the current live VM. */
+module_snapshot_t *find_process_module_graph(process_t *process, const module_graph_t *graph);
+const module_graph_t *find_process_graph_for_module(process_t *process, const module_t *module);
+module_snapshot_t *next_attached_module_graph(const module_snapshot_t *snapshot);
+/** Undo only newly attached graphs after partial transfer objects have been collected. */
+void rollback_attached_graphs(process_t *process,
+                              module_snapshot_t *before,
+                              module_files_t *files_before);
 size_t module_snapshot_count(const module_snapshot_t *snapshot);
 const module_graph_t *module_snapshot_graph(const module_snapshot_t *snapshot);
 /** Independent immutable graph lease, valid after this snapshot and its VM are

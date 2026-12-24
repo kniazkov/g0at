@@ -231,6 +231,15 @@ int run_cold_child(cold_child_t *child,
     process_execution_leave(process);
     if (!configured)
         return 1;
+    module_loading_result_t retained = prepare_attached_graph_native(process, options);
+    if (retained.status != MODULE_LOADING_OK) {
+        FREE(process->main_thread->native_diagnostic);
+        process->main_thread->native_diagnostic = retained.diagnostic;
+        retained.diagnostic = NULL;
+        clear_module_loading_result(&retained);
+        return 1;
+    }
+    clear_module_loading_result(&retained);
     if (child->snapshot) {
         size_t node = SIZE_MAX;
         const module_t *module = get_object_module(child->entry);
