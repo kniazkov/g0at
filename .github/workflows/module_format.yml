@@ -8,6 +8,9 @@ permissions:
   contents: read
 jobs:
   format-vectors:
+    concurrency:
+      group: goat-ci-format
+      queue: max
     strategy:
       fail-fast: false
       matrix:
