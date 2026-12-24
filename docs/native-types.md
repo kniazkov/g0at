@@ -85,5 +85,15 @@ These local facts do not enlarge the existing module ValueFacts grammar:
 unrepresentable nullable parameter summaries are omitted, nullable return
 facts are conservatively unspecified, and imported/array domains keep
 their previous coarse representation. There is no change to wire schema,
-mainHash projection, or ABI. The C backend still refuses nullable function
-signatures until nullable-body lowering is implemented.
+mainHash projection, or ABI. The C backend now admits the six nullable result representations with
+concrete parameter guards. Explicit null, bare return and falling through
+produce an absent wrapper; scalar returns populate the matching payload.
+Direct calls may forward the complete wrapper, preserving its tag and
+checking failure status before touching the result. Nullable numeric
+preserves the integer/real distinction. Nullable strings borrow a view
+with no owner, including present empty strings; their backing storage
+remains valid through the outer native call. Both ABI adapters publish a
+concrete value tag or null, not a nullable tag, after successful return.
+Nullable parameters, mutable nullable locals, truth/other operators on
+nullable operands and arbitrary heterogeneous unions remain outside the
+supported C subset.

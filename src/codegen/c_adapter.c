@@ -9,13 +9,19 @@
 #include "lib/strings/string_ext.h"
 
 static const gchar_t *type_tag(c_value_type_t type) {
-    return type == C_VALUE_INT64     ? U"GOAT_NATIVE_I64"
-           : type == C_VALUE_BOOL    ? U"GOAT_NATIVE_BOOL"
-           : type == C_VALUE_CHAR    ? U"GOAT_NATIVE_CHAR"
-           : type == C_VALUE_NULL    ? U"GOAT_NATIVE_NULL"
-           : type == C_VALUE_NUMERIC ? U"GOAT_NATIVE_NUMERIC_RESULT"
-           : type == C_VALUE_STRING  ? U"GOAT_NATIVE_STRING"
-                                     : U"GOAT_NATIVE_F64";
+    return type == C_VALUE_INT64              ? U"GOAT_NATIVE_I64"
+           : type == C_VALUE_BOOL             ? U"GOAT_NATIVE_BOOL"
+           : type == C_VALUE_CHAR             ? U"GOAT_NATIVE_CHAR"
+           : type == C_VALUE_NULL             ? U"GOAT_NATIVE_NULL"
+           : type == C_VALUE_NUMERIC          ? U"GOAT_NATIVE_NUMERIC_RESULT"
+           : type == C_VALUE_STRING           ? U"GOAT_NATIVE_STRING"
+           : type == C_VALUE_NULLABLE_INT64   ? U"GOAT_NATIVE_NULLABLE_I64"
+           : type == C_VALUE_NULLABLE_DOUBLE  ? U"GOAT_NATIVE_NULLABLE_F64"
+           : type == C_VALUE_NULLABLE_NUMERIC ? U"GOAT_NATIVE_NULLABLE_NUMERIC"
+           : type == C_VALUE_NULLABLE_BOOL    ? U"GOAT_NATIVE_NULLABLE_BOOL"
+           : type == C_VALUE_NULLABLE_CHAR    ? U"GOAT_NATIVE_NULLABLE_CHAR"
+           : type == C_VALUE_NULLABLE_STRING  ? U"GOAT_NATIVE_NULLABLE_STRING"
+                                              : U"GOAT_NATIVE_F64";
 }
 
 static const gchar_t *value_field(c_value_type_t type) {
@@ -143,7 +149,34 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
     FREE_STRING(expression);
     add_static_source(builder, 1, U"g_guard = previous;");
     add_static_source(builder, 1, U"if (status != GOAT_NATIVE_OK) return status;");
-    if (result_type == C_VALUE_STRING) {
+    if (c_is_nullable(result_type)) {
+        /* Check the active arm only after the generated body has succeeded. */
+        add_static_source(builder, 1, U"if (!output.has_value) {");
+        add_static_source(builder,
+                          2,
+                          U"value = (goat_native_value_v2_t){.type = GOAT_NATIVE_NULL};");
+        add_static_source(builder, 1, U"} else {");
+        c_value_type_t payload = c_nullable_payload(result_type);
+        if (payload == C_VALUE_NUMERIC) {
+            add_static_source(builder, 2, U"value = g_numeric_box(output.value);");
+        } else {
+            add_source(builder, 2, U"value.type = %s;", type_tag(payload));
+            if (payload == C_VALUE_STRING) {
+                add_static_source(builder,
+                                  2,
+                                  U"goat_native_string_view_v2_t *string_result = "
+                                  U"goat_native_allocate(g_context, sizeof(*string_result));");
+                add_static_source(builder,
+                                  2,
+                                  U"*string_result = (goat_native_string_view_v2_t){"
+                                  U".data = output.value.data, .length = output.value.length};");
+                add_static_source(builder, 2, U"value.value.string = string_result;");
+            } else {
+                add_source(builder, 2, U"value.value.%s = output.value;", value_field(payload));
+            }
+        }
+        add_static_source(builder, 1, U"}");
+    } else if (result_type == C_VALUE_STRING) {
         add_static_source(builder,
                           1,
                           U"goat_native_string_view_v2_t *string_result = "

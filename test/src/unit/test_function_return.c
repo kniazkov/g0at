@@ -87,8 +87,9 @@ bool test_nullable_recursive_returns(void) {
     ASSERT(a->function_summary->status == FUNCTION_ANALYZED
            && b->function_summary->status == FUNCTION_ANALYZED);
     ASSERT(a->function_summary->iterations >= 2 && b->function_summary->iterations >= 2);
-    ASSERT(a->function_summary->c_support != FUNCTION_C_SUPPORTED
-           && b->function_summary->c_support != FUNCTION_C_SUPPORTED);
+    /* The canonical result now has a C representation on both recursive edges. */
+    ASSERT(a->function_summary->c_support == FUNCTION_C_SUPPORTED
+           && b->function_summary->c_support == FUNCTION_C_SUPPORTED);
     function_summary_set_t *first = get_function_summaries(a->node);
     function_summary_set_t *second = get_function_summaries(b->node);
     function_call_graph_t *graph = build_function_call_graph(root, arena, 1024);

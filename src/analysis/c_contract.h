@@ -16,7 +16,13 @@ typedef enum {
     C_VALUE_CHAR,
     C_VALUE_STRING,
     C_VALUE_NULL,
-    C_VALUE_NUMERIC /**< Tagged integer/real inside generated C. */
+    C_VALUE_NUMERIC, /**< Tagged integer/real inside generated C. */
+    C_VALUE_NULLABLE_INT64,
+    C_VALUE_NULLABLE_DOUBLE,
+    C_VALUE_NULLABLE_NUMERIC,
+    C_VALUE_NULLABLE_BOOL,
+    C_VALUE_NULLABLE_CHAR,
+    C_VALUE_NULLABLE_STRING
 } c_value_type_t;
 
 /** @brief Failed or pending checks; BODY remains until an entire body is proven. */
@@ -38,6 +44,25 @@ static inline c_value_type_t classify_c_result_type(lattice_type_t type) {
     return type == LATTICE_NULL ? C_VALUE_NULL : classify_c_value_type(type);
 }
 
+/** @brief Classifies a result using the complete abstract value, including nullable payload. */
+c_value_type_t classify_c_result(const lattice_element_t *value);
+
+/** @brief The selected and recorded result domains must agree, including nullable payload. */
+static inline bool c_same_result(const lattice_element_t *a, const lattice_element_t *b) {
+    return a->type == b->type && classify_c_result(a) == classify_c_result(b);
+}
+
+/** @brief Scalar or tagged-numeric type stored inside a nullable wrapper. */
+c_value_type_t c_nullable_payload(c_value_type_t type);
+
+/** @brief True only for the six nullable scalar representations. */
+static inline bool c_is_nullable(c_value_type_t type) {
+    return c_nullable_payload(type) != C_VALUE_UNKNOWN;
+}
+
+/** @brief The result can accept this proved expression without discarding its language type. */
+bool c_result_accepts(c_value_type_t result, c_value_type_t expression);
+
 /** @brief Only concrete scalar types carry data in typed native calls. */
 static inline bool c_has_payload(c_value_type_t type) {
     return type == C_VALUE_BOOL || type == C_VALUE_CHAR || type == C_VALUE_INT64
@@ -46,7 +71,8 @@ static inline bool c_has_payload(c_value_type_t type) {
 
 /** @brief Null is supported only as a result. */
 static inline bool c_result_supported(c_value_type_t type) {
-    return type == C_VALUE_NULL || type == C_VALUE_NUMERIC || c_has_payload(type);
+    return type == C_VALUE_NULL || type == C_VALUE_NUMERIC || c_has_payload(type)
+           || c_is_nullable(type);
 }
 
 /** @brief Checks one signature's preconditions; never claims body support. */

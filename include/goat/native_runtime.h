@@ -227,6 +227,13 @@ static inline bool g_numeric_truth(native_numeric_t value) {
                                                 : value.value.real != 0.0;
 }
 
+/** @brief A nullable string is a borrowed view, including the present empty string. */
+static inline native_nullable_string_t g_nullable_string(goat_native_string_view_v2_t view) {
+    return (native_nullable_string_t){
+        .has_value = true,
+        .value = {.data = view.data, .length = view.length, .owner = NULL}};
+}
+
 /** @brief Carry the concrete kind in the existing ABI value slot. */
 static inline goat_native_value_v2_t g_numeric_box(native_numeric_t value) {
     if (value.kind == NATIVE_NUMERIC_INTEGER)

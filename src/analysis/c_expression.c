@@ -94,12 +94,14 @@ void record_c_expression(c_expression_context_t *context,
     c_value_type_t type = C_VALUE_UNKNOWN;
     if (!node_may_dispatch_operator(node, context) && node->vtbl->can_generate_c_code
         && node->vtbl->can_generate_c_code(node, value, context)) {
-        /* Only a discarded or returned call can have a status without an operand. */
+        /* Only a discarded or directly returned call may carry a nullable wrapper.
+           All other expression contexts retain the scalar-only classifier until their
+           storage, truth and operand semantics are explicitly implemented. */
         const node_t *parent = node->parent;
         type = node->vtbl->type == NODE_FUNCTION_CALL && parent
                        && (parent->vtbl->type == NODE_RETURN
                            || parent->vtbl->type == NODE_STATEMENT_EXPRESSION)
-                   ? classify_c_result_type(value->type)
+                   ? classify_c_result(value)
                    : classify_c_value_type(value->type);
         if (value->type == LATTICE_TRUE || value->type == LATTICE_FALSE
             || value->type == LATTICE_BOOLEAN)
@@ -149,12 +151,18 @@ bool c_numeric_operands(const node_t *node, const c_expression_context_t *contex
 }
 
 const gchar_t *c_expression_type_name(c_value_type_t type) {
-    return type == C_VALUE_INT64     ? U"int64"
-           : type == C_VALUE_DOUBLE  ? U"double"
-           : type == C_VALUE_NUMERIC ? U"numeric"
-           : type == C_VALUE_BOOL    ? U"bool"
-           : type == C_VALUE_CHAR    ? U"char"
-           : type == C_VALUE_NULL    ? U"null"
-           : type == C_VALUE_STRING  ? U"string"
-                                     : U"unknown";
+    return type == C_VALUE_INT64              ? U"int64"
+           : type == C_VALUE_DOUBLE           ? U"double"
+           : type == C_VALUE_NUMERIC          ? U"numeric"
+           : type == C_VALUE_BOOL             ? U"bool"
+           : type == C_VALUE_CHAR             ? U"char"
+           : type == C_VALUE_NULL             ? U"null"
+           : type == C_VALUE_STRING           ? U"string"
+           : type == C_VALUE_NULLABLE_INT64   ? U"nullable:int64"
+           : type == C_VALUE_NULLABLE_DOUBLE  ? U"nullable:double"
+           : type == C_VALUE_NULLABLE_NUMERIC ? U"nullable:numeric"
+           : type == C_VALUE_NULLABLE_BOOL    ? U"nullable:bool"
+           : type == C_VALUE_NULLABLE_CHAR    ? U"nullable:char"
+           : type == C_VALUE_NULLABLE_STRING  ? U"nullable:string"
+                                              : U"unknown";
 }

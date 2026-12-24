@@ -216,6 +216,48 @@ for mode in source persisted; do
     grep -q '^retries=0' "$output_dir/uncaught.report"
 done
 ok
+current='generated nullable results retain their concrete kinds under both ABIs'
+nullable="$output_dir/nullable_results.goat"
+cp "$repo_root/test/data/functional/native_abi/nullable_results.goat" "$nullable"
+"$interpreter" --native off --optimize none "$nullable" > "$output_dir/nullable-results.vm"
+"$interpreter" --native off --optimize none "$nullable" present > "$output_dir/nullable-results-present.vm"
+"$interpreter" --native off --save-analysis "$output_dir/nullable-results.analysis" "$nullable" > "$output_dir/nullable-results.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/nullable-results.vm" "$output_dir/nullable-results.analysis.out"
+for domain in integer real numeric boolean char string; do
+    grep -q "nullable(${domain}) effects=.* c=supported" "$output_dir/nullable-results.analysis"
+done
+"$interpreter" --save-c "$nullable"
+for wrapper in integer real numeric bool char string; do
+    grep -q "native_nullable_${wrapper}_t" "${nullable%.goat}.c"
+done
+compile "${nullable%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_results_driver.c" -lm -o "$output_dir/nullable-results.exe"
+"$output_dir/nullable-results.exe"
+"$interpreter" --compile --native required "$nullable"
+mkdir -p "$output_dir/nullable-results-module"
+cp "$nullable" "$output_dir/nullable-results-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"nullableresults","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/nullable-results-module/program.gmod"
+for mode in source persisted module; do
+    args=("$nullable")
+    if [[ $mode == persisted ]]; then
+        args=(--run --cc goat-missing-compiler-for-test "${nullable%.goat}.gbin")
+    elif [[ $mode == module ]]; then
+        args=("$output_dir/nullable-results-module/program.gmod")
+    fi
+    for branch in absent present; do
+        extra=()
+        oracle="$output_dir/nullable-results.vm"
+        if [[ $branch == present ]]; then
+            extra=(present)
+            oracle="$output_dir/nullable-results-present.vm"
+        fi
+        "$interpreter" --native required --save-native "$output_dir/nullable-results.report" "${args[@]}" "${extra[@]}" > "$output_dir/nullable-results.out"
+        diff -b --strip-trailing-cr "$oracle" "$output_dir/nullable-results.out"
+        tr -d '\r' < "$output_dir/nullable-results.report" | grep -qx 'attempts=24'
+        tr -d '\r' < "$output_dir/nullable-results.report" | grep -qx 'succeeded=23'
+        tr -d '\r' < "$output_dir/nullable-results.report" | grep -qx 'retries=0'
+    done
+done
+ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
     "$repo_root/test/src/functional/native_call/nullable_driver.c" \

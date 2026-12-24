@@ -20,7 +20,7 @@ c_value_type_t c_generation_parameter_type(const c_generation_context_t *context
 
 c_value_type_t c_generation_return_type(const c_generation_context_t *context) {
     const function_summary_t *summary = context ? context->summary : NULL;
-    return summary && summary->return_type ? classify_c_result_type(summary->return_type->type)
+    return summary && summary->return_type ? classify_c_result(summary->return_type)
                                            : C_VALUE_UNKNOWN;
 }
 

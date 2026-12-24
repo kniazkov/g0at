@@ -1,0 +1,24 @@
+const f=func(k,x){if(k)return x;return null;};
+const wrap=func(k,x){return f(k,x);};
+const again=func(k,x){return wrap(k,x);};
+const implicit=func(k,x){if(k)return x;};
+const divide=func(a,b){if(b==0)return null;return a/b;};
+const fail=func(k,x){println(77);if(k)return 1/x;};
+const outer=func(k,x){return fail(k,x);};
+const divWrap=func(a,b){return divide(a,b);};
+const divAgain=func(a,b){return divWrap(a,b);};
+const bare=func(k,x){if(k)return x;return;};
+const a=func(n){if(n==0)return 1;return b(n-1);};
+const b=func(n){if(n==0)return null;if(n==1)return 2.5;return a(n-1);};
+var flag=Process.current().arguments.length>0;
+println(again(flag,7));println(again(flag,2.5));println(again(flag,true));
+println(again(flag,'A'));println(again(flag,""));
+println(implicit(flag,8));println(implicit(flag,3.5));println(implicit(flag,false));
+println(implicit(flag,'B'));println(implicit(flag,"word"));
+println(divAgain(4,2));println(divAgain(5,2));println(divAgain(1,0));
+println(divAgain(-9223372036854775808,-1));println(divAgain(1,-0.0));
+println(divAgain(-0.0,1));
+println(bare(flag,9));
+println(outer(false,0));println(outer(true,2));
+try{println(outer(true,0));}catch(e){println(e==Exceptions.DIVISION_BY_ZERO);}
+println(a(0));println(b(0));println(a(1));println(a(2));

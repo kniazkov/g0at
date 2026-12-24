@@ -52,7 +52,8 @@ bool c_emit_callee_prototypes(c_generation_context_t *context, source_builder_t 
                                      C_GENERATION_INVALID_REQUEST);
         bool self = same_signature(callee->summary, context->summary);
         if (self != same_name(callee->name, context->function_name)
-            || (self && callee->summary->return_type->type != context->summary->return_type->type))
+            || (self
+                && !c_same_result(callee->summary->return_type, context->summary->return_type)))
             return fail_c_generation(context,
                                      context->summary->function,
                                      C_GENERATION_INVALID_REQUEST);
@@ -60,7 +61,8 @@ bool c_emit_callee_prototypes(c_generation_context_t *context, source_builder_t 
         for (const c_generation_callee_t *old = context->callees; old != callee; old = old->next) {
             bool same = same_signature(old->summary, callee->summary);
             if (same != same_name(old->name, callee->name)
-                || (same && old->summary->return_type->type != callee->summary->return_type->type))
+                || (same
+                    && !c_same_result(old->summary->return_type, callee->summary->return_type)))
                 return fail_c_generation(context,
                                          context->summary->function,
                                          C_GENERATION_INVALID_REQUEST);
@@ -83,7 +85,7 @@ static const c_generation_callee_t *resolve(const node_t *node, c_generation_con
         if (!usable(call->target, context)
             || (target
                 && (!same_signature(target, call->target)
-                    || target->return_type->type != call->target->return_type->type))) {
+                    || !c_same_result(target->return_type, call->target->return_type)))) {
             fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
             return NULL;
         }
@@ -97,7 +99,7 @@ static const c_generation_callee_t *resolve(const node_t *node, c_generation_con
     }
     for (const c_generation_callee_t *callee = context->callees; callee; callee = callee->next) {
         if (same_signature(callee->summary, target)) {
-            if (callee->summary->return_type->type != target->return_type->type) {
+            if (!c_same_result(callee->summary->return_type, target->return_type)) {
                 fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
                 return NULL;
             }
@@ -140,7 +142,9 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
         bool widen = formal == C_VALUE_NUMERIC
                      && (argument.type == C_VALUE_INT64 || argument.type == C_VALUE_DOUBLE);
         success = argument.success;
-        if (success && (!c_type_name(argument.type) || (!widen && argument.type != formal))) {
+        if (success
+            && (!c_type_name(argument.type) || c_is_nullable(argument.type)
+                || (!widen && argument.type != formal))) {
             success = fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
         }
         if (success) {

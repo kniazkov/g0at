@@ -12,3 +12,11 @@ const unsupported=func(k,x){if(k)return x;return null;};
 unsupported(k,{});unsupported(k,[1]);
 const mixed=func(k,l){if(k)return 1;if(l)return "text";return null;};
 mixed(k,k);
+const compare=func(k,x){return f(k,x)==0;};
+compare(k,2);
+const mutable=func(k,x){var y=f(k,x);if(k)y=1;return y;};
+mutable(k,2);
+const truth=func(k,x){if(f(k,x))return 1;return 2;};
+truth(k,2);
+const arithmetic=func(k,x){return f(k,x)+1;};
+try{arithmetic(k,2);}catch(e){}

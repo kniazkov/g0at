@@ -19,13 +19,19 @@
 #include <string.h>
 
 const gchar_t *c_type_name(c_value_type_t type) {
-    return type == C_VALUE_INT64     ? U"int64_t"
-           : type == C_VALUE_DOUBLE  ? U"double"
-           : type == C_VALUE_BOOL    ? U"bool"
-           : type == C_VALUE_CHAR    ? U"uint32_t"
-           : type == C_VALUE_STRING  ? U"goat_native_string_view_v2_t"
-           : type == C_VALUE_NUMERIC ? U"native_numeric_t"
-                                     : NULL;
+    return type == C_VALUE_INT64              ? U"int64_t"
+           : type == C_VALUE_DOUBLE           ? U"double"
+           : type == C_VALUE_BOOL             ? U"bool"
+           : type == C_VALUE_CHAR             ? U"uint32_t"
+           : type == C_VALUE_STRING           ? U"goat_native_string_view_v2_t"
+           : type == C_VALUE_NUMERIC          ? U"native_numeric_t"
+           : type == C_VALUE_NULLABLE_INT64   ? U"native_nullable_integer_t"
+           : type == C_VALUE_NULLABLE_DOUBLE  ? U"native_nullable_real_t"
+           : type == C_VALUE_NULLABLE_NUMERIC ? U"native_nullable_numeric_t"
+           : type == C_VALUE_NULLABLE_BOOL    ? U"native_nullable_bool_t"
+           : type == C_VALUE_NULLABLE_CHAR    ? U"native_nullable_char_t"
+           : type == C_VALUE_NULLABLE_STRING  ? U"native_nullable_string_t"
+                                              : NULL;
 }
 
 string_value_t c_wrap_numeric(c_value_type_t type, const gchar_t *expression) {
@@ -34,6 +40,26 @@ string_value_t c_wrap_numeric(c_value_type_t type, const gchar_t *expression) {
     if (type == C_VALUE_DOUBLE)
         return format_string(U"g_numeric_real(%s)", expression);
     return type == C_VALUE_NUMERIC ? format_string(U"%s", expression) : (string_value_t){0};
+}
+
+/** @brief Construct a wrapper once; absent values never evaluate a payload. */
+static string_value_t
+wrap_nullable(c_value_type_t result, c_value_type_t actual, const gchar_t *expression) {
+    if (!c_is_nullable(result) || !c_result_accepts(result, actual))
+        return (string_value_t){0};
+    if (actual == result)
+        return format_string(U"%s", expression);
+    if (actual == C_VALUE_NULL)
+        return format_string(U"(%s){.has_value = false}", c_type_name(result));
+    if (result == C_VALUE_NULLABLE_STRING)
+        return format_string(U"g_nullable_string(%s)", expression);
+    string_value_t value = c_nullable_payload(result) == C_VALUE_NUMERIC
+                               ? c_wrap_numeric(actual, expression)
+                               : format_string(U"%s", expression);
+    string_value_t wrapper =
+        format_string(U"(%s){.has_value = true, .value = %s}", c_type_name(result), value.data);
+    FREE_STRING(value);
+    return wrapper;
 }
 
 static c_generated_expression_t literal(const node_t *node,
@@ -107,9 +133,15 @@ void c_emit_status_check(source_builder_t *prelude, size_t callee_id) {
 
 static void
 emit_null_return(c_generation_context_t *context, source_builder_t *builder, size_t indent) {
+    c_value_type_t result = c_generation_return_type(context);
+    bool wrapper = c_is_nullable(result);
     if (context->module_definition) {
+        if (wrapper)
+            add_source(builder, indent, U"*g_out = (%s){.has_value = false};", c_type_name(result));
         add_static_source(builder, indent, U"g_guard_leave();");
         add_static_source(builder, indent, U"return GOAT_NATIVE_OK;");
+    } else if (wrapper) {
+        add_source(builder, indent, U"return (%s){.has_value = false};", c_type_name(result));
     } else {
         add_static_source(builder, indent, U"return;");
     }
@@ -122,7 +154,7 @@ bool c_emit_return(const node_t *node,
                    size_t indent) {
     const node_t *value = get_node_child(node, 0);
     if (!value || replacement_original(value)->vtbl->type == NODE_NULL) {
-        if (c_generation_return_type(context) != C_VALUE_NULL)
+        if (!c_result_accepts(c_generation_return_type(context), C_VALUE_NULL))
             return fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
         emit_null_return(context, builder, indent);
         return true;
@@ -136,6 +168,14 @@ bool c_emit_return(const node_t *node,
         if (tagged.data) {
             FREE_STRING(expression.value);
             expression.value = tagged;
+            expression.type = result_type;
+        }
+    }
+    if (c_is_nullable(result_type) && expression.type != result_type) {
+        string_value_t wrapper = wrap_nullable(result_type, expression.type, expression.value.data);
+        if (wrapper.data) {
+            FREE_STRING(expression.value);
+            expression.value = wrapper;
             expression.type = result_type;
         }
     }
@@ -275,7 +315,8 @@ bool c_emit_function(const node_t *node,
                                                          context,
                                                          builder,
                                                          indent + 1);
-    if (success && !context->terminates && c_generation_return_type(context) == C_VALUE_NULL)
+    if (success && !context->terminates
+        && c_result_accepts(c_generation_return_type(context), C_VALUE_NULL))
         emit_null_return(context, builder, indent + 1);
     if (success && !context->terminates)
         success = fail_c_generation(context, node, C_GENERATION_UNSUPPORTED);
