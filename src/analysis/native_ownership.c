@@ -1,6 +1,6 @@
 /** @file native_ownership.c
  * @copyright 2026 Ivan Kniazkov
- * @brief Conservative lexical ownership facts in a supplemental specialization pass.
+ * @brief Conservative lexical ownership of strings and flat composites.
  */
 #include "native_ownership.h"
 
@@ -26,21 +26,29 @@ bool native_ownership_active(const abstract_state_t *state) {
            && !state->c_expressions->ownership_limited;
 }
 
-static bool string_domain(const lattice_element_t *value) {
-    return is_string_lattice_element(value)
-           || (value && value->type == LATTICE_NULLABLE
-               && is_string_lattice_element(((const nullable_element_t *)value)->non_null));
+static bool reference_domain(const lattice_element_t *value) {
+    if (!value)
+        return false;
+    if (value->type == LATTICE_NULLABLE)
+        value = ((const nullable_element_t *)value)->non_null;
+    return is_string_lattice_element(value) || is_array_lattice_element(value)
+           || is_user_defined_object_lattice_element(value);
 }
 
 bool native_ownership_relevant(const c_expression_context_t *context) {
-    if (string_domain(context->summary->return_type))
+    if (reference_domain(context->summary->return_type))
         return true;
     for (size_t i = 0; i < context->summary->parameter_count; ++i)
-        if (string_domain(context->summary->parameter_types[i]))
+        if (reference_domain(context->summary->parameter_types[i]))
             return true;
-    for (const c_expression_proof_t *proof = context->head; proof; proof = proof->next)
-        if (proof->value_type == C_VALUE_STRING || proof->value_type == C_VALUE_NULLABLE_STRING)
+    for (const c_expression_proof_t *proof = context->head; proof; proof = proof->next) {
+        node_type_t type = proof->node->vtbl->type;
+        if (proof->value_type == C_VALUE_STRING || proof->value_type == C_VALUE_NULLABLE_STRING
+            || type == NODE_ARRAY || type == NODE_BYTE_ARRAY || type == NODE_INHERITANCE
+            || (type == NODE_STATEMENT_LIST && proof->node->parent
+                && proof->node->parent->vtbl->type != NODE_STATEMENT_EXPRESSION))
             return true;
+    }
     return false;
 }
 
@@ -53,6 +61,59 @@ static const node_t *owner(const node_t *node) {
 static bool block_statement(const node_t *node) {
     return node->vtbl->type == NODE_STATEMENT_LIST && node->parent
            && node->parent->vtbl->type == NODE_STATEMENT_EXPRESSION;
+}
+
+/** @brief Flat scalar values cannot contain another dynamically owned reference. */
+static bool flat_scalar(const node_t *node, const c_expression_context_t *context) {
+    while (node->vtbl->type == NODE_EXPRESSION_PARENTHESIZED)
+        node = get_node_child(node, 0);
+    switch (node->vtbl->type) {
+        case NODE_NULL:
+        case NODE_TRUE:
+        case NODE_FALSE:
+        case NODE_INTEGER:
+        case NODE_REAL:
+        case NODE_CHARACTER:
+        case NODE_STATIC_STRING:
+            return true;
+        case NODE_VARIABLE: {
+            const variable_t *variable = (const variable_t *)node;
+            if (variable->dynamic_lookup)
+                return false;
+            c_value_type_t type = c_expression_type(context, node);
+            return type == C_VALUE_INT64 || type == C_VALUE_DOUBLE || type == C_VALUE_NUMERIC
+                   || type == C_VALUE_BOOL || type == C_VALUE_CHAR || type == C_VALUE_NULL;
+        }
+        default:
+            return false;
+    }
+}
+
+/** @brief Only constructor declarations with flat, nonescaping initializers are admitted. */
+static bool flat_object(const node_t *node, const c_expression_context_t *context) {
+    if (!node || node->vtbl->type != NODE_STATEMENT_LIST || block_statement(node)
+        || (node->parent && node->parent->vtbl->type == NODE_INHERITANCE))
+        return false;
+    for (size_t i = 0; i < get_node_child_count(node); ++i) {
+        const node_t *statement = get_node_child(node, i);
+        if (statement->vtbl->type != NODE_VARIABLE_DECLARATION
+            && statement->vtbl->type != NODE_CONSTANT_DECLARATION)
+            return false;
+        for (size_t j = 0; j < get_node_child_count(statement); ++j) {
+            const node_t *field = get_node_child(statement, j);
+            const node_t *initial = get_node_child(field, 0);
+            if (initial && !flat_scalar(initial, context))
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool flat_array(const node_t *node, const c_expression_context_t *context) {
+    for (size_t i = 0; i < get_node_child_count(node); ++i)
+        if (!flat_scalar(get_node_child(node, i), context))
+            return false;
+    return true;
 }
 
 static const node_t *scope(const node_t *node) {
@@ -201,8 +262,7 @@ void native_ownership_reset_binding(abstract_state_t *state,
     if (!native_ownership_active(state) || state->ownership_explicit_write || !lexical(state, decl))
         return;
     native_ownership_fact_t old = lookup(state->ownership, decl);
-    if (string_domain(value)
-        || (old.kind && (value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL))) {
+    if (reference_domain(value) || value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL) {
         /* A generic write has no proved RHS identity. It may publish another alias. */
         native_ownership_invalidate(state);
         set(state, decl, unknown());
@@ -216,7 +276,7 @@ void native_ownership_reset_binding(abstract_state_t *state,
 void native_ownership_seed_parameter(abstract_state_t *state,
                                      const declarator_t *decl,
                                      const lattice_element_t *value) {
-    if (!native_ownership_active(state) || !string_domain(value))
+    if (!native_ownership_active(state) || !reference_domain(value))
         return;
     native_ownership_fact_t fact = {.kind = NATIVE_OWNERSHIP_BORROWED,
                                     .origin = NATIVE_OWNERSHIP_ORIGIN_PARAMETER};
@@ -234,6 +294,11 @@ void native_ownership_assign(abstract_state_t *state,
     if (!native_ownership_active(state))
         return;
     if (!lexical(state, decl)) {
+        /* A flat constructor's scalar fields cannot publish an existing owner.
+           The object is still classified separately, never as a lexical cell. */
+        if (decl && flat_object(scope(&decl->base), state->c_expressions)
+            && (!expression || flat_scalar(expression, state->c_expressions)))
+            return;
         native_ownership_invalidate(state);
         return;
     }
@@ -242,14 +307,14 @@ void native_ownership_assign(abstract_state_t *state,
         value->type == LATTICE_NULL
         && (prior.kind
             || c_storage_type(state->c_expressions->storage, decl) == C_VALUE_NULLABLE_STRING);
-    bool uncertain = prior.kind && (value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL);
-    if (!string_domain(value) && !absent && !uncertain) {
+    bool uncertain = value->type == LATTICE_TOP || value->type == LATTICE_NOT_NULL;
+    if (!reference_domain(value) && !absent && !uncertain) {
         if (prior.kind)
             set(state, decl, (native_ownership_fact_t){0});
         return;
     }
     native_ownership_fact_t fact = value->type == LATTICE_NULL ? no_storage() : unknown();
-    if (string_domain(value) && expression && state->ownership_last_node == expression
+    if (reference_domain(value) && expression && state->ownership_last_node == expression
         && state->ownership_last.kind)
         fact = state->ownership_last;
     if (captured(state->c_expressions->summary->function,
@@ -348,10 +413,24 @@ void native_ownership_observe(abstract_state_t *state,
         for (const native_ownership_binding_t *entry = state->ownership; entry; entry = entry->next)
             if (scope(&entry->declaration->base) == node)
                 set(state, entry->declaration, (native_ownership_fact_t){0});
+        /* Its context is discarded, not a published composite expression. */
+        state->ownership_last_node = node;
+        state->ownership_last = (native_ownership_fact_t){0};
+        return;
+    } else if (type == NODE_BYTE_ARRAY || (type == NODE_ARRAY && flat_array(node, context))
+               || (type == NODE_STATEMENT_LIST && flat_object(node, context))) {
+        /* Even an empty array/object owns a container; empty string buffer rules do not apply. */
+        fact = fresh(state, node, value, true);
     } else if (type == NODE_ARRAY || type == NODE_STATEMENT_LIST || type == NODE_INHERITANCE) {
-        /* Containment/field escapes are not proven by the string-only transfer. */
+        /* Nested references and prototype graphs require a separate edge proof. */
         native_ownership_invalidate(state);
-    } else if (type == NODE_CONDITIONAL && string_domain(value)) {
+    } else if ((type == NODE_MEMBER_ACCESS || type == NODE_INDEX_ACCESS)
+               && c_expression_type(context, get_node_child(node, 0)) != C_VALUE_STRING) {
+        /* No proof for an arbitrary field/element read, accessor or prototype yet. */
+        native_ownership_invalidate(state);
+    } else if (type == NODE_CONDITIONAL
+               && (reference_domain(value) || value->type == LATTICE_TOP
+                   || value->type == LATTICE_NOT_NULL)) {
         /* Selected values can alias the receiver on just one predecessor. */
         native_ownership_invalidate(state);
     } else if (type == NODE_COMPOUND_ASSIGNMENT
@@ -359,7 +438,7 @@ void native_ownership_observe(abstract_state_t *state,
                    && get_node_child(node, 0)->vtbl->type != NODE_VARIABLE)) {
         native_ownership_invalidate(state);
     }
-    if (string_domain(value)) {
+    if (reference_domain(value)) {
         if (type == NODE_STATIC_STRING)
             fact = (native_ownership_fact_t){.kind = NATIVE_OWNERSHIP_BORROWED,
                                              .origin = NATIVE_OWNERSHIP_ORIGIN_LITERAL};

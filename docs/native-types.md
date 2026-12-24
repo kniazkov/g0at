@@ -174,3 +174,16 @@ read/write or expression positions, ownership kind and backing origin; it
 never exposes identity addresses. These are analysis observations of how
 future native storage would be owned, not assertions that reference-counted
 storage is already implemented.
+
+The diagnostic domain also covers array, plain-object and byte-array formal
+arguments as borrowed (the existing canonical object signature also covers
+byte arrays; ownership does not split that type key), and fresh flat scalar-only containers as exclusive.
+An empty container is still a container allocation, unlike a proven empty
+string buffer. Copying a known container to a second live lexical cell is
+shared; null replacement and discarded lexical scopes remove known aliases.
+Uncertain branch identities, nested references, inheritance, arbitrary
+field/index access, captured cells and unknown calls never grant exclusive
+ownership. Tracking retained nested field/element edges and their mutations
+is separate work. These composite observations are available even when the
+function has no C body; they do not grant new native admission, alter VM
+object identities, GC or the ABI.

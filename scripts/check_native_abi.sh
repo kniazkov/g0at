@@ -470,6 +470,46 @@ grep -Eq '1\.15: function-summary .*c-ownership=unknown' "$output_dir/string-own
 grep -Fq 'read:a@2.54:unknown/unknown' "$output_dir/string-ownership-escape.analysis"
 grep -Fq 'read:a@3.59:unknown/unknown' "$output_dir/string-ownership-escape.analysis"
 ok
+current='flat composite ownership proves aliases without admitting composite C bodies'
+composite="$output_dir/composite_ownership.goat"
+cp "$repo_root/test/data/functional/native_abi/composite_ownership.goat" "$composite"
+"$interpreter" --native off --optimize none "$composite" > "$output_dir/composite-ownership.vm"
+"$interpreter" --native off --save-analysis "$output_dir/composite-ownership.analysis" "$composite" > "$output_dir/composite-ownership.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/composite-ownership.vm" "$output_dir/composite-ownership.analysis.out"
+"$interpreter" --native off --save-analysis "$output_dir/composite-ownership-repeat.analysis" "$composite" > "$output_dir/composite-ownership-repeat.out"
+cmp "$output_dir/composite-ownership.analysis" "$output_dir/composite-ownership-repeat.analysis"
+for fact in \
+    'write:a@1.21:exclusive/allocation' 'write:b@1.33:shared/allocation' \
+    'write:b@1.46:no-storage/absent' 'read:a@1.60:may-share/allocation' \
+    'write:a@2.22:exclusive/allocation' 'write:b@2.39:shared/allocation' \
+    'write:b@2.52:no-storage/absent' 'read:a@2.66:may-share/allocation' \
+    'write:a@3.21:exclusive/allocation' 'write:b@3.33:shared/allocation' \
+    'write:b@3.46:no-storage/absent' 'read:a@3.60:may-share/allocation' \
+    'write:a@4.14:borrowed/parameter' 'write:b@4.22:borrowed/parameter' \
+    'read:a@5.56:exclusive/allocation' 'read:a@6.72:exclusive/allocation' \
+    'read:a@7.61:unknown/unknown' 'write:arr@8.38:unknown/unknown' \
+    'read:a@8.57:unknown/unknown' 'write:obj@9.30:unknown/unknown' \
+    'read:a@9.56:unknown/unknown' 'read:a@10.57:unknown/unknown' \
+    'write:a@11.25:exclusive/allocation' 'write:a@12.26:exclusive/allocation' \
+    'expr@14.58:unknown/unknown' 'read:a@14.76:unknown/unknown' \
+    'read:a@15.58:unknown/unknown' 'read:a@18.57:unknown/unknown' \
+    'write:b@19.31:unknown/unknown' 'read:a@19.50:unknown/unknown'; do
+    grep -Fq "$fact" "$output_dir/composite-ownership.analysis"
+done
+grep -Eq '17\.14: function-summary .*c-ownership=unknown' "$output_dir/composite-ownership.analysis"
+# A bytearray formal shares the existing canonical object key without acquiring a new native contract.
+grep -Eq '4\.14: function-summary analyzed \(array\).*c=unsupported.*borrowed/parameter' "$output_dir/composite-ownership.analysis"
+grep -Eq '4\.14: function-summary analyzed \(object\).*c=unsupported.*borrowed/parameter' "$output_dir/composite-ownership.analysis"
+"$interpreter" --save-c "$composite"
+grep -q 'Goat function: control' "${composite%.goat}.c"
+test "$(grep -c 'Goat function:' "${composite%.goat}.c")" = 1
+"$interpreter" --native required --save-native "$output_dir/composite-ownership.report" "$composite" > "$output_dir/composite-ownership.out"
+diff -b --strip-trailing-cr "$output_dir/composite-ownership.vm" "$output_dir/composite-ownership.out"
+tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'bound=1'
+tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'attempts=1'
+tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'succeeded=1'
+tr -d '\r' < "$output_dir/composite-ownership.report" | grep -qx 'retries=0'
+ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
     "$repo_root/test/src/functional/native_call/nullable_driver.c" \
