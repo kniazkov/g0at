@@ -54,7 +54,7 @@ static uint32_t number(const yyjson_val *v) {
 }
 
 static goat_native_version version(const yyjson_val *v) {
-    goat_native_version result = {.known = true};
+    goat_native_version result = {.known = yyjson_is_arr(v)};
     for (size_t i = 0; i < yyjson_arr_size(v); i++)
         result.components[i] = number(yyjson_arr_get(v, i));
     return result;
@@ -240,15 +240,30 @@ goat_native_status goat_module_native_compatibility(const yyjson_val *variant,
         return GOAT_NATIVE_ARGUMENT;
     if (!variant_valid(variant))
         return GOAT_NATIVE_INVALID_METADATA;
-    goat_native_environment required;
-    bool unknown;
-    target(yyjson_obj_get(variant, "target"), &required, &unknown);
+    goat_native_status platform =
+        goat_module_target_compatibility(yyjson_obj_get(variant, "target"), environment, out);
+    if (platform != GOAT_NATIVE_OK && platform != GOAT_NATIVE_NO_MATCH)
+        return platform;
     uint32_t abi = number(yyjson_obj_get(variant, "goatAbiVersion"));
     bool abi_supported = false;
     for (size_t i = 0; i < abi_count; ++i)
         abi_supported |= supported_abis[i] == abi;
     if (!abi_supported)
         out->reasons |= GOAT_NATIVE_REASON_ABI;
+    return out->reasons ? GOAT_NATIVE_NO_MATCH : GOAT_NATIVE_OK;
+}
+
+goat_native_status goat_module_target_compatibility(const yyjson_val *record,
+                                                    const goat_native_environment *environment,
+                                                    goat_native_compatibility_result *out) {
+    if (out)
+        memset(out, 0, sizeof(*out));
+    if (!record || !environment || !out)
+        return GOAT_NATIVE_ARGUMENT;
+    goat_native_environment required;
+    bool unknown;
+    if (!target(record, &required, &unknown))
+        return GOAT_NATIVE_INVALID_METADATA;
     if (environment->os != required.os)
         out->reasons |= GOAT_NATIVE_REASON_OS;
     if (environment->architecture != required.architecture)
@@ -259,10 +274,14 @@ goat_native_status goat_module_native_compatibility(const yyjson_val *variant,
         out->reasons |= GOAT_NATIVE_REASON_ENDIAN;
     if (environment->runtime != required.runtime)
         out->reasons |= GOAT_NATIVE_REASON_RUNTIME;
-    if (!version_at_least(environment->os_version, required.os_version, false))
+    if (!required.os_version.known)
+        out->reasons |= GOAT_NATIVE_REASON_UNKNOWN_REQUIRED_OS_VERSION;
+    else if (!version_at_least(environment->os_version, required.os_version, false))
         out->reasons |= environment->os_version.known ? GOAT_NATIVE_REASON_OS_VERSION
                                                       : GOAT_NATIVE_REASON_UNKNOWN_OS_VERSION;
-    if (!version_at_least(environment->runtime_version, required.runtime_version, true))
+    if (!required.runtime_version.known)
+        out->reasons |= GOAT_NATIVE_REASON_UNKNOWN_REQUIRED_RUNTIME_VERSION;
+    else if (!version_at_least(environment->runtime_version, required.runtime_version, true))
         out->reasons |= environment->runtime_version.known
                             ? GOAT_NATIVE_REASON_RUNTIME_VERSION
                             : GOAT_NATIVE_REASON_UNKNOWN_RUNTIME_VERSION;
@@ -300,6 +319,10 @@ const char *goat_native_compatibility_reason_string(goat_native_compatibility_re
             return "unknown required CPU feature cannot be verified";
         case GOAT_NATIVE_REASON_ABI:
             return "unsupported Goat native ABI version";
+        case GOAT_NATIVE_REASON_UNKNOWN_REQUIRED_OS_VERSION:
+            return "extension operating system requirement is unknown";
+        case GOAT_NATIVE_REASON_UNKNOWN_REQUIRED_RUNTIME_VERSION:
+            return "extension runtime version requirement is unknown";
     }
     return "unknown native compatibility reason";
 }

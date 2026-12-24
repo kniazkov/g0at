@@ -452,6 +452,13 @@ set_target_properties(extension_journal_fixture PROPERTIES PREFIX ""
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(module_cli_scenarios extension_journal_fixture)
+add_executable(module_extension_testing src/component/module_extension_testing.c)
+target_link_libraries(module_extension_testing PRIVATE goat_module goat_format_oracle)
+add_dependencies(module_extension_testing extension_journal_fixture)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MINGW)
+  target_compile_definitions(module_extension_testing PRIVATE GOAT_TEST_WRAP_EXTENSION_VISIT)
+  target_link_options(module_extension_testing PRIVATE "-Wl,--wrap=goat_module_container_extension_visit")
+endif()
 if(WIN32)
   if(CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(extension_fixture_profile "windows-x86-mingw32")
