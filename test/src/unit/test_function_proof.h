@@ -13,3 +13,5 @@ bool test_cold_child_module();
 
 bool test_cold_child_first_call();
 bool test_cold_module_first_call(const char *root_path, const char *repository);
+
+bool test_cold_child_argument_graph();

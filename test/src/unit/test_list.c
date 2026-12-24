@@ -67,6 +67,7 @@
 #include "test_os_thread.h"
 #include "test_parser.h"
 #include "test_power.h"
+#include "test_process_arguments.h"
 #include "test_reachability.h"
 #include "test_replacement.h"
 #include "test_scanner.h"
@@ -176,6 +177,9 @@ static test_description_t test_list[] = {
     {"cold child standalone", test_cold_child_standalone},
     {"cold child module", test_cold_child_module},
     {"cold child first call", test_cold_child_first_call},
+    {"cold child argument graph", test_cold_child_argument_graph},
+    {"process argument graph", test_process_argument_graph},
+    {"process argument snapshot race", test_process_argument_snapshot_race},
     {"bitwise values", test_bitwise_values},
     {"bitwise errors", test_bitwise_errors},
     {"bitwise domains", test_bitwise_domains},

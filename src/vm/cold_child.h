@@ -5,6 +5,7 @@
 #pragma once
 
 #include "module_loading.h"
+#include "process_arguments.h"
 
 typedef struct cold_child_t cold_child_t;
 
@@ -45,8 +46,23 @@ cold_child_status_t prepare_cold_child(process_t *parent,
                                        void *checkpoint_context,
                                        cold_child_t **out);
 
+/** Capture arguments exactly once while still cold, with parent model lock held.
+ * This is shared by both future public creation paths. On failure the cold child
+ * remains unmodified, allowing the caller to discard or retry preparation.
+ */
+process_arguments_status_t capture_cold_child_arguments(cold_child_t *child,
+                                                        process_t *parent,
+                                                        object_array_t arguments,
+                                                        process_arguments_checkpoint_t checkpoint,
+                                                        void *context);
+
+/** Borrow the captured positional list, until child destruction. */
+object_array_t cold_child_arguments(const cold_child_t *child);
+
 /** Execute the first call once, only on explicit host admission. Arguments are
- * already child-owned; copying is separate. Invalid ownership does not consume
+ * already child-owned; a captured list is used when explicit arguments are absent.
+ * Passing explicit arguments alongside captured arguments is invalid.
+ * Invalid ownership does not consume
  * admission; a real loader/VM start attempt does. Returns VM-local exit/status.
  */
 int run_cold_child(cold_child_t *child,

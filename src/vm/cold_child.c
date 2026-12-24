@@ -21,12 +21,14 @@ struct cold_child_t {
     bytecode_t *code;              /**< Borrowed from standalone or snapshot. */
     object_t *entry;               /**< Borrowed from root once registered. */
     gc_root_handle_t root;
+    process_arguments_t arguments; /**< Snapshot captured once, never recopied at admission. */
     bool started;
 };
 
 void destroy_cold_child(cold_child_t *child) {
     if (!child)
         return;
+    release_process_arguments(&child->arguments);
     if (child->root.serial) {
         if (!unregister_gc_root(child->process, child->root))
             abort();
@@ -174,6 +176,25 @@ failed:
     return status;
 }
 
+process_arguments_status_t capture_cold_child_arguments(cold_child_t *child,
+                                                        process_t *parent,
+                                                        object_array_t arguments,
+                                                        process_arguments_checkpoint_t checkpoint,
+                                                        void *context) {
+    if (!child || child->started || arguments.size > UINT16_MAX)
+        return PROCESS_ARGUMENTS_INVALID;
+    return copy_process_arguments(parent,
+                                  child->process,
+                                  arguments,
+                                  checkpoint,
+                                  context,
+                                  &child->arguments);
+}
+
+object_array_t cold_child_arguments(const cold_child_t *child) {
+    return process_argument_values(child ? &child->arguments : NULL);
+}
+
 int run_cold_child(cold_child_t *child,
                    const module_loading_options_t *options,
                    object_t *const *arguments,
@@ -182,6 +203,13 @@ int run_cold_child(cold_child_t *child,
         || options->mode > NATIVE_REQUIRED
         || !objects_belong_to_process(child->process, (object_array_t){arguments, count}))
         return 1;
+    if (child->arguments.root.serial) {
+        if (arguments || count)
+            return 1;
+        object_array_t captured = cold_child_arguments(child);
+        arguments = captured.items;
+        count = (uint16_t)captured.size;
+    }
     process_t *process = child->process;
     const bytecode_function_t *body =
         resolve_parent_independent_function(child->entry, child->code);
