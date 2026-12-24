@@ -98,6 +98,8 @@ typedef struct function_summary_t {
     bool
         operator_proofs_complete; /**< Unvisited receiver sites are infeasible in this signature. */
     struct c_expression_proof_t *c_expressions; /**< Arena-owned pointwise expression proofs. */
+    const struct c_storage_binding_t
+        *c_storage;      /**< Frozen physical nullable storage; not wire facts. */
     c_call_t *c_calls;   /**< Arena-owned generic call records, separate from may-call edges. */
     uint32_t c_blockers; /**< Cached failed/pending checks from the numeric C contract. */
     /** Final may-call evidence; not used for C eligibility or applied effects. */

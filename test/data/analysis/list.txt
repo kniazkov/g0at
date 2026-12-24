@@ -269,6 +269,7 @@ mutual_alias
 mutual_nullable
 nullable_signature
 nullable_parameter_rejections
+nullable_storage_rejections
 nullable_recursive
 effects_locals
 effects_captures

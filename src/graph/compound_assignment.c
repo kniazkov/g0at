@@ -6,6 +6,7 @@
 
 #include "analysis/abstract_state.h"
 #include "analysis/c_body.h"
+#include "analysis/c_storage.h"
 #include "analysis/function_effects.h"
 #include "analysis/reachability.h"
 #include "codegen/c_locals.h"
@@ -207,7 +208,8 @@ static bool can_generate_c_code(const node_t *node,
     const declarator_t *decl = variable->declarator;
     c_value_type_t type = c_expression_type(context, get_child(node, 0));
     return !variable->dynamic_lookup && decl && decl->base.vtbl->type != NODE_CONSTANT_DECLARATOR
-           && type != C_VALUE_UNKNOWN && c_local_binding(context, decl, type);
+           && !c_is_nullable(c_storage_type(context->storage, decl)) && type != C_VALUE_UNKNOWN
+           && c_local_binding(context, decl, type);
 }
 
 static c_generated_expression_t generate_c_code(const node_t *node,

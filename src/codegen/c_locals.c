@@ -4,6 +4,7 @@
  */
 #include "c_locals.h"
 
+#include "analysis/c_storage.h"
 #include "c_arithmetic.h"
 #include "c_control.h"
 #include "c_lowering.h"
@@ -47,8 +48,14 @@ static bool prepare(const node_t *node,
     if (node->vtbl->type == NODE_VARIABLE_DECLARATOR
         || node->vtbl->type == NODE_CONSTANT_DECLARATOR) {
         const node_t *initial = get_node_child(node, 0);
-        c_value_type_t type = c_generation_expression_type(context, initial);
-        if (!initial || !c_type_name(type) || c_is_nullable(type) || find_binding(context, node))
+        c_value_type_t type =
+            c_storage_type(context->summary->c_storage, (const declarator_t *)node);
+        if (!c_is_nullable(type)) {
+            type = c_generation_expression_type(context, initial);
+            if (c_is_nullable(type))
+                return fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+        }
+        if (!initial || !c_type_name(type) || find_binding(context, node))
             return fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
         string_value_t name = format_string(U"g_l%zu", context->local_count++);
         c_generation_binding_t *binding = ALLOC(sizeof(*binding));
@@ -118,9 +125,17 @@ bool c_emit_declarator(const node_t *node,
     if (!value.success)
         return false;
     bool valid = binding->type == value.type;
+    if (c_is_nullable(binding->type))
+        valid = c_argument_accepts(binding->type, value.type);
     if (valid) {
         c_emit_prelude(value.prelude, builder, indent);
-        add_source(builder, indent, U"%s = %s;", binding->name.data, value.value.data);
+        if (c_is_nullable(binding->type)) {
+            string_value_t wrapped = c_wrap_nullable(binding->type, value.type, value.value.data);
+            add_source(builder, indent, U"%s = %s;", binding->name.data, wrapped.data);
+            FREE_STRING(wrapped);
+        } else {
+            add_source(builder, indent, U"%s = %s;", binding->name.data, value.value.data);
+        }
     }
     destroy_c_expression(&value);
     context->terminates = false;
@@ -150,8 +165,11 @@ c_generated_expression_t c_store_local(const node_t *node,
     }
     if (!right.success)
         return right;
-    if (c_is_nullable(binding->type) || right.type != binding->type
-        || c_generation_expression_type(context, node) != binding->type) {
+    bool compatible = c_is_nullable(binding->type)
+                          ? node->vtbl->type == NODE_SIMPLE_ASSIGNMENT
+                                && c_argument_accepts(binding->type, right.type)
+                          : right.type == binding->type;
+    if (!compatible || c_generation_expression_type(context, node) != binding->type) {
         destroy_c_expression(&right);
         fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
         return (c_generated_expression_t){0};

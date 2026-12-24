@@ -109,6 +109,19 @@ sharing null are not mutually exclusive unless another parameter proves
 disjointness. A unique nullable guard is exported; conflicting VM calls
 fall back before entry. The original import-forward plans retain priority
 and their wire facts and grammar remain unchanged. Bare numeric arguments
-remain internal, and mutable nullable locals/parameters, narrowing,
-truth/other operators and arbitrary heterogeneous unions remain outside
-the supported C subset.
+remain internal.
+
+Nullable local storage is selected from all reachable initializations and
+writes in one function signature, by lexical declaration identity.
+A T/null join chooses one wrapper for the entire lifetime; branch and loop
+visits cannot change this physical type. A separate expression pass tracks
+the pointwise read facts, and the analysis report lists the selected
+nullable locals as `c-storage`. Initialization, simple assignments and
+direct reads/returns/calls copy or construct the whole wrapper. A fixed
+nullable parameter may likewise be assigned a compatible value; widening
+its ABI representation or changing a concrete formal to nullable is not
+supported (use a local instead). Absent payloads are never extracted or
+inspected. The old scalar-only storage rules are unchanged. Null
+comparisons, narrowing, truth/other operators on nullable storage and
+arbitrary heterogeneous unions remain outside the C subset until the
+separate path-proof implementation.

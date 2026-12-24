@@ -50,12 +50,13 @@ static instr_index_t generate_bytecode(node_t *node, code_builder_t *code, data_
     return add_instruction(code, (instruction_t){.opcode = NIL});
 }
 
-/** @brief Null has no standalone storage; only a checked argument may wrap it. */
+/** @brief Null has no standalone storage; a checked argument or storage write may wrap it. */
 static bool can_generate_c_code(const node_t *node,
                                 const lattice_element_t *value,
                                 const c_expression_context_t *context) {
     (void)value;
-    return context && context->graph && c_expression_is_argument(node);
+    return context && context->graph
+           && (c_expression_is_argument(node) || c_expression_is_storage_value(node));
 }
 
 static c_generated_expression_t generate_c_code(const node_t *node,

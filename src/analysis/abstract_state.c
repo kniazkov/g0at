@@ -7,6 +7,7 @@
 #include "abstract_state.h"
 
 #include "access.h"
+#include "c_storage.h"
 #include "closure.h"
 #include "function_call.h"
 #include "function_effects.h"
@@ -321,6 +322,8 @@ const lattice_element_t *set_in_abstract_state_at(abstract_state_t *state,
     add_analysis_event(state->collector, ANALYSIS_VALUE_WRITE, node, declarator, value);
     if (concurrent_mutable(state, declarator))
         value = make_top_element();
+    if (state->c_expressions)
+        c_storage_record_write(state->c_expressions, declarator, value, node);
     lattice_pair_t *pair =
         (lattice_pair_t *)get_from_avl_tree(state->values, (void *)declarator).ptr;
     if (pair) {

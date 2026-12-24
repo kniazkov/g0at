@@ -5,6 +5,7 @@
 #include "test_c_calls.h"
 
 #include "analysis/analysis.h"
+#include "analysis/c_storage.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
 #include "codegen/c_control.h"
@@ -12,6 +13,7 @@
 #include "codegen/c_module_output.h"
 #include "goat/unicode.h"
 #include "graph/replacement.h"
+#include "graph/variable.h"
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
@@ -369,6 +371,57 @@ bool test_nullable_export_order(void) {
     ASSERT(id_internal == 3 && id_exported == 1 && unique_exported == 1);
     FREE_STRING(original.source);
     FREE_STRING(reordered.source);
+    destroy_arena(arena);
+    return true;
+}
+
+bool test_nullable_storage_proof(void) {
+    arena_t *arena = create_arena(32);
+    node_t *root = analyzed(arena,
+                            U"const a=func(k,x){var v=null;var out=null;"
+                            U"if(k){v=x;out=v;}return out;};"
+                            U"const b=func(k,x){var v=null;var out=null;if(k)v=x;"
+                            U"{var v=x;if(k)v=null;out=v;}if(k)return v;return out;};"
+                            U"a(true,7);a(false,7);b(true,7);b(false,7);");
+    ASSERT(root);
+    c_module_t *module = create_c_module(arena, root);
+    ASSERT(module->count == 2 && module->available_count == 2);
+    const lattice_element_t *domain = canonical_nullable_scalar(LATTICE_INTEGER);
+    const function_summary_t *a = module->head->summary;
+    size_t count = 0;
+    for (const c_storage_binding_t *entry = a->c_storage; entry; entry = entry->next) {
+        ASSERT(!entry->invalid && !entry->parameter && entry->domain == domain
+               && entry->type == C_VALUE_NULLABLE_INT64);
+        count++;
+    }
+    ASSERT(count == 2);
+    bool found = false;
+    for (const c_expression_proof_t *proof = a->c_expressions; proof; proof = proof->next) {
+        if (proof->node->vtbl->type == NODE_VARIABLE && proof->type == C_VALUE_NULLABLE_INT64
+            && proof->value_type == C_VALUE_INT64) {
+            const declarator_t *declaration = ((const variable_t *)proof->node)->declarator;
+            ASSERT(c_storage_type(a->c_storage, declaration) == C_VALUE_NULLABLE_INT64);
+            found = true;
+        }
+    }
+    ASSERT(found); /* Current integer fact does not change the wrapper's physical type. */
+
+    const function_summary_t *b = module->head->next->summary;
+    const declarator_t *shadow = NULL;
+    count = 0;
+    for (const c_storage_binding_t *entry = b->c_storage; entry; entry = entry->next) {
+        ASSERT(entry->domain == domain && entry->type == C_VALUE_NULLABLE_INT64);
+        if (entry->declaration->name.length == 1 && entry->declaration->name.data[0] == U'v') {
+            if (shadow) {
+                ASSERT(shadow != entry->declaration);
+                ASSERT(c_storage_find(b->c_storage, shadow)
+                       != c_storage_find(b->c_storage, entry->declaration));
+            }
+            shadow = entry->declaration;
+            count++;
+        }
+    }
+    ASSERT(count == 2);
     destroy_arena(arena);
     return true;
 }

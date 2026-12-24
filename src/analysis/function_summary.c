@@ -6,6 +6,7 @@
 
 #include "c_contract.h"
 #include "c_expression.h"
+#include "c_storage.h"
 #include "graph/declarations.h"
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
@@ -43,6 +44,7 @@ void reset_function_summary(function_summary_t *summary) {
     summary->c_blockers = C_BLOCKER_ANALYSIS;
     summary->operator_proofs_complete = false;
     summary->c_expressions = NULL;
+    summary->c_storage = NULL;
     summary->c_calls = NULL;
     summary->iterations = 0;
 }
@@ -189,7 +191,25 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
     string_value_t blockers = c_blockers_to_string(summary->c_blockers);
     string_value_t text = append_string_value(&builder, blockers);
     FREE_STRING(blockers);
-    return text;
+    bool any_storage = false;
+    for (const c_storage_binding_t *entry = summary->c_storage; entry; entry = entry->next) {
+        if (entry->parameter || entry->invalid || !c_is_nullable(entry->type))
+            continue;
+        append_string(&builder, any_storage ? U"," : U" c-storage=[");
+        any_storage = true;
+        const node_t *declaration = &entry->declaration->base;
+        while (declaration && (!declaration->position || !declaration->position->begin))
+            declaration = declaration->parent;
+        const full_position_t *position = declaration ? declaration->position->begin : NULL;
+        append_string_view(&builder, entry->declaration->name);
+        string_value_t item = format_string(U"@%zu.%zu:%s",
+                                            position ? position->row : 0,
+                                            position ? position->column : 0,
+                                            c_expression_type_name(entry->type));
+        text = append_string_value(&builder, item);
+        FREE_STRING(item);
+    }
+    return any_storage ? append_char(&builder, U']') : text;
 }
 
 function_summary_set_t *

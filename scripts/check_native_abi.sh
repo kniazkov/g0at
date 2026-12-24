@@ -305,6 +305,53 @@ for mode in source persisted module; do
     done
 done
 ok
+current='generated nullable lexical storage preserves writes and whole-wrapper forwarding'
+storage="$output_dir/nullable_storage.goat"
+cp "$repo_root/test/data/functional/native_abi/nullable_storage.goat" "$storage"
+"$interpreter" --native off --optimize none "$storage" > "$output_dir/nullable-storage.vm"
+"$interpreter" --native off --optimize none "$storage" present > "$output_dir/nullable-storage-present.vm"
+"$interpreter" --native off --save-analysis "$output_dir/nullable-storage.analysis" "$storage" > "$output_dir/nullable-storage.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/nullable-storage.vm" "$output_dir/nullable-storage.analysis.out"
+for domain in int64 double numeric bool char string; do
+    grep -q "c-storage=.*nullable:${domain}" "$output_dir/nullable-storage.analysis"
+done
+"$interpreter" --save-c "$storage"
+for suffix in integer real numeric bool char string; do
+    grep -Eq "native_nullable_${suffix}_t g_l[0-9]+;" "${storage%.goat}.c"
+done
+# This leaf copies the complete wrapper. Raw extraction from local storage belongs to narrowing.
+if grep -Eq 'g_l[0-9]+\.(value|has_value)' "${storage%.goat}.c"; then false; fi
+compile "${storage%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_storage_driver.c" -lm -o "$output_dir/nullable-storage.exe"
+"$output_dir/nullable-storage.exe"
+"$interpreter" --compile --native required "$storage"
+mkdir -p "$output_dir/nullable-storage-module"
+cp "$storage" "$output_dir/nullable-storage-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"nullablestorage","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/nullable-storage-module/program.gmod"
+for mode in source persisted module; do
+    args=("$storage")
+    if [[ $mode == persisted ]]; then
+        args=(--run --cc goat-missing-compiler-for-test "${storage%.goat}.gbin")
+    elif [[ $mode == module ]]; then
+        args=("$output_dir/nullable-storage-module/program.gmod")
+    fi
+    for branch in absent present; do
+        extra=()
+        oracle="$output_dir/nullable-storage.vm"
+        attempts=41; succeeded=40
+        if [[ $branch == present ]]; then
+            extra=(present)
+            oracle="$output_dir/nullable-storage-present.vm"
+            attempts=42; succeeded=41
+        fi
+        "$interpreter" --native required --save-native "$output_dir/nullable-storage.report" "${args[@]}" "${extra[@]}" > "$output_dir/nullable-storage.out"
+        diff -b --strip-trailing-cr "$oracle" "$output_dir/nullable-storage.out"
+        tr -d '\r' < "$output_dir/nullable-storage.report" | grep -qx 'bound=16'
+        tr -d '\r' < "$output_dir/nullable-storage.report" | grep -qx "attempts=$attempts"
+        tr -d '\r' < "$output_dir/nullable-storage.report" | grep -qx "succeeded=$succeeded"
+        tr -d '\r' < "$output_dir/nullable-storage.report" | grep -qx 'retries=0'
+    done
+done
+ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
     "$repo_root/test/src/functional/native_call/nullable_driver.c" \
