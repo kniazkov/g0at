@@ -1,0 +1,189 @@
+/** @file cold_child.c
+ * @copyright 2026 Ivan Kniazkov
+ * @brief Cold runtime construction with an exact entry image and owned rollback.
+ */
+#include "cold_child.h"
+
+#include "gc.h"
+#include "lib/memory/allocate.h"
+#include "model/function_code.h"
+#include "model/process_entry.h"
+#include "model/thread.h"
+
+#include <stdlib.h>
+
+struct cold_child_t {
+    process_t *process;
+    module_snapshot_t *snapshot;
+    bytecode_t *standalone;
+    module_graph_t *pending_graph; /**< Temporary lease until the cold snapshot owns one. */
+    bytecode_t *code;              /**< Borrowed from standalone or snapshot. */
+    object_t *entry;               /**< Borrowed from root once registered. */
+    gc_root_handle_t root;
+};
+
+void destroy_cold_child(cold_child_t *child) {
+    if (!child)
+        return;
+    if (child->root.serial) {
+        if (!unregister_gc_root(child->process, child->root))
+            abort();
+    } else if (child->entry) {
+        DECREF(child->entry);
+    }
+    if (child->snapshot)
+        free_module_snapshot(child->snapshot);
+    else if (child->process)
+        destroy_process(child->process);
+    free_bytecode(child->standalone);
+    free_module_graph(child->pending_graph);
+    free(child);
+}
+
+static bool allowed(cold_child_checkpoint_t check, void *context, cold_child_stage_t stage) {
+    return !check || check(stage, context);
+}
+
+/* All offsets and parameter descriptors come from a validated immutable image,
+ * not the parent function's managed argument-name objects. Each new string owns
+ * its bytes in the child's heap (or is the shared immutable empty string). */
+static object_t **
+create_names(process_t *process, const bytecode_t *code, const bytecode_function_t *body) {
+    if (!body->parameter_count)
+        return NULL;
+    data_descriptor_t parameters = code->data_descriptors[body->parameters];
+    const uint32_t *ids = (const uint32_t *)(code->data + parameters.offset);
+    object_t **names = ALLOC(body->parameter_count * sizeof(*names));
+    for (uint32_t i = 0; i < body->parameter_count; ++i) {
+        data_descriptor_t string = code->data_descriptors[ids[i]];
+        names[i] =
+            create_string_object(process,
+                                 (string_value_t){(const gchar_t *)(code->data + string.offset),
+                                                  string.size / sizeof(gchar_t) - 1,
+                                                  false});
+    }
+    return names;
+}
+
+cold_child_status_t prepare_cold_child(process_t *parent,
+                                       object_t *entry,
+                                       const bytecode_t *standalone,
+                                       module_snapshot_t *parent_snapshot,
+                                       const char *canonical_path,
+                                       cold_child_checkpoint_t checkpoint,
+                                       void *checkpoint_context,
+                                       cold_child_t **out) {
+    if (out)
+        *out = NULL;
+    if (!out || !parent || !canonical_path || !os_mutex_depth(parent->execution_mutex)
+        || (!!standalone == !!parent_snapshot))
+        return COLD_CHILD_INVALID_SOURCE;
+    process_entry_kind_t kind;
+    operation_result_t admission = validate_process_entry(parent, entry, &kind);
+    DECREF(admission.value);
+    if (admission.is_exception || kind != PROCESS_ENTRY_FUNCTION)
+        return COLD_CHILD_INVALID_ENTRY;
+    const module_t *owner = get_object_module(entry);
+    const bytecode_t *source = standalone;
+    size_t module_index = SIZE_MAX;
+    if (parent_snapshot) {
+        if (module_snapshot_process(parent_snapshot) != parent)
+            return COLD_CHILD_INVALID_SOURCE;
+        for (size_t i = 0; i < module_snapshot_count(parent_snapshot); ++i) {
+            module_files_t *files = module_snapshot_files(parent_snapshot, i);
+            if (module_files_identity(files) == owner) {
+                source = module_files_bytecode(files);
+                module_index = i;
+                break;
+            }
+        }
+    } else if (owner != parent->module) {
+        return COLD_CHILD_INVALID_SOURCE;
+    }
+    const bytecode_function_t *body = resolve_parent_independent_function(entry, source);
+    if (!body || (!parent_snapshot && body->file != 0))
+        return COLD_CHILD_INVALID_SOURCE;
+
+    cold_child_t *child = calloc(1, sizeof(*child));
+    if (!child)
+        return COLD_CHILD_PREPARATION_FAILED;
+    cold_child_status_t status = COLD_CHILD_PREPARATION_FAILED;
+    if (parent_snapshot)
+        child->pending_graph = retain_module_snapshot_graph(parent_snapshot);
+    else
+        child->standalone = retain_standalone_bytecode(source);
+    if (!child->pending_graph && !child->standalone)
+        goto failed;
+    if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_LEASE_READY))
+        goto cancelled;
+
+    object_t *closure;
+    if (parent_snapshot) {
+        if (clone_module_snapshot_cold(parent_snapshot, canonical_path, &child->snapshot))
+            goto failed;
+        free_module_graph(child->pending_graph);
+        child->pending_graph = NULL;
+        child->process = module_snapshot_process(child->snapshot);
+        module_files_t *files = module_snapshot_files(child->snapshot, module_index);
+        child->code = module_files_bytecode(files);
+        closure = module_file_scope(module_files_get(files, body->file));
+    } else {
+        child->process = create_process();
+        if (!child->process
+            || !prepare_process_launch(child->process, child->process->module, 0, canonical_path))
+            goto failed;
+        child->code = child->standalone;
+        closure = child->process->main_thread->context->data;
+    }
+    if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_VM_READY))
+        goto cancelled;
+
+    object_t **names = create_names(child->process, child->code, body);
+    child->entry =
+        create_function_object(child->process,
+                               names,
+                               body->parameter_count,
+                               body->body,
+                               closure,
+                               get_bytecode_native_function(child->code, body->instruction),
+                               false);
+    for (uint32_t i = 0; i < body->parameter_count; ++i)
+        DECREF(names[i]);
+    if (!child->entry) {
+        FREE(names);
+        goto failed;
+    }
+    set_function_code_identity(child->entry, bytecode_image_identity(child->code), body->id, true);
+    if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_ENTRY_READY))
+        goto cancelled;
+    child->root = register_gc_root(child->process, child->entry);
+    if (!child->root.serial)
+        goto failed;
+    DECREF(child->entry); /* Only the child GC root owns the cold entry now. */
+    if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_ROOT_READY))
+        goto cancelled;
+    *out = child;
+    return COLD_CHILD_OK;
+
+cancelled:
+    status = COLD_CHILD_CANCELLED;
+failed:
+    destroy_cold_child(child);
+    return status;
+}
+
+process_t *cold_child_process(const cold_child_t *child) {
+    return child ? child->process : NULL;
+}
+
+object_t *cold_child_entry(const cold_child_t *child) {
+    return child ? child->entry : NULL;
+}
+
+bytecode_t *cold_child_code(const cold_child_t *child) {
+    return child ? child->code : NULL;
+}
+
+module_snapshot_t *cold_child_snapshot(const cold_child_t *child) {
+    return child ? child->snapshot : NULL;
+}

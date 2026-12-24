@@ -212,13 +212,24 @@ string_value_t bytecode_to_text(const bytecode_t *code) {
 
 struct bytecode_image_owner_t {
     atomic_size_t references;
+    uint64_t identity;
     void *buffer;
 };
+
+static atomic_uint_fast64_t last_image_identity;
+
+uint64_t bytecode_image_identity(const bytecode_t *code) {
+    return code && code->image_owner ? code->image_owner->identity : 0;
+}
 
 void adopt_bytecode_image(bytecode_t *code, void *buffer, size_t size) {
     assert(code && !code->image_owner && !code->buffer && buffer && size);
     bytecode_image_owner_t *owner = ALLOC(sizeof(*owner));
     atomic_init(&owner->references, 1);
+    uint64_t previous = atomic_fetch_add(&last_image_identity, 1);
+    if (previous == UINT64_MAX)
+        abort(); /* Never reuse an image identity, even after its last lease. */
+    owner->identity = previous + 1;
     owner->buffer = buffer;
     code->buffer = buffer;
     code->buffer_size = size;

@@ -286,3 +286,59 @@ by #556.
 независимая обёртка байткода может всё ещё удерживать его образ. Получение
 ссылки не запускает точку входа или инициализаторы. Ссылки на управляемые
 объекты других VM запрещены по #556.
+
+## Cold child preparation (#1258)
+
+Every owned immutable bytecode allocation now has a non-reused runtime identity.
+A dynamic function records that identity in addition to its module-local function
+ID and the compiler proof at `FUNC`. A same-VM clone copies the identity, but
+another allocation with the same bytes and numeric ID cannot stand in for the
+original. The identity is not encoded into the wire format or a parent pointer.
+The cold constructor checks the actual function, its declaring VM/module, exact
+image, table entry/body, parameter count and positive proof before retaining code.
+
+A standalone preparation retains an independent code wrapper. A module preparation
+retains the validated graph and builds a new snapshot without reopening files,
+with its own process, file scopes, resource caches, import bindings and empty
+native loader state. The child gets freshly allocated parameter names from the
+validated descriptors, a closure rooted only in its own new root/file scope and
+an explicit GC root for the entry object. No parent cells, arguments, managed
+objects or mutable loader state are transferred. Both heaps may collect while the
+child is cold; after parent destruction the child's code and entry remain live.
+No language initializer, worker function, OS worker or active host registration
+is started. The file-string route and argument graph copying are separate tasks.
+
+Preparation has internal cancellation checkpoints after the code lease, idle VM,
+entry object and root. Failure clears the result, releases partially built roots,
+objects, runtime and immutable leases in that order. The path is previously
+resolved by the caller; the constructor performs no file lookup. Execution of the
+prepared entry and the public `Process.create` remain separate steps.
+
+## Холодная подготовка дочерней VM (#1258)
+
+Каждое выделение неизменяемого байткода получает собственный неповторяемый
+runtime-идентификатор. При `FUNC` динамическая функция хранит его вместе с
+локальным идентификатором функции и доказательством компилятора. Копия функции
+в той же VM сохраняет идентификатор, но другое выделение с теми же байтами и
+номером функции не заменяет исходное. Идентификатор не сериализуется и не
+является указателем на объект родителя. Холодный конструктор проверяет реальную
+функцию, её VM/модуль, точный образ, запись таблицы и тело, число параметров и
+положительное доказательство до удержания кода.
+
+Для самостоятельного байткода удерживается независимая обёртка. Для модуля
+удерживается проверенный граф и создаётся новый снимок без повторного открытия
+файлов, со своей VM, окружениями файлов, кешами ресурсов, привязками импорта
+и пустым состоянием нативного загрузчика. Имена параметров создаются в куче
+ребёнка из проверенных дескрипторов; замыкание указывает только на его новое
+корневое/файловое окружение, функция удерживается явным корнем GC. Не переносятся
+ячейки родителя, аргументы, управляемые объекты или изменяемое состояние
+загрузки. GC обеих VM безопасен; после уничтожения родителя образ и функция
+ребёнка остаются действительными. Не запускаются языковые инициализаторы,
+функция входа, OS worker или регистрация работающей VM. Путь входа из строки
+и копирование графа аргументов остаются отдельными задачами.
+
+Внутренние точки отмены расположены после удержания кода, создания холодной VM,
+объекта функции и корня. Отказ оставляет пустой результат и освобождает частично
+созданные корни, объекты, runtime и ссылки на неизменяемые данные в этом порядке.
+Путь запуска заранее разрешён вызывающей стороной; конструктор не ищет файлы.
+Выполнение подготовленной функции и публичный `Process.create` добавляются позже.

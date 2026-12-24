@@ -36,7 +36,7 @@ file(GLOB core_sources
   vm/*.c
   cli/*.c
 )
-list(REMOVE_ITEM core_sources "${CMAKE_CURRENT_SOURCE_DIR}/common/module_build.c" "${CMAKE_CURRENT_SOURCE_DIR}/common/module_compilation.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_validation.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_writer.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_search.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_dependencies.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_graph.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_graph_diagnostics.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_snapshot.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_loading.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_native_links.c")
+list(REMOVE_ITEM core_sources "${CMAKE_CURRENT_SOURCE_DIR}/common/module_build.c" "${CMAKE_CURRENT_SOURCE_DIR}/common/module_compilation.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_validation.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_writer.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_search.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_dependencies.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_graph.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_graph_diagnostics.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_snapshot.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_loading.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/module_native_links.c" "${CMAKE_CURRENT_SOURCE_DIR}/vm/cold_child.c")
 # Build the native runtime separately; never depend on VM internals or its allocator.
 add_library(goat_native STATIC native/strings.c native/str.c ../lib/numbers/number_format.c ../lib/strings/unicode.c)
 set_target_properties(goat_native PROPERTIES
@@ -108,6 +108,6 @@ add_executable(goat ${goat_exe})
 target_link_libraries (goat core goat_validation goat_module m)
 
 # One validation library for compiler, loader, inspect and merge.
-add_library(goat_validation STATIC common/module_build.c common/module_compilation.c vm/module_validation.c vm/module_writer.c vm/module_search.c vm/module_dependencies.c vm/module_graph.c vm/module_graph_diagnostics.c vm/module_snapshot.c vm/module_loading.c vm/module_native_links.c)
+add_library(goat_validation STATIC common/module_build.c common/module_compilation.c vm/module_validation.c vm/module_writer.c vm/module_search.c vm/module_dependencies.c vm/module_graph.c vm/module_graph_diagnostics.c vm/module_snapshot.c vm/module_loading.c vm/module_native_links.c vm/cold_child.c)
 target_link_libraries(goat_validation PUBLIC core)
 target_include_directories(goat_validation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

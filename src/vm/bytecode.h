@@ -161,6 +161,9 @@ string_value_t bytecode_to_text(const bytecode_t *code);
  */
 void adopt_bytecode_image(bytecode_t *code, void *buffer, size_t size);
 
+/** Nonreused identity of the immutable allocation (0 for no owner). Not serialized. */
+uint64_t bytecode_image_identity(const bytecode_t *code);
+
 /** @brief Creates a fresh runtime wrapper retaining a trusted immutable image.
  * Source need only remain live during this call. Both wrappers may be released
  * independently; the last releases the wire allocation. Native bindings and

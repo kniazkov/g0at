@@ -1373,7 +1373,10 @@ static bool exec_FUNC(runtime_t *runtime, instruction_t instr, thread_t *thread)
             bool proved = instr.flags == FUNC_FLAG_PARENT_INDEPENDENT
                           && body->body == first_instr_id && body->parameters == instr.arg1
                           && body->parameter_count == instr.arg0;
-            set_function_code_identity(function, body->id, proved);
+            set_function_code_identity(function,
+                                       bytecode_image_identity(runtime->code),
+                                       body->id,
+                                       proved);
             break;
         }
     }

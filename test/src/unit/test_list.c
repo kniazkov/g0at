@@ -171,6 +171,8 @@ static test_description_t test_list[] = {
     {"process entry analysis", test_process_entry_analysis},
     {"function proof images", test_function_proof_images},
     {"function proof modules", test_function_proof_modules},
+    {"cold child standalone", test_cold_child_standalone},
+    {"cold child module", test_cold_child_module},
     {"bitwise values", test_bitwise_values},
     {"bitwise errors", test_bitwise_errors},
     {"bitwise domains", test_bitwise_domains},

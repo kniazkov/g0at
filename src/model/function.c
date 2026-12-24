@@ -9,6 +9,7 @@
 #include "builtin_function.h"
 #include "common_methods.h"
 #include "context.h"
+#include "function_code.h"
 #include "gc_refcount.h"
 #include "lazy.h"
 #include "lib/memory/allocate.h"
@@ -211,6 +212,8 @@ typedef struct {
     instr_index_t first_instr_id;
     /** @brief Explicit module-local code identity, independent of body address. */
     uint32_t function_id;
+    uint64_t
+        image_identity; /**< Nonreused immutable allocation identity, never a parent pointer. */
     /** @brief Positive evidence from this function body's validated FUNC instruction. */
     bool parent_independent;
 
@@ -982,11 +985,15 @@ void finish_lazy_initializer(thread_t *thread, context_t *frame, exception_t out
         abort();
 }
 
-void set_function_code_identity(object_t *function, uint32_t function_id, bool parent_independent) {
+void set_function_code_identity(object_t *function,
+                                uint64_t image_identity,
+                                uint32_t function_id,
+                                bool parent_independent) {
     if (function && function->vtbl == &dynamic_vtbl) {
         object_dynamic_function_t *dynamic = (object_dynamic_function_t *)function;
+        dynamic->image_identity = image_identity;
         dynamic->function_id = function_id;
-        dynamic->parent_independent = function_id && parent_independent;
+        dynamic->parent_independent = image_identity && function_id && parent_independent;
     }
 }
 
@@ -994,7 +1001,39 @@ bool object_function_has_parent_independence(const object_t *function) {
     if (!function || function->vtbl != &dynamic_vtbl)
         return false;
     const object_dynamic_function_t *dynamic = (const object_dynamic_function_t *)function;
-    return !dynamic->lazy && dynamic->function_id && dynamic->parent_independent;
+    return !dynamic->lazy && dynamic->image_identity && dynamic->function_id
+           && dynamic->parent_independent;
+}
+
+object_array_t get_function_parameter_names(const object_t *function) {
+    if (!function || function->vtbl != &dynamic_vtbl)
+        return (object_array_t){0};
+    const object_dynamic_function_t *dynamic = (const object_dynamic_function_t *)function;
+    return (object_array_t){dynamic->arg_names, dynamic->arg_count};
+}
+
+const bytecode_function_t *resolve_parent_independent_function(const object_t *function,
+                                                               const bytecode_t *code) {
+    if (!object_function_has_parent_independence(function) || !code)
+        return NULL;
+    const object_dynamic_function_t *dynamic = (const object_dynamic_function_t *)function;
+    if (dynamic->image_identity != bytecode_image_identity(code))
+        return NULL;
+    for (size_t i = 0; i < code->function_count; ++i) {
+        const bytecode_function_t *body = code->functions + i;
+        if (body->id != dynamic->function_id)
+            continue;
+        if (body->file != dynamic->access.file_id || body->file >= code->file_count
+            || body->body != dynamic->first_instr_id || body->parameter_count != dynamic->arg_count
+            || body->instruction >= code->instructions_count)
+            return NULL;
+        instruction_t instruction = code->instructions[body->instruction];
+        if (instruction.opcode == FUNC && instruction.flags == FUNC_FLAG_PARENT_INDEPENDENT
+            && instruction.arg0 == body->parameter_count && instruction.arg1 == body->parameters)
+            return body;
+        return NULL;
+    }
+    return NULL;
 }
 
 bool matches_native_module_method(const object_t *function,
@@ -1050,7 +1089,10 @@ object_t *create_transferred_function(process_t *process, object_t *source) {
                                               original->closure,
                                               NULL,
                                               true);
-    set_function_code_identity(result, original->function_id, original->parent_independent);
+    set_function_code_identity(result,
+                               original->image_identity,
+                               original->function_id,
+                               original->parent_independent);
     function_access_t *access = get_function_access(result);
     clear_function_access(access, true);
     init_function_access_in_file(access, original->access.module, original->access.file_id);
