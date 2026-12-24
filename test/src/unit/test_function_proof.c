@@ -17,6 +17,7 @@
 #include "lib/memory/allocate.h"
 #include "lib/process/process_registry.h"
 #include "lib/threads/os_thread.h"
+#include "model/array.h"
 #include "model/context.h"
 #include "model/function_code.h"
 #include "model/module_files.h"
@@ -632,6 +633,53 @@ bool test_cold_child_first_call() {
     return true;
 }
 
+bool test_cold_child_argument_graph() {
+    bytecode_t *code =
+        compile_source(U"var worker=func(x,y){var before=x[0];x[0]=42;return [before,y[1][0]];};");
+    ASSERT(code);
+    process_t *parent = create_process();
+    ASSERT(parent && !run(parent, code));
+    process_execution_enter(parent);
+    object_t *worker = property(parent, parent->main_thread->context->data, U"worker");
+    cold_child_t *child = NULL;
+    ASSERT(
+        !prepare_cold_child(parent, worker, code, NULL, "/test/worker.goat", NULL, NULL, &child));
+    object_t *one = get_static_integer_object(1);
+    object_t *array = create_array_object(parent, (object_array_t){&one, 1});
+    operation_result_t pushed = insert_array_elements(array, 1, &array, 1);
+    ASSERT(!pushed.is_exception);
+    DECREF(pushed.value);
+    object_t *args[] = {array, array};
+    ASSERT(capture_cold_child_arguments(child, parent, (object_array_t){args, 2}, NULL, NULL)
+           == PROCESS_ARGUMENTS_OK);
+    ASSERT(capture_cold_child_arguments(child, parent, (object_array_t){args, 2}, NULL, NULL)
+           == PROCESS_ARGUMENTS_INVALID);
+    object_t *zero = get_static_integer_object(0), *two = get_static_integer_object(2);
+    operation_result_t changed =
+        array->vtbl->set_index(parent, array, (object_array_t){&zero, 1}, two);
+    ASSERT(!changed.is_exception);
+    DECREF(changed.value);
+    process_execution_leave(parent);
+    process_t *target = cold_child_process(child);
+    target->gc_force_boundaries = true;
+    target->resource_cleanup_enabled = true;
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    object_t *extra = get_static_integer_object(99);
+    ASSERT(run_cold_child(child, &off, &extra, 1) == 1);
+    ASSERT(!run_cold_child(child, &off, NULL, 0));
+    object_t *returned = peek_object_from_stack(target->main_thread->data_stack, 0);
+    ASSERT(returned && returned->vtbl->type == TYPE_ARRAY);
+    object_array_t values = get_array_elements(returned);
+    ASSERT(values.size == 2 && get_object_integer_value(values.items[0]).value == 1
+           && get_object_integer_value(values.items[1]).value == 42);
+    ASSERT(get_object_integer_value(get_array_elements(array).items[0]).value == 2);
+    DECREF(array);
+    destroy_process(parent);
+    free_bytecode(code);
+    destroy_cold_child(child);
+    return true;
+}
+
 /** CLI-generated real dependency native artifact; the root deliberately has no
  * native variant, so required must select the actual worker's module. */
 bool test_cold_module_first_call(const char *root_path, const char *repository) {
@@ -681,6 +729,15 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
                                   NULL,
                                   NULL,
                                   &missing));
+    object_t *captured = create_integer_object(parent, 41);
+    for (size_t i = 0; i < 2; ++i)
+        ASSERT(capture_cold_child_arguments(children[i],
+                                            parent,
+                                            (object_array_t){&captured, 1},
+                                            NULL,
+                                            NULL)
+               == PROCESS_ARGUMENTS_OK);
+    DECREF(captured);
     process_execution_leave(parent);
     ASSERT(remove_fs_entry(root_path, NULL) && remove_fs_entry(dependency, NULL));
     FREE(dependency);
@@ -698,8 +755,7 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
         process->gc_force_boundaries = true;
         process->resource_cleanup_enabled = true;
         module_loading_options_t options = {.mode = i ? NATIVE_REQUIRED : NATIVE_OFF};
-        object_t *arg = create_integer_object(process, 41);
-        int status = run_cold_child(child, &options, &arg, 1);
+        int status = run_cold_child(child, &options, NULL, 0);
         if (status) {
             fprintf(stderr,
                     "cold module mode=%zu status=%d native_failed=%d attempts=%zu diagnostic=%s\n",
@@ -720,7 +776,6 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
             }
         }
         ASSERT(!status);
-        DECREF(arg);
         object_t *result = peek_object_from_stack(process->main_thread->data_stack, 0);
         ASSERT(result && get_object_integer_value(result).value == 42);
         ASSERT(process->main_thread->native_attempts == i);

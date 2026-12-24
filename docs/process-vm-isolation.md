@@ -398,3 +398,50 @@ worker и публичных `Process.create`/`start` этот внутренн�
 модуля не запускаются неявно для восстановления независимой точки входа;
 последующие явные import/include исполняемого кода сохраняют своё обычное
 поведение.
+
+## Coherent argument graph snapshot (#1026)
+
+Cold preparation captures positional arguments exactly once, before entry
+admission. `copy_process_arguments` is independent of entry selection and is
+shared by the two future create forms. One identity table covers every argument;
+its iterative worklist registers each shell as a child GC root before visiting
+any outgoing edge. The final positional array owns the graph, including aliases
+and cycles. The temporary roots are removed only after that array is rooted.
+Scalar values (including null, characters and exact string contents), arrays
+(including read-only arrays), and plain `ByteArray` payloads are supported. The
+latter copy their length and all bytes, including zeros. Custom object fields,
+prototypes, and functions are deliberately rejected at this stage rather than
+silently discarded; later transfer stages extend shell/edge handling.
+
+The caller holds the parent execution lock from the first read through completion
+of the snapshot. The lock also serializes native and ordinary `ByteArray` writes
+(#678). A competing writer cannot mutate part of the source graph midway. The
+child is exclusively owned and idle; the snapshot never executes Goat code,
+keeps no parent reference, and can survive destruction of the parent. The child
+admits only its saved positional values (no repeated copy at first call). A
+failed or cancelled traversal removes its temporary roots and collects the
+partially wired graph, including cycles. The managed allocator's existing
+allocation-failure policy remains unchanged.
+
+## Согласованный снимок графа аргументов (#1026)
+
+Холодная подготовка захватывает позиционные аргументы ровно один раз до допуска
+точки входа. `copy_process_arguments` не зависит от выбора точки входа и будет
+общим для двух будущих форм create. Одна таблица соответствия обслуживает все
+аргументы; итеративная очередь регистрирует каждую заготовку как корень GC
+дочерней VM до обхода исходящих рёбер. Итоговый массив позиций удерживает граф,
+включая общие узлы и циклы. Временные корни снимаются только после регистрации
+итогового массива. Поддерживаются простые значения (включая null, символы и
+точное содержимое строк), массивы (в том числе доступные только для чтения) и
+обычный `ByteArray`, у которого копируются длина и все байты, в том числе
+нулевые. Пользовательские поля, прототипы и функции на этом шаге явно отвергаются,
+а не теряются молча; последующие шаги расширят обработку заготовок и рёбер.
+
+Родительский execution lock удерживается с первого чтения до окончания снимка.
+Этот же lock синхронизирует обычную и нативную запись в `ByteArray` (#678).
+Конкурирующий писатель не может изменить часть исходного графа посреди копирования.
+Дочерняя VM находится в холодном состоянии и имеет одного владельца: снимок не
+исполняет Goat-код, не сохраняет родительские ссылки и переживает уничтожение
+родителя. Первый вызов получает только сохранённые позиции без повторного
+копирования. При ошибке или отмене временные корни снимаются, частичный граф,
+включая циклы, собирается GC. Политика отказа управляемого аллокатора не меняется.
