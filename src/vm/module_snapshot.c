@@ -39,7 +39,7 @@ void free_module_snapshot(module_snapshot_t *snapshot) {
  * for file and memory roots. Diagnostic ownership on failure is identical. */
 static module_graph_status_t create_snapshot(module_graph_t *graph,
                                              module_graph_status_t status,
-                                             const module_search_t *search,
+                                             const char *canonical_path,
                                              module_snapshot_t **out,
                                              module_graph_t **diagnostics) {
     if (status) {
@@ -120,7 +120,7 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
     if (!prepare_process_launch(snapshot->process,
                                 module_files_identity(snapshot->files[0]),
                                 module_file_id(module_files_main(snapshot->files[0])),
-                                module_search_root(search))) {
+                                canonical_path)) {
         free_module_snapshot(snapshot);
         return MODULE_GRAPH_ARGUMENT;
     }
@@ -173,7 +173,7 @@ module_graph_status_t load_module_snapshot(const char *archive,
         return MODULE_GRAPH_ARGUMENT;
     module_graph_t *graph = NULL;
     module_graph_status_t status = validate_module_graph(archive, search, options, &graph);
-    return create_snapshot(graph, status, search, out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), out, diagnostics);
 }
 
 module_graph_status_t load_module_snapshot_memory(const void *data,
@@ -192,7 +192,23 @@ module_graph_status_t load_module_snapshot_memory(const void *data,
     module_graph_t *graph = NULL;
     module_graph_status_t status =
         validate_module_graph_memory(data, size, label, search, options, &graph);
-    return create_snapshot(graph, status, search, out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), out, diagnostics);
+}
+
+module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent,
+                                                 const char *canonical_path,
+                                                 module_snapshot_t **out) {
+    if (out)
+        *out = NULL;
+    if (!parent || !canonical_path || !out)
+        return MODULE_GRAPH_ARGUMENT;
+    /* Existing snapshots only contain validated, executable graphs. A fresh
+       runtime gets its own scopes, resources and import bindings from those bytes. */
+    return create_snapshot(retain_module_snapshot_graph(parent),
+                           MODULE_GRAPH_OK,
+                           canonical_path,
+                           out,
+                           NULL);
 }
 
 process_t *module_snapshot_process(module_snapshot_t *snapshot) {
@@ -292,5 +308,5 @@ module_graph_status_t load_module_snapshot_parts(validated_module_t *root,
     }
     module_graph_t *graph = NULL;
     module_graph_status_t status = validate_module_graph_parts(root, search, &graph);
-    return create_snapshot(graph, status, search, out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), out, diagnostics);
 }

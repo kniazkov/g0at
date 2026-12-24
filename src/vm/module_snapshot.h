@@ -54,6 +54,13 @@ void free_module_snapshot(module_snapshot_t *snapshot);
  * not reachable from that root are absent. Invalid handles/indices yield NULL/0.
  */
 process_t *module_snapshot_process(module_snapshot_t *snapshot);
+/** Create fresh cold process/scopes from the parent's verified immutable graph.
+ * No archive reopen, initializer, worker, or native loader state is inherited.
+ * The path is a previously resolved startup path; out is cleared on failure.
+ */
+module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent,
+                                                 const char *canonical_path,
+                                                 module_snapshot_t **out);
 size_t module_snapshot_count(const module_snapshot_t *snapshot);
 const module_graph_t *module_snapshot_graph(const module_snapshot_t *snapshot);
 /** Independent immutable graph lease, valid after this snapshot and its VM are

@@ -122,6 +122,33 @@ static void release_snapshot_with_leases(module_snapshot_t *snapshot,
                                          size_t count) {
     module_graph_t *lease = retain_module_snapshot_graph(snapshot);
     assert(lease && lease == module_snapshot_graph(snapshot));
+    module_snapshot_t *cold = NULL;
+    assert(!clone_module_snapshot_cold(snapshot, "/cold/worker.gbin", &cold));
+    assert(cold && module_snapshot_graph(cold) == lease && module_snapshot_count(cold) == count);
+    process_t *cold_process = module_snapshot_process(cold);
+    assert(cold_process != module_snapshot_process(snapshot) && !cold_process->execution
+           && !cold_process->active_threads && !cold_process->host_registration
+           && !module_snapshot_native_state(cold));
+    for (size_t i = 0; i < count; ++i) {
+        module_files_t *fresh = module_snapshot_files(cold, i);
+        module_files_t *old = module_snapshot_files(snapshot, i);
+        assert(fresh != old && module_files_identity(fresh) != module_files_identity(old));
+        assert(module_files_bytecode(fresh) != module_files_bytecode(old)
+               && module_files_bytecode(fresh)->buffer == module_files_bytecode(old)->buffer);
+        assert(!module_files_bytecode(fresh)->native_functions
+               && !module_files_bytecode(fresh)->declaration_unit);
+        for (size_t j = 0; j < module_files_count(fresh); ++j) {
+            module_file_t *file = module_files_get(fresh, j);
+            assert(module_file_state(file) == MODULE_FILE_UNINITIALIZED);
+            assert(module_file_scope(file)->process == cold_process);
+            assert(module_file_scope(file) != module_file_scope(module_files_get(old, j)));
+        }
+        size_t dependencies = module_snapshot_dependency_count(snapshot, i);
+        assert(module_snapshot_dependency_count(cold, i) == dependencies);
+        for (size_t j = 0; j < dependencies; ++j)
+            assert(module_snapshot_dependency(cold, i, j)
+                   == module_snapshot_dependency(snapshot, i, j));
+    }
     bytecode_t *image_only =
         borrow_bytecode_image(validated_module_bytecode(module_snapshot_module(snapshot, 0)));
     assert(image_only && !image_only->declaration_unit && !image_only->native_functions);
@@ -144,6 +171,17 @@ static void release_snapshot_with_leases(module_snapshot_t *snapshot,
     collect_garbage(module_snapshot_process(snapshot));
     free_module_snapshot(snapshot);
     free_module_graph(lease);
+    collect_garbage(cold_process);
+    assert(!cold_process->execution && !cold_process->active_threads);
+    for (size_t i = 0; i < count; ++i) {
+        module_files_t *fresh = module_snapshot_files(cold, i);
+        assert(!memcmp(module_files_bytecode(fresh)->buffer,
+                       images[i],
+                       module_files_bytecode(fresh)->buffer_size));
+        for (size_t j = 0; j < module_files_count(fresh); ++j)
+            assert(module_file_state(module_files_get(fresh, j)) == MODULE_FILE_UNINITIALIZED);
+    }
+    free_module_snapshot(cold);
     /* Invert order across graph shapes; the standalone tests cover both explicitly. */
     for (size_t i = 0; i < 2; ++i) {
         size_t slot = (i + count) % 2;

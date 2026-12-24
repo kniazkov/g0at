@@ -13,14 +13,19 @@
 #include "module/module_hash.h"
 #include "vm/module_writer.h"
 #undef GOAT_NATIVE_OK
+#include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/process/process_registry.h"
 #include "model/context.h"
+#include "model/function_code.h"
 #include "model/module_files.h"
 #include "model/process.h"
 #include "model/process_entry.h"
 #include "model/thread.h"
 #include "model/transfer.h"
 #include "test_macro.h"
+#include "vm/cold_child.h"
+#include "vm/gc.h"
 #include "vm/vm.h"
 
 #include <stdio.h>
@@ -244,5 +249,224 @@ bool test_function_proof_modules() {
     FREE(old);
     free_module_compilation(module);
     clear_module_compilation_error(&error);
+    return true;
+}
+
+static bool stop_at(cold_child_stage_t stage, void *context) {
+    return stage != *(const cold_child_stage_t *)context;
+}
+
+static bool verify_cold(cold_child_t *child, bool module) {
+    process_t *process = cold_child_process(child);
+    object_t *entry = cold_child_entry(child);
+    bytecode_t *code = cold_child_code(child);
+    ASSERT(process && entry && code && entry->process == process);
+    ASSERT(!process->execution && !process->active_threads && !process->host_registration
+           && !process->initializing_file && !process->initialization_count
+           && !process->main_thread->worker && process->main_thread->next == process->main_thread
+           && !process->main_thread->data_stack->size && !process->main_thread->exception.value);
+    ASSERT(!process->native_failed && process->gc_roots_size == 1);
+    const bytecode_function_t *body = resolve_parent_independent_function(entry, code);
+    ASSERT(body && body->parameter_count == 1);
+    object_array_t names = get_function_parameter_names(entry);
+    ASSERT(names.size == 1 && names.items[0]->process == process);
+    string_value_t value = convert_object_to_string(names.items[0]);
+    ASSERT(value.length == 1 && value.data[0] == U'x');
+    FREE_STRING(value);
+    function_access_t *access = get_function_access(entry);
+    ASSERT(access && access->process == process && (!access->captures || !access->captures->size));
+    ASSERT(access->lexical_scopes && access->lexical_scopes->size == 1);
+    object_t *closure = access->lexical_scopes->data[0];
+    ASSERT(closure->process == process && !property(process, closure, U"marker"));
+    module_snapshot_t *snapshot = cold_child_snapshot(child);
+    ASSERT(!!snapshot == module);
+    if (snapshot) {
+        ASSERT(!module_snapshot_native_state(snapshot));
+        for (size_t i = 0; i < module_snapshot_count(snapshot); ++i) {
+            module_files_t *files = module_snapshot_files(snapshot, i);
+            ASSERT(!module_files_bytecode(files)->native_functions);
+            for (size_t j = 0; j < module_files_count(files); ++j) {
+                module_file_t *file = module_files_get(files, j);
+                ASSERT(module_file_state(file) == MODULE_FILE_UNINITIALIZED);
+                ASSERT(module_file_scope(file)->process == process);
+            }
+        }
+    }
+    collect_garbage(process);
+    ASSERT(cold_child_entry(child) == entry && resolve_parent_independent_function(entry, code));
+    for (object_t *object = process->objects.head; object; object = object->next)
+        ASSERT(object->process == process);
+    return true;
+}
+
+static bool rollback_cases(process_t *parent,
+                           object_t *entry,
+                           const bytecode_t *code,
+                           module_snapshot_t *snapshot,
+                           const char *path) {
+    size_t before = get_allocated_memory_size();
+    for (cold_child_stage_t stage = COLD_CHILD_LEASE_READY; stage <= COLD_CHILD_ROOT_READY;
+         ++stage) {
+        cold_child_t *child = (void *)(uintptr_t)1;
+        ASSERT(prepare_cold_child(parent, entry, code, snapshot, path, stop_at, &stage, &child)
+               == COLD_CHILD_CANCELLED);
+        ASSERT(!child && get_allocated_memory_size() == before);
+    }
+    cold_child_t *child = (void *)(uintptr_t)1;
+    ASSERT(prepare_cold_child(parent, entry, code, snapshot, "invalid-path", NULL, NULL, &child)
+           == COLD_CHILD_PREPARATION_FAILED);
+    ASSERT(!child && get_allocated_memory_size() == before);
+    return true;
+}
+
+bool test_cold_child_standalone() {
+    const gchar_t *source =
+        U"var marker=1;var worker=func(x){println(\"COLD-ENTRY-MUST-NOT-RUN\");throw x;};var "
+        U"alias=worker.clone();"
+        U"var captured=func(){return marker;};";
+    bytecode_t *code = compile_source(source);
+    bytecode_t *other =
+        compile_source(source); /* Same numeric IDs and exact wire bytes, new identity. */
+    ASSERT(code && other && code->buffer_size == other->buffer_size
+           && !memcmp(code->buffer, other->buffer, code->buffer_size));
+    ASSERT(bytecode_image_identity(code) != bytecode_image_identity(other));
+    process_t *parent = create_process();
+    process_registration_t registration = {0};
+    process_registry_t *registry = create_process_registry(&registration);
+    ASSERT(parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &registration));
+    process_execution_leave(parent);
+    ASSERT(!run(parent, code));
+    object_t *entry = property(parent, parent->main_thread->context->data, U"worker");
+    cold_child_t *unlocked = (void *)(uintptr_t)1;
+    ASSERT(prepare_cold_child(parent, entry, code, NULL, "/test/worker.goat", NULL, NULL, &unlocked)
+               == COLD_CHILD_INVALID_SOURCE
+           && !unlocked);
+    process_execution_enter(parent);
+    object_t *alias = property(parent, parent->main_thread->context->data, U"alias");
+    object_t *captured = property(parent, parent->main_thread->context->data, U"captured");
+    ASSERT(resolve_parent_independent_function(entry, code));
+    ASSERT(resolve_parent_independent_function(alias, code));
+    ASSERT(!resolve_parent_independent_function(entry, other));
+    cold_child_t *child = (void *)(uintptr_t)1;
+    ASSERT(prepare_cold_child(parent, entry, other, NULL, "/test/worker.goat", NULL, NULL, &child)
+               == COLD_CHILD_INVALID_SOURCE
+           && !child);
+    ASSERT(prepare_cold_child(parent, captured, code, NULL, "/test/worker.goat", NULL, NULL, &child)
+               == COLD_CHILD_INVALID_ENTRY
+           && !child);
+    ASSERT(rollback_cases(parent, entry, code, NULL, "/test/worker.goat"));
+    cold_child_t *children[2];
+    ASSERT(
+        !prepare_cold_child(parent, entry, code, NULL, "/test/worker.goat", NULL, NULL, children));
+    ASSERT(!prepare_cold_child(parent,
+                               alias,
+                               code,
+                               NULL,
+                               "/test/worker.goat",
+                               NULL,
+                               NULL,
+                               children + 1));
+    ASSERT(cold_child_process(children[0]) != cold_child_process(children[1]));
+    ASSERT(cold_child_code(children[0]) != cold_child_code(children[1]));
+    ASSERT(cold_child_code(children[0])->buffer == code->buffer);
+    ASSERT(get_function_parameter_names(entry).items[0]
+           != get_function_parameter_names(cold_child_entry(children[0])).items[0]);
+    process_execution_leave(parent);
+    collect_garbage(parent);
+    ASSERT(verify_cold(children[0], false));
+    destroy_process(parent);
+    ASSERT(retire_process_registration(&registration, 3));
+    uint8_t status = 0;
+    /* Neither cold child has reserved or joined the host's live registry. */
+    ASSERT(read_process_registry_code(registry, &status) && status == 3);
+    destroy_process_registry(registry);
+    free_bytecode(code);
+    free_bytecode(other);
+    ASSERT(verify_cold(children[1], false));
+    destroy_cold_child(children[0]);
+    ASSERT(verify_cold(children[1], false));
+    destroy_cold_child(children[1]);
+    return true;
+}
+
+static void count_native_destruction(void *context) {
+    ++*(size_t *)context;
+}
+
+bool test_cold_child_module() {
+    char text[] =
+        "external marker=1;external worker=func(x){println(\"COLD-ENTRY-MUST-NOT-RUN\");throw x;};";
+    module_source_t file = {.path = "cold.goat",
+                            .name = "cold.goat",
+                            .source = text,
+                            .length = strlen(text)};
+    module_sources_t sources = {.files = &file, .count = 1};
+    module_compilation_t *module = NULL;
+    module_compilation_error_t error = {0};
+    ASSERT(compile_module_sources(&sources, &module, &error));
+    module_writer_input_t input = {.metadata = module->metadata,
+                                   .bytecode = {module->code->buffer, module->code->buffer_size}};
+    void *archive = NULL;
+    size_t size = 0;
+    module_writer_error_t write_error = {0};
+    ASSERT(!module_write_memory(&input, NULL, &archive, &size, &write_error));
+    clear_module_writer_error(&write_error);
+    char *tmp = temporary_fs_directory(NULL);
+    ASSERT(tmp);
+    char *prefix = join_fs_path(tmp, "goat-cold", NULL);
+    ASSERT(prefix);
+    char *dir = create_fs_temporary(prefix, true, NULL, NULL);
+    ASSERT(dir);
+    char *path = join_fs_path(dir, "cold.gbin", NULL);
+    ASSERT(path);
+    FILE *stream = FOPEN(path, "wb");
+    ASSERT(stream && write_fs_file(stream, archive, size, path, NULL)
+           && close_fs_file(stream, path, NULL));
+    free_module_writer_bytes(archive);
+    free_module_compilation(module);
+    clear_module_compilation_error(&error);
+    module_search_t *search = NULL;
+    ASSERT(!prepare_module_search(path, NULL, NULL, &search, NULL));
+    module_snapshot_t *snapshot = NULL;
+    ASSERT(!load_module_snapshot(path, search, NULL, &snapshot, NULL));
+    const char *canonical = module_search_root(search);
+    process_t *parent = module_snapshot_process(snapshot);
+    module_file_t *file_scope = module_files_main(module_snapshot_files(snapshot, 0));
+    ASSERT(!run_module_file(parent, file_scope));
+    object_t *entry = property(parent, module_file_scope(file_scope), U"worker");
+    ASSERT(entry && object_function_has_parent_independence(entry));
+    size_t native_destructions = 0;
+    ASSERT(
+        set_module_snapshot_native_state(snapshot, &native_destructions, count_native_destruction));
+    process_execution_enter(parent);
+    ASSERT(rollback_cases(parent, entry, NULL, snapshot, canonical));
+    ASSERT(!native_destructions);
+    ASSERT(remove_fs_entry(path, NULL)); /* All later preparation is memory-only. */
+    cold_child_t *children[2];
+    ASSERT(!prepare_cold_child(parent, entry, NULL, snapshot, canonical, NULL, NULL, children));
+    ASSERT(!prepare_cold_child(parent, entry, NULL, snapshot, canonical, NULL, NULL, children + 1));
+    ASSERT(module_snapshot_graph(cold_child_snapshot(children[0]))
+           == module_snapshot_graph(snapshot));
+    ASSERT(module_files_identity(module_snapshot_files(cold_child_snapshot(children[0]), 0))
+           != module_files_identity(module_snapshot_files(snapshot, 0)));
+    ASSERT(get_function_parameter_names(entry).items[0]
+           != get_function_parameter_names(cold_child_entry(children[1])).items[0]);
+    process_execution_leave(parent);
+    collect_garbage(parent);
+    ASSERT(verify_cold(children[1], true));
+    free_module_snapshot(snapshot);
+    ASSERT(native_destructions == 1);
+    free_module_search(search);
+    ASSERT(verify_cold(children[0], true));
+    destroy_cold_child(children[1]);
+    ASSERT(verify_cold(children[0], true));
+    destroy_cold_child(children[0]);
+    ASSERT(remove_fs_entry(dir, NULL));
+    FREE(path);
+    FREE(dir);
+    FREE(prefix);
+    FREE(tmp);
     return true;
 }

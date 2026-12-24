@@ -7,3 +7,6 @@
 
 bool test_function_proof_images();
 bool test_function_proof_modules();
+
+bool test_cold_child_standalone();
+bool test_cold_child_module();

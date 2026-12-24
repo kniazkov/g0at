@@ -713,7 +713,10 @@ object_t *create_function_object(process_t *process,
  * this body identity. Only FUNC construction and copying an existing identity
  * may set positive evidence.
  */
-void set_function_code_identity(object_t *function, uint32_t function_id, bool parent_independent);
+void set_function_code_identity(object_t *function,
+                                uint64_t image_identity,
+                                uint32_t function_id,
+                                bool parent_independent);
 
 /** @brief Common fail-closed query for a function value (entry, method or argument).
  * False for non-functions, lazy initializers, built-in values and old/unproved
