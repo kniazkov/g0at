@@ -103,7 +103,10 @@ void write_expression_binding(abstract_state_t *state,
     if (stored_only && is_user_defined_object_lattice_element(value) && !state->concurrent_bindings
         && tracked_cell(decl))
         id = expression_identity(state, expression);
+    state->ownership_explicit_write = native_ownership_active(state);
     set_in_abstract_state_at(state, decl, value, write);
+    state->ownership_explicit_write = false;
+    native_ownership_assign(state, decl, value, expression, write);
     if (id)
         record_binding_identity(state, decl, id);
 }

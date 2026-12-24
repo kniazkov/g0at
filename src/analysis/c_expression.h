@@ -6,6 +6,7 @@
 
 #include "c_contract.h"
 #include "goat/unicode.h"
+#include "native_ownership.h"
 
 /** @brief One pointwise representation; UNKNOWN means no expression proof. */
 typedef struct c_expression_proof_t {
@@ -29,6 +30,10 @@ typedef struct c_expression_context_t {
     struct c_storage_binding_t *storage_collection; /**< Mutable only during write collection. */
     const struct c_storage_binding_t *storage;      /**< Frozen physical nullable storage. */
     bool collect_storage;
+    bool collect_ownership;
+    bool ownership_limited;
+    size_t ownership_event_count;
+    native_ownership_event_t *ownership_head, *ownership_tail;
     struct c_call_t *calls;
 } c_expression_context_t;
 

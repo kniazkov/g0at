@@ -424,6 +424,52 @@ tr -d '\r' < "$output_dir/nullable-overload.report" | grep -qx 'attempts=1'
 tr -d '\r' < "$output_dir/nullable-overload.report" | grep -qx 'succeeded=1'
 tr -d '\r' < "$output_dir/nullable-overload.report" | grep -qx 'retries=0'
 ok
+current='native ownership reports distinguish borrowed, unique, shared and unknown paths without changing execution'
+ownership="$output_dir/string_ownership.goat"
+cp "$repo_root/test/data/functional/native_abi/string_ownership.goat" "$ownership"
+"$interpreter" --native off --optimize none "$ownership" > "$output_dir/string-ownership.vm"
+"$interpreter" --native off --optimize none "$ownership" present > "$output_dir/string-ownership-present.vm"
+"$interpreter" --native off --save-analysis "$output_dir/string-ownership.analysis" "$ownership" > "$output_dir/string-ownership.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/string-ownership.vm" "$output_dir/string-ownership.analysis.out"
+"$interpreter" --native off --save-analysis "$output_dir/string-ownership-repeat.analysis" "$ownership" > "$output_dir/string-ownership-repeat.out"
+cmp "$output_dir/string-ownership.analysis" "$output_dir/string-ownership-repeat.analysis"
+# Check precise points rather than just observing that each word appears somewhere.
+for fact in \
+    'write:s@1.13:borrowed/parameter' 'write:a@1.23:exclusive/allocation' \
+    'write:b@1.35:shared/allocation' 'read:a@1.59:may-share/allocation' \
+    'read:a@2.63:exclusive/allocation' 'read:a@3.56:exclusive/allocation' \
+    'write:a@4.22:borrowed/parameter' 'write:a@5.24:exclusive/allocation' \
+    'write:a@6.21:exclusive-or-empty/allocation' 'read:a@7.67:unknown/unknown' \
+    'write:b@8.41:unknown/unknown' 'read:a@8.60:unknown/unknown' \
+    'write:a@9.20:no-storage/absent' 'read:a@11.51:unknown/unknown' \
+    'write:a@12.26:no-storage/absent' 'read:a@12.68:no-storage/absent' \
+    'expr@13.39:borrowed/allocation' 'write:b@13.33:shared/allocation' 'read:a@13.53:shared/allocation' \
+    'write:a@14.11:borrowed/parameter' 'write:b@14.11:borrowed/parameter'; do
+    grep -Fq "$fact" "$output_dir/string-ownership.analysis"
+done
+for branch in absent present; do
+    extra=()
+    oracle="$output_dir/string-ownership.vm"
+    if [[ $branch == present ]]; then
+        extra=(present)
+        oracle="$output_dir/string-ownership-present.vm"
+    fi
+    "$interpreter" --native required --save-native "$output_dir/string-ownership.report" "$ownership" "${extra[@]}" > "$output_dir/string-ownership.out"
+    diff -b --strip-trailing-cr "$oracle" "$output_dir/string-ownership.out"
+    tr -d '\r' < "$output_dir/string-ownership.report" | grep -qx 'bound=14'
+    tr -d '\r' < "$output_dir/string-ownership.report" | grep -qx 'attempts=13'
+    tr -d '\r' < "$output_dir/string-ownership.report" | grep -qx 'succeeded=13'
+    tr -d '\r' < "$output_dir/string-ownership.report" | grep -qx 'retries=0'
+done
+escape="$output_dir/string_ownership_escape.goat"
+cp "$repo_root/test/data/functional/native_abi/string_ownership_escape.goat" "$escape"
+"$interpreter" --native off --optimize none "$escape" > "$output_dir/string-ownership-escape.vm"
+"$interpreter" --native off --save-analysis "$output_dir/string-ownership-escape.analysis" "$escape" > "$output_dir/string-ownership-escape.out"
+diff -b --strip-trailing-cr "$output_dir/string-ownership-escape.vm" "$output_dir/string-ownership-escape.out"
+grep -Eq '1\.15: function-summary .*c-ownership=unknown' "$output_dir/string-ownership-escape.analysis"
+grep -Fq 'read:a@2.54:unknown/unknown' "$output_dir/string-ownership-escape.analysis"
+grep -Fq 'read:a@3.59:unknown/unknown' "$output_dir/string-ownership-escape.analysis"
+ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
     "$repo_root/test/src/functional/native_call/nullable_driver.c" \

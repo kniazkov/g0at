@@ -97,6 +97,7 @@ static test_description_t test_list[] = {
     {"C static call rejections", test_c_call_rejections},
     {"nullable export selection ignores observation order", test_nullable_export_order},
     {"nullable storage separates lexical writes from read facts", test_nullable_storage_proof},
+    {"native ownership proves lexical alias and branch alternatives", test_native_ownership_proofs},
     {"C recursive bindings", test_c_recursive_bindings},
     {"C module identity", test_c_module_identity},
     {"C module output", test_c_module_output},

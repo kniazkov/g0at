@@ -83,6 +83,7 @@ calculate_immediate_expression(expression_t *expr, abstract_state_t *state, aren
         return make_bottom_element();
     const lattice_element_t *value = calculate_node(&expr->base, state, arena);
     record_c_expression(state->c_expressions, &expr->base, value);
+    native_ownership_observe(state, &expr->base, value);
     if (value->type == LATTICE_BOTTOM && state->control_flow == FLOW_NORMAL) {
         state->control_flow = FLOW_UNREACHABLE;
     }

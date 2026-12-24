@@ -137,3 +137,40 @@ separately. No check is removed solely because a wrapper was initialized.
 An overloaded comparison, unproved nullable arithmetic/truth test or
 arbitrary heterogeneous union still cannot enter the generated C body.
 The existing checked call/status boundary and no-replay rule are unchanged.
+
+## Ownership proof diagnostics
+
+The analyzer records a separate path-sensitive ownership domain for observed
+string-bearing specializations. These facts are **not** an ABI contract, and
+current C emission still uses the same borrowed views and context-owned
+buffers. No local retain, release, last-use move, or new C admission is enabled
+by this diagnostic pass. A literal has static borrowed storage; an incoming
+string view borrows from its caller. `str(string)` forwards the view rather
+than allocating; the temporary expression is borrowed even when its backing
+slot is owned. A subsequent lexical copy retains the backing identity. A proved primitive conversion, concatenation, or copying
+string method describes a fresh allocation candidate; a possibly empty
+result is `exclusive-or-empty`, and a proven empty allocation or null has
+`no-storage`. Empty does not establish an allocation or a null language value.
+
+Every abstract allocation has a separate identity, even when the same syntax
+is evaluated repeatedly. Assigning the same owned value to two live lexical
+cells yields `shared`; known replacement and lexical scope exit can remove
+an alias. At a branch join, an exclusive/shared alternative is `may-share`,
+never exclusive. Exclusivity describes the known owning lexical cells, not
+permission to mutate a buffer while a temporary borrowed view may be alive.
+Distinct allocation identities, unproved calls, escaped
+values and unavailable provenance are conservative `unknown`; a captured
+cell is not a unique local owner. Loop back edges participate in the same
+convergence, independently of ordinary type/codegen analysis. Conditional
+aliases and object/array escapes are conservative until their later ownership
+proofs; existing substring methods copy (ownership-preserving slices are a
+separate implementation). The supplemental pass freezes function signature
+discovery and cannot replace the existing C proof. Its bounded diagnostics
+are suppressed as `c-ownership=unknown` if the pass is incomplete, rather
+than publishing a partial uniqueness claim.
+
+The analysis report lists `c-ownership=[...]` entries with deterministic
+read/write or expression positions, ownership kind and backing origin; it
+never exposes identity addresses. These are analysis observations of how
+future native storage would be owned, not assertions that reference-counted
+storage is already implemented.

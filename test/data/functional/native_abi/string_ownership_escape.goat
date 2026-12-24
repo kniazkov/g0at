@@ -1,0 +1,4 @@
+const capture=func(s){var a=s+"x";const read=func(){return a;};return read();};
+const contain=func(s){var a=s+"x";var arr=[a];return a;};
+const field=func(s){var a=s+"x";var obj={var v=a;};return a;};
+println(capture("abc"));println(contain("abc"));println(field("abc"));

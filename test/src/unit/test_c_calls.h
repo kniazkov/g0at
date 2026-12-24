@@ -9,3 +9,4 @@ bool append_c_call_tests(source_builder_t *output, source_builder_t *checks);
 bool test_c_call_rejections(void);
 bool test_nullable_export_order(void);
 bool test_nullable_storage_proof(void);
+bool test_native_ownership_proofs(void);

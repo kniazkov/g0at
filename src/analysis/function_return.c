@@ -53,8 +53,11 @@ static const lattice_element_t *evaluate_signature(function_summary_set_t *set,
         requires_concurrency_safe_optimization(unit) || requires_access_safe_optimization(unit);
     state->type_analysis_incomplete = incomplete;
     state->c_expressions = expressions;
-    if (expressions)
+    if (expressions) {
         expressions->summary = summary;
+        /* The supplemental diagnostic pass cannot discover or alter signatures. */
+        state->signatures_frozen = expressions->collect_ownership;
+    }
     state->recursive_group = group;
     state->call_graph_node = graph_node;
     /* A type-only key does not prove that root bindings have not been replaced. */
@@ -64,10 +67,13 @@ static const lattice_element_t *evaluate_signature(function_summary_set_t *set,
     node_t *body = get_node_child(set->function, 1);
     prepare_body(body, set->function, state);
     node_t *parameters = get_node_child(set->function, 0);
-    for (size_t i = 0; i < summary->parameter_count; i++)
-        set_in_abstract_state(state,
-                              (declarator_t *)get_node_child(parameters, i),
-                              summary->parameter_types[i]);
+    for (size_t i = 0; i < summary->parameter_count; i++) {
+        declarator_t *decl = (declarator_t *)get_node_child(parameters, i);
+        state->ownership_explicit_write = native_ownership_active(state);
+        set_in_abstract_state(state, decl, summary->parameter_types[i]);
+        state->ownership_explicit_write = false;
+        native_ownership_seed_parameter(state, decl, summary->parameter_types[i]);
+    }
     for (size_t i = 0; i < get_node_child_count(body) && state->control_flow == FLOW_NORMAL; i++)
         state = execute_node(get_node_child(body, i), state, set->arena);
     if (state->control_flow == FLOW_NORMAL)
