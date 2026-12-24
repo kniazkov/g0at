@@ -541,6 +541,14 @@ static void body(scenario_run_t *r, void *user) {
                          && yyjson_get_bool(get(last_extension, "bundled")),
                      "ready paths and API revision are variant-specific and resolved from .gmod");
     execute(r, c, extension_desc, true, 5, NULL, "2", NULL, NULL);
+    // The source observer substitutes a directory only after successful preflight.
+    // This tests the actual anchored read, not merely earlier path discovery.
+    const char *mutation_args[] = {c->exe, "mutated-extension", extension_desc, NULL};
+    child_options_t mutation_options = {.executable = c->exe, .arguments = mutation_args};
+    scenario_command_result_t mutation = scenario_command_capture(r, &mutation_options);
+    scenario_require(r, !mutation.exit_code, "indexed extension replacement rejected during read");
+    scenario_require(r, remove_fs_entry(dll, NULL), "remove substituted directory");
+    put(r, dll, "not loaded");
     fs_error_t extension_error = {0};
     scenario_require(r,
                      remove_fs_entry(dep, &extension_error),

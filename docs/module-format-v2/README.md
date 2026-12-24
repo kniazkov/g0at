@@ -67,10 +67,10 @@ bytecode and specialization ABI versions have not changed in this step.
   version differ. Authors include all mandatory paths, including cleanup and
   errors, when choosing their minimum revision.
 
-A valid descriptor with nonempty `extensions` is **not runnable or packable
-by this step**. `goat build/run` validates its paths and then returns a nonzero
-status with `Extension packaging is not yet supported.` before writing an
-archive or executing the source. It cannot silently discard the declarations.
+A valid descriptor with nonempty `extensions` can now be **packed, but not run**
+(#1245). `goat build` validates its paths and packages only declared files.
+`goat run` returns a nonzero status with `Extension execution is not yet supported.`
+No declarations are silently discarded; no source or extension is executed.
 An explicitly missing library produces an earlier path error. Ordinary v1 and
 extension-free v2 modules still build. No command is taken from the descriptor.
 
@@ -151,13 +151,12 @@ matches the generated descriptor. On Windows use the matching MinGW profile,
 not a host alias. The Goat bindings and C entries are prototypes; the entries intentionally
 return `GOAT_EXT_EXTERNAL_ERROR`. The generated descriptor contains the
 planned line/write/count contracts. The future `count(); write("Hello"); count()`
-example (0, then output, then 1) is not executable yet. The current acceptance
-is descriptor validation and explicit refusal to pack; no journal window or
-Goat call is supported.
+example (0, then output, then 1) is not executable yet. The current acceptance is descriptor validation and archive packing, not a
+journal window or successful Goat call.
 
 Verification: `core.json`, `integration.module_sources`, `integration.module_cli.basic`,
 `format.schema.*`. Linux checks exercise source graph inventory, ready paths,
-missing files and refused publication. Windows execution is verified only by
+missing files and packing-only execution refusal. Windows packaging is verified only by
 hosted CI; no runtime loading/ABI compatibility is claimed here.
 
 [Русская версия](README.ru.md).
@@ -165,9 +164,9 @@ hosted CI; no runtime loading/ABI compatibility is claimed here.
 ## Archive metadata and common identity (#1244)
 
 [Module metadata schema v2](module.schema.json) is distinct from the build
-descriptor. At this step the JSON API reads and writes declarations, but the
-container reader, from-parts constructor and CLI still reject v2 extension
-archives/execution; packaging and verification follow #1245 and #1134.
+descriptor. The JSON API reads and writes declarations. #1245 adds the packing-stage
+container checks and CLI packaging; the direct from-parts constructor still
+rejects extension archives since it cannot supply their payloads.
 Ordinary extension-free builds still emit byte-for-byte compatible v1
 metadata/identity. No ABI or bytecode-version bump and no synthetic FUNC.
 
@@ -210,8 +209,7 @@ Each archive file record pairs the exact load name (including a Linux
 SONAME suffix, e.g. `libSDL3.so.0`) with SHA-256. Names are confined to the
 group/profile directory; duplicate or ASCII-case-colliding basenames among
 the same variant's libraries are rejected, including the primary library.
-Directories, source paths and malformed hashes are not accepted. This
-metadata does not verify the file bytes yet.
+Directories, source paths and malformed hashes are not accepted. The metadata alone does not verify the file bytes; #1245 checks each ZIP payload.
 
 The common main-hash projection keeps `extensions`, with group names, ABI
 and every function declaration including signature and effects, but removes
@@ -224,7 +222,51 @@ Canonical output sorts object keys and only order-independent lists
 (target features and bundled library names).
 
 `core.json` checks all profiles, exact fixed digest oracles independently
-computed via Python hashlib, round-trip and malformed metadata, plus refusal
-by both container entry points. `format.schema.*` checks the generated schemas
-without rewriting them. Actual archive files and loading are not verified by
-this issue.
+computed via Python hashlib, round-trip and malformed metadata, plus rejection of missing payloads and the direct-parts entry point. `format.schema.*` checks the generated schemas
+without rewriting them. Actual archive files are checked by #1245, with loader and retention work deferred.
+
+## Deterministic packing-only archives (#1245)
+
+After building the journal SDK stub as above:
+
+```sh
+goat build build/journal/journal.gmod --module-dir ./modules --native off
+goat run modules/journal/1.0.gbin --native off
+```
+
+The first command publishes a v2 archive containing `module.json`,
+`bytecode.bin`, every declared ordinary resource and every explicitly listed
+extension library under `extensions/<group>/<profile>/<load-name>`. The second
+command deliberately fails with `Extension execution is not yet supported.`
+This applies to the whole reachable graph, even if no extension is called.
+The writer and graph checker never run an initializer or load a DLL/SO.
+`goat-merge` rejects such archives until #1135; no payload is silently dropped.
+
+The basename is preserved exactly, including DLL spelling and versioned SO
+load names. Each listed file is opened beneath the descriptor directory
+through the link-safe bounded reader; directory scans and source paths are
+not part of packaging. No extension compiler, probe, cross-target execution
+or library loading occurs. A file is limited to 64 MiB; resource and extension
+snapshots together are limited to 256 MiB. Portable components, ZIP32 counts
+and lengths, exact manifest mapping, duplicate/ASCII-fold colliding load
+names and missing files are checked. One owned snapshot supplies both SHA-256
+and ZIP bytes; the path is never reopened to hash or write. Failures preserve a
+pre-existing destination. Native specializations, when requested, retain their
+existing names and are compiled after the complete common identity is known.
+
+Both existing validation passes check the exact extension record names and
+stream CRC/SHA-256 for all declared payloads. At this packing stage extension
+bytes are not retained as accessible runtime data; hash reporting uses the
+native-payload check. Full snapshot retention, integrity diagnostics and
+runtime acceptance are later steps (#1134, #1136, #1138). There is no new
+thread or ownership contract in the extension ABI here. The native-shared
+library variant hashes remain separate from the common mainHash.
+
+`integration.module_cli.extensions` builds a real host SDK stub with a load
+sentinel, checks bytes and digests with an independent ZIP reader, includes a
+synthetic foreign-profile payload (packaging only), checks identical archives
+from separate roots and different variant ordering, native coexistence,
+variant-only changes versus shared effects, missing/colliding/invalid files,
+CRC-correct tampering and no initializer execution. On Linux the test also
+checks symlink and a sparse oversized file. Windows packaging is exercised by
+hosted CI; no Windows runtime load or cross execution is claimed.

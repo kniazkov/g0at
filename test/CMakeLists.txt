@@ -188,7 +188,7 @@ add_executable(module_writer_fault_testing src/component/module_writer_fault_tes
 target_link_libraries(module_writer_fault_testing PRIVATE goat_validation m)
 
 add_executable(module_sources_testing src/component/module_sources_testing.c)
-target_link_libraries(module_sources_testing PRIVATE core m)
+target_link_libraries(module_sources_testing PRIVATE goat_validation m)
 
 add_executable(module_files_testing src/component/module_files_testing.c)
 target_link_libraries(module_files_testing PRIVATE core m)
@@ -443,6 +443,39 @@ endif()
 add_executable(module_cli_scenarios src/functional/module_cli_scenarios.c)
 target_link_libraries(module_cli_scenarios PRIVATE goat_language_execution_support goat_format_oracle goat_process_watch_support yyjson)
 add_dependencies(module_cli_scenarios goat goat-merge goat-inspect native_toolchain_testing)
+# Actual host SDK library. This fixture contains a load sentinel, never a runtime extension.
+add_library(extension_journal_fixture SHARED
+  "${PROJECT_SOURCE_DIR}/examples/native/console/journal/native/entry.c"
+  src/functional/module_extension_sentinel.c)
+target_include_directories(extension_journal_fixture PRIVATE "${PROJECT_SOURCE_DIR}/include")
+set_target_properties(extension_journal_fixture PROPERTIES PREFIX ""
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+add_dependencies(module_cli_scenarios extension_journal_fixture)
+if(WIN32)
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(extension_fixture_profile "windows-x86-mingw32")
+  elseif("$ENV{MSYSTEM}" STREQUAL "UCRT64")
+    set(extension_fixture_profile "windows-x86_64-ucrt64")
+  else()
+    set(extension_fixture_profile "windows-x86_64-mingw64")
+  endif()
+else()
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(extension_fixture_arch "aarch64")
+  else()
+    set(extension_fixture_arch "x86_64")
+  endif()
+  if(GOAT_LIBC_DELIVERY_FAMILY STREQUAL "musl")
+    set(extension_fixture_runtime "musl")
+  else()
+    set(extension_fixture_runtime "gnu")
+  endif()
+  set(extension_fixture_profile "linux-${extension_fixture_arch}-${extension_fixture_runtime}")
+endif()
+target_compile_definitions(module_cli_scenarios PRIVATE
+  GOAT_TEST_EXTENSION_PROFILE="${extension_fixture_profile}")
+
 
 add_executable(module_inspect_scenarios src/functional/module_inspect_scenarios.c)
 target_link_libraries(module_inspect_scenarios PRIVATE goat_language_execution_support goat_format_oracle goat_inspect_report_support yyjson)

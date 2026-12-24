@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | [§§1, 8–9, 65–66](https://github.com/kniazkov/g0at/issues/1010), [#1131](https://github.com/kniazkov/g0at/issues/1131) | `journal/journal.gmod.in`: independent `extensions`, module-local function key, platform files; both variants inventoried without loading. / Независимая таблица, индекс обоих вариантов без загрузки. | `core.json`, `integration.module_sources` |
 | [§107.2](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7947251497) | `journal/CMakeLists.txt`: one setting feeds the C descriptor and generated `.gmod`; variant revisions 1/2 preserved. / Единый источник ревизии SDK и описания. | `core.json`, `integration.module_sources` |
-| [§66](https://github.com/kniazkov/g0at/issues/1010) | Existing files preflight; missing path fails; packing is explicitly refused until #1133. / Готовые файлы проверяются, неполная публикация запрещена. | `integration.module_sources`, `integration.module_cli.basic`, `format.schema.*` |
+| [§66](https://github.com/kniazkov/g0at/issues/1010) | Existing files preflight; missing path fails; packing-only in #1245, execution refused. / Готовые файлы проверяются, упаковка разрешена, исполнение запрещено. | `integration.module_sources`, `integration.module_cli.basic`, `format.schema.*` |
 
 | [§§108.1,108.3](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7947423509), [#1132](https://github.com/kniazkov/g0at/issues/1132) | `journal.gmod.in`: count has zero arguments, Integer result and readState effect; line/write have effects only; shorthand and explicit empty vs absent round-trip. Incomplete pair, invalid types/effects rejected. / Сохранены формы, различия, неполные и неизвестные отклонены. | `core.json`, `integration.module_sources`, `format.oracle.reference-artifacts`, `format.schema.*` |
 
@@ -23,3 +23,5 @@ container refusal; `format.schema.*` checks generated schema. Metadata only;
 no archive publication, loading or extension invocation. /
 Только метаданные: общие объявления определяют mainHash, сведения о вариантах
 не влияют на него; упаковка и проверка архивов — #1245/#1134.
+
+| [#1245](https://github.com/kniazkov/g0at/issues/1245), [§§65–66,108](https://github.com/kniazkov/g0at/issues/1010) | Real journal SDK stub, deterministic .gbin v2 with all declared payloads, independent SHA/ZIP, native/resources coexist; no load/initializer and merge refused. / Детерминированная упаковка, без исполнения. | `integration.module_cli.extensions`, `integration.module_cli.basic`, `core.json` |

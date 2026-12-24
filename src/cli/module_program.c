@@ -36,6 +36,10 @@ static bool extension(const options_t *options, const char *value) {
 }
 
 static void graph_error(const module_graph_t *graph, module_graph_status_t status) {
+    if (status == MODULE_GRAPH_EXTENSIONS_UNSUPPORTED) {
+        FPRINTF(stderr, "Extension execution is not yet supported.\n");
+        return;
+    }
     char *text = format_module_graph_diagnostics(graph);
     FPRINTF(stderr, "Module graph validation failed (%d).\n%s", status, text ? text : "");
     FREE(text);
@@ -198,6 +202,9 @@ safe_output(const char *output, const module_sources_t *sources, const module_gr
                 return false;
         for (size_t i = 0; i < sources->resource_count; ++i)
             if (aliases(output, sources->resources[i].path))
+                return false;
+        for (size_t i = 0; i < sources->extension_file_count; ++i)
+            if (aliases(output, sources->extension_files[i].path))
                 return false;
     }
     for (size_t i = 0; i < module_graph_node_count(graph); ++i)
@@ -399,13 +406,12 @@ int try_module_program(const options_t *options,
                     goat_module_json_error_string(source_error.json));
             goto done;
         }
-        // #1133 introduces archive packing. Until then never discard a valid
-        // extension declaration when translating a v2 descriptor to v1 metadata.
-        if (sources->descriptor
+        // Source execution is unavailable until extension integrity and runtime
+        // support are implemented. Compilation is a nonexecuting graph check.
+        if (!options->compile_only && sources->descriptor
             && yyjson_obj_size(
                 yyjson_obj_get(yyjson_doc_get_root(sources->descriptor), "extensions"))) {
-            *handled = true;
-            FPRINTF(stderr, "Extension packaging is not yet supported.\n");
+            FPRINTF(stderr, "Extension execution is not yet supported.\n");
             goto done;
         }
         if (module_imports_collect(sources, 0, &imports, &import_error)) {
@@ -529,20 +535,42 @@ int try_module_program(const options_t *options,
             goto done;
         module_writer_native_t native = {0};
         module_writer_input_t input = module_build_writer_input(build, &native);
-        goat_container_native part = {native.name, native.name_length, native.bytes};
-        validated_module_t *root = NULL;
-        module_validation_result_t validation =
-            validate_module_parts(input.metadata,
-                                  input.bytecode,
-                                  input.native_count ? &part : NULL,
-                                  input.native_count,
-                                  options->launch_path,
-                                  &root);
-        if (validation.status) {
-            FPRINTF(stderr, "Compiled module validation failed (%d).\n", validation.status);
-            goto done;
+        if (yyjson_obj_get(yyjson_doc_get_root(build->compilation->metadata), "extensions")) {
+            // The direct from-parts constructor intentionally has no extension
+            // payloads. Validate the complete writer output and graph instead,
+            // without creating an executable snapshot or running initialization.
+            void *archive = NULL;
+            size_t archive_size = 0;
+            if (!options->compile_only
+                || module_write_memory(&input, NULL, &archive, &archive_size, &writer_error)) {
+                FPRINTF(stderr, "Extension archive validation failed (%d).\n", writer_error.status);
+                goto done;
+            }
+            status = validate_module_graph_memory(archive,
+                                                  archive_size,
+                                                  options->launch_path,
+                                                  search,
+                                                  NULL,
+                                                  &graph);
+            free_module_writer_bytes(archive);
+        } else {
+            goat_container_native part = {native.name, native.name_length, native.bytes};
+            validated_module_t *root = NULL;
+            module_validation_result_t validation =
+                validate_module_parts(input.metadata,
+                                      input.bytecode,
+                                      input.native_count ? &part : NULL,
+                                      input.native_count,
+                                      options->launch_path,
+                                      &root);
+            if (validation.status) {
+                FPRINTF(stderr, "Compiled module validation failed (%d).\n", validation.status);
+                goto done;
+            }
+            status = options->compile_only
+                         ? validate_module_graph_parts(root, search, &graph)
+                         : load_module_snapshot_parts(root, search, &snapshot, &graph);
         }
-        status = load_module_snapshot_parts(root, search, &snapshot, &graph);
         if (status) {
             graph_error(graph, status);
             goto done;

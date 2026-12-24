@@ -42,7 +42,9 @@ typedef struct {
 
 /** Validate the entire .gbin before exposing any contents. Input is borrowed and
  * immutable only during this call; successful result owns the bytecode, native
- * payloads and an immutable compressed snapshot of any resource archive.
+ * payloads and an immutable compressed snapshot of any resource archive. V2 extension
+ * files are checked for packing only, not exposed or retained separately; creating
+ * a runtime snapshot of any graph using extensions is forbidden until #1134.
  * max_expanded limits the sum of declared uncompressed sizes, before allocation.
  * Use SIZE_MAX for the address-space limit. Failure clears *out; error is optional.
  * No filesystem operations, OS loading, bytecode semantics or graph validation.

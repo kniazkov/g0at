@@ -27,6 +27,8 @@ typedef struct {
 
 /** Borrowed archive record, named by its full UTF-8 resources/ path. */
 typedef module_writer_native_t module_writer_resource_t;
+/** Borrowed archive record, named by its complete extensions/group/profile/load-name path. */
+typedef module_writer_native_t module_writer_extension_t;
 
 typedef struct {
     const yyjson_doc *metadata;
@@ -35,6 +37,8 @@ typedef struct {
     size_t native_count;
     const module_writer_resource_t *resources;
     size_t resource_count;
+    const module_writer_extension_t *extensions;
+    size_t extension_count;
 } module_writer_input_t;
 
 typedef struct {
@@ -58,7 +62,9 @@ void clear_module_writer_error(module_writer_error_t *error);
  * Require valid supplied main/native hashes, not placeholders. Match each native
  * payload exactly once by its ORIGINAL metadata library name. Normalize full JSON,
  * assign native/variant-N.dll or .so in normalized variant order, then ZIP profile 1
- * with every entry Deflated. No dependency lookup, execution or library loading.
+ * with every entry Deflated. Extension payload names are preserved exactly and
+ * validated against their manifest record by both validation passes. No
+ * dependency lookup, execution or library loading.
  * Fully validate output through validate_module before exposing it. NULL options
  * use SIZE_MAX limits. Failure clears output and size. Free output below.
  */

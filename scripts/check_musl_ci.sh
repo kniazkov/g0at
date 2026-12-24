@@ -86,7 +86,7 @@ finish_native_diagnostics() {
 trap finish_native_diagnostics EXIT
 mkdir -p /work/source
 # Avoid copying the host's .git or glibc build tree into the musl build.
-for item in CMakeLists.txt .github lib src scripts docs test tools example include third_party README.md README.ru.md LICENSE.txt; do
+for item in CMakeLists.txt .github lib src scripts docs test tools example examples include third_party README.md README.ru.md LICENSE.txt; do
     cp -a "/source/$item" /work/source/
 done
 cd /work/source

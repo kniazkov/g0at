@@ -6,6 +6,7 @@
 #ifdef NDEBUG
 #    undef NDEBUG
 #endif
+#include "common/module_build.h"
 #include "common/module_sources.h"
 #include "lib/files/binary_file.h"
 #include "lib/memory/allocate.h"
@@ -19,12 +20,63 @@
 #    include <io.h>
 #endif
 
+typedef struct {
+    const char *path;
+    bool changed;
+} mutation_t;
+
+/** Deterministically replace an indexed file before the build backend reads it. */
+static bool replace_extension(node_t *root,
+                              parser_memory_t *memory,
+                              analysis_collector_t *collector,
+                              void *context) {
+    (void)root;
+    (void)memory;
+    (void)collector;
+    mutation_t *mutation = context;
+    if (!mutation->changed) {
+        assert(remove_fs_entry(mutation->path, NULL));
+        assert(create_fs_directory(mutation->path, NULL));
+        mutation->changed = true;
+    }
+    return true;
+}
+
+static void extension_changed(const char *descriptor) {
+    module_sources_t *sources = NULL;
+    module_sources_error_t error = {0};
+    assert(!module_sources_read(descriptor, true, NULL, &sources, &error));
+    assert(sources->extension_file_count);
+    mutation_t mutation = {.path = sources->extension_files[0].path};
+    module_build_options_t options = {.override_mode = true,
+                                      .mode = NATIVE_OFF,
+                                      .observer = replace_extension,
+                                      .observer_context = &mutation};
+    module_build_t *build = NULL;
+    module_compilation_error_t failure = {0};
+    assert(!build_module(sources, NULL, NULL, &options, &build, &failure));
+    assert(mutation.changed && !build && failure.message
+           && strstr(failure.message, "cannot read declared extension file"));
+    clear_module_compilation_error(&failure);
+    clear_module_sources_error(&error);
+    free_module_sources(sources);
+    puts("indexed extension replacement rejected");
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     fs_error_t args_error = {0};
     assert(fs_arguments(&argc, &argv, &args_error));
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    if (argc == 3 && !strcmp(argv[1], "mutated-extension")) {
+        extension_changed(argv[2]);
+#ifdef _WIN32
+        free_fs_arguments(argc, argv);
+#endif
+        assert(!get_allocated_memory_size());
+        return 0;
+    }
     module_sources_error_t error = {0};
     module_sources_t *graph = NULL;
     if (argc == 1) {

@@ -58,11 +58,13 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
         *size = 0;
     clear_module_writer_error(error);
     if (!out || !size || !input || !input->metadata || !bytes_valid(input->bytecode)
-        || (input->native_count && !input->native) || (input->resource_count && !input->resources))
+        || (input->native_count && !input->native) || (input->resource_count && !input->resources)
+        || (input->extension_count && !input->extensions))
         return fail(error, MODULE_WRITER_ARGUMENT);
     /* ZIP32 count and length sentinels are forbidden even on 64-bit processes. */
     if (input->native_count >= UINT16_MAX - 2
         || input->resource_count >= UINT16_MAX - 2 - input->native_count
+        || input->extension_count >= UINT16_MAX - 2 - input->native_count - input->resource_count
         || input->bytecode.size >= UINT32_MAX)
         return fail(error, MODULE_WRITER_LIMIT);
     size_t maximum = options ? options->max_archive : SIZE_MAX;
@@ -86,6 +88,15 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
         if (!part->name || part->name_length <= GOAT_RESOURCE_PREFIX_SIZE
             || memchr(part->name, 0, part->name_length)
             || memcmp(part->name, GOAT_RESOURCE_PREFIX, GOAT_RESOURCE_PREFIX_SIZE)
+            || !bytes_valid(part->bytes))
+            return fail(error, MODULE_WRITER_ARGUMENT);
+        if (part->bytes.size >= UINT32_MAX || part->bytes.size > SIZE_MAX - expanded)
+            return fail(error, MODULE_WRITER_LIMIT);
+        expanded += part->bytes.size;
+    }
+    for (size_t i = 0; i < input->extension_count; ++i) {
+        const module_writer_extension_t *part = input->extensions + i;
+        if (!goat_extension_archive_path(part->name, part->name_length)
             || !bytes_valid(part->bytes))
             return fail(error, MODULE_WRITER_ARGUMENT);
         if (part->bytes.size >= UINT32_MAX || part->bytes.size > SIZE_MAX - expanded)
@@ -122,7 +133,7 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
     size_t count = yyjson_mut_arr_size(variants);
     yyjson_mut_val *resources = yyjson_mut_obj_get(root, "resources");
     size_t resource_count = yyjson_mut_arr_size(resources);
-    size_t entries_count = count + resource_count + 2;
+    size_t entries_count = count + resource_count + input->extension_count + 2;
     module_writer_status_t status = MODULE_WRITER_OK;
     zip_write_entry_t *entries = NULL;
     void *archive = NULL;
@@ -186,6 +197,14 @@ module_writer_status_t module_write_memory(const module_writer_input_t *input,
                 goto done;
             }
         }
+    }
+    // Extensions preserve the exact portable load name. The same two shared
+    // validation passes match every part/hash before and after native renaming.
+    for (size_t i = 0; i < input->extension_count; ++i) {
+        const module_writer_extension_t *part = input->extensions + i;
+        zip_write_entry_t *item = entries + count + resource_count + 2 + i;
+        *item = entry("", part->bytes.data, part->bytes.size);
+        item->name = (zip_view_t){(const uint8_t *)part->name, part->name_length};
     }
     /* Validate the original parts before rewriting names. Otherwise a forbidden
      * path or a target/suffix mismatch could be laundered by renaming. */
