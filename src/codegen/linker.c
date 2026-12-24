@@ -135,8 +135,7 @@ bytecode_t *link_module_code_and_data(code_builder_t *cb,
             write_le32(bytes + of + i * 16 + j * 4, words[j]);
     }
     bytecode_t *code = CALLOC(sizeof(*code));
-    code->buffer = bytes;
-    code->buffer_size = (size_t)total;
+    adopt_bytecode_image(code, bytes, (size_t)total);
     code->instructions = (const instruction_t *)(bytes + 64);
     code->instructions_count = cb->size;
     code->data_descriptors = (const data_descriptor_t *)(bytes + od);

@@ -5,6 +5,7 @@
 #include "lib/files/file_system.h"
 #include "lib/hash/sha256.h"
 #include "lib/memory/allocate.h"
+#include "lib/threads/os_thread.h"
 #include "model/module_resource_stream.h"
 #include "model/resource_release.h"
 #include "model/thread.h"
@@ -63,6 +64,104 @@ static void borrowed_views(const bytecode_t *source) {
     free_bytecode(second);
 }
 
+typedef struct {
+    const module_graph_t *graph;
+    unsigned char **images;
+    char **native_hashes;
+    size_t count;
+    os_mutex_t *mutex;
+    os_condition_t *changed;
+    size_t ready;
+    bool release[2];
+} graph_lease_fixture_t;
+
+typedef struct {
+    graph_lease_fixture_t *fixture;
+    size_t slot;
+} graph_lease_worker_t;
+
+/* Each observer first retains immutable code while the parent snapshot is live.
+ * Parent releases its VM before opening either gate. Each worker then inspects
+ * actual wire/native bytes, without looking up runtime objects or loading code. */
+static void *inspect_graph_lease(void *arg) {
+    graph_lease_worker_t *worker = arg;
+    graph_lease_fixture_t *f = worker->fixture;
+    module_graph_t *graph = retain_module_graph(f->graph);
+    assert(graph && module_graph_node_count(graph) == f->count);
+    assert(lock_os_mutex(f->mutex) == OS_THREAD_OK);
+    ++f->ready;
+    assert(broadcast_os_condition(f->changed) == OS_THREAD_OK);
+    while (!f->release[worker->slot])
+        assert(wait_os_condition(f->changed, f->mutex) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
+    for (size_t i = 0; i < f->count; ++i) {
+        const module_graph_node_t *node = module_graph_node(graph, i);
+        assert(node && node->name && node->version && node->hash);
+        const bytecode_t *image = validated_module_bytecode(node->snapshot);
+        bytecode_t *lease = borrow_bytecode_image(image);
+        assert(lease && !lease->declaration_unit && !lease->native_functions);
+        assert(validate_bytecode_image(lease));
+        assert(!memcmp(lease->buffer, f->images[i], lease->buffer_size));
+        const goat_module_container *container = validated_module_container(node->snapshot);
+        for (size_t j = 0; j < goat_module_container_native_count(container); ++j) {
+            goat_container_native native;
+            char hash[65];
+            assert(goat_module_container_native_at(container, j, &native));
+            digest(native.bytes.data, native.bytes.size, hash);
+            assert(!strcmp(hash, f->native_hashes[i] + j * 65));
+        }
+        free_bytecode(lease);
+    }
+    free_module_graph(graph);
+    return NULL;
+}
+
+static void release_snapshot_with_leases(module_snapshot_t *snapshot,
+                                         unsigned char **images,
+                                         char **native_hashes,
+                                         size_t count) {
+    module_graph_t *lease = retain_module_snapshot_graph(snapshot);
+    assert(lease && lease == module_snapshot_graph(snapshot));
+    bytecode_t *image_only =
+        borrow_bytecode_image(validated_module_bytecode(module_snapshot_module(snapshot, 0)));
+    assert(image_only && !image_only->declaration_unit && !image_only->native_functions);
+    graph_lease_fixture_t f = {.graph = lease,
+                               .images = images,
+                               .native_hashes = native_hashes,
+                               .count = count};
+    assert(create_os_mutex(&f.mutex) == OS_THREAD_OK);
+    assert(create_os_condition(&f.changed) == OS_THREAD_OK);
+    os_thread_t *threads[2];
+    graph_lease_worker_t workers[2] = {{&f, 0}, {&f, 1}};
+    for (size_t i = 0; i < 2; ++i)
+        assert(create_os_thread(&threads[i], inspect_graph_lease, workers + i, 0) == OS_THREAD_OK);
+    assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+    while (f.ready != 2)
+        assert(wait_os_condition(f.changed, f.mutex) == OS_THREAD_OK);
+    assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+    /* Both independent graph owners are now established. Destroy the actual
+       parent runtime and release our original lease before either may read. */
+    collect_garbage(module_snapshot_process(snapshot));
+    free_module_snapshot(snapshot);
+    free_module_graph(lease);
+    /* Invert order across graph shapes; the standalone tests cover both explicitly. */
+    for (size_t i = 0; i < 2; ++i) {
+        size_t slot = (i + count) % 2;
+        assert(lock_os_mutex(f.mutex) == OS_THREAD_OK);
+        f.release[slot] = true;
+        assert(broadcast_os_condition(f.changed) == OS_THREAD_OK);
+        assert(unlock_os_mutex(f.mutex) == OS_THREAD_OK);
+        assert(join_os_thread(threads[slot], NULL) == OS_THREAD_OK);
+        assert(destroy_os_thread(threads[slot]) == OS_THREAD_OK);
+    }
+    assert(destroy_os_condition(f.changed) == OS_THREAD_OK);
+    assert(destroy_os_mutex(f.mutex) == OS_THREAD_OK);
+    /* Both graph leases are gone; the separate image owner alone remains. */
+    assert(validate_bytecode_image(image_only));
+    assert(!memcmp(image_only->buffer, images[0], image_only->buffer_size));
+    free_bytecode(image_only);
+}
+
 static int execute(module_snapshot_t *snapshot, module_files_t *files, module_file_t *file) {
     process_t *process = module_snapshot_process(snapshot);
     thread_t *thread = process->main_thread;
@@ -96,6 +195,8 @@ static void arguments(void) {
     assert(!snapshot && !graph);
     assert(load_module_snapshot(NULL, NULL, NULL, NULL, NULL) == MODULE_GRAPH_ARGUMENT);
     assert(!module_snapshot_count(NULL));
+    assert(!retain_module_snapshot_graph(NULL) && !retain_module_graph(NULL));
+    free_module_graph(NULL);
     assert(!module_snapshot_process(NULL));
     assert(!module_snapshot_graph(NULL));
     assert(!module_snapshot_module(NULL, 0));
@@ -550,13 +651,14 @@ int main(int argc, char **argv) {
                 assert(!strcmp(hash, native_hashes[i] + j * 65));
                 yyjson_mut_arr_add_strcpy(doc, native, hash);
             }
+        }
+        release_snapshot_with_leases(snapshot, images, native_hashes, count);
+        for (size_t i = 0; i < count; ++i) {
             free(native_hashes[i]);
             free(images[i]);
         }
         free(native_hashes);
         free(images);
-        collect_garbage(module_snapshot_process(snapshot));
-        free_module_snapshot(snapshot);
     }
     char *json = yyjson_mut_write(doc, 0, NULL);
     assert(json);

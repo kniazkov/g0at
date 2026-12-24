@@ -158,7 +158,10 @@ bool create_module_files_from_snapshot(process_t *process,
         || (code->file_count > SIZE_MAX / sizeof(module_file_t)
             || code->data_descriptor_count > SIZE_MAX / sizeof(void *)))
         return false;
-    *out = create_files(process, metadata, borrow_bytecode_image(code));
+    bytecode_t *wrapper = borrow_bytecode_image(code);
+    if (!wrapper)
+        return false;
+    *out = create_files(process, metadata, wrapper);
     return *out != NULL;
 }
 

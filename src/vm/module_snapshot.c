@@ -99,6 +99,10 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
     /* No process/scopes exist until every reachable archive has passed. The
        graph now owns all bytes; runtime views never reopen diagnostic paths. */
     snapshot->process = create_process();
+    if (!snapshot->process) {
+        free_module_snapshot(snapshot);
+        return MODULE_GRAPH_MEMORY;
+    }
     for (size_t i = 0; i < count; ++i) {
         const validated_module_t *module = module_graph_node(graph, i)->snapshot;
         bool created = create_module_files_from_snapshot(
@@ -201,6 +205,10 @@ size_t module_snapshot_count(const module_snapshot_t *snapshot) {
 
 const module_graph_t *module_snapshot_graph(const module_snapshot_t *snapshot) {
     return snapshot ? snapshot->graph : NULL;
+}
+
+module_graph_t *retain_module_snapshot_graph(const module_snapshot_t *snapshot) {
+    return retain_module_graph(module_snapshot_graph(snapshot));
 }
 
 const validated_module_t *module_snapshot_module(const module_snapshot_t *snapshot, size_t node) {

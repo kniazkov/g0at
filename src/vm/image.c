@@ -761,8 +761,7 @@ bytecode_t *decode_bytecode_image(const void *data, size_t size) {
     bytecode_t *c = CALLOC(sizeof(*c));
     void *copy = ALLOC(size);
     memcpy(copy, data, size);
-    c->buffer = copy;
-    c->buffer_size = size;
+    adopt_bytecode_image(c, copy, size);
     if (!validate_bytecode_image(c)) {
         free_bytecode(c);
         return NULL;

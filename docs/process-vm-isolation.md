@@ -238,3 +238,51 @@ must invoke it before allocating the child and propagate its operation result.
 встроенную функцию и не реализует публичный `Process.create`; будущая
 реализация создания вызывает её перед выделением дочерней VM и передаёт
 родителю результат проверки.
+
+## Immutable executable leases (#1257)
+
+The compiled or decoded bytecode allocation is owned by an atomic reference
+count. Each fresh runtime wrapper retains the immutable wire bytes and has its
+own declaration identity and native binding slots. Releasing the producer
+wrapper does not invalidate the other wrappers. For standalone code, the
+explicit retention path also retains immutable native function descriptors,
+which in turn retain the mapped library. It copies descriptor references into
+fresh slots, never a declaration identity or parent closure. The parent must
+hold a stable source wrapper while creating a lease; it is not safe to retain
+from a concurrently destroyed pointer. The normal empty-wrapper path does not
+copy any native bindings.
+
+A full validated module graph can likewise be independently retained from a
+snapshot. Its immutable checked metadata, dependency edges, resource/archive
+content, bytecode and native payloads survive the snapshot's VM and loader.
+A graph lease does not keep module scopes, objects, initializer state, native
+loader state, or thread registrations. Runtime state and resource caches must
+be destroyed before the graph lease that protects borrowed container bytes.
+The last graph reference releases the graph; an independently retained bytecode
+wrapper may still keep its wire allocation alive. No child entry or initializer
+is run by retaining code. Cross-VM managed object references remain forbidden
+by #556.
+
+## Удержание неизменяемого исполняемого кода (#1257)
+
+Память скомпилированного или декодированного байткода имеет атомарный счётчик
+ссылок. Каждая новая runtime-обёртка удерживает неизменяемые байты образа и
+имеет собственные идентификатор объявлений и слоты native-привязок. Удаление
+исходной обёртки не делает остальные недействительными. Для самостоятельного
+байткода отдельная операция удержания сохраняет также ссылки на неизменяемые
+дескрипторы нативных функций, удерживающие загруженную библиотеку. Ссылки
+копируются в новые слоты, но не переносятся идентификатор объявлений и
+замыкание родителя. Обёртка-источник должна оставаться стабильной при получении
+ссылки; захватывать уже уничтожаемый указатель нельзя. Обычная пустая
+обёртка не наследует native-привязки.
+
+Проверенный полный граф модулей также допускает независимое удержание из
+снимка. Его неизменяемые проверенные метаданные, рёбра зависимостей, содержимое
+ресурсов и архивов, байткод и нативные данные переживают уничтожение VM и
+загрузчика снимка. Такая ссылка не удерживает окружения, управляемые объекты,
+состояние инициализации, состояние нативного загрузчика или регистрации тредов.
+Сначала уничтожаются runtime-состояние и кеши ресурсов, затем ссылка графа,
+сохраняющая заимствованные байты контейнера. Последняя ссылка освобождает граф;
+независимая обёртка байткода может всё ещё удерживать его образ. Получение
+ссылки не запускает точку входа или инициализаторы. Ссылки на управляемые
+объекты других VM запрещены по #556.

@@ -42,9 +42,9 @@ comments. See [maintenance](maintenance.md) for how a change reaches these guide
 | Scanner and tokens | `parser_memory_t.tokens` | Keeping a token pointer after parsing |
 | AST, scopes, analysis facts | `parser_memory_t.graph` | Saving AST addresses in runtime metadata |
 | Positions and errors | Separate compilation arenas | Destroying diagnostics before rendering them |
-| Linked bytecode | `bytecode_t`, free_bytecode() | Treating a borrowed image as an owned allocation |
+| Linked bytecode | `bytecode_t`, shared wire lease; free_bytecode() | Freeing raw image bytes or dropping every lease while image-backed objects remain |
 | Runtime values | Process model, retained references and GC | Holding a C pointer without the required root |
-| Module graph | Snapshot retained for the whole execution | Releasing immutable images before image-backed objects |
+| Module graph | Snapshot or independent graph lease | Releasing verified containers before runtime resource caches |
 | Native entry address | Function/library descriptor lifetime | Unloading a library while a function still refers to it |
 | Child process and work directory | Explicit run/scenario owner | Treating command success as proof of completed cleanup |
 

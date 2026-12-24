@@ -42,7 +42,8 @@ direct bindings, not a global search through all loaded modules.
 
 The image is immutable; caches, native dispatch and file states live outside it.
 free_module_snapshot() requires all executions, threads and callbacks to have
-stopped, then destroys runtime objects before borrowed image storage. An individual
+stopped, then destroys runtime objects before releasing its immutable graph lease.
+Independent graph and image leases may survive the snapshot. An individual
 module cannot be independently unloaded from a live snapshot.
 
 ## Initialization is persistent state
