@@ -45,6 +45,11 @@ void reset_function_summary(function_summary_t *summary) {
     summary->c_blockers = C_BLOCKER_ANALYSIS;
     summary->operator_proofs_complete = false;
     summary->c_expressions = NULL;
+    summary->c_local_allocation_sites = 0;
+    summary->c_local_repeated_allocation = false;
+    summary->c_cycle_budget_report = false;
+    summary->c_cycle_budget_known = false;
+    summary->c_cycle_budget = 0;
     summary->c_local_cycles = (native_cycle_evidence_t){0};
     summary->c_ownership = NULL;
     summary->c_ownership_inconclusive = false;
@@ -295,6 +300,16 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
                                             cycles->retained);
         text = append_string_value(&builder, item);
         FREE_STRING(item);
+    }
+    if (summary->c_cycle_budget_report) {
+        if (!summary->c_cycle_budget_known)
+            text = append_static_string(&builder, U" c-cycle-symbolic=unknown");
+        else {
+            string_value_t item =
+                format_string(U" c-cycle-symbolic=upper:%zu", summary->c_cycle_budget);
+            text = append_string_value(&builder, item);
+            FREE_STRING(item);
+        }
     }
     return text;
 }

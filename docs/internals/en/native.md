@@ -81,3 +81,35 @@ entire invocation. Counts are not bytes and are not added across loop visits,
 recursion or nested calls. This report does not change native admission,
 allocation, reference counts, bulk cleanup or C lowering. Outer-call
 multiplicity, actual native layout sizes and cleanup remain separate proofs.
+
+## Symbolic outer-call budget (#1284)
+
+A finite local cycle witness describes only one graph snapshot. It does not
+bound cumulative allocations by itself. The separate symbolic proof counts
+each candidate constructor syntax site once in the supported proof fragment,
+including unvisited sites conservatively, and checks that every observed fresh
+allocation is explained. Shared descendants are not counted again for each
+incoming edge. Unknown local ownership, loop-carried local allocations, or
+unexplained allocation syntax prevent a finite estimate.
+
+A direct immutable call to one complete specialization with scalar
+parameters and scalar result can be counted as a separate activation. Two
+different call sites targeting the same specialization contribute twice.
+The currently recognized finite loop has a private literal integer
+initializer, a strict literal upper limit, a unit increment, and no reference
+to the counter in its body. Its count multiplies the independently proved
+body budget. Other loops, unknown targets, imported calls, dynamic lookup,
+recursive components with possible retention, ambiguous reference transfer,
+incomplete graphs, and arithmetic overflow are unknown. The existing
+physically scalar, cycle-free native call closure can contribute zero,
+including scalar recursion; its eligibility is not changed.
+
+The analysis report shows `c-cycle-symbolic=upper:N` or
+`c-cycle-symbolic=unknown`, independently of `c-local-cycles`. It is a
+conservative count of potentially retained tracked identities in the
+explicitly supported proof fragment, not actual bytes or a VM allocation
+count. It deliberately counts allocations even if later released rather than
+assuming a lifetime optimization. No native layout or admission for
+unsupported composite values is established. A later explicit layout proof
+must translate an independently bounded plan to checked allocation bytes
+before allowing a composite native invocation.

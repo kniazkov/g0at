@@ -31,6 +31,7 @@
 #include "lib/memory/arena.h"
 #include "model/context.h"
 #include "model/object.h"
+#include "native_cycle_budget.h"
 #include "process_entry.h"
 #include "properties.h"
 #include "reachability.h"
@@ -622,6 +623,7 @@ compilation_error_t *analyze(node_t *root_node,
     analyze_function_operator_effects(root_node, calls, 64);
     analyze_function_c_contracts(root_node);
     analyze_function_c_bodies(calls, 64);
+    analyze_native_cycle_budgets(calls);
     if (requires_access_safe_optimization(root_node)
         || requires_concurrency_safe_optimization(root_node)) {
         /* Scope identities and mutable flat captures are observable. Do not prune or fold
