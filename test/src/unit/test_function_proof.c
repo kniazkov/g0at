@@ -686,6 +686,188 @@ bool test_cold_child_argument_graph() {
     return true;
 }
 
+bool test_process_launch_argument_identity() {
+    bytecode_t *code = compile_source(
+        U"const worker=func(a,b,c,d,e){"
+        U"var global=Process.current().arguments;"
+        U"if(global.length!=5 || arguments.length!=5 || a!=b || global[0]!=a || "
+        U"global[1]!=b || arguments[0]!=a || arguments[1]!=b || c!=3.5 || d!=\"word\" || e!=null)"
+        U"throw \"wrong arguments\";"
+        U"if(Process.arguments.length!=0 || Process.arguments==global)throw \"prototype\";"
+        U"var "
+        U"caught=0;try{global[0]=null;}catch(err){if(err==Exceptions.IMMUTABLE_OBJECT)caught+=1;}"
+        U"try{Process.current().arguments=[];}catch(err){if(err==Exceptions.IMMUTABLE_OBJECT)"
+        U"caught+=1;}"
+        U"try{arguments.push(0);}catch(err){if(err==Exceptions.IMMUTABLE_OBJECT)caught+=1;}"
+        U"if(caught!=3)throw \"mutability\";"
+        U"a[0]=42;"
+        U"var observed=join(spawn(func(x){var all=Process.current().arguments;"
+        U"if(all.length!=5 || all[0]!=x || all[0][0]!=42)throw \"worker arguments\";"
+        U"x[0]=43;return all;},a));"
+        U"if(observed!=global || a[0]!=43 || arguments[0][0]!=43 || global[0][0]!=43)"
+        U"throw \"lost alias\";"
+        U"spawn(func(){Process.current().arguments[0][0]=46;});"
+        U"return [global,arguments,a,b,c,d,e];};"
+        U"const empty=func(){return [arguments,Process.current().arguments,Process.arguments];};");
+    bytecode_t *file = compile_source(
+        U"const global=Process.current().arguments;"
+        U"if(Process.arguments.length!=0 || Process.arguments==global)throw \"prototype\";"
+        U"var observed=global;"
+        U"if(global.length!=0){"
+        U"if(global.length!=5 || global[0]!=global[1] || global[2]!=3.5 || "
+        U"global[3]!=\"word\" || global[4]!=null)throw \"file arguments\";"
+        U"var "
+        U"caught=0;try{global.push(0);}catch(err){if(err==Exceptions.IMMUTABLE_OBJECT)caught+=1;}"
+        U"try{Process.current().arguments=[];}catch(err){if(err==Exceptions.IMMUTABLE_OBJECT)"
+        U"caught+=1;}"
+        U"if(caught!=2)throw \"file mutability\";"
+        U"global[0][0]=44;"
+        U"observed=join(spawn(func(x){var all=Process.current().arguments;"
+        U"if(all[0]!=x || all[0][0]!=44)throw \"file worker\";x[0]=45;return all;},global[1]));"
+        U"if(observed!=global || global[0][0]!=45)throw \"file alias\";"
+        U"spawn(func(){Process.current().arguments[1][0]=47;});};");
+    ASSERT(code && file);
+    process_t *parent = create_process();
+    ASSERT(parent && !run(parent, code));
+    process_execution_enter(parent);
+    /* The parent executed without ever requesting Process.current().arguments.
+       A lazily empty slot does not make it a new launch target. */
+    ASSERT(!parent->current_process.arguments
+           && !publish_owned_launch_arguments(parent, (object_array_t){0}));
+    object_t *scope = parent->main_thread->context->data;
+    object_t *worker = property(parent, scope, U"worker"),
+             *empty = property(parent, scope, U"empty");
+    ASSERT(worker && empty && object_function_has_parent_independence(worker));
+    object_t *one = get_static_integer_object(1);
+    object_t *data = create_array_object(parent, (object_array_t){&one, 1});
+    operation_result_t self = insert_array_elements(data, 1, &data, 1);
+    ASSERT(!self.is_exception);
+    DECREF(self.value);
+    object_t *real = create_real_number_object(parent, 3.5);
+    object_t *word = create_string_object(parent, STATIC_STRING(U"word"));
+    object_t *values[] = {data, data, real, word, get_null_object()};
+    cold_child_t *function[2] = {0};
+    ASSERT(!prepare_cold_child(parent,
+                               worker,
+                               code,
+                               NULL,
+                               "/launch/function.goat",
+                               NULL,
+                               NULL,
+                               function));
+    ASSERT(!prepare_cold_child(parent,
+                               empty,
+                               code,
+                               NULL,
+                               "/launch/empty.goat",
+                               NULL,
+                               NULL,
+                               function + 1));
+    process_t *files[2] = {create_process(), create_process()};
+    for (size_t i = 0; i < 2; ++i) {
+        process_t *f = cold_child_process(function[i]);
+        ASSERT(files[i]
+               && prepare_process_launch(files[i], files[i]->module, 0, "/launch/file.goat"));
+        object_array_t args = i ? (object_array_t){0} : (object_array_t){values, 5};
+        size_t roots = f->gc_roots_size, file_roots = files[i]->gc_roots_size;
+        object_t *forbidden = &parent->current_process.base;
+        ASSERT(capture_cold_child_arguments(function[i],
+                                            parent,
+                                            code,
+                                            (object_array_t){&forbidden, 1},
+                                            NULL,
+                                            NULL)
+               == PROCESS_ARGUMENTS_UNSUPPORTED);
+        ASSERT(capture_process_launch_arguments(parent,
+                                                files[i],
+                                                code,
+                                                file,
+                                                (object_array_t){&forbidden, 1},
+                                                NULL,
+                                                NULL)
+               == PROCESS_ARGUMENTS_UNSUPPORTED);
+        ASSERT(!f->current_process.arguments && !files[i]->current_process.arguments
+               && f->gc_roots_size == roots && files[i]->gc_roots_size == file_roots);
+        ASSERT(capture_cold_child_arguments(function[i], parent, code, args, NULL, NULL)
+               == PROCESS_ARGUMENTS_OK);
+        ASSERT(capture_process_launch_arguments(parent, files[i], code, file, args, NULL, NULL)
+               == PROCESS_ARGUMENTS_OK);
+        ASSERT(f->gc_roots_size == roots && files[i]->gc_roots_size == file_roots);
+        ASSERT(capture_cold_child_arguments(function[i], parent, code, args, NULL, NULL)
+               == PROCESS_ARGUMENTS_INVALID);
+        ASSERT(capture_process_launch_arguments(parent, files[i], code, file, args, NULL, NULL)
+               == PROCESS_ARGUMENTS_INVALID);
+        ASSERT(f->current_process.arguments && files[i]->current_process.arguments);
+        ASSERT(is_read_only_array(f->current_process.arguments)
+               && is_read_only_array(files[i]->current_process.arguments));
+        ASSERT(get_array_elements(f->current_process.arguments).size == args.size
+               && get_array_elements(files[i]->current_process.arguments).size == args.size);
+        collect_garbage(f);
+        collect_garbage(files[i]);
+    }
+    DECREF(real);
+    DECREF(word);
+    process_execution_leave(parent);
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    for (size_t i = 0; i < 2; ++i) {
+        process_t *f = cold_child_process(function[i]);
+        object_t *published = f->current_process.arguments;
+        object_array_t original = get_array_elements(published);
+        f->gc_force_boundaries = true;
+        ASSERT(!run_cold_child(function[i], &off, NULL, 0));
+        ASSERT(!f->active_threads && !f->execution && !f->finished_workers
+               && published == f->current_process.arguments);
+        object_array_t result =
+            get_array_elements(peek_object_from_stack(f->main_thread->data_stack, 0));
+        if (!i) {
+            ASSERT(result.size == 7 && result.items[0] == published
+                   && result.items[2] == original.items[0] && result.items[3] == original.items[1]);
+            object_array_t local = get_array_elements(result.items[1]);
+            ASSERT(local.size == 5);
+            for (size_t j = 0; j < local.size; ++j)
+                ASSERT(local.items[j] == original.items[j]
+                       && result.items[j + 2] == original.items[j]);
+            ASSERT(original.items[0]->process == f && original.items[0] != data
+                   && get_array_elements(original.items[0]).items[1] == original.items[0]
+                   && get_object_integer_value(get_array_elements(original.items[0]).items[0]).value
+                          == 46);
+        } else {
+            ASSERT(result.size == 3 && result.items[1] == published
+                   && !get_array_elements(result.items[0]).size
+                   && !get_array_elements(result.items[2]).size && result.items[2] != published);
+        }
+        ASSERT(get_object_integer_value(get_array_elements(data).items[0]).value == 1);
+        process_t *script = files[i];
+        object_t *file_args = script->current_process.arguments;
+        script->gc_force_boundaries = true;
+        process_execution_enter(script);
+        ASSERT(configure_native_vm_exit(script));
+        process_execution_leave(script);
+        ASSERT(!run(script, file) && !script->active_threads && !script->finished_workers);
+        ASSERT(script->current_process.arguments == file_args
+               && property(script, script->main_thread->context->data, U"observed") == file_args);
+        object_array_t file_values = get_array_elements(file_args);
+        if (!i) {
+            ASSERT(
+                file_values.items[0] == file_values.items[1]
+                && file_values.items[0]->process == script
+                && file_values.items[0] != original.items[0]
+                && get_object_integer_value(get_array_elements(file_values.items[0]).items[0]).value
+                       == 47);
+        } else {
+            ASSERT(!file_values.size);
+        }
+        ASSERT(get_object_integer_value(get_array_elements(data).items[0]).value == 1);
+        destroy_cold_child(function[i]);
+        destroy_process(script);
+    }
+    DECREF(data);
+    destroy_process(parent);
+    free_bytecode(file);
+    free_bytecode(code);
+    return true;
+}
+
 typedef struct {
     process_t *child;
     bytecode_t *code;

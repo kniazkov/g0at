@@ -58,3 +58,20 @@ copy_process_arguments_with_code(process_t *parent,
 object_array_t process_argument_values(const process_arguments_t *arguments);
 /** Drop the positional root, including empty snapshots; NULL is allowed. */
 void release_process_arguments(process_arguments_t *arguments);
+
+/** Capture and publish the same read-only positional array as the cold VM's
+ * Process.current().arguments. Used by both function and file launch; no second
+ * graph copy at admission. The VM owns it as an ordinary traced process root.
+ * An already published array, including an empty one, cannot be replaced. */
+process_arguments_status_t
+capture_process_launch_arguments(process_t *parent,
+                                 process_t *child,
+                                 const bytecode_t *source_code,
+                                 bytecode_t *target_code,
+                                 object_array_t arguments,
+                                 process_arguments_checkpoint_t checkpoint,
+                                 void *context);
+
+/** Internal direct-entry callers already own all values in the destination VM.
+ * Publish only a new read-only outer array; never copy its element graphs. */
+bool publish_owned_launch_arguments(process_t *child, object_array_t arguments);
