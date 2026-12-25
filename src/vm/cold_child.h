@@ -55,6 +55,11 @@ cold_child_status_t prepare_cold_file_child(process_t *parent,
                                             void *checkpoint_context,
                                             cold_child_t **out);
 
+/** Resolve the actual defining image of a runtime entry, or copy its filename.
+ * No parent-managed value is retained; caller holds parent's model lock. */
+cold_child_status_t
+prepare_cold_child_from_entry(process_t *parent, object_t *entry, cold_child_t **out);
+
 /** Capture arguments exactly once while still cold, with parent model lock held.
  * This is shared by both future public creation paths. On failure the cold child
  * remains unmodified, allowing the caller to discard or retry preparation.

@@ -139,6 +139,15 @@ void interactive_cases(scenario_run_t *run, const char *exe) {
          "6",
          {NULL, NULL},
          false},
+        {"cold creation requires a retained exact function image",
+         "const f=func(n){return n+1;};const local=Process.create(f,1);"
+         "println(local.instanceOf(Process));\n"
+         "println(f(4));\n"
+         "try{Process.create(f,1);}catch(e){println(e==Exceptions.INVALID_ARGUMENT);}\n"
+         "println(f(6));\n",
+         "true\n5\ntrue\n7",
+         {NULL, NULL},
+         false},
         {"EOF without newline", "println(8);", "8", {NULL, NULL}, false},
         {"empty input", "", "", {NULL, NULL}, false},
         {"explicit optimization none", "var x=1;\nx++;\nprintln(x);\n", "2", {NULL, NULL}, true},

@@ -188,6 +188,8 @@ static test_description_t test_list[] = {
     {"cold child argument graph", test_cold_child_argument_graph},
     {"process launch argument identity", test_process_launch_argument_identity},
     {"deferred cold file entry", test_deferred_cold_file_entry},
+    {"public process creation", test_public_process_creation},
+    {"public process retained entry", test_public_process_retained_entry},
     {"copied Goat object graph", test_copied_goat_objects},
     {"copied user storage", test_copied_user_storage},
     {"deep copied user storage", test_deep_user_argument_copy},

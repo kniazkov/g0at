@@ -6,12 +6,15 @@
 
 #include "cold_file.h"
 #include "gc.h"
+#include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/strings/string_ext.h"
 #include "model/array.h"
 #include "model/function_code.h"
 #include "model/process_entry.h"
 #include "model/resource_release.h"
 #include "model/thread.h"
+#include "standalone_images.h"
 #include "vm.h"
 
 #include <stdlib.h>
@@ -21,9 +24,10 @@ struct cold_child_t {
     cold_file_t *file; /**< Owned name and startup diagnostics for file entries. */
     module_snapshot_t *snapshot;
     bytecode_t *standalone;
-    module_graph_t *pending_graph; /**< Temporary lease until the cold snapshot owns one. */
-    bytecode_t *code;              /**< Borrowed from standalone or snapshot. */
-    object_t *entry;               /**< Borrowed from root once registered. */
+    standalone_image_t *pending_image; /**< Entry from a retained standalone origin. */
+    module_graph_t *pending_graph;     /**< Temporary lease until the cold snapshot owns one. */
+    bytecode_t *code;                  /**< Borrowed from standalone or snapshot. */
+    object_t *entry;                   /**< Borrowed from root once registered. */
     gc_root_handle_t root;
     bool started;
 };
@@ -42,6 +46,7 @@ void destroy_cold_child(cold_child_t *child) {
     else if (child->process)
         destroy_process(child->process);
     free_bytecode(child->standalone);
+    discard_standalone_image(child->pending_image);
     free_module_graph(child->pending_graph);
     destroy_cold_file(child->file);
     free(child);
@@ -105,8 +110,11 @@ cold_child_status_t prepare_cold_child(process_t *parent,
             }
         }
     } else if (owner != parent->module) {
-        return COLD_CHILD_INVALID_SOURCE;
+        standalone_image_t *image = find_standalone_image_module(parent, owner);
+        if (!image || standalone_image_code(image) != source)
+            return COLD_CHILD_INVALID_SOURCE;
     }
+    bool extra = !parent_snapshot && owner != parent->module;
     const bytecode_function_t *body = resolve_parent_independent_function(entry, source);
     if (!body || (!parent_snapshot && body->file != 0))
         return COLD_CHILD_INVALID_SOURCE;
@@ -117,9 +125,11 @@ cold_child_status_t prepare_cold_child(process_t *parent,
     cold_child_status_t status = COLD_CHILD_PREPARATION_FAILED;
     if (parent_snapshot)
         child->pending_graph = retain_module_snapshot_graph(parent_snapshot);
+    else if (extra)
+        child->pending_image = prepare_standalone_image(source);
     else
         child->standalone = retain_standalone_bytecode(source);
-    if (!child->pending_graph && !child->standalone)
+    if (!child->pending_graph && !child->standalone && !child->pending_image)
         goto failed;
     if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_LEASE_READY))
         goto cancelled;
@@ -136,15 +146,37 @@ cold_child_status_t prepare_cold_child(process_t *parent,
         closure = module_file_scope(module_files_get(files, body->file));
     } else {
         child->process = create_process();
-        if (!child->process
-            || !prepare_process_launch(child->process, child->process->module, 0, canonical_path))
+        if (!child->process)
             goto failed;
-        child->code = child->standalone;
+        module_t *launch = child->process->module;
+        if (extra) {
+            standalone_image_t *image = child->pending_image;
+            if (!attach_standalone_image(child->process, image))
+                goto failed;
+            child->pending_image = NULL;
+            child->code = standalone_image_code(image);
+            launch = standalone_image_module(image);
+        } else {
+            child->code = child->standalone;
+        }
+        if (!prepare_process_launch(child->process, launch, body->file, canonical_path))
+            goto failed;
         closure = child->process->main_thread->context->data;
     }
     if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_VM_READY))
         goto cancelled;
 
+    /* Retained standalone origins keep their own access identity. Their
+       closure is independent rooting storage, not the default module scope. */
+    if (extra) {
+        object_t *builtins = &child->process->builtins;
+        closure = create_user_defined_object_in_file(child->process,
+                                                     (object_array_t){&builtins, 1},
+                                                     child->process->launch_module,
+                                                     body->file);
+        if (!closure)
+            goto failed;
+    }
     object_t **names = create_names(child->process, child->code, body);
     child->entry =
         create_function_object(child->process,
@@ -154,6 +186,8 @@ cold_child_status_t prepare_cold_child(process_t *parent,
                                closure,
                                get_bytecode_native_function(child->code, body->instruction),
                                false);
+    if (extra)
+        DECREF(closure);
     for (uint32_t i = 0; i < body->parameter_count; ++i)
         DECREF(names[i]);
     if (!child->entry) {
@@ -219,6 +253,49 @@ cancelled:
     status = COLD_CHILD_CANCELLED;
 failed:
     destroy_cold_child(child);
+    return status;
+}
+
+cold_child_status_t
+prepare_cold_child_from_entry(process_t *parent, object_t *entry, cold_child_t **out) {
+    if (out)
+        *out = NULL;
+    if (!parent || !out || !os_mutex_depth(parent->execution_mutex))
+        return COLD_CHILD_INVALID_SOURCE;
+    process_entry_kind_t kind;
+    operation_result_t admission = validate_process_entry(parent, entry, &kind);
+    DECREF(admission.value);
+    if (admission.is_exception)
+        return COLD_CHILD_INVALID_ENTRY;
+    if (kind == PROCESS_ENTRY_FILE)
+        return prepare_cold_file_child(parent, entry, NULL, NULL, out);
+    /* The callable's actual defining image, not the caller's current frame or
+       a same-numbered descriptor, determines the cold entry. */
+    module_t *owner = get_object_module(entry);
+    const module_graph_t *graph = find_process_graph_for_module(parent, owner);
+    module_snapshot_t *snapshot = graph ? find_process_module_graph(parent, graph) : NULL;
+    const bytecode_t *source = snapshot ? NULL : vm_entry_bytecode(parent, owner);
+    if (!snapshot && !source)
+        return COLD_CHILD_INVALID_SOURCE;
+    char *directory;
+    if (parent->launch_directory) {
+        string_value_t saved = convert_object_to_string(parent->launch_directory);
+        directory = encode_utf8_path(VALUE_TO_VIEW(saved));
+        FREE_STRING(saved);
+    } else {
+        directory = canonical_fs_path(".", NULL);
+    }
+    if (!directory)
+        return COLD_CHILD_PREPARATION_FAILED;
+    /* Only the directory is consumed by prepare_process_launch. A function
+       entry never opens this synthetic basename. */
+    char *path = join_fs_path(directory, "__function__.goat", NULL);
+    FREE(directory);
+    if (!path)
+        return COLD_CHILD_PREPARATION_FAILED;
+    cold_child_status_t status =
+        prepare_cold_child(parent, entry, source, snapshot, path, NULL, NULL, out);
+    FREE(path);
     return status;
 }
 

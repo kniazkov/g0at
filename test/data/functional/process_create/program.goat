@@ -1,0 +1,41 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const worker = func(x) { println("MUST NOT RUN"); return x; };
+const a = Process.create(worker, 42);
+const b = Process.create("missing-worker.goat");
+const c = Process.create(worker);
+const d = Process.create("missing-worker.goat", 7, [8], "value");
+println(a.instanceOf(Process));
+println(b == Process.current());
+println(c != d);
+println(a.arguments.length);
+println(Process.arguments.length);
+println(Process.current().arguments.length);
+const expected = Exceptions.INVALID_OPERATION;
+const invalid = Exceptions.INVALID_ARGUMENT;
+const check = func(action, error) {
+    try { action(); } catch(e) { if(e == error) return; throw e; }
+    throw "missing error";
+};
+const detached = Process.create;
+check(func(){ detached(worker); }, expected);
+check(func(){ Process.current().create(worker); }, expected);
+check(func(){ a.create(worker); }, expected);
+const derived = Process -> {};
+check(func(){ derived.create(worker); }, expected);
+check(func(){ Process.create(); }, invalid);
+check(func(){ Process.create(7); }, invalid);
+check(func(){ Process.create(""); }, invalid);
+check(func(){ Process.create("a\0b"); }, invalid);
+const domain = 10;
+const captured = func(){return domain;};
+const dynamic = [worker, captured];
+check(func(){ Process.create(dynamic[1]); }, invalid);
+const forbidden = [a];
+forbidden.push(forbidden);
+check(func(){ Process.create(worker, forbidden); }, invalid);
+for (var i=0; i<120; i++) {
+    const discarded = [];
+    discarded.push(discarded);
+    discarded.push(Process.create(worker, i));
+}
+println("ok");

@@ -113,3 +113,13 @@ target_link_libraries (goat core goat_validation goat_module m)
 add_library(goat_validation STATIC common/module_build.c common/module_compilation.c vm/module_validation.c vm/module_writer.c vm/module_search.c vm/module_dependencies.c vm/module_graph.c vm/module_graph_diagnostics.c vm/module_snapshot.c vm/module_loading.c vm/module_native_links.c vm/cold_child.c vm/cold_file.c)
 target_link_libraries(goat_validation PUBLIC core)
 target_include_directories(goat_validation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Runtime Process.create needs the same verified module/source loader as the
+# CLI. The loader already calls the core VM, so keep both static libraries and
+# make their link dependency explicit instead of installing a CLI-only hook.
+# CMake repeats the strongly connected static pair when linking consumers.
+target_link_libraries(core PUBLIC goat_validation)
+# Merge/inspect can enter through validation first, which discovers the VM
+# builtin's cold-child dependency only on the second scan. A third core scan
+# resolves the compiler/runtime references of that newly selected loader.
+set_target_properties(core goat_validation PROPERTIES LINK_INTERFACE_MULTIPLICITY 3)

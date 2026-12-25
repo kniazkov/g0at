@@ -28,6 +28,7 @@
 #include "model/module_files.h"
 #include "model/process.h"
 #include "model/process_entry.h"
+#include "model/process_object.h"
 #include "model/resource_release.h"
 #include "model/standard_stream.h"
 #include "model/string_builder.h"
@@ -1021,7 +1022,8 @@ bool test_deferred_cold_file_entry() {
     char *archive = join_fs_path(dep_dir, "1.gbin", NULL);
     ASSERT(canonical && create_fs_directory(modules, NULL) && create_fs_directory(dep_dir, NULL));
     ASSERT(cold_file_write(dep_source,
-                           "external main=__main__;external dir=__dir__;external value=7;"));
+                           "external main=__main__;external dir=__dir__;external value=7;"
+                           "external worker=func(x){return x+1;};"));
     ASSERT(cold_file_write(descriptor,
                            "{\"formatVersion\":1,\"name\":\"cold-file-dep\",\"version\":\"1\","
                            "\"main\":\"dependency.goat\"}"));
@@ -1116,6 +1118,8 @@ bool test_deferred_cold_file_entry() {
         "if(args.length!=5 || args[0]!=42 || args[1]!=args[2] || args[3]!=\"word\" || "
         "args[4]!=null)"
         "throw \"wrong copied arguments\";"
+        "public retainedChild=Process.create(lib.worker,41);"
+        "if(!retainedChild.instanceOf(Process))throw \"attached child\";"
         "args[1][0]=lib.value;println(args[0]);println(args[2][0]);"));
     ASSERT(cold_file_write(
         paths[1],
@@ -1135,6 +1139,16 @@ bool test_deferred_cold_file_entry() {
            && !memcmp(output[1].buffer.data, expected_empty, sizeof(expected_empty) - 1));
     ASSERT(!errors[0].buffer.length && !errors[1].buffer.length);
     process_t *child = cold_child_process(children[0]);
+    module_snapshot_t *graph = child->attached_module_graphs;
+    object_t *root_scope = module_file_scope(module_files_main(module_snapshot_files(graph, 0)));
+    object_t *nested_handle = property(child, root_scope, U"retainedChild");
+    cold_child_t *nested = created_process_child(nested_handle);
+    ASSERT(nested && cold_child_snapshot(nested)
+           && module_snapshot_graph(cold_child_snapshot(nested)) == module_snapshot_graph(graph));
+    process_t *nested_vm = cold_child_process(nested);
+    ASSERT(nested_vm != child && !nested_vm->active_threads && !nested_vm->host_registration);
+    ASSERT(cold_child_arguments(nested).size == 1
+           && get_object_integer_value(cold_child_arguments(nested).items[0]).value == 41);
     object_array_t copied = get_array_elements(child->current_process.arguments);
     ASSERT(copied.items[1]->process == child && copied.items[1] == copied.items[2]
            && get_array_elements(copied.items[1]).items[1] == copied.items[1]
@@ -1269,6 +1283,129 @@ bool test_cold_file_native_modes(const char *path) {
         byte_buffer_destroy(&output[i].buffer);
         byte_buffer_destroy(&errors[i].buffer);
     }
+    return true;
+}
+
+static bool text_is(object_t *object, const gchar_t *expected);
+
+static size_t created_handles(process_t *parent) {
+    size_t count = 0;
+    for (object_t *object = parent->objects.head; object; object = object->next)
+        count += created_process_child(object) != NULL;
+    return count;
+}
+
+bool test_public_process_creation() {
+    ASSERT(
+        !compile_source(U"const n=5;const captured=func(){return n;};Process.create(captured);"));
+    bytecode_t *code = compile_source(
+        U"const worker=func(x){println(\"MUST NOT RUN\");return x;};"
+        U"var data=[7];data.push(data);"
+        U"var a=Process.create(worker,data,data,3.5,\"word\");"
+        U"var b=Process.create(\"missing-file.goat\",data,42);"
+        U"const zero=Process.create(worker);const zeroFile=Process.create(\"missing.goat\");"
+        U"const release=func(){Process.create(worker,1);};release();"
+        U"const cycles=func(){var x=[];x.push(x);x.push(Process.create(worker,2));};cycles();"
+        U"data[0]=99;");
+    ASSERT(code);
+    process_t *parent = create_process();
+    ASSERT(parent && !run(parent, code));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *a = property(parent, scope, U"a"), *b = property(parent, scope, U"b");
+    object_t *data = property(parent, scope, U"data");
+    ASSERT(a && b && data);
+    cold_child_t *first = created_process_child(a), *second = created_process_child(b);
+    ASSERT(first && second && first != second);
+    ASSERT(get_object_prototypes(a).size == 1
+           && get_object_prototypes(a).items[0] == &parent->process_proto.base);
+    ASSERT(a != &parent->current_process.base && b != &parent->current_process.base);
+    process_t *f = cold_child_process(first), *g = cold_child_process(second);
+    ASSERT(f && g && f != g && f != parent && g != parent);
+    object_array_t x = cold_child_arguments(first), y = cold_child_arguments(second);
+    ASSERT(x.size == 4 && y.size == 2 && x.items[0] == x.items[1] && x.items[0] != data
+           && x.items[0]->process == f && y.items[0]->process == g && y.items[0] != x.items[0]);
+    ASSERT(get_object_integer_value(get_array_elements(x.items[0]).items[0]).value == 7
+           && get_object_integer_value(get_array_elements(y.items[0]).items[0]).value == 7
+           && get_object_integer_value(get_array_elements(data).items[0]).value == 99);
+    ASSERT(get_array_elements(x.items[0]).items[1] == x.items[0]
+           && get_array_elements(y.items[0]).items[1] == y.items[0]);
+    ASSERT(get_object_real_value(x.items[2]).value == 3.5 && text_is(x.items[3], U"word"));
+    ASSERT(get_object_integer_value(y.items[1]).value == 42 && !g->launch_module
+           && !g->module_files);
+    ASSERT(!f->active_threads && !f->execution && !f->host_registration && !g->active_threads
+           && !g->execution && !g->host_registration);
+    ASSERT(cold_child_code(first) && !cold_child_code(second));
+    ASSERT(bytecode_image_identity(cold_child_code(first)) == bytecode_image_identity(code));
+    ASSERT(!cold_child_arguments(created_process_child(property(parent, scope, U"zero"))).size);
+    ASSERT(!cold_child_arguments(created_process_child(property(parent, scope, U"zeroFile"))).size);
+    process_completion_t *record = retain_process_completion(created_process_completion(a));
+    ASSERT(record && get_process_completion_state(record) == PROCESS_CREATED
+           && !read_process_completion(record, NULL));
+    /* The parent scope is rooted by the thread; its reachable handles own the
+       cold VM but not foreign managed edges. The unused cyclic handle drops. */
+    collect_garbage(parent);
+    ASSERT(created_handles(parent) == 4);
+    collect_garbage(f);
+    collect_garbage(g);
+    ASSERT(get_object_integer_value(get_array_elements(x.items[0]).items[0]).value == 7);
+    object_t *key = create_string_object(parent, STATIC_STRING(U"a"));
+    ASSERT(set_object_property(scope, key, get_null_object()) == MSTAT_OK);
+    DECREF(key);
+    ASSERT(created_handles(parent) == 3);
+    ASSERT(get_process_completion_state(record) == PROCESS_CREATED
+           && !read_process_completion(record, NULL));
+    release_process_completion(record);
+    record = retain_process_completion(created_process_completion(b));
+    process_execution_leave(parent);
+    destroy_process(parent);
+    /* Parent teardown discarded the remaining cold children, not launching or
+       publishing a fictitious exit event. Whole test checks tracked memory. */
+    ASSERT(get_process_completion_state(record) == PROCESS_CREATED
+           && !read_process_completion(record, NULL));
+    release_process_completion(record);
+    free_bytecode(code);
+    return true;
+}
+
+bool test_public_process_retained_entry() {
+    bytecode_t *origin = compile_source(U"const worker=func(x){return x;};");
+    bytecode_t *caller = compile_source(
+        U"const args=Process.current().arguments;const child=Process.create(args[0],args[0]);");
+    ASSERT(origin && caller);
+    process_t *parent = create_process(), *receiver = create_process();
+    ASSERT(parent && receiver && !run(parent, origin));
+    process_execution_enter(parent);
+    object_t *entry = property(parent, parent->main_thread->context->data, U"worker");
+    ASSERT(entry
+           && capture_process_launch_arguments(parent,
+                                               receiver,
+                                               origin,
+                                               caller,
+                                               (object_array_t){&entry, 1},
+                                               NULL,
+                                               NULL)
+                  == PROCESS_ARGUMENTS_OK);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(origin);
+    /* No default-image fallback is permitted across these two independent
+       standalone images. The public creation takes the retained actual origin. */
+    ASSERT(!run(receiver, caller));
+    object_t *handle = property(receiver, receiver->main_thread->context->data, U"child");
+    cold_child_t *child = created_process_child(handle);
+    ASSERT(child);
+    process_t *prepared = cold_child_process(child);
+    object_t *selected = cold_child_entry(child);
+    object_array_t values = cold_child_arguments(child);
+    ASSERT(selected && values.size == 1 && values.items[0]->process == prepared);
+    ASSERT(get_object_module(selected) == get_object_module(values.items[0]));
+    ASSERT(get_object_module(selected) == prepared->launch_module
+           && get_object_module(selected) != prepared->module);
+    ASSERT(find_standalone_image(prepared, bytecode_image_identity(cold_child_code(child)))
+           && !prepared->active_threads && !prepared->host_registration);
+    destroy_process(receiver);
+    free_bytecode(caller);
     return true;
 }
 
