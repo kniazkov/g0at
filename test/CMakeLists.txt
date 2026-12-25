@@ -491,6 +491,29 @@ if(WIN32)
       VERBATIM)
 
   endforeach()
+  # Real SDK descriptor failures; no init callback may run on rejection.
+  foreach(mode RANGE 1 6)
+    set(t "sxs_sdk_bad_${mode}")
+    add_library("${t}" SHARED src/component/module_windows_sxs_fixture.c)
+    target_compile_definitions("${t}" PRIVATE MARK=1 "GOAT_TEST_BAD_CONTRACT=${mode}")
+    target_link_libraries("${t}" PRIVATE pe_qualification_badge_1)
+    set_target_properties("${t}" PROPERTIES PREFIX "" OUTPUT_NAME journal
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS invalid/${mode}"
+      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS invalid imports/${mode}")
+    add_dependencies(module_windows_sxs_testing "${t}")
+  endforeach()
+  add_library(sxs_missing_dependency SHARED windows_isolation/fixture.c)
+  target_compile_definitions(sxs_missing_dependency PRIVATE ROLE_ink=1 MARK=1)
+  set_target_properties(sxs_missing_dependency PROPERTIES PREFIX "" OUTPUT_NAME missing
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS invalid/7"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS invalid imports/7")
+  add_library(sxs_badge_unresolved SHARED windows_isolation/fixture.c)
+  target_compile_definitions(sxs_badge_unresolved PRIVATE ROLE_badge=1 MARK=1)
+  target_link_libraries(sxs_badge_unresolved PRIVATE sxs_missing_dependency)
+  set_target_properties(sxs_badge_unresolved PROPERTIES PREFIX "" OUTPUT_NAME badge
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS invalid/7"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/SxS invalid imports/7")
+  add_dependencies(module_windows_sxs_testing sxs_badge_unresolved)
 endif()
 add_executable(module_linux_namespace_testing src/component/module_linux_namespace_testing.c)
 target_link_libraries(module_linux_namespace_testing PRIVATE goat_module goat_format_oracle ${CMAKE_DL_LIBS})

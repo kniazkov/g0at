@@ -39,6 +39,7 @@ typedef struct {
 
 typedef struct {
     library primary, badge, ink, extra;
+    bool second_export;
 } kit;
 
 static library read_library(const char *dir, const char *name) {
@@ -52,7 +53,8 @@ static kit read_kit(const char *dir) {
     return (kit){read_library(dir, "libjournal.so"),
                  read_library(dir, "libbadge.so"),
                  read_library(dir, "libink.so"),
-                 read_library(dir, "libextra.so")};
+                 read_library(dir, "libextra.so"),
+                 false};
 }
 
 static void clear_kit(kit *k) {
@@ -98,7 +100,8 @@ static void group(yyjson_mut_doc *d,
                   const library *badge,
                   const library *ink,
                   format_zip_entry_t *entries,
-                  char paths[3][256]) {
+                  char paths[3][256],
+                  bool second_export) {
     const char *profile =
 #    if defined(__aarch64__)
         "linux-aarch64-gnu";
@@ -108,7 +111,10 @@ static void group(yyjson_mut_doc *d,
     yyjson_mut_val *g = yyjson_mut_obj_add_obj(d, extensions, name);
     assert(g && yyjson_mut_obj_add_str(d, g, "abi", "goat.extension.v1"));
     yyjson_mut_val *functions = yyjson_mut_obj_add_obj(d, g, "functions");
-    assert(functions && yyjson_mut_obj_add_str(d, functions, name, "journal_next"));
+    assert(functions);
+    if (second_export)
+        assert(yyjson_mut_obj_add_str(d, functions, "aaa", "journal_absent"));
+    assert(yyjson_mut_obj_add_str(d, functions, name, "journal_next"));
     yyjson_mut_val *variants = yyjson_mut_obj_add_obj(d, g, "variants");
     yyjson_mut_val *variant = yyjson_mut_obj_add_obj(d, variants, profile);
     yyjson_mut_val *target = goat_module_extension_target(d, profile);
@@ -151,7 +157,15 @@ static goat_module_container *container(const char *module,
     yyjson_mut_val *extensions = yyjson_mut_obj_get(root, "extensions");
     format_zip_entry_t entries[8];
     char paths[2][3][256];
-    group(d, extensions, "journal", &a->primary, &a->badge, &a->ink, entries + 2, paths[0]);
+    group(d,
+          extensions,
+          "journal",
+          &a->primary,
+          &a->badge,
+          &a->ink,
+          entries + 2,
+          paths[0],
+          a->second_export);
     if (second)
         group(d,
               extensions,
@@ -160,7 +174,8 @@ static goat_module_container *container(const char *module,
               &second->badge,
               &second->ink,
               entries + 5,
-              paths[1]);
+              paths[1],
+              second->second_export);
     char hash[65];
     // The legacy oracle normalizes v1 metadata only. Construct the documented
     // v2 common projection independently and hash the exact length framing.
@@ -231,10 +246,12 @@ typedef struct {
     goat_extension_instance *instance;
 } opened;
 
+static const goat_extension_api_v1 api;
+
 static goat_linux_namespace *namespace(const goat_module_container *module) {
     goat_linux_namespace *ns;
     char *error = NULL;
-    assert(goat_linux_namespace_create(module, &ns, &error) && ns && !error);
+    assert(goat_linux_namespace_create_checked(module, &api, &ns, &error) && ns && !error);
     return ns;
 }
 
@@ -340,9 +357,13 @@ static uint32_t invoke_impl(opened *o,
     assert(address == dlsym(library, "journal_next"));
     assert(!goat_linux_namespace_contains(h, address, 1, false));
     assert(!goat_linux_namespace_contains(h, counter, sizeof(*counter), true));
-    goat_extension_entry_v1 fn;
+    const goat_extension_checked_contract *contract = goat_linux_namespace_contract(h);
+    assert(contract && contract->count == 1 && contract->declared_size >= sizeof(*descriptor));
+    assert(contract->descriptor.state.size == descriptor->state.size);
+    goat_extension_entry_v1 fn = goat_extension_contract_entry(contract, contract->entries[0].key);
+    assert(fn && !goat_extension_contract_entry(contract, "unknown_key"));
     assert(sizeof(fn) == sizeof(address));
-    memcpy(&fn, &address, sizeof(fn));
+    assert(!memcmp(&fn, &address, sizeof(fn)));
     goat_extension_call_v1 call = {.nested = {inner, innermost},
                                    .entered = entered,
                                    .resume = resume};
@@ -637,6 +658,158 @@ static void actual_libm(goat_module_container *m, const char *parent) {
     destroy(&ns);
 }
 
+typedef struct {
+    goat_extension_image_receiver actual;
+    pthread_mutex_t mutex;
+    pthread_cond_t changed;
+    bool entered, waited, release;
+} failed_race;
+
+static goat_extension_open_result pause_open(void *opaque, const goat_extension_lease *lease) {
+    failed_race *r = opaque;
+    assert(!pthread_mutex_lock(&r->mutex));
+    r->entered = true;
+    assert(!pthread_cond_broadcast(&r->changed));
+    while (!r->release)
+        assert(!pthread_cond_wait(&r->changed, &r->mutex));
+    assert(!pthread_mutex_unlock(&r->mutex));
+    return r->actual.open(r->actual.context, lease);
+}
+
+static bool race_close(void *opaque, void *handle, char **error) {
+    failed_race *r = opaque;
+    return r->actual.close(r->actual.context, handle, error);
+}
+
+static void observe_wait(void *opaque) {
+    failed_race *r = opaque;
+    assert(!pthread_mutex_lock(&r->mutex));
+    r->waited = true;
+    assert(!pthread_cond_broadcast(&r->changed));
+    assert(!pthread_mutex_unlock(&r->mutex));
+}
+
+typedef struct {
+    goat_extension_instance *instance;
+    goat_extension_image_error error;
+} rejected_call;
+
+static void *rejected(void *opaque) {
+    rejected_call *c = opaque;
+    goat_extension_code_use *pin = NULL;
+    assert(goat_extension_instance_begin_call(c->instance, true, &pin, &c->error)
+               == GOAT_IMAGE_OPEN_FAILED
+           && !pin && c->error.open_diagnostic);
+    return NULL;
+}
+
+static void assert_cached(goat_extension_image *img,
+                          goat_extension_instance *instance,
+                          const char *reason,
+                          bool concurrent,
+                          failed_race *race) {
+    rejected_call first = {.instance = instance}, second = {.instance = instance};
+    if (concurrent) {
+        pthread_t a, b;
+        assert(!pthread_create(&a, NULL, rejected, &first));
+        assert(!pthread_mutex_lock(&race->mutex));
+        while (!race->entered)
+            assert(!pthread_cond_wait(&race->changed, &race->mutex));
+        assert(!pthread_mutex_unlock(&race->mutex));
+        assert(!pthread_create(&b, NULL, rejected, &second));
+        assert(!pthread_mutex_lock(&race->mutex));
+        while (!race->waited)
+            assert(!pthread_cond_wait(&race->changed, &race->mutex));
+        race->release = true;
+        assert(!pthread_cond_broadcast(&race->changed));
+        assert(!pthread_mutex_unlock(&race->mutex));
+        assert(!pthread_join(a, NULL) && !pthread_join(b, NULL));
+    } else {
+        rejected(&first);
+        rejected(&second);
+    }
+    assert(strstr(first.error.open_diagnostic, reason));
+    assert(!strcmp(first.error.open_diagnostic, second.error.open_diagnostic));
+    goat_extension_image_statistics stats;
+    assert(goat_extension_image_read_statistics(img, &stats) && stats.phase == GOAT_IMAGE_FAILED
+           && stats.open_attempts == 1 && !stats.active_pins);
+    goat_extension_image_clear_error(&first.error);
+    goat_extension_image_clear_error(&second.error);
+}
+
+static void malformed(const kit *valid,
+                      const char *work,
+                      const char *parent,
+                      const char *bc,
+                      const char *schema) {
+    const char *reasons[] = {"byte extent",
+                             "ABI differs",
+                             "revision 2 differs from metadata 1",
+                             "byte prefix",
+                             "state size/alignment",
+                             "declared own executable export",
+                             "libmissing.so"};
+    for (unsigned mode = 1; mode <= 7; ++mode) {
+        char name[32];
+        snprintf(name, sizeof(name), "bad-%u", mode);
+        char *dir = join_fs_path(work, name, NULL);
+        kit broken = *valid;
+        broken.second_export = mode == 6;
+        if (mode == 7)
+            broken.badge = read_library(dir, "libbadge.so");
+        else
+            broken.primary = read_library(dir, "libjournal.so");
+        FREE(dir);
+        goat_module_container *module = container("broken", &broken, valid, bc, schema);
+        if (mode == 7)
+            FREE(broken.badge.data);
+        else
+            FREE(broken.primary.data);
+        goat_linux_namespace *ns = namespace(module);
+        failed_race race = {.actual = goat_linux_namespace_receiver(ns)};
+        assert(!pthread_mutex_init(&race.mutex, NULL) && !pthread_cond_init(&race.changed, NULL));
+        goat_native_environment h = host();
+        goat_extension_abi_support supported = {1, 1};
+        goat_extension_bundle *bundle = NULL;
+        assert(goat_extension_bundle_create(module,
+                                            "journal",
+                                            &h,
+                                            &supported,
+                                            1,
+                                            parent,
+                                            &bundle,
+                                            NULL)
+               == GOAT_BUNDLE_OK);
+        goat_extension_image_receiver receiver =
+            mode == 3 ? (goat_extension_image_receiver){pause_open, race_close, observe_wait, &race}
+                      : race.actual;
+        opened o = {0};
+        assert(goat_extension_image_create(&bundle, &receiver, &o.image) == GOAT_IMAGE_OK);
+        assert(goat_extension_instance_create(o.image, &o.instance) == GOAT_IMAGE_OK);
+        assert_cached(o.image, o.instance, reasons[mode - 1], mode == 3, &race);
+        retire(&o, false);
+        // Refusal was local to the failed group; a valid group in that
+        // delivery still acquires and invokes its independent contract.
+        opened extra = image(ns, module, "extra", parent);
+        assert(next(&extra) == 1111);
+        retire(&extra, false);
+        destroy(&ns);
+        assert(!pthread_cond_destroy(&race.changed) && !pthread_mutex_destroy(&race.mutex));
+        goat_module_container_free(module);
+    }
+    // Host table mismatch, rather than producer mismatch, is also cached.
+    goat_module_container *m = container("host-api", valid, NULL, bc, schema);
+    goat_extension_api_v1 bad_api = api;
+    bad_api.state = NULL;
+    goat_linux_namespace *ns = NULL;
+    assert(goat_linux_namespace_create_checked(m, &bad_api, &ns, NULL));
+    opened o = image(ns, m, "journal", parent);
+    assert_cached(o.image, o.instance, "required host service slot is NULL", false, NULL);
+    retire(&o, false);
+    destroy(&ns);
+    goat_module_container_free(m);
+}
+
 static void capacity(const kit *a, const char *parent, const char *bc, const char *schema) {
     enum {
         LIMIT = 64
@@ -686,7 +859,7 @@ static void capacity(const kit *a, const char *parent, const char *bc, const cha
 
 int main(int argc, char **argv) {
 #if defined(__linux__) && defined(__GLIBC__)
-    assert(argc == 7);
+    assert(argc == 8);
     kit a = read_kit(argv[1]), b = read_kit(argv[2]), system = read_kit(argv[3]);
     goat_module_container *A = container("alpha", &a, NULL, argv[5], argv[6]);
     goat_module_container *B = container("beta", &b, NULL, argv[5], argv[6]);
@@ -706,6 +879,7 @@ int main(int argc, char **argv) {
     concurrent(A, B, argv[4]);
     concurrent_shared(both, argv[4]);
     close_while_active(A, B, argv[4]);
+    malformed(&a, argv[7], argv[4], argv[5], argv[6]);
     capacity(&a, argv[4], argv[5], argv[6]);
     goat_module_container_free(A);
     goat_module_container_free(B);

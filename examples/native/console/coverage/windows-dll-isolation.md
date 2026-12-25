@@ -33,3 +33,5 @@
   публичная интеграция VM остаётся отдельной задачей.
 
 - #1277 [qualified mapped exports](../../../../docs/native-extension-exports.md) / [проверенные экспорты](../../../../docs/native-extension-exports.ru.md): own symbol checks, no invocation; Linux actual and Windows hosted tests.
+
+- #1278 [descriptor contract](../../../../docs/native-extension-contract.md) / [контракт дескриптора](../../../../docs/native-extension-contract.ru.md): checked group readiness and permanent refusal; VM native/callable remains separate.

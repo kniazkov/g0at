@@ -10,6 +10,7 @@
 #include "lib/process/child_process.h"
 #include "lib/threads/os_thread.h"
 #include "module_extension_bundle.h"
+#include "module_extension_contract.h"
 #include "test/support/format_binary.h"
 #include "test/support/format_zip.h"
 
@@ -373,6 +374,170 @@ void test_extension_image_lifetime(const goat_module_container *a,
                                    const void *sdk,
                                    size_t size);
 
+/* Controlled reader simulates a mapped descriptor's exact readable extent
+ * without invoking any service, entry or lifecycle callback. */
+typedef struct {
+    goat_extension_descriptor_v1_t descriptor;
+    uint64_t tail[2];
+    size_t extent;
+    bool missing_descriptor, missing_entry, foreign_callback;
+} contract_fixture;
+
+static uint32_t GOAT_MODULE_CALL forbidden_argc(goat_extension_call_v1 *call) {
+    (void)call;
+    abort();
+}
+
+static void *GOAT_MODULE_CALL forbidden_state(goat_extension_call_v1 *call) {
+    (void)call;
+    abort();
+}
+
+static goat_extension_status_v1 GOAT_MODULE_CALL forbidden_entry(const goat_extension_api_v1 *api,
+                                                                 goat_extension_call_v1 *call) {
+    (void)api;
+    (void)call;
+    abort();
+}
+
+static goat_extension_status_v1 GOAT_MODULE_CALL forbidden_init(void *state) {
+    (void)state;
+    abort();
+}
+
+static void GOAT_MODULE_CALL forbidden_dispose(void *state) {
+    (void)state;
+    abort();
+}
+
+static bool contract_lookup(const void *ctx,
+                            const char *name,
+                            bool function,
+                            const void **out,
+                            size_t *extent) {
+    const contract_fixture *f = ctx;
+    *out = NULL;
+    *extent = 0;
+    if (!function && !f->missing_descriptor && !strcmp(name, "goat_extension_descriptor_v1")) {
+        *out = &f->descriptor;
+        *extent = f->extent;
+        return true;
+    }
+    if (function && !f->missing_entry && !strcmp(name, "goat_journal_line_v1")) {
+        goat_extension_entry_v1 entry = forbidden_entry;
+        assert(sizeof(entry) == sizeof(*out));
+        memcpy(out, &entry, sizeof(entry));
+        *extent = 1;
+        return true;
+    }
+    return false;
+}
+
+static bool contract_contains(const void *ctx, const void *address, size_t size, bool function) {
+    const contract_fixture *f = ctx;
+    if (!function)
+        return address == &f->descriptor && size <= f->extent;
+    if (f->foreign_callback || size != 1)
+        return false;
+    goat_extension_init_v1 init = forbidden_init;
+    goat_extension_dispose_v1 dispose = forbidden_dispose;
+    const void *a, *b;
+    assert(sizeof(a) == sizeof(init) && sizeof(b) == sizeof(dispose));
+    memcpy(&a, &init, sizeof(a));
+    memcpy(&b, &dispose, sizeof(b));
+    return address == a || address == b;
+}
+
+static void contract_vectors(const goat_extension_lease *lease) {
+    const contract_fixture valid = {
+        .descriptor = {.struct_size = sizeof(goat_extension_descriptor_v1_t),
+                       .abi_version = 1,
+                       .min_api_revision = 1,
+                       .min_api_size = GOAT_EXTENSION_API_V1_REV1_SIZE,
+                       .state = {32, 16},
+                       .init = forbidden_init,
+                       .dispose = forbidden_dispose},
+        .extent = sizeof(goat_extension_descriptor_v1_t)};
+    const goat_extension_api_v1 supported = {sizeof(goat_extension_api_v1),
+                                             1,
+                                             forbidden_argc,
+                                             forbidden_state};
+    contract_fixture f = valid;
+    goat_extension_api_v1 api = supported;
+    goat_extension_contract_reader reader = {contract_lookup, contract_contains, &f};
+    goat_extension_checked_contract checked = {0};
+    char *diagnostic = NULL;
+#define GOOD()                                                                                     \
+    do {                                                                                           \
+        assert(goat_extension_contract_check(lease, &api, &reader, &checked, &diagnostic)          \
+               && !diagnostic);                                                                    \
+        assert(checked.count == 1                                                                  \
+               && goat_extension_contract_entry(&checked, "line") == forbidden_entry               \
+               && !goat_extension_contract_entry(&checked, "foreign"));                            \
+        goat_extension_contract_clear(&checked);                                                   \
+    } while (0)
+#define BAD(reason)                                                                                \
+    do {                                                                                           \
+        assert(!goat_extension_contract_check(lease, &api, &reader, &checked, &diagnostic));       \
+        assert(diagnostic &&strstr(diagnostic, reason) && !checked.entries && !checked.count       \
+               && !checked.descriptor.struct_size);                                                \
+        FREE(diagnostic);                                                                          \
+        diagnostic = NULL;                                                                         \
+        f = valid;                                                                                 \
+        api = supported;                                                                           \
+    } while (0)
+    GOOD();
+    f.descriptor.struct_size = (uint32_t)offsetof(goat_extension_descriptor_v1_t, state);
+    GOOD();
+    f = valid; // historical shorter descriptor
+    f.descriptor.struct_size = sizeof(f.descriptor) + sizeof(f.tail);
+    f.extent = f.descriptor.struct_size;
+    GOOD();
+    f = valid; // unknown appended optional data not interpreted
+    f.missing_descriptor = true;
+    BAD("missing or unreadable");
+    f.extent = 3;
+    BAD("missing or unreadable");
+    f.descriptor.struct_size = 4;
+    BAD("byte extent");
+    f.descriptor.struct_size = UINT32_MAX;
+    BAD("byte extent");
+    f.descriptor.struct_size = offsetof(goat_extension_descriptor_v1_t, state) + 1;
+    BAD("partial optional");
+    f.descriptor.struct_size = offsetof(goat_extension_descriptor_v1_t, init) + 1;
+    BAD("partial optional");
+    f.descriptor.struct_size = offsetof(goat_extension_descriptor_v1_t, dispose) + 1;
+    BAD("partial optional");
+    f.descriptor.abi_version = 2;
+    BAD("ABI differs");
+    f.descriptor.min_api_revision = 2;
+    BAD("revision 2 differs from metadata 1");
+    api.api_revision = 0;
+    BAD("revision is unavailable");
+    f.descriptor.min_api_size = 4;
+    BAD("byte prefix");
+    f.descriptor.min_api_size = UINT32_MAX;
+    BAD("byte prefix");
+    api.struct_size = GOAT_EXTENSION_API_V1_REV1_SIZE - 1;
+    BAD("byte prefix");
+    api.argc = NULL;
+    BAD("service slot");
+    api.state = NULL;
+    BAD("service slot");
+    f.descriptor.state.alignment = 0;
+    BAD("state size/alignment");
+    f.descriptor.state.alignment = 3;
+    BAD("state size/alignment");
+    f.descriptor.state.size = 31;
+    BAD("state size/alignment");
+    f.foreign_callback = true;
+    BAD("lifecycle callback");
+    f.missing_entry = true;
+    BAD("declared own executable export");
+#undef GOOD
+#undef BAD
+}
+
 int main(int argc, char **argv) {
     assert(argc == 4 || (argc == 5 && !strcmp(argv[4], "image-lifetime")));
     char *prefix =
@@ -434,6 +599,7 @@ int main(int argc, char **argv) {
                == GOAT_BUNDLE_DENIED
            && !lease && !files(parent));
     lease = acquire(one);
+    contract_vectors(lease);
     receiver(lease, sdk, sdk_size, "badge-A", "ink-A");
     goat_extension_lease *same = acquire(one), *other = acquire(two);
     assert(!strcmp(goat_extension_lease_directory(lease), goat_extension_lease_directory(same)));

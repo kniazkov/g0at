@@ -3,6 +3,7 @@
  * @brief Internal module-owned glibc namespace receiver.
  */
 #pragma once
+#include "module_extension_contract.h"
 #include "module_extension_image.h"
 
 typedef struct goat_linux_namespace goat_linux_namespace;
@@ -48,3 +49,14 @@ bool goat_linux_namespace_contains(const void *handle,
                                    const void *address,
                                    size_t size,
                                    bool function);
+
+/** Create a receiver which validates the full v1 contract before reporting
+ * readiness. Copies the actual caller-owned complete host table. Raw create
+ * remains the platform research path, never an extension call authorization.
+ */
+bool goat_linux_namespace_create_checked(const goat_module_container *container,
+                                         const goat_extension_api_v1 *api,
+                                         goat_linux_namespace **out,
+                                         char **diagnostic);
+/** Borrow the validated snapshot only from a live pin on a checked group. */
+const goat_extension_checked_contract *goat_linux_namespace_contract(const void *handle);
