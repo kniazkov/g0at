@@ -26,6 +26,7 @@ static const struct {
              {"native_abi.h", native_abi_data, sizeof(native_abi_data)},
              {"native_runtime.h", native_runtime_data, sizeof(native_runtime_data)},
              {"native_strings.h", native_strings_data, sizeof(native_strings_data)},
+             {"native_shared.h", native_shared_data, sizeof(native_shared_data)},
              {"native_types.h", native_types_data, sizeof(native_types_data)},
              {"module_abi.h", module_abi_data, sizeof(module_abi_data)},
              {GOAT_NATIVE_ARCHIVE_NAME, native_archive_data, sizeof(native_archive_data)}};
@@ -105,6 +106,7 @@ bool write_native_runtime_sources(const char *source_path) {
     } sources[] = {
         {"runtime_strings.c", runtime_strings_data, sizeof(runtime_strings_data)},
         {"runtime_str.c", runtime_str_data, sizeof(runtime_str_data)},
+        {"runtime_shared.c", runtime_shared_data, sizeof(runtime_shared_data)},
         {"runtime_number_format.c", runtime_number_format_data, sizeof(runtime_number_format_data)},
         {"runtime_unicode.c", runtime_unicode_data, sizeof(runtime_unicode_data)},
         {"number_format.h", number_format_header_data, sizeof(number_format_header_data)},

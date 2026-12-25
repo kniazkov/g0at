@@ -235,9 +235,11 @@ native_compile_result_t compile_native_library_in_context(native_build_context_t
             count++;
     const char *runtime_names[] = {"runtime_strings.c",
                                    "runtime_str.c",
+                                   "runtime_shared.c",
                                    "runtime_number_format.c",
                                    "runtime_unicode.c"};
-    const char **arguments = ALLOC((count + 12) * sizeof(*arguments));
+    const size_t runtime_count = sizeof(runtime_names) / sizeof(*runtime_names);
+    const char **arguments = ALLOC((count + runtime_count + 8) * sizeof(*arguments));
     size_t index = 0;
     arguments[index++] = compiler;
     for (size_t i = 0; i < count; i++)
@@ -257,7 +259,7 @@ native_compile_result_t compile_native_library_in_context(native_build_context_t
     if (bundled)
         arguments[index++] = GOAT_NATIVE_ARCHIVE_NAME;
     if (source_runtime)
-        for (size_t i = 0; i < 4; i++)
+        for (size_t i = 0; i < runtime_count; i++)
             arguments[index++] = runtime_names[i];
     arguments[index++] = "-lm";
     arguments[index] = NULL;

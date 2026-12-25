@@ -13,7 +13,7 @@ set(native_headers_dir "${package_root}/include/goat")
 install(TARGETS goat goat-inspect goat-merge RUNTIME DESTINATION bin CONFIGURATIONS Release)
 install(TARGETS goat_native ARCHIVE DESTINATION lib CONFIGURATIONS Release)
 install(FILES "${native_headers_dir}/unicode.h" "${native_headers_dir}/native_abi.h" "${native_headers_dir}/native_runtime.h"
-  "${native_headers_dir}/native_types.h" "${native_headers_dir}/native_strings.h" "${native_headers_dir}/native_services.def"
+  "${native_headers_dir}/native_types.h" "${native_headers_dir}/native_strings.h" "${native_headers_dir}/native_shared.h" "${native_headers_dir}/native_services.def"
   DESTINATION include/goat CONFIGURATIONS Release)
 # Extension authors need only the installed headers; no VM or link library.
 install(FILES "${native_headers_dir}/extension.h" "${native_headers_dir}/module_abi.h"

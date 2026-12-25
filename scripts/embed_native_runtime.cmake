@@ -11,6 +11,7 @@ foreach(name
   native_services
   native_runtime
   native_strings
+  native_shared
   native_types
   module_abi
   native_archive
@@ -44,6 +45,7 @@ endforeach()
 foreach(pair
   "runtime_strings;src/native/strings.c"
   "runtime_str;src/native/str.c"
+  "runtime_shared;src/native/shared.c"
   "runtime_number_format;lib/numbers/number_format.c"
   "runtime_unicode;lib/strings/unicode.c"
   "number_format_header;lib/numbers/number_format.h"

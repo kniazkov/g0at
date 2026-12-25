@@ -489,9 +489,10 @@ static bool has(command_line_t *line, const char *word) {
 static void embedded_runtime(scenario_run_t *r, command_line_t *line) {
     const char *names[] = {"runtime_strings.c",
                            "runtime_str.c",
+                           "runtime_shared.c",
                            "runtime_number_format.c",
                            "runtime_unicode.c"};
-    for (size_t i = 0; i < 4; i++)
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
         REQUIRE(has(line, names[i]));
 }
 

@@ -24,6 +24,7 @@ if grep -Eq 'static inline|typedef struct|ABI declarations begin' "$output_dir/m
 
 diff -b --strip-trailing-cr "$repo_root/include/goat/native_types.h" "$output_dir/native_types.h"
 diff -b --strip-trailing-cr "$repo_root/include/goat/native_strings.h" "$output_dir/native_strings.h"
+diff -b --strip-trailing-cr "$repo_root/include/goat/native_shared.h" "$output_dir/native_shared.h"
 ok
 current='separately compiled host calls numeric adapters'
 compile -c "$output_dir/module.c" -o "$output_dir/module.o"
@@ -102,6 +103,16 @@ grep -q 'native_services.c' "$output_dir/accounting.log"
 compile -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" "$repo_root/test/src/functional/native_allocator/driver.c" "${thread_flags[@]}" -o "$output_dir/allocator-release.exe"
 "$output_dir/allocator-release.exe"
 
+ok
+current='shared header and final release use original allocation through libgoat_native'
+shared_driver="$repo_root/test/src/functional/native_shared/driver.c"
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" "$shared_driver" \
+    "$output_dir/libgoat_native.a" "${thread_flags[@]}" -o "$output_dir/shared-archive.exe"
+"$output_dir/shared-archive.exe"
+# Compile the exact implementation with the gate's sanitizer/target flags as well.
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" "$shared_driver" \
+    "$repo_root/src/native/shared.c" "${thread_flags[@]}" -o "$output_dir/shared-source.exe"
+"$output_dir/shared-source.exe"
 ok
 current='nested calls share memory through success and stack-limit recovery'
 sed 's/(void)g_context;/goat_native_allocate(g_context, 17);/' "$output_dir/module.c" > "$output_dir/instrumented.c"
@@ -433,6 +444,12 @@ cp "$repo_root/test/data/functional/native_abi/string_ownership.goat" "$ownershi
 diff -b --strip-trailing-cr "$output_dir/string-ownership.vm" "$output_dir/string-ownership.analysis.out"
 "$interpreter" --native off --save-analysis "$output_dir/string-ownership-repeat.analysis" "$ownership" > "$output_dir/string-ownership-repeat.out"
 cmp "$output_dir/string-ownership.analysis" "$output_dir/string-ownership-repeat.analysis"
+# Runtime support alone must not introduce shared headers into existing lowering.
+"$interpreter" --print-c "$ownership" > "$output_dir/string-ownership.c.txt"
+if grep -Eq 'goat_native_shared_|native_shared_t' "$output_dir/string-ownership.c.txt"; then
+    echo 'Shared ownership was adopted before its codegen task' >&2
+    exit 1
+fi
 # Check precise points rather than just observing that each word appears somewhere.
 for fact in \
     'write:s@1.13:borrowed/parameter' 'write:a@1.23:exclusive/allocation' \

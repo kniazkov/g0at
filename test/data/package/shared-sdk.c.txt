@@ -1,0 +1,41 @@
+#include "goat/native_shared.h"
+#include <assert.h>
+#include <stdlib.h>
+static void *original;
+static unsigned released;
+static void *GOAT_NATIVE_CALL allocate(void *state, size_t size) {
+    (void)state;
+    assert(!original);
+    original = malloc(size);
+    assert(original);
+    return original;
+}
+static void GOAT_NATIVE_CALL deallocate(void *state, void *pointer) {
+    (void)state;
+    assert(pointer == original);
+    free(pointer);
+    original = NULL;
+    ++released;
+}
+static void GOAT_NATIVE_CALL deallocate_all(void *state) {
+    (void)state;
+    assert(!original);
+}
+int main(void) {
+    const goat_native_services_v2_t services = {
+        .struct_size = GOAT_NATIVE_MEMORY_SERVICES_SIZE,
+        .allocate = allocate, .deallocate = deallocate, .deallocate_all = deallocate_all
+    };
+    const goat_native_context_v2_t context = {&services, NULL};
+    native_shared_t *owner = NULL;
+    assert(goat_native_shared_allocate(&context, sizeof(int), NULL, &owner) == GOAT_NATIVE_OK);
+    assert(owner == original && owner->references == 1 && owner->size == sizeof(int));
+    int *payload = goat_native_shared_payload(owner);
+    *payload = 42;
+    assert(goat_native_shared_retain(owner) == GOAT_NATIVE_OK);
+    assert(goat_native_shared_release(&context, owner) == GOAT_NATIVE_OK);
+    assert(!released && *payload == 42);
+    assert(goat_native_shared_release(&context, owner) == GOAT_NATIVE_OK);
+    assert(released == 1 && !original);
+    return 0;
+}
