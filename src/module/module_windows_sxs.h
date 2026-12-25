@@ -3,6 +3,7 @@
  * @brief Internal Windows side-by-side receiver and thread-bound activation scopes.
  */
 #pragma once
+#include "module_extension_contract.h"
 #include "module_extension_image.h"
 
 typedef struct goat_windows_sxs goat_windows_sxs;
@@ -53,3 +54,12 @@ bool goat_windows_sxs_export(const void *handle,
                              const void **address,
                              size_t *extent);
 bool goat_windows_sxs_contains(const void *handle, const void *address, size_t size, bool function);
+
+/** Create full descriptor-checked receiver; copies the actual complete v1 host
+ * service table. Raw create is for platform research only, not VM invocation. */
+bool goat_windows_sxs_create_checked(const goat_module_container *container,
+                                     const goat_extension_api_v1 *api,
+                                     goat_windows_sxs **out,
+                                     char **diagnostic);
+/** Borrow the validated snapshot under the exact live pin and scope. */
+const goat_extension_checked_contract *goat_windows_sxs_contract(const void *handle);

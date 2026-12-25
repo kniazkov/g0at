@@ -71,7 +71,8 @@ struct goat_linux_namespace {
     mapped_file *files;
     mapped_system system[3]; /* ld-linux, libc, libm; fixed dependency order */
     size_t groups;
-    bool poisoned;
+    bool poisoned, checked;
+    goat_extension_api_v1 api;
 };
 
 struct group_handle {
@@ -80,6 +81,7 @@ struct group_handle {
     size_t count;
     mapped_file *primary;
     const goat_extension_lease *lease;
+    goat_extension_checked_contract contract;
     bool closing;
 };
 
@@ -436,6 +438,16 @@ static goat_extension_open_result open_group(void *opaque, const goat_extension_
             g->primary = mapped;
     }
     result.ready = g->primary != NULL;
+    if (result.ready && ctx->checked) {
+        goat_extension_contract_reader reader = {goat_linux_namespace_export,
+                                                 goat_linux_namespace_contains,
+                                                 g};
+        result.ready = goat_extension_contract_check(lease,
+                                                     &ctx->api,
+                                                     &reader,
+                                                     &g->contract,
+                                                     &result.diagnostic);
+    }
 done:
     unlock();
     goat_linux_elf_clear_graph(&graph);
@@ -499,6 +511,7 @@ static bool close_group(void *opaque, void *handle, char **diagnostic) {
     }
     lock();
     g->closing = true;
+    goat_extension_contract_clear(&g->contract);
     g->primary = NULL;
     while (g->count) {
         mapped_file *f = g->claims[g->count - 1];
@@ -560,6 +573,31 @@ bool goat_linux_namespace_create(const goat_module_container *container,
     ctx->id = LM_ID_NEWLM;
     *out = ctx;
     return true;
+}
+
+bool goat_linux_namespace_create_checked(const goat_module_container *container,
+                                         const goat_extension_api_v1 *api,
+                                         goat_linux_namespace **out,
+                                         char **diagnostic) {
+    if (!api) {
+        if (out)
+            *out = NULL;
+        if (diagnostic)
+            *diagnostic = message(module_name(container), NULL, "missing actual host API");
+        return false;
+    }
+    if (!goat_linux_namespace_create(container, out, diagnostic))
+        return false;
+    (*out)->checked = true;
+    (*out)->api = *api;
+    return true;
+}
+
+const goat_extension_checked_contract *goat_linux_namespace_contract(const void *handle) {
+    const group_handle *g = handle;
+    return g && !g->closing && g->owner->checked && g->contract.descriptor.struct_size
+               ? &g->contract
+               : NULL;
 }
 
 goat_extension_image_receiver goat_linux_namespace_receiver(goat_linux_namespace *ctx) {
@@ -670,6 +708,19 @@ bool goat_linux_namespace_create(const goat_module_container *container,
                               NULL,
                               "no qualified glibc namespace loader on this platform");
     return false;
+}
+
+bool goat_linux_namespace_create_checked(const goat_module_container *container,
+                                         const goat_extension_api_v1 *api,
+                                         goat_linux_namespace **out,
+                                         char **diagnostic) {
+    (void)api;
+    return goat_linux_namespace_create(container, out, diagnostic);
+}
+
+const goat_extension_checked_contract *goat_linux_namespace_contract(const void *handle) {
+    (void)handle;
+    return NULL;
 }
 
 goat_extension_image_receiver goat_linux_namespace_receiver(goat_linux_namespace *ctx) {

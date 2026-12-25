@@ -62,7 +62,8 @@ struct goat_windows_sxs {
     const goat_module_container *container;
     char *directory, *system_directory;
     fs_info_t identity;
-    bool identity_known, poisoned;
+    bool identity_known, poisoned, checked;
+    goat_extension_api_v1 api;
     HANDLE activation;
     staged_file *files;
     size_t groups;
@@ -83,6 +84,7 @@ struct group_handle {
     size_t count;
     staged_file *primary;
     const goat_extension_lease *lease;
+    goat_extension_checked_contract contract;
     goat_windows_sxs_scope *pending; // failed deactivation remains thread-owned
     bool ready, closing;
 };
@@ -699,6 +701,12 @@ static bool finish_activation(group_handle *g, char **error) {
     return false;
 }
 
+/* The opening thread already owns the exact internal activation, but
+ * GOAT_IMAGE_READY and public pins have not yet been published. These private
+ * callbacks cannot be used through the public scoped receiver interface. */
+static bool opening_lookup(const void *, const char *, bool, const void **, size_t *);
+static bool opening_contains(const void *, const void *, size_t, bool);
+
 static goat_extension_open_result open_group(void *opaque, const goat_extension_lease *lease) {
     goat_windows_sxs *ctx = opaque;
     goat_extension_open_result result = {0};
@@ -807,6 +815,14 @@ static goat_extension_open_result open_group(void *opaque, const goat_extension_
                                    &result.diagnostic);
     if (!ready && g->count)
         ctx->poisoned = true; // foreign partial map must drain before more opens
+    if (ready && g->primary && ctx->checked) {
+        goat_extension_contract_reader reader = {opening_lookup, opening_contains, g};
+        ready = goat_extension_contract_check(lease,
+                                              &ctx->api,
+                                              &reader,
+                                              &g->contract,
+                                              &result.diagnostic);
+    }
     bool left = finish_activation(g, &result.diagnostic);
     g->ready = ready && left && g->primary;
     result.ready = g->ready;
@@ -915,6 +931,7 @@ static bool close_group(void *opaque, void *handle, char **error) {
     AcquireSRWLockExclusive(&loader_lock);
     g->closing = true;
     g->ready = false;
+    goat_extension_contract_clear(&g->contract);
     g->primary = NULL;
     // Prior activation might still be on the opening/closing thread. Never
     // discard a cookie or use another thread to force its deactivation.
@@ -982,6 +999,32 @@ bool goat_windows_sxs_create(const goat_module_container *container,
     ctx->container = container;
     *out = ctx;
     return true;
+}
+
+bool goat_windows_sxs_create_checked(const goat_module_container *container,
+                                     const goat_extension_api_v1 *api,
+                                     goat_windows_sxs **out,
+                                     char **error) {
+    if (!api) {
+        if (out)
+            *out = NULL;
+        if (error)
+            *error = message(container, NULL, "missing actual host API", ERROR_INVALID_PARAMETER);
+        return false;
+    }
+    if (!goat_windows_sxs_create(container, out, error))
+        return false;
+    (*out)->checked = true;
+    (*out)->api = *api;
+    return true;
+}
+
+const goat_extension_checked_contract *goat_windows_sxs_contract(const void *handle) {
+    const group_handle *g = handle;
+    return goat_windows_sxs_primary(handle) && g->owner->checked
+                   && g->contract.descriptor.struct_size
+               ? &g->contract
+               : NULL;
 }
 
 goat_extension_image_receiver goat_windows_sxs_receiver(goat_windows_sxs *ctx) {
@@ -1061,19 +1104,18 @@ bool goat_windows_sxs_contains(const void *handle,
     return primary && size && export_extent(primary, address, function) >= size;
 }
 
-bool goat_windows_sxs_export(const void *handle,
-                             const char *name,
-                             bool function,
-                             const void **address,
-                             size_t *extent) {
+static bool export_from(const group_handle *g,
+                        HMODULE primary,
+                        const char *name,
+                        bool function,
+                        const void **address,
+                        size_t *extent) {
     if (address)
         *address = NULL;
     if (extent)
         *extent = 0;
-    HMODULE primary = goat_windows_sxs_primary(handle);
     if (!primary || !name || !*name || !address || !extent)
         return false;
-    const group_handle *g = handle;
     goat_mapped_export declared;
     if (!goat_windows_pe_export(g->lease, name, function, &declared)
         || declared.offset > UINTPTR_MAX - (uintptr_t)primary)
@@ -1090,6 +1132,35 @@ bool goat_windows_sxs_export(const void *handle,
     *address = p;
     *extent = n;
     return true;
+}
+
+bool goat_windows_sxs_export(const void *handle,
+                             const char *name,
+                             bool function,
+                             const void **address,
+                             size_t *extent) {
+    return export_from(handle, goat_windows_sxs_primary(handle), name, function, address, extent);
+}
+
+static HMODULE opening_primary(const group_handle *g) {
+    return g && !g->closing && g->primary && g->pending && active_scope == g->pending
+                   && !g->pending->pin && g->pending->owner == g->owner
+                   && g->pending->thread == GetCurrentThreadId()
+               ? g->primary->handle
+               : NULL;
+}
+
+static bool opening_lookup(const void *handle,
+                           const char *name,
+                           bool function,
+                           const void **address,
+                           size_t *extent) {
+    return export_from(handle, opening_primary(handle), name, function, address, extent);
+}
+
+static bool opening_contains(const void *handle, const void *address, size_t size, bool function) {
+    HMODULE primary = opening_primary(handle);
+    return primary && size && export_extent(primary, address, function) >= size;
 }
 
 bool goat_windows_sxs_destroy(goat_windows_sxs **context, char **error) {
@@ -1121,6 +1192,19 @@ bool goat_windows_sxs_create(const goat_module_container *container,
     if (error)
         *error = message(container, NULL, "no qualified Windows SxS loader on this platform", 0);
     return false;
+}
+
+bool goat_windows_sxs_create_checked(const goat_module_container *container,
+                                     const goat_extension_api_v1 *api,
+                                     goat_windows_sxs **out,
+                                     char **error) {
+    (void)api;
+    return goat_windows_sxs_create(container, out, error);
+}
+
+const goat_extension_checked_contract *goat_windows_sxs_contract(const void *handle) {
+    (void)handle;
+    return NULL;
 }
 
 goat_extension_image_receiver goat_windows_sxs_receiver(goat_windows_sxs *ctx) {
