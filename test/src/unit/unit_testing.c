@@ -9,6 +9,7 @@
 #include "lib/process/cleanup_service.h"
 #include "lib/strings/string_ext.h"
 #include "unit/test_c_emission.h"
+#include "unit/test_c_owned_payload.h"
 #include "unit/test_file_system.h"
 #include "unit/test_function_proof.h"
 #include "unit/test_list.h"
@@ -120,6 +121,8 @@ int main(int argc, char **argv) {
         return test_cold_module_first_call(argv[2], argv[3]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 5 && !strcmp(argv[1], "--native-call-tests"))
         return test_native_calls(argv[2], argv[3], argv[4]) ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (argc == 3 && !strcmp(argv[1], "--emit-owned-payload-tests"))
+        return write_c_owned_payload_tests(argv[2]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 3 && !strcmp(argv[1], "--emit-c-tests"))
         return write_c_emission_tests(argv[2]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 3 && !strcmp(argv[1], "--stack-underflow-case")) {

@@ -169,3 +169,82 @@ the contract. Slices refer to their original owner without changing its size.
 The outer owner still bulk-clears outstanding context allocations. Generated
 destructors, slicing, local release and cycle eligibility are subsequent work:
 this change does not create shared headers in generated C.
+
+## Генерация разрушения по доказанной раскладке / Emitting destruction from a proved layout
+
+Компилятор имеет отдельный генератор `c_generate_owned_payload` для уже
+известной изменяемой C-структуры. Вход — доказанная полная раскладка её
+полей и явный выбор единоличного или совместного владения корнем. Это не
+вывод владения из типа Goat. Имена структуры, членов и префикса функций
+задаёт backend, неизвестное владение, повтор поля, циклическое описание
+вложенной структуры или превышение ограничений отклоняются до выдачи C.
+Поля, владеющие единоличной памятью, должны действительно быть единственным
+владельцем, а совместные поля — иметь свою владеющую ссылку. Заимствованные
+и простые поля не уничтожаются.
+
+Для разделяемого корня генерируется `allocate` через
+`goat_native_shared_allocate` и `release` через общий счётчик. При
+отсутствии вложенных владеющих полей указатель destroy равен NULL. Для
+доказанно единоличной структуры allocate запрашивает ровно sizeof структуры
+без заголовка; её release освобождает вложенное содержимое и исходный адрес.
+Обе аллокации инициализируют полезную область нулевым агрегатом, публикуя
+результаты лишь при успехе. C-проверка выравнивания отвергает структуры с
+повышенным выравниванием, не гарантированным аллокатором. Выходные ячейки принадлежат вызывающему коду
+и не перекрываются. Допустимый сгенерированный callback `destroy` не
+освобождает содержащий блок, не вызывает VM, не делает общую очистку.
+
+Владеющие поля освобождаются в обратном порядке описания. Общий указатель
+снимает одну ссылку. У строкового среза освобождается только owner, не
+внутренний data. Для nullable строк проверяется has_value, отсутствующее
+значение не читается. Вложенная структура по значению очищается на месте,
+а вложенная доказанно единоличная структура после очистки освобождается
+по своему исходному указателю. Состояние после частичной инициализации
+должно оставаться корректным: неинициализированные владеющие поля
+сохраняют нули до записи фактического владения.
+
+Этот генератор проверяется компиляцией действительно сгенерированного C
+и исполнением с реальными сервисами интерпретатора: два владельца
+разделяют дочерний блок (в том числе с собственным сгенерированным destroy),
+срез удерживает прежний owner, неактивное nullable
+поле не читается, последний освобождает исходные блоки ровно один раз.
+Обычные функции Goat пока не получают новую нативную раскладку массивов,
+объектов или окружений: потребители генератора относятся к последующим
+задачам по окружениям (#913–927) и переносу графов (#935 и далее).
+Допуск циклов по-прежнему относится к #877. ABI, GC и существующий
+генератор обычных функций не меняются.
+
+---
+
+The compiler exposes a reusable `c_generate_owned_payload` emitter for an
+already declared mutable C payload. Its inputs are a complete, proven member
+layout and an explicit shared/exclusive root choice, not an inference from a
+Goat type. Backend-owned identifiers are validated; unknown ownership,
+duplicate fields, recursive inline descriptions and oversized plans fail
+transactionally without partial output. Each exclusive field must truly own
+its unique allocation, and each shared field must have acquired its own
+reference. Borrowed and plain fields are not destroyed.
+
+A shared root uses the common shared allocation/release operations. A plain
+payload has no destroy callback. A proven exclusive root instead allocates
+exactly sizeof its struct, with no header, and releases its members and
+original address directly. Both allocation helpers zero-initialize the
+aggregate and publish distinct caller-owned output cells only after success.
+A C static assertion rejects payloads requiring alignment beyond the allocator contract.
+The generated destroy callback never frees its containing block, enters the
+VM or bulk-clears a context.
+
+Owned fields are destroyed in reverse declaration order. A shared block drops
+one reference; a string view releases its original owner, never an interior
+data pointer. A nullable string's inactive payload is never read. Embedded
+layouts are destroyed in place; an exclusive nested payload releases its
+owned members before its original pointer is deallocated. Partial construction
+must leave uninitialized owning fields zero until ownership is established.
+
+Tests compile the actual emitted C and execute it through real interpreter
+memory services, including two owners of one child with its own generated
+destructor, offset views, inactive
+nullable storage, exact last-release behavior and headerless exclusive
+allocation. Ordinary Goat composite or closure lowering is not yet enabled
+by this emitter. Its future consumers belong to the closure/environment work
+(#913–927) and external result graph work (#935 onward). Cycle eligibility
+remains #877. Existing ABI, GC, and ordinary generated code are unchanged.
