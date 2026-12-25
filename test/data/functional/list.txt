@@ -687,3 +687,6 @@ function_targets
 call_targets
 closure_instances
 closure_counter
+
+# Public cold creation; no program runs during create.
+process_create

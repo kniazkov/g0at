@@ -292,6 +292,17 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     REQUIRE(strstr(help.out, "goat-inspect"));
 #define RUN(ENV, ...) command(r, goat, ARGS("--lang", "en", __VA_ARGS__), work, ENV, 90)
     RUN(isolated, "--native", "off", join(r, package, "examples/hello_world.goat"));
+    const char *cold_source = join(r, work, "cold.goat");
+    const char *cold_binary = join(r, work, "cold.gbin");
+    const char cold_program[] =
+        "const f=func(x){println(\"MUST NOT RUN\");return x;};"
+        "const a=Process.create(f,42);const b=Process.create(\"not-there.goat\");"
+        "println(a.instanceOf(Process));println(b==Process.current());";
+    language_write(r, cold_source, cold_program, sizeof(cold_program) - 1);
+    output(r, RUN(isolated, "--native", "off", cold_source), "true\nfalse");
+    output(r, RUN(isolated, "--compile", "--native", "off", cold_source), "");
+    language_remove(r, cold_source);
+    output(r, RUN(isolated, "--run", "--native", "off", cold_binary), "true\nfalse");
     const char *rep = join(r, work, "identity.report");
     const char *examples[] = {"native_string_identity.goat",
                               "native_string_concat.goat",

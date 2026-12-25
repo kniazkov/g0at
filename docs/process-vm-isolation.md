@@ -823,3 +823,76 @@ native-политикой и валидация графа модулей, а н
 могут случиться до того, как хост увидит асинхронный запуск. Межпроцессное
 перенаправление стримов, публичные create/start и маршрутизация исключений
 и трасс исполнения остаются отдельными пунктами чек-листа.
+
+## Public cold Process.create (#1032)
+
+Only the actual per-VM Process prototype is a valid receiver of the builtin
+`create`. Detached calls and calls on current/created/derived receivers yield
+`INVALID_OPERATION`. A missing or invalid entry, empty filename, embedded NUL,
+unproven actual function or prohibited argument edge yields
+`INVALID_ARGUMENT`. Compile-time protection for proven builtin calls and
+ordinary user-defined methods is unchanged.
+
+Creation is one parent-locked transaction: choose the function's exact
+defining immutable image or save a filename, prepare an independent cold VM,
+copy one positional graph, then publish a parent-owned managed handle. Its
+direct prototype is Process, it is distinct from Process.current(), and it
+owns its cold runtime and native CREATED completion record. It exposes no
+child-managed references or launch operations. In particular its inherited
+arguments array is the parent's empty Process prototype array, not the child's
+copied Process.current().arguments. No execution, registry reservation, or
+observer notification takes place at creation.
+
+A function from a module dependency or retained standalone origin keeps
+that exact origin, with independent child scopes and access identities.
+A function's launch directory is copied from the current host VM, or the
+canonical working directory for a session without launch context. The
+incrementally relinked REPL currently cannot prove the exact immutable image
+of a previous-line callable whose wrapper has been discarded: its ordinary
+calls still work, but create conservatively rejects that entry (follow-up
+#1286). A function created in the same REPL line is supported.
+
+A last ordinary reference, cyclic-GC sweep, or parent teardown destroys an
+unstarted handle's independent cold runtime and completion owner exactly once,
+without executing user code or publishing a fictitious completion. No traced
+edge enters the foreign heap; default stream and observer settings stay absent
+until their later tasks. Because public runtime create uses the same verified
+compiler/loader as the CLI, the static core/validation libraries explicitly
+link as a pair for every core consumer, not just for CLI hosts.
+
+## Публичный холодный Process.create (#1032)
+
+Только настоящий прототип Process этой VM является допустимым получателем
+встроенного `create`. Отвязанный вызов, вызов на текущем, созданном или
+производном объекте дают `INVALID_OPERATION`. Отсутствующая или неверная
+точка входа, пустой путь, NUL в строке, недоказанная фактическая функция
+или запрещённое ребро графа аргументов дают `INVALID_ARGUMENT`. Статическая
+проверка доказанного встроенного вызова и обычные пользовательские методы не
+изменяются.
+
+Создание — одна транзакция под lock родителя: выбрать точный неизменяемый
+образ функции либо сохранить имя файла, подготовить независимую холодную VM,
+скопировать единый позиционный граф и лишь затем опубликовать управляемый
+дескриптор в родительской куче. Его непосредственный прототип — Process,
+он отличен от Process.current() и владеет холодной VM и нативной записью
+завершения в состоянии CREATED. Дочерних управляемых ссылок и операций
+запуска он не выдаёт. В частности, наследуемый массив arguments — пустой
+массив прототипа Process родителя, а не дочерний Process.current().arguments.
+Исполнение, резервирование в реестре и уведомления при создании не происходят.
+
+Функция зависимости или удержанного standalone-образа сохраняет точное
+происхождение с независимыми scope и доменами доступа ребёнка. Каталог запуска
+функции копируется из текущей VM, а для сессии без контекста запуска
+используется канонический рабочий каталог. REPL при каждой строке пересобирает
+образ: у функции из предыдущей строки уже освобождён исходный wrapper.
+Обычный вызов такой функции работает, create пока консервативно отклоняет её
+без точного доказательства образа (отдельная задача #1286). Функция из той же
+строки REPL поддерживается.
+
+Последняя обычная ссылка, сборка недостижимого цикла либо уничтожение родителя
+освобождают независимую холодную VM и её запись завершения однократно, без
+вызова пользовательского кода и фиктивного события завершения. Трассировка не
+входит в чужую кучу; настройки стримов и наблюдателя отсутствуют до следующих
+задач. Публичный create использует общий проверенный загрузчик/компилятор,
+поэтому статические библиотеки core/validation явно связываются парой для
+всех потребителей core, не только CLI.
