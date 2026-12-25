@@ -24,3 +24,6 @@ bool test_retained_standalone_dispatch();
 
 bool test_transferred_function_graph();
 bool test_rejected_function_graph();
+
+bool test_managed_argument_payloads();
+bool test_external_argument_rejection();

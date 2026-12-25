@@ -188,6 +188,8 @@ static test_description_t test_list[] = {
     {"retained standalone dispatch", test_retained_standalone_dispatch},
     {"transferred function graph", test_transferred_function_graph},
     {"rejected function graph", test_rejected_function_graph},
+    {"managed argument payloads", test_managed_argument_payloads},
+    {"external argument rejection", test_external_argument_rejection},
     {"process argument graph", test_process_argument_graph},
     {"process argument snapshot race", test_process_argument_snapshot_race},
     {"bitwise values", test_bitwise_values},

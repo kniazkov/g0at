@@ -18,11 +18,16 @@
 #include "lib/process/process_registry.h"
 #include "lib/threads/os_thread.h"
 #include "model/array.h"
+#include "model/byte_array.h"
+#include "model/byte_array_stream.h"
 #include "model/context.h"
+#include "model/encoded_stream.h"
 #include "model/function_code.h"
 #include "model/module_files.h"
 #include "model/process.h"
 #include "model/process_entry.h"
+#include "model/resource_release.h"
+#include "model/string_builder.h"
 #include "model/thread.h"
 #include "model/transfer.h"
 #include "test_macro.h"
@@ -1190,6 +1195,267 @@ bool test_rejected_function_graph() {
     process_execution_leave(parent);
     destroy_process(parent);
     destroy_process(child);
+    free_bytecode(code);
+    return true;
+}
+
+bool test_managed_argument_payloads() {
+    bytecode_t *code = compile_source(
+        U"const bytes=ByteArray->{var "
+        U"view=null;};bytes.append(65).append(13).append(10).append(66);"
+        U"const raw=bytes.stream();const view=raw.encodedAs(\"ascii\");bytes.view=view;"
+        U"const first=view.readLine();view.lineEnding(\"\\r\");"
+        U"const closed=bytes.stream();closed.close();"
+        U"const builder=StringBuilder->{var peer=null;};builder << \"start\";builder.peer=builder;"
+        U"const arg=[bytes,raw,view,builder,closed,Exceptions];"
+        U"const worker=func(a){var text=a[2].readLine();a[2].writeLine(\"C\");a[3] << \"!\";"
+        U"var result=[text,a[0][4],a[0][5],str(a[3]),a[4].closed,a[5].INVALID_ARGUMENT,"
+        U"a[1].tell()];a[2].close();return result;};");
+    ASSERT(code);
+    process_t *parent = create_process();
+    ASSERT(parent && !run(parent, code));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *arg = property(parent, scope, U"arg");
+    object_t *entry = property(parent, scope, U"worker");
+    ASSERT(arg && entry && text_is(property(parent, scope, U"first"), U"A"));
+    cold_child_t *cold = NULL;
+    ASSERT(!prepare_cold_child(parent, entry, code, NULL, "/copy/worker.goat", NULL, NULL, &cold));
+    process_t *child = cold_child_process(cold);
+    ASSERT(capture_cold_child_arguments(cold, parent, code, (object_array_t){&arg, 1}, NULL, NULL)
+           == PROCESS_ARGUMENTS_OK);
+    object_array_t values = get_array_elements(cold_child_arguments(cold).items[0]);
+    object_array_t original = get_array_elements(arg);
+    ASSERT(values.size == 6 && original.size == values.size);
+    ASSERT(encoded_stream_transfer_source((stream_object_t *)values.items[2]) == values.items[1]);
+    ASSERT(byte_array_stream_transfer_source((stream_object_t *)values.items[1])
+           == values.items[0]);
+    ASSERT(property(child, values.items[0], U"view") == values.items[2]);
+    ASSERT(property(child, values.items[3], U"peer") == values.items[3]);
+    ASSERT(encoded_stream_gate((stream_object_t *)values.items[2])
+           != encoded_stream_gate((stream_object_t *)original.items[2]));
+    ASSERT(get_string_builder_storage(values.items[3])
+           != get_string_builder_storage(original.items[3]));
+    ASSERT(values.items[5] == get_exceptions_object());
+    process_execution_leave(parent);
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    child->gc_force_boundaries = true;
+    ASSERT(!run_cold_child(cold, &off, NULL, 0));
+    object_array_t result =
+        get_array_elements(peek_object_from_stack(child->main_thread->data_stack, 0));
+    ASSERT(result.size == 7 && text_is(result.items[0], U"B"));
+    ASSERT(get_object_integer_value(result.items[1]).value == 67
+           && get_object_integer_value(result.items[2]).value == 13);
+    ASSERT(text_is(result.items[3], U"start!") && get_object_boolean_value(result.items[4])
+           && result.items[5] == get_exception_invalid_argument()
+           && get_object_integer_value(result.items[6]).value == 6);
+    ASSERT(!stream_is_open((stream_object_t *)values.items[1])
+           && stream_is_open((stream_object_t *)original.items[1]));
+    ASSERT(get_byte_array_storage(original.items[0])->length == 4);
+    string_value_t snapshot = string_builder_snapshot(original.items[3]);
+    ASSERT(snapshot.length == 5 && !MEMCMP(snapshot.data, U"start", 5));
+    FREE_STRING(snapshot);
+    destroy_cold_child(cold);
+    destroy_process(parent);
+    free_bytecode(code);
+    return true;
+}
+
+static bool rejection_state(process_t *child,
+                            size_t objects,
+                            size_t roots,
+                            standalone_image_t *images,
+                            module_snapshot_t *graphs,
+                            module_files_t *files) {
+    return child->objects.size == objects && child->gc_roots_size == roots
+           && child->standalone_images == images && child->attached_module_graphs == graphs
+           && child->module_files == files && !child->host_registration && !child->execution
+           && !child->active_threads;
+}
+
+bool test_external_argument_rejection() {
+    char *tmp = temporary_fs_directory(NULL);
+    ASSERT(tmp);
+    char *prefix = join_fs_path(tmp, "goat-transfer", NULL);
+    FILE *file = NULL;
+    char *path = create_fs_temporary(prefix, false, &file, NULL);
+    ASSERT(path && file);
+    uint8_t bytes[] = {11, 22, 33};
+    ASSERT(FWRITE(bytes, 1, sizeof(bytes), file) == sizeof(bytes) && !FCLOSE(file));
+    FREE(prefix);
+    FREE(tmp);
+    bytecode_t *code = compile_source(
+        U"const file=open(Process.current().arguments[0]);const before=file.readByte();"
+        U"const nativeView=file.encodedAs(\"ascii\");const standard=stdout;"
+        U"const good=func(x){return x;};const secret=9;"
+        U"const bad={const hidden=func(){return secret;};};"
+        U"const proto={const resource=file;};const inherited=proto->{};"
+        U"const shared=[1];const cycle=[shared,shared];cycle.push(cycle);cycle.push([good,[file]]);"
+        U"const later=[good,shared,shared];later.push(later);later.push([bad]);"
+        U"const inspect=func(f){return [f.tell(),f.closed,f.canRead,f.readByte()];};"
+        U"const close=func(f){f.close();return f.closed;};");
+    bytecode_t *other = compile_source(U"const entry=func(x){return x;};");
+    process_t *parent = create_process(), *standalone = create_process();
+    ASSERT(code && other && parent && standalone);
+    process_execution_enter(parent);
+    object_t *name = create_string_object(parent, decode_utf8(path));
+    parent->current_process.arguments =
+        create_read_only_array_object(parent, (object_array_t){&name, 1});
+    DECREF(name);
+    ASSERT(configure_resource_cleanup(parent, true, true) && configure_native_vm_exit(parent));
+    process_execution_leave(parent);
+    ASSERT(!run(parent, code));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *resource = property(parent, scope, U"file");
+    object_t *good = property(parent, scope, U"good");
+    object_t *cycle = property(parent, scope, U"cycle");
+    object_t *deep = create_array_object(parent, (object_array_t){&resource, 1});
+    for (size_t i = 0; i < 32; ++i) {
+        object_t *next = create_array_object(parent, (object_array_t){&deep, 1});
+        DECREF(deep);
+        deep = next;
+    }
+    gc_root_handle_t deep_root = register_gc_root(parent, deep);
+    DECREF(deep);
+    ASSERT(deep_root.serial && resource && good && cycle
+           && stream_is_open((stream_object_t *)resource));
+    ASSERT(get_object_integer_value(property(parent, scope, U"before")).value == 11);
+    cold_child_t *cold = NULL;
+    ASSERT(!prepare_cold_child(parent, good, code, NULL, "/copy/worker.goat", NULL, NULL, &cold));
+    process_t *function = cold_child_process(cold);
+    process_t *targets[] = {function, standalone};
+    object_t *forbidden[] = {resource,
+                             deep,
+                             property(parent, scope, U"inherited"),
+                             cycle,
+                             property(parent, scope, U"nativeView"),
+                             property(parent, scope, U"standard"),
+                             &parent->current_process.base,
+                             property(parent, scope, U"later")};
+    for (size_t target = 0; target < 2; ++target) {
+        process_t *child = targets[target];
+        collect_garbage(child);
+        size_t objects = child->objects.size, roots = child->gc_roots_size;
+        standalone_image_t *images = child->standalone_images;
+        module_snapshot_t *graphs = child->attached_module_graphs;
+        module_files_t *files = child->module_files;
+        process_arguments_t args = {0};
+        size_t parent_objects = parent->objects.size, parent_roots = parent->gc_roots_size;
+        /* Warm reusable root slots and object pools, then ensure the repeated
+           failures do not grow tracked memory. Unit teardown additionally checks
+           total allocation balance, including every retained image lease. */
+        size_t retained = 0;
+        for (size_t repeat = 0; repeat < 4; ++repeat) {
+            for (size_t j = 0; j < sizeof(forbidden) / sizeof(*forbidden); ++j) {
+                ASSERT(forbidden[j]);
+                process_arguments_status_t status =
+                    target ? copy_process_arguments_with_code(parent,
+                                                              child,
+                                                              code,
+                                                              other,
+                                                              (object_array_t){forbidden + j, 1},
+                                                              NULL,
+                                                              NULL,
+                                                              &args)
+                           : capture_cold_child_arguments(cold,
+                                                          parent,
+                                                          code,
+                                                          (object_array_t){forbidden + j, 1},
+                                                          NULL,
+                                                          NULL);
+                ASSERT(status == PROCESS_ARGUMENTS_UNSUPPORTED);
+                ASSERT(!args.root.serial && (target || !cold_child_arguments(cold).size));
+                ASSERT(rejection_state(child, objects, roots, images, graphs, files));
+                ASSERT(stream_is_open((stream_object_t *)resource));
+                ASSERT(parent->objects.size == parent_objects
+                       && parent->gc_roots_size == parent_roots);
+                object_array_t original = get_array_elements(cycle);
+                ASSERT(original.size == 4 && original.items[0] == original.items[1]
+                       && original.items[2] == cycle);
+            }
+            if (repeat < 2)
+                retained = get_allocated_memory_size();
+            else
+                ASSERT(get_allocated_memory_size() == retained);
+        }
+        /* A previously rejected graph must not poison the next valid capture. */
+        object_t *valid = property(parent, scope, U"shared");
+        ASSERT(target ? copy_process_arguments_with_code(parent,
+                                                         child,
+                                                         code,
+                                                         other,
+                                                         (object_array_t){&valid, 1},
+                                                         NULL,
+                                                         NULL,
+                                                         &args)
+                            == PROCESS_ARGUMENTS_OK
+                      : capture_cold_child_arguments(cold,
+                                                     parent,
+                                                     code,
+                                                     (object_array_t){&valid, 1},
+                                                     NULL,
+                                                     NULL)
+                            == PROCESS_ARGUMENTS_OK);
+        if (target) {
+            ASSERT(prepare_process_launch(child, child->module, 0, "/copy/file.goat"));
+            process_execution_leave(parent);
+            process_execution_enter(child);
+            ASSERT(configure_native_vm_exit(child));
+            process_execution_leave(child);
+            ASSERT(!run(child, other));
+            object_t *entry = property(child, child->main_thread->context->data, U"entry");
+            object_t *value = process_argument_values(&args).items[0];
+            ASSERT(!run_vm_function_entry(child, other, entry, &value, 1, false));
+            ASSERT(peek_object_from_stack(child->main_thread->data_stack, 0) == value);
+            release_process_arguments(&args);
+            process_execution_enter(parent);
+        }
+    }
+    /* The real OS handle is still readable at exactly the original cursor. */
+    ASSERT(unregister_gc_root(parent, deep_root));
+    process_execution_leave(parent);
+    object_t *inspect = property(parent, scope, U"inspect");
+    ASSERT(!run_vm_function_entry(parent, code, inspect, &resource, 1, false));
+    object_t *result = pop_object_from_stack(parent->main_thread->data_stack);
+    object_array_t state = get_array_elements(result);
+    ASSERT(state.size == 4 && get_object_integer_value(state.items[0]).value == 1
+           && !get_object_boolean_value(state.items[1]) && get_object_boolean_value(state.items[2])
+           && get_object_integer_value(state.items[3]).value == 22);
+    DECREF(result);
+    object_t *close = property(parent, scope, U"close");
+    ASSERT(!run_vm_function_entry(parent, code, close, &resource, 1, false));
+    result = pop_object_from_stack(parent->main_thread->data_stack);
+    ASSERT(get_object_boolean_value(result));
+    DECREF(result);
+    /* Closed native owners still cannot be captured; membership is not a
+       predicate on whether a particular handle happens to be open right now. */
+    process_t *closed_child = create_process();
+    process_arguments_t denied = {0};
+    process_execution_enter(parent);
+    ASSERT(copy_process_arguments(parent,
+                                  closed_child,
+                                  (object_array_t){&resource, 1},
+                                  NULL,
+                                  NULL,
+                                  &denied)
+               == PROCESS_ARGUMENTS_UNSUPPORTED
+           && !denied.root.serial);
+    process_execution_leave(parent);
+    destroy_process(closed_child);
+    destroy_process(parent);
+    ASSERT(remove_fs_entry(path, NULL));
+    FREE(path);
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    ASSERT(!run_cold_child(cold, &off, NULL, 0));
+    ASSERT(get_object_integer_value(
+               get_array_elements(peek_object_from_stack(function->main_thread->data_stack, 0))
+                   .items[0])
+               .value
+           == 1);
+    destroy_cold_child(cold);
+    destroy_process(standalone);
+    free_bytecode(other);
     free_bytecode(code);
     return true;
 }
