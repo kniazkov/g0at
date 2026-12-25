@@ -6,6 +6,7 @@
 
 #include "gc.h"
 #include "lib/memory/allocate.h"
+#include "model/array.h"
 #include "model/function_code.h"
 #include "model/process_entry.h"
 #include "model/thread.h"
@@ -21,14 +22,12 @@ struct cold_child_t {
     bytecode_t *code;              /**< Borrowed from standalone or snapshot. */
     object_t *entry;               /**< Borrowed from root once registered. */
     gc_root_handle_t root;
-    process_arguments_t arguments; /**< Snapshot captured once, never recopied at admission. */
     bool started;
 };
 
 void destroy_cold_child(cold_child_t *child) {
     if (!child)
         return;
-    release_process_arguments(&child->arguments);
     if (child->root.serial) {
         if (!unregister_gc_root(child->process, child->root))
             abort();
@@ -184,18 +183,18 @@ process_arguments_status_t capture_cold_child_arguments(cold_child_t *child,
                                                         void *context) {
     if (!child || child->started || arguments.size > UINT16_MAX)
         return PROCESS_ARGUMENTS_INVALID;
-    return copy_process_arguments_with_code(parent,
+    return capture_process_launch_arguments(parent,
                                             child->process,
                                             source_code,
                                             child->code,
                                             arguments,
                                             checkpoint,
-                                            context,
-                                            &child->arguments);
+                                            context);
 }
 
 object_array_t cold_child_arguments(const cold_child_t *child) {
-    return process_argument_values(child ? &child->arguments : NULL);
+    object_t *array = child ? child->process->current_process.arguments : NULL;
+    return array ? get_array_elements(array) : (object_array_t){0};
 }
 
 int run_cold_child(cold_child_t *child,
@@ -206,14 +205,19 @@ int run_cold_child(cold_child_t *child,
         || options->mode > NATIVE_REQUIRED
         || !objects_belong_to_process(child->process, (object_array_t){arguments, count}))
         return 1;
-    if (child->arguments.root.serial) {
+    process_t *process = child->process;
+    if (process->current_process.arguments) {
         if (arguments || count)
             return 1;
-        object_array_t captured = cold_child_arguments(child);
-        arguments = captured.items;
-        count = (uint16_t)captured.size;
+    } else if (!publish_owned_launch_arguments(process,
+                                               (object_array_t){(object_t **)arguments, count})) {
+        return 1;
     }
-    process_t *process = child->process;
+    object_array_t captured = cold_child_arguments(child);
+    if (captured.size > UINT16_MAX)
+        return 1;
+    arguments = captured.items;
+    count = (uint16_t)captured.size;
     const bytecode_function_t *body =
         resolve_parent_independent_function(child->entry, child->code);
     if (!body)

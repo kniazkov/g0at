@@ -711,3 +711,54 @@ rolled back. The source's contents, file cursor and open state are untouched.
 ребёнка. Временные корни, частичные объекты и новые lease образов/графов
 освобождаются. Содержимое исходного графа, позиция и открытость файла
 остаются прежними.
+
+## One argument snapshot for both child entry forms (#1030)
+
+A successful cold capture publishes the very same read-only positional array
+as the child VM's `Process.current().arguments`. It is installed in the
+already GC-traced process slot before the temporary construction root is
+released. A failed capture leaves the slot empty, and even a successful
+zero-argument capture cannot be repeated. The ordinary positional graph
+copier remains separate for callers that do not publish launch arguments.
+
+The function entry consumes the array's existing element references. Named
+parameters and the ordinary local `arguments` array refer to those same
+objects; local `arguments` keeps its existing per-call meaning and read-only
+container. There is no entry object in the array, string conversion, or
+second graph copy. Trusted direct-entry callers that already hold
+child-owned values publish a read-only outer array without copying
+their managed values. The same capture helper is available for a prepared
+file-entry VM; the source's top-level code and its workers see exactly that
+array via `Process.current()`. The prototype `Process.arguments` is still a
+distinct empty immutable array. The existing command-line script argument
+contract is unchanged.
+
+All nested alias relationships survive forced GC before first use. Normal
+return with joined or unjoined workers preserves mutations in the child's
+graph while leaving the parent's original graph unchanged; completion of
+all workers yields code zero.
+
+## Единый снимок аргументов для обеих точек входа (#1030)
+
+Успешный холодный захват публикует тот же неизменяемый позиционный массив
+как `Process.current().arguments` дочерней VM. Массив устанавливается в
+уже трассируемый GC слот процесса до снятия временного корня построения.
+Ошибка оставляет слот пустым; даже успешный захват нуля аргументов нельзя
+повторить. Обычный копировщик графа остаётся самостоятельным для тех
+внутренних вызовов, которые не публикуют аргументы запуска.
+
+Функция получает существующие ссылки элементов массива. Именованные
+параметры и локальный `arguments` содержат те же объекты, сохраняя
+отдельный неизменяемый контейнер и прежний смысл аргументов вызова.
+Точка входа не включается в массив, строки не конструируются вместо
+исходных типов, повторного копирования графа нет. Внутренний прямой вызов
+с уже дочерними значениями создаёт только неизменяемый внешний массив.
+Тот же helper захвата используется для подготовленной VM с файловой точкой
+входа: скрипт и его треды получают этот массив через `Process.current()`.
+Прототип `Process.arguments` остаётся отдельным пустым неизменяемым массивом.
+Контракт аргументов командной строки не изменён.
+
+Вложенные общие ссылки переживают принудительный GC до первого обращения.
+Штатный возврат, в том числе с тредами без явного join, сохраняет изменения
+в дочернем графе, не затрагивая исходный граф родителя; завершение всех
+тредов даёт код ноль.

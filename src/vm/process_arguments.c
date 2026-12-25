@@ -567,3 +567,46 @@ void release_process_arguments(process_arguments_t *arguments) {
         *arguments = (process_arguments_t){0};
     }
 }
+
+static bool can_publish_launch_arguments(process_t *child) {
+    return child && child->main_thread && !child->main_thread->finished && !child->execution
+           && !child->gc_session && !child->active_threads && !child->destroying
+           && !child->current_process.arguments;
+}
+
+process_arguments_status_t
+capture_process_launch_arguments(process_t *parent,
+                                 process_t *child,
+                                 const bytecode_t *source_code,
+                                 bytecode_t *target_code,
+                                 object_array_t arguments,
+                                 process_arguments_checkpoint_t checkpoint,
+                                 void *context) {
+    if (!can_publish_launch_arguments(child))
+        return PROCESS_ARGUMENTS_INVALID;
+    process_arguments_t snapshot = {0};
+    process_arguments_status_t status = copy_process_arguments_with_code(parent,
+                                                                         child,
+                                                                         source_code,
+                                                                         target_code,
+                                                                         arguments,
+                                                                         checkpoint,
+                                                                         context,
+                                                                         &snapshot);
+    if (status == PROCESS_ARGUMENTS_OK) {
+        /* The complete array already contains the checked copied graph. Move
+           ownership to the GC-traced process slot before releasing its temporary
+           root: even a cyclic element graph stays alive without a second copy. */
+        INCREF(snapshot.array);
+        child->current_process.arguments = snapshot.array;
+        release_process_arguments(&snapshot);
+    }
+    return status;
+}
+
+bool publish_owned_launch_arguments(process_t *child, object_array_t arguments) {
+    if (!can_publish_launch_arguments(child) || !objects_belong_to_process(child, arguments))
+        return false;
+    child->current_process.arguments = create_read_only_array_object(child, arguments);
+    return child->current_process.arguments != NULL;
+}
