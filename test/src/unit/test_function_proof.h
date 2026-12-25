@@ -16,6 +16,8 @@ bool test_cold_module_first_call(const char *root_path, const char *repository);
 
 bool test_cold_child_argument_graph();
 bool test_process_launch_argument_identity();
+bool test_deferred_cold_file_entry();
+bool test_cold_file_native_modes(const char *path);
 
 bool test_copied_goat_objects();
 

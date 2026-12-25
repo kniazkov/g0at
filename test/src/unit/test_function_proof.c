@@ -15,6 +15,7 @@
 #undef GOAT_NATIVE_OK
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/process/process_completion.h"
 #include "lib/process/process_registry.h"
 #include "lib/threads/os_thread.h"
 #include "model/array.h"
@@ -22,11 +23,13 @@
 #include "model/byte_array_stream.h"
 #include "model/context.h"
 #include "model/encoded_stream.h"
+#include "model/file_stream.h"
 #include "model/function_code.h"
 #include "model/module_files.h"
 #include "model/process.h"
 #include "model/process_entry.h"
 #include "model/resource_release.h"
+#include "model/standard_stream.h"
 #include "model/string_builder.h"
 #include "model/thread.h"
 #include "model/transfer.h"
@@ -865,6 +868,407 @@ bool test_process_launch_argument_identity() {
     destroy_process(parent);
     free_bytecode(file);
     free_bytecode(code);
+    return true;
+}
+
+typedef struct {
+    byte_buffer_t buffer;
+    size_t writes, closes, disposals;
+} cold_file_output_t;
+
+static int cold_output_write(void *payload, const uint8_t *data, size_t count, size_t *used) {
+    cold_file_output_t *output = payload;
+    byte_buffer_t source = {.data = (uint8_t *)data, .length = count, .capacity = count};
+    if (!byte_buffer_append(&output->buffer, &source, 0, count))
+        return 1;
+    output->writes++;
+    *used = count;
+    return 0;
+}
+
+static int cold_output_flush(void *payload) {
+    return 0;
+}
+
+static int cold_output_close(void *payload) {
+    ((cold_file_output_t *)payload)->closes++;
+    return 0;
+}
+
+static void cold_output_dispose(void *payload) {
+    ((cold_file_output_t *)payload)->disposals++;
+}
+
+static bool
+cold_output_attach(process_t *child, standard_channel_t channel, cold_file_output_t *payload) {
+    static const byte_stream_backend_t backend = {.write = cold_output_write,
+                                                  .flush = cold_output_flush};
+    resource_control_t *control =
+        create_resource_control(payload, cold_output_close, cold_output_dispose);
+    ASSERT(control && !child->standard_streams[channel]);
+    child->standard_streams[channel] =
+        create_native_byte_stream(child, control, &backend, STREAM_WRITABLE, NULL);
+    ASSERT(child->standard_streams[channel]);
+    return true;
+}
+
+static bool cold_file_write(const char *path, const char *text) {
+    FILE *file = FOPEN(path, "wb");
+    ASSERT(file && FWRITE(text, 1, strlen(text), file) == strlen(text) && !FCLOSE(file));
+    return true;
+}
+
+typedef struct {
+    cold_child_t *child;
+    process_completion_t *completion;
+    process_registration_t *registration;
+    os_mutex_t *mutex;
+    os_condition_t *condition;
+    size_t *ready;
+    bool *go;
+    int status;
+    bool published, before_first_instruction;
+} cold_file_task_t;
+
+static void *cold_file_executor(void *context) {
+    cold_file_task_t *task = context;
+    if (lock_os_mutex(task->mutex) != OS_THREAD_OK)
+        abort();
+    ++*task->ready;
+    if (broadcast_os_condition(task->condition) != OS_THREAD_OK)
+        abort();
+    while (!*task->go)
+        if (wait_os_condition(task->condition, task->mutex) != OS_THREAD_OK)
+            abort();
+    if (unlock_os_mutex(task->mutex) != OS_THREAD_OK)
+        abort();
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    task->status = run_cold_child(task->child, &off, NULL, 0);
+    if (task->completion) {
+        /* This host uses the ordinary completion record. It may finish before
+           the start coordinator resumes; publish only after child teardown. */
+        process_t *process = cold_child_process(task->child);
+        task->before_first_instruction = !process->launch_module && !process->main_thread->finished
+                                         && !process->execution && !process->active_threads;
+        destroy_cold_child(task->child);
+        task->child = NULL;
+        if (!retire_process_registration(task->registration, (uint8_t)task->status))
+            abort();
+        process_finisher_t finisher = {0};
+        process_outcome_t outcome = {PROCESS_RETURNED, (uint8_t)task->status};
+        task->published = claim_process_completion(task->completion, outcome, &finisher)
+                          && publish_process_completion(&finisher)
+                          && !claim_process_completion(task->completion, outcome, &finisher);
+    }
+    return NULL;
+}
+
+static bool cold_file_run_pair(cold_file_task_t *tasks) {
+    os_mutex_t *mutex;
+    os_condition_t *condition;
+    size_t ready = 0;
+    bool go = false;
+    ASSERT(create_os_mutex(&mutex) == OS_THREAD_OK
+           && create_os_condition(&condition) == OS_THREAD_OK);
+    os_thread_t *threads[2];
+    for (size_t i = 0; i < 2; ++i) {
+        tasks[i].mutex = mutex;
+        tasks[i].condition = condition;
+        tasks[i].ready = &ready;
+        tasks[i].go = &go;
+        ASSERT(create_os_thread(threads + i, cold_file_executor, tasks + i, 0) == OS_THREAD_OK);
+    }
+    ASSERT(lock_os_mutex(mutex) == OS_THREAD_OK);
+    while (ready != 2) {
+        ASSERT(wait_os_condition(condition, mutex) == OS_THREAD_OK);
+    }
+    go = true;
+    ASSERT(broadcast_os_condition(condition) == OS_THREAD_OK
+           && unlock_os_mutex(mutex) == OS_THREAD_OK);
+    for (size_t i = 0; i < 2; ++i) {
+        if (tasks[i].completion) {
+            process_waiter_t waiter = register_process_waiter(tasks[i].completion);
+            process_outcome_t outcome = wait_process_completion(&waiter);
+            ASSERT(outcome.code == 1);
+        }
+        ASSERT(join_os_thread(threads[i], NULL) == OS_THREAD_OK
+               && destroy_os_thread(threads[i]) == OS_THREAD_OK);
+    }
+    ASSERT(destroy_os_condition(condition) == OS_THREAD_OK
+           && destroy_os_mutex(mutex) == OS_THREAD_OK);
+    return true;
+}
+
+bool test_deferred_cold_file_entry() {
+    char *tmp = temporary_fs_directory(NULL);
+    ASSERT(tmp);
+    char *prefix = join_fs_path(tmp, "goat-cold-file", NULL);
+    char *dir = create_fs_temporary(prefix, true, NULL, NULL);
+    FREE(prefix);
+    FREE(tmp);
+    ASSERT(dir);
+    char *canonical = canonical_fs_path(dir, NULL);
+    char *paths[] = {join_fs_path(dir, "worker.goat", NULL),
+                     join_fs_path(dir, "empty.goat", NULL),
+                     join_fs_path(dir, "missing.goat", NULL),
+                     join_fs_path(dir, "syntax.goat", NULL),
+                     join_fs_path(dir, "exit.goat", NULL)};
+    char *include = join_fs_path(dir, "helper.goat", NULL);
+    char *modules = join_fs_path(dir, "modules", NULL);
+    char *dep_dir = join_fs_path(modules, "cold-file-dep", NULL);
+    char *dep_source = join_fs_path(dir, "dependency.goat", NULL);
+    char *descriptor = join_fs_path(dir, "dependency.gmod", NULL);
+    char *archive = join_fs_path(dep_dir, "1.gbin", NULL);
+    ASSERT(canonical && create_fs_directory(modules, NULL) && create_fs_directory(dep_dir, NULL));
+    ASSERT(cold_file_write(dep_source,
+                           "external main=__main__;external dir=__dir__;external value=7;"));
+    ASSERT(cold_file_write(descriptor,
+                           "{\"formatVersion\":1,\"name\":\"cold-file-dep\",\"version\":\"1\","
+                           "\"main\":\"dependency.goat\"}"));
+    module_sources_t *sources = NULL;
+    ASSERT(!module_sources_read(descriptor, true, NULL, &sources, NULL));
+    module_compilation_t *compilation = NULL;
+    ASSERT(compile_module_sources(sources, &compilation, NULL));
+    module_writer_input_t input = {
+        .metadata = compilation->metadata,
+        .bytecode = {compilation->code->buffer, compilation->code->buffer_size}};
+    ASSERT(!module_write_file(archive, &input, NULL, NULL));
+    free_module_compilation(compilation);
+    free_module_sources(sources);
+    ASSERT(cold_file_write(paths[0], "throw \"stale source must never execute\";"));
+    ASSERT(cold_file_write(paths[3], "const broken = ;"));
+    process_t *parent = create_process();
+    ASSERT(parent);
+    process_execution_enter(parent);
+    object_t *one = get_static_integer_object(1);
+    object_t *data = create_array_object(parent, (object_array_t){&one, 1});
+    operation_result_t cycle = insert_array_elements(data, 1, &data, 1);
+    ASSERT(!cycle.is_exception);
+    DECREF(cycle.value);
+    object_t *text = create_string_object(parent, STATIC_STRING(U"word"));
+    object_t *args[] = {get_static_integer_object(42), data, data, text, get_null_object()};
+    cold_child_t *children[5] = {0};
+    cold_file_output_t output[5] = {0}, errors[5] = {0};
+    object_t *empty = create_string_object(parent, EMPTY_STRING_VALUE);
+    ASSERT(prepare_cold_file_child(parent, empty, NULL, NULL, children) == COLD_CHILD_INVALID_ENTRY
+           && !children[0]);
+    DECREF(empty);
+    const gchar_t embedded[] = {U'a', 0, U'b'};
+    object_t *bad = create_string_object(parent, (string_value_t){embedded, 3, false});
+    ASSERT(prepare_cold_file_child(parent, bad, NULL, NULL, children) == COLD_CHILD_INVALID_ENTRY
+           && !children[0]);
+    DECREF(bad);
+    object_t *absent = create_string_object(parent, decode_utf8(paths[2]));
+    for (cold_child_stage_t stage = COLD_CHILD_LEASE_READY; stage <= COLD_CHILD_ROOT_READY;
+         ++stage) {
+        ASSERT(prepare_cold_file_child(parent, absent, stop_at, &stage, children)
+                   == COLD_CHILD_CANCELLED
+               && !children[0]);
+    }
+    DECREF(absent);
+    for (size_t i = 0; i < 5; ++i) {
+        object_t *name = create_string_object(parent, decode_utf8(paths[i]));
+        ASSERT(!prepare_cold_file_child(parent, name, NULL, NULL, children + i));
+        DECREF(name); /* Native name copy survives parent heap destruction. */
+        process_t *child = cold_child_process(children[i]);
+        ASSERT(!cold_child_code(children[i]) && !child->launch_module && !child->module_files
+               && !child->execution && !child->active_threads);
+        ASSERT(
+            capture_cold_child_arguments(children[i],
+                                         parent,
+                                         NULL,
+                                         i == 0 ? (object_array_t){args, 5} : (object_array_t){0},
+                                         NULL,
+                                         NULL)
+            == PROCESS_ARGUMENTS_OK);
+        ASSERT(cold_output_attach(child, STANDARD_OUTPUT, output + i));
+        ASSERT(cold_output_attach(child, STANDARD_ERROR, errors + i));
+        child->gc_force_boundaries = true;
+        collect_garbage(child);
+    }
+    DECREF(text);
+    cold_child_t *managed_error = NULL;
+    object_t *missing = create_string_object(parent, decode_utf8(paths[2]));
+    ASSERT(!prepare_cold_file_child(parent, missing, NULL, NULL, &managed_error));
+    DECREF(missing);
+    process_t *managed_vm = cold_child_process(managed_error);
+    operation_result_t bytes = create_byte_array_literal(managed_vm->main_thread, NULL, 0);
+    ASSERT(!bytes.is_exception);
+    operation_result_t stream =
+        open_byte_array_stream(bytes.value, NULL, 0, managed_vm->main_thread);
+    ASSERT(!stream.is_exception);
+    managed_vm->standard_streams[STANDARD_ERROR] = stream.value;
+    DECREF(bytes.value); /* The stream itself traces its child-owned ByteArray. */
+    collect_garbage(managed_vm);
+    process_execution_leave(parent);
+    /* Both the replacement of an existing source and creation of an absent
+       one happen after cold preparation: no read/compile is allowed earlier. */
+    ASSERT(cold_file_write(
+        include,
+        "public main=__main__;public dir=__dir__;public var blocked=false;"
+        "try{exit(55);}catch(e){blocked=e==Exceptions.EXIT_DURING_INITIALIZATION;};"));
+    ASSERT(cold_file_write(
+        paths[0],
+        "const h=include \"helper.goat\";const lib=import \"cold-file-dep@1\";"
+        "if(!__main__ || h.main || lib.main || h.dir!=__dir__ || lib.dir!=__dir__ || !h.blocked)"
+        "throw \"entry context\";"
+        "const args=Process.current().arguments;"
+        "if(args.length!=5 || args[0]!=42 || args[1]!=args[2] || args[3]!=\"word\" || "
+        "args[4]!=null)"
+        "throw \"wrong copied arguments\";"
+        "args[1][0]=lib.value;println(args[0]);println(args[2][0]);"));
+    ASSERT(cold_file_write(
+        paths[1],
+        "if(!__main__ || Process.current().arguments.length!=0)throw 9;println(99);"));
+    ASSERT(cold_file_write(paths[4], "exit(7);println(99);"));
+    cold_file_task_t running[] = {{.child = children[0]}, {.child = children[1]}};
+    ASSERT(cold_file_run_pair(running));
+    ASSERT(!running[0].status && !running[1].status);
+#ifdef _WIN32
+    const char expected[] = "42\r\n7\r\n", expected_empty[] = "99\r\n";
+#else
+    const char expected[] = "42\n7\n", expected_empty[] = "99\n";
+#endif
+    ASSERT(output[0].buffer.length == sizeof(expected) - 1
+           && output[1].buffer.length == sizeof(expected_empty) - 1
+           && !memcmp(output[0].buffer.data, expected, sizeof(expected) - 1)
+           && !memcmp(output[1].buffer.data, expected_empty, sizeof(expected_empty) - 1));
+    ASSERT(!errors[0].buffer.length && !errors[1].buffer.length);
+    process_t *child = cold_child_process(children[0]);
+    object_array_t copied = get_array_elements(child->current_process.arguments);
+    ASSERT(copied.items[1]->process == child && copied.items[1] == copied.items[2]
+           && get_array_elements(copied.items[1]).items[1] == copied.items[1]
+           && get_object_integer_value(get_array_elements(copied.items[1]).items[0]).value == 7
+           && get_object_integer_value(get_array_elements(data).items[0]).value == 1);
+    string_value_t actual = convert_object_to_string(child->launch_directory);
+    char *startup = encode_utf8_view(VALUE_TO_VIEW(actual), NULL);
+    FREE_STRING(actual);
+    ASSERT(startup && !strcmp(startup, canonical));
+    FREE(startup);
+    destroy_cold_child(children[0]);
+    destroy_cold_child(children[1]);
+    DECREF(data);
+    destroy_process(parent); /* Remaining cold paths and output ownership are independent. */
+    /* Fast failure before the host resumes: use ordinary completion records to
+       collect exactly one result even with no executed Goat instruction. */
+    cold_file_task_t failed[] = {{.child = children[2]}, {.child = children[3]}};
+    process_registration_t initial = {0}, registrations[2] = {{0}, {0}};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(registry);
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(reserve_process_registration(&initial, registrations + i)
+               && commit_process_registration(registrations + i));
+        failed[i].registration = registrations + i;
+        process_t *process = cold_child_process(failed[i].child);
+        process_execution_enter(process);
+        ASSERT(configure_process_host_registration(process, registrations + i));
+        process_execution_leave(process);
+        failed[i].completion = create_process_completion();
+        ASSERT(failed[i].completion);
+        uint64_t reservation = reserve_process_start(failed[i].completion);
+        ASSERT(reservation && resolve_process_start(failed[i].completion, reservation, true));
+    }
+    ASSERT(retire_process_registration(&initial, 0));
+    uint8_t selected = 0;
+    ASSERT(!read_process_registry_code(registry, &selected));
+    ASSERT(cold_file_run_pair(failed));
+    ASSERT(read_process_registry_code(registry, &selected) && !selected);
+    destroy_process_registry(registry);
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(failed[i].status == 1 && failed[i].published && !failed[i].child
+               && failed[i].before_first_instruction && !output[i + 2].buffer.length
+               && errors[i + 2].buffer.length && errors[i + 2].writes == 1);
+        const char *basename = i ? "syntax.goat" : "missing.goat";
+        byte_buffer_t *bytes = &errors[i + 2].buffer;
+        bool contains = false;
+        for (size_t offset = 0; offset + strlen(basename) <= bytes->length; ++offset)
+            if (!memcmp(bytes->data + offset, basename, strlen(basename)))
+                contains = true;
+        ASSERT(contains);
+        ASSERT(!reserve_process_start(failed[i].completion));
+        release_process_completion(failed[i].completion);
+    }
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    ASSERT(run_cold_child(managed_error, &off, NULL, 0) == 1);
+    object_t *captured_error = byte_array_stream_transfer_source(
+        (stream_object_t *)managed_vm->standard_streams[STANDARD_ERROR]);
+    ASSERT(captured_error && get_byte_array_storage(captured_error)->length);
+    size_t captured_length = get_byte_array_storage(captured_error)->length;
+    ASSERT(run_cold_child(managed_error, &off, NULL, 0) == 1
+           && get_byte_array_storage(captured_error)->length == captured_length);
+    destroy_cold_child(managed_error);
+    ASSERT(run_cold_child(children[4], &off, NULL, 0) == 7
+           && cold_child_process(children[4])->explicit_vm_exit);
+    ASSERT(!output[4].buffer.length && !errors[4].buffer.length);
+    ASSERT(run_cold_child(children[4], &off, NULL, 0) == 1);
+    destroy_cold_child(children[4]);
+    for (size_t i = 0; i < 5; ++i) {
+        ASSERT(output[i].closes == 1 && output[i].disposals == 1 && errors[i].closes == 1
+               && errors[i].disposals == 1);
+        byte_buffer_destroy(&output[i].buffer);
+        byte_buffer_destroy(&errors[i].buffer);
+        FREE(paths[i]);
+    }
+    ASSERT(remove_fs_tree(dir, NULL));
+    FREE(canonical);
+    FREE(dir);
+    FREE(include);
+    FREE(modules);
+    FREE(dep_dir);
+    FREE(dep_source);
+    FREE(descriptor);
+    FREE(archive);
+    return true;
+}
+
+/* Captures source-time native compiler policy in the real native_call
+ * integration lane, which already requires a working host C toolchain. */
+bool test_cold_file_native_modes(const char *path) {
+    process_t *parent = create_process();
+    ASSERT(parent);
+    process_execution_enter(parent);
+    object_t *name = create_string_object(parent, decode_utf8(path));
+    object_t *value = get_static_integer_object(41);
+    cold_child_t *children[2] = {0};
+    cold_file_output_t output[2] = {0}, errors[2] = {0};
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(!prepare_cold_file_child(parent, name, NULL, NULL, children + i));
+        ASSERT(capture_cold_child_arguments(children[i],
+                                            parent,
+                                            NULL,
+                                            (object_array_t){&value, 1},
+                                            NULL,
+                                            NULL)
+               == PROCESS_ARGUMENTS_OK);
+        process_t *child = cold_child_process(children[i]);
+        ASSERT(cold_output_attach(child, STANDARD_OUTPUT, output + i));
+        ASSERT(cold_output_attach(child, STANDARD_ERROR, errors + i));
+    }
+    DECREF(name);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    for (size_t i = 0; i < 2; ++i) {
+        module_loading_options_t loading = {.mode = i ? NATIVE_REQUIRED : NATIVE_AUTO};
+        ASSERT(!run_cold_child(children[i], &loading, NULL, 0));
+        process_t *child = cold_child_process(children[i]);
+        module_loading_statistics_t stats = {0};
+        ASSERT(module_snapshot_native_statistics(child->attached_module_graphs, 0, &stats)
+               && stats.bound_functions && stats.loader_attempts == 1
+               && child->main_thread->native_attempts);
+#ifdef _WIN32
+        const char expected[] = "42\r\n";
+#else
+        const char expected[] = "42\n";
+#endif
+        ASSERT(output[i].buffer.length == sizeof(expected) - 1
+               && !memcmp(output[i].buffer.data, expected, sizeof(expected) - 1)
+               && !errors[i].buffer.length);
+        destroy_cold_child(children[i]);
+        ASSERT(output[i].closes == 1 && output[i].disposals == 1 && errors[i].closes == 1
+               && errors[i].disposals == 1);
+        byte_buffer_destroy(&output[i].buffer);
+        byte_buffer_destroy(&errors[i].buffer);
+    }
     return true;
 }
 

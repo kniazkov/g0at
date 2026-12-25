@@ -46,6 +46,15 @@ cold_child_status_t prepare_cold_child(process_t *parent,
                                        void *checkpoint_context,
                                        cold_child_t **out);
 
+/** Cold file entry: validate/copy an actual nonempty path string without opening
+ * it. The runtime is created now; the launch identity, source and native code
+ * are resolved only in run_cold_child after stream configuration. */
+cold_child_status_t prepare_cold_file_child(process_t *parent,
+                                            object_t *entry,
+                                            cold_child_checkpoint_t checkpoint,
+                                            void *checkpoint_context,
+                                            cold_child_t **out);
+
 /** Capture arguments exactly once while still cold, with parent model lock held.
  * This is shared by both future public creation paths. On failure the cold child
  * remains unmodified, allowing the caller to discard or retry preparation.

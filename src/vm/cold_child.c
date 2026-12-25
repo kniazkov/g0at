@@ -4,11 +4,13 @@
  */
 #include "cold_child.h"
 
+#include "cold_file.h"
 #include "gc.h"
 #include "lib/memory/allocate.h"
 #include "model/array.h"
 #include "model/function_code.h"
 #include "model/process_entry.h"
+#include "model/resource_release.h"
 #include "model/thread.h"
 #include "vm.h"
 
@@ -16,6 +18,7 @@
 
 struct cold_child_t {
     process_t *process;
+    cold_file_t *file; /**< Owned name and startup diagnostics for file entries. */
     module_snapshot_t *snapshot;
     bytecode_t *standalone;
     module_graph_t *pending_graph; /**< Temporary lease until the cold snapshot owns one. */
@@ -40,6 +43,7 @@ void destroy_cold_child(cold_child_t *child) {
         destroy_process(child->process);
     free_bytecode(child->standalone);
     free_module_graph(child->pending_graph);
+    destroy_cold_file(child->file);
     free(child);
 }
 
@@ -175,6 +179,49 @@ failed:
     return status;
 }
 
+cold_child_status_t prepare_cold_file_child(process_t *parent,
+                                            object_t *entry,
+                                            cold_child_checkpoint_t checkpoint,
+                                            void *checkpoint_context,
+                                            cold_child_t **out) {
+    if (out)
+        *out = NULL;
+    if (!out || !parent || !os_mutex_depth(parent->execution_mutex))
+        return COLD_CHILD_INVALID_SOURCE;
+    process_entry_kind_t kind;
+    operation_result_t admission = validate_process_entry(parent, entry, &kind);
+    DECREF(admission.value);
+    if (admission.is_exception || kind != PROCESS_ENTRY_FILE)
+        return COLD_CHILD_INVALID_ENTRY;
+    cold_child_t *child = calloc(1, sizeof(*child));
+    if (!child)
+        return COLD_CHILD_PREPARATION_FAILED;
+    cold_child_status_t status = COLD_CHILD_PREPARATION_FAILED;
+    bool invalid = false;
+    child->file = prepare_cold_file(entry, &invalid);
+    if (!child->file) {
+        if (invalid)
+            status = COLD_CHILD_INVALID_ENTRY;
+        goto failed;
+    }
+    if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_LEASE_READY))
+        goto cancelled;
+    child->process = create_process();
+    if (!child->process)
+        goto failed;
+    if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_VM_READY)
+        || !allowed(checkpoint, checkpoint_context, COLD_CHILD_ENTRY_READY)
+        || !allowed(checkpoint, checkpoint_context, COLD_CHILD_ROOT_READY))
+        goto cancelled;
+    *out = child;
+    return COLD_CHILD_OK;
+cancelled:
+    status = COLD_CHILD_CANCELLED;
+failed:
+    destroy_cold_child(child);
+    return status;
+}
+
 process_arguments_status_t capture_cold_child_arguments(cold_child_t *child,
                                                         process_t *parent,
                                                         const bytecode_t *source_code,
@@ -219,8 +266,8 @@ int run_cold_child(cold_child_t *child,
     arguments = captured.items;
     count = (uint16_t)captured.size;
     const bytecode_function_t *body =
-        resolve_parent_independent_function(child->entry, child->code);
-    if (!body)
+        child->file ? NULL : resolve_parent_independent_function(child->entry, child->code);
+    if (!child->file && !body)
         return 1;
     /* Explicit admission consumes the cold instance before any backend work.
        Even a terminal loader failure cannot make this child start twice. */
@@ -232,9 +279,13 @@ int run_cold_child(cold_child_t *child,
         return stopped;
     }
     bool configured = configure_native_vm_exit(process);
+    if (configured && child->file && !process->resource_cleanup_enabled)
+        configured = configure_resource_cleanup(process, true, true);
     process_execution_leave(process);
     if (!configured)
         return 1;
+    if (child->file)
+        return run_cold_file(child->file, process, options);
     module_loading_result_t retained = prepare_attached_graph_native(process, options);
     if (retained.status != MODULE_LOADING_OK) {
         FREE(process->main_thread->native_diagnostic);

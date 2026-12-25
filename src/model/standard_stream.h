@@ -16,6 +16,9 @@ void publish_native_service_error(thread_t *thread, const native_invocation_t *c
 
 /** Write an already converted value and flush under one stdout lease. */
 operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline);
+/** Host startup diagnostic using the child's stderr. Requires the model lock.
+ * Never falls back to stdout or the OS stderr when a configured sink fails. */
+operation_result_t print_standard_error(thread_t *thread, string_view_t value, bool newline);
 
 /** Read one UTF-8 line from the shared channel, or null at EOF. */
 operation_result_t read_standard_input(thread_t *thread);

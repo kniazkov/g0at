@@ -762,3 +762,64 @@ all workers yields code zero.
 Штатный возврат, в том числе с тредами без явного join, сохраняет изменения
 в дочернем графе, не затрагивая исходный граф родителя; завершение всех
 тредов даёт код ноль.
+
+## Deferred source-file entry (#1031)
+
+A cold filename entry owns only a validated nonempty UTF-8 path spelling and
+the same independent VM that already owns its copied argument graph. It does
+not open the file, resolve symlinks, parse, compile, bind imports, or initialize
+any code during creation. Cancellation at any preparation stage destroys that
+cold VM. A relative filename is resolved at admission using the normal source
+loader's host working directory; there is no per-VM working-directory option
+yet. A file changed or created after preparation is read at start.
+
+Admission consumes the cold entry once. The ordinary source discovery,
+include/import resolution, native-policy-aware compilation and validated
+module graph are used at that time, not a reduced interpreter-only compiler.
+The graph is attached to the existing child, without replacing its heap,
+registration, standard channels, copied arguments or retained callable images.
+Its root module/file and canonical source path establish direct-entry context:
+`__main__` is true only for that entry, `__dir__` names its canonical directory;
+include/import initializers retain their restricted exit context (#217).
+
+Read, syntax, compilation, validation and native startup failures emit a
+diagnostic through the selected child's stderr, even before the first VM
+instruction; the result is code 1, not an exception in the parent. Diagnostic
+writes do not fall back to the host's stderr on an unavailable configured
+sink, and do not change stdout's console line state. Lazy native warnings use
+an unmanaged queue until outside loader locks. File-source execution uses the
+ordinary VM-local exit path; normal return and quick startup failures can
+complete even before the host observes its asynchronous start. Cross-VM
+stream redirection, public creation/start and execution exception/trace
+routing remain separate checklist tasks.
+
+## Отложенная файловая точка входа (#1031)
+
+Холодная файловая точка входа владеет только проверенным непустым именем
+в UTF-8 и той же независимой VM, которая уже владеет скопированным графом
+аргументов. При создании файл не открывается, ссылки не разрешаются,
+синтаксический анализ, компиляция, связывание импортов и инициализация кода
+не выполняются. Отмена на любой стадии уничтожает холодную VM. Относительное
+имя разрешается при допуске стандартным загрузчиком из рабочего каталога ОС;
+отдельная настройка рабочего каталога VM пока не предусмотрена. Файл,
+изменённый или созданный после подготовки, считывается при запуске.
+
+Допуск однократно потребляет холодную точку входа. В этот момент используются
+обычный поиск исходников и include/import, компиляция с выбранной
+native-политикой и валидация графа модулей, а не упрощённый компилятор.
+Граф присоединяется к прежней дочерней VM без замены её кучи, регистрации,
+стандартных каналов, скопированных аргументов и удержанных образов функций.
+Корневой модуль/файл и канонический путь задают контекст прямого входа:
+`__main__` истинен только для него, `__dir__` содержит канонический каталог;
+инициализаторы include/import сохраняют ограничение выхода (#217).
+
+Ошибка чтения, синтаксиса, компиляции, валидации или подготовки native-кода
+выводится через выбранный stderr ребёнка, даже до первой инструкции VM;
+результат — код 1, не исключение в родителе. При недоступном настроенном
+стриме вывод не перенаправляется в stderr ОС и не меняет состояние строки
+консольного stdout. Предупреждения ленивого native-загрузчика накапливаются
+в неуправляемой очереди и доставляются вне его блокировок. Файловый запуск
+использует обычный локальный exit; штатное завершение и быстрый отказ
+могут случиться до того, как хост увидит асинхронный запуск. Межпроцессное
+перенаправление стримов, публичные create/start и маршрутизация исключений
+и трасс исполнения остаются отдельными пунктами чек-листа.
