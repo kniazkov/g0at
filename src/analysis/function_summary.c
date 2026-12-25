@@ -45,6 +45,7 @@ void reset_function_summary(function_summary_t *summary) {
     summary->c_blockers = C_BLOCKER_ANALYSIS;
     summary->operator_proofs_complete = false;
     summary->c_expressions = NULL;
+    summary->c_local_cycles = (native_cycle_evidence_t){0};
     summary->c_ownership = NULL;
     summary->c_ownership_inconclusive = false;
     summary->c_storage = NULL;
@@ -283,8 +284,19 @@ string_value_t function_summary_to_string(const function_summary_t *summary) {
         }
     }
     if (summary->c_ownership_inconclusive)
-        return append_static_string(&builder, U" c-ownership=unknown");
-    return any_ownership ? append_char(&builder, U']') : text;
+        text = append_static_string(&builder, U" c-ownership=unknown");
+    else if (any_ownership)
+        text = append_char(&builder, U']');
+    const native_cycle_evidence_t *cycles = &summary->c_local_cycles;
+    if (cycles->observed) {
+        string_value_t item = format_string(U" c-local-cycles=%s:cyclic=%zu:retained=%zu",
+                                            cycles->unknown ? U"unknown" : U"observed",
+                                            cycles->cyclic,
+                                            cycles->retained);
+        text = append_string_value(&builder, item);
+        FREE_STRING(item);
+    }
+    return text;
 }
 
 function_summary_set_t *

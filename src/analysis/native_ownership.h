@@ -112,6 +112,19 @@ typedef struct native_ownership_event_t {
     const node_t *receiver_site;      /**< Accessed container origin, independent of slot value. */
 } native_ownership_event_t;
 
+/** @brief Local graph observations, never an outer-call allocation budget.
+ * Counts are maxima of individual observed snapshots, not cumulative allocation bounds.
+ */
+typedef struct {
+    bool observed;   /**< A composite graph was visited. */
+    bool unknown;    /**< Graph/path evidence was lost or incomplete. */
+    size_t cyclic;   /**< Maximum number of identities lying on a known directed cycle. */
+    size_t retained; /**< Maximum union of identities reachable from known cycles. */
+} native_cycle_evidence_t;
+
+/** @brief Inspect retained overlay edges, including allocations no longer lexically rooted. */
+native_cycle_evidence_t native_ownership_cycle_snapshot(const abstract_state_t *state);
+
 /** @brief Active only inside the final isolated specialization proof. */
 bool native_ownership_active(const abstract_state_t *state);
 

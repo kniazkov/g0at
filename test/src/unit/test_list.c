@@ -104,6 +104,7 @@ static test_description_t test_list[] = {
      test_native_composite_ownership},
     {"retained composite edges count reachable containers and pending owners",
      test_native_retained_ownership},
+    {"local cycle topology and retained allocation identity witnesses", test_native_local_cycles},
     {"retained slot replacement preserves independent path snapshots", test_native_slot_ownership},
     {"native payload destructor plans are transactional and ownership-specific",
      test_c_owned_payload},

@@ -615,6 +615,38 @@ tr -d '\r' < "$output_dir/slot-ownership.report" | grep -qx 'attempts=1'
 tr -d '\r' < "$output_dir/slot-ownership.report" | grep -qx 'succeeded=1'
 tr -d '\r' < "$output_dir/slot-ownership.report" | grep -qx 'retries=0'
 ok
+current='local cycle graph witnesses survive root loss and uncertainty'
+cycles="$output_dir/local_cycles.goat"
+cp "$repo_root/test/data/functional/native_abi/local_cycles.goat" "$cycles"
+"$interpreter" --native off --optimize none "$cycles" > "$output_dir/local-cycles.vm"
+"$interpreter" --native off --save-analysis "$output_dir/local-cycles.analysis" "$cycles" > "$output_dir/local-cycles.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/local-cycles.vm" "$output_dir/local-cycles.analysis.out"
+"$interpreter" --native off --save-analysis "$output_dir/local-cycles-repeat.analysis" "$cycles" > "$output_dir/local-cycles-repeat.out"
+cmp "$output_dir/local-cycles.analysis" "$output_dir/local-cycles-repeat.analysis"
+# These are graph snapshots, not a cumulative allocation bound or C admission.
+for witness in \
+    '1\.17:.*observed:cyclic=2:retained=2' \
+    '2\.17:.*observed:cyclic=1:retained=1' \
+    '3\.16:.*observed:cyclic=2:retained=4' \
+    '4\.15:.*observed:cyclic=0:retained=0' \
+    '5\.14:.*observed:cyclic=1:retained=1' \
+    '6\.17:.*unknown:cyclic=0:retained=0' \
+    '7\.17:.*unknown:cyclic=1:retained=1' \
+    '8\.21:.*unknown:cyclic=1:retained=1' \
+    '13\.19:.*observed:cyclic=1:retained=1' \
+    '17\.16:.*observed:cyclic=2:retained=2'; do
+    grep -Eq "$witness" "$output_dir/local-cycles.analysis"
+done
+"$interpreter" --save-c "$cycles"
+grep -q 'Goat function: control' "${cycles%.goat}.c"
+test "$(grep -c 'Goat function:' "${cycles%.goat}.c")" = 1
+"$interpreter" --native required --save-native "$output_dir/local-cycles.report" "$cycles" > "$output_dir/local-cycles.out"
+diff -b --strip-trailing-cr "$output_dir/local-cycles.vm" "$output_dir/local-cycles.out"
+tr -d '\r' < "$output_dir/local-cycles.report" | grep -qx 'bound=1'
+tr -d '\r' < "$output_dir/local-cycles.report" | grep -qx 'attempts=1'
+tr -d '\r' < "$output_dir/local-cycles.report" | grep -qx 'succeeded=1'
+tr -d '\r' < "$output_dir/local-cycles.report" | grep -qx 'retries=0'
+ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
     "$repo_root/test/src/functional/native_call/nullable_driver.c" \
