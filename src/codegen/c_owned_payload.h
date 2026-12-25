@@ -68,3 +68,32 @@ typedef struct {
 c_owned_payload_result_t c_generate_owned_payload(const c_owned_layout_t *layout,
                                                   string_view_t prefix,
                                                   c_owned_payload_kind_t kind);
+
+/** @brief One distinct, explicitly proven allocation site and its finite outer multiplicity.
+ * A shared descendant belongs to one site regardless of the number of incoming edges.
+ */
+typedef struct {
+    size_t site_id; /**< Nonzero allocation-site identity, unique within the entire plan. */
+    const c_owned_layout_t *layout;
+    c_owned_payload_kind_t kind;
+    size_t multiplicity;
+    bool multiplicity_known;
+} c_retention_site_t;
+
+/** @brief Complete placement plan, independently bounded by the symbolic proof. */
+typedef struct {
+    const c_retention_site_t *sites;
+    size_t site_count;
+    size_t symbolic_upper;
+    bool symbolic_known;
+    bool complete;
+} c_retention_plan_t;
+
+/** @brief Emit a pure prefix_check(limit, bytes) pre-body guard for an explicit placement plan.
+ * Target C supplies actual sizeof/_Alignof; unknown or incomplete plans fail transactionally.
+ * The plan accounts for every symbolic placement; this does not infer ordinary Goat layouts
+ * or register a host pre-invoke guard. The emitted guard returns terminal BAD_REQUEST on every
+ * rejection, including overflow, because legacy RESOURCE_LIMIT may allow a pure VM replay.
+ */
+c_generation_result_t c_generate_retention_guard(const c_retention_plan_t *plan,
+                                                 string_view_t prefix);

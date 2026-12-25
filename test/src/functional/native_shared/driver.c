@@ -87,6 +87,18 @@ make(const goat_native_context_v2_t *ctx, size_t size, native_shared_destroy_t c
     assert(owner && owner->references == 1 && owner->size == size && owner->destroy == callback);
     assert((uintptr_t)owner % _Alignof(memory_alignment_t) == 0);
     assert((uintptr_t)goat_native_shared_payload(owner) % _Alignof(memory_alignment_t) == 0);
+    size_t exact, bound = 0;
+    assert(goat_native_shared_allocation_size(size, &exact) == GOAT_NATIVE_OK);
+    assert(exact == ((audit_t *)ctx->state)->last_size);
+    assert(exact
+           == (size_t)((unsigned char *)goat_native_shared_payload(owner) - (unsigned char *)owner)
+                  + size);
+    assert(goat_native_retention_add(size, 1, GOAT_NATIVE_RETENTION_SHARED, 2, SIZE_MAX, &bound)
+               == GOAT_NATIVE_OK
+           && bound == 2 * exact);
+    assert(goat_native_retention_add(size, 1, GOAT_NATIVE_RETENTION_SHARED, 1, bound, &bound)
+               == GOAT_NATIVE_RESOURCE_LIMIT
+           && bound == 2 * exact);
     return owner;
 }
 

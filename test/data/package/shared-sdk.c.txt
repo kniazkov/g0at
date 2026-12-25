@@ -27,6 +27,12 @@ int main(void) {
         .allocate = allocate, .deallocate = deallocate, .deallocate_all = deallocate_all
     };
     const goat_native_context_v2_t context = {&services, NULL};
+    size_t bytes, bound = 0;
+    assert(goat_native_shared_allocation_size(sizeof(int), &bytes) == GOAT_NATIVE_OK);
+    assert(goat_native_retention_add(sizeof(int), _Alignof(int), GOAT_NATIVE_RETENTION_SHARED,
+                                     1, bytes, &bound) == GOAT_NATIVE_OK && bound == bytes);
+    assert(goat_native_retention_add(sizeof(int), _Alignof(int), GOAT_NATIVE_RETENTION_SHARED,
+                                     1, bytes, &bound) == GOAT_NATIVE_RESOURCE_LIMIT && bound == bytes);
     native_shared_t *owner = NULL;
     assert(goat_native_shared_allocate(&context, sizeof(int), NULL, &owner) == GOAT_NATIVE_OK);
     assert(owner == original && owner->references == 1 && owner->size == sizeof(int));

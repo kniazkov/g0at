@@ -41,7 +41,7 @@ else
     exit 1
 fi
 if "$output_dir/destroy.exe"; then
-    printf '[ ok ] execute generated shared and exclusive payload lifetimes\nC generation testing done; total: 4, passed: 4, failed: 0\n'
+    printf '[ ok ] execute generated shared/exclusive lifetimes and byte-retention guards\nC generation testing done; total: 4, passed: 4, failed: 0\n'
 else
     result=$?
     printf '[fail] execute generated payload lifetime helpers (fixture exit: %s)\n' "$result"

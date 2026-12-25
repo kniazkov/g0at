@@ -248,3 +248,63 @@ allocation. Ordinary Goat composite or closure lowering is not yet enabled
 by this emitter. Its future consumers belong to the closure/environment work
 (#913–927) and external result graph work (#935 onward). Cycle eligibility
 remains #877. Existing ABI, GC, and ordinary generated code are unchanged.
+
+## Проверка байтовой границы удержания (#1285)
+
+Символьная оценка #1284 ещё не выражена в байтах. Для явного, полного плана
+размещений `c_generate_retention_guard` принимает уникальные идентификаторы
+мест, конкретные доказанные C layout, вид владения и доказанную конечную
+кратность за внешний вызов. Один общий потомок представлен одним местом
+размещения, независимо от числа ссылок. Сумма кратностей должна совпадать
+с независимо заданной символьной верхней границей; неизвестный layout,
+неизвестная кратность, неполный план, дублирующий идентификатор и переполнение
+при валидации не порождают даже частичного C. Устранение размещений требует
+нового доказанного плана.
+
+Сгенерированный `prefix_check(limit, bytes)` использует фактические
+`sizeof` и `_Alignof` целевого C. `goat_native_shared_allocation_size`
+вычисляет тот же заголовок и выравнивающий отступ, что и выделение shared.
+`goat_native_retention_add` проверяет размер, выравнивание, произведение
+на кратность и сложение с предыдущей суммой в пределах заданного лимита.
+Для exclusive учитывается только размер конкретной структуры. Это размер
+запросов к контекстному аллокатору, без его внутренней служебной памяти.
+Обе функции не выделяют память и не изменяют выход при отказе.
+
+Явный адаптер обоих ABI может вызвать сгенерированную проверку до выполнения
+тела. Проверка может уже исполняться внутри входной функции адаптера и не
+является универсальной проверкой хоста до вызова адаптера. Любой отказ
+сгенерированной проверки даёт терминальный BAD_REQUEST: legacy RESOURCE_LIMIT
+для PURE-функции допускает повтор в VM, поэтому не используется как статус
+отказа адаптера. При отказе не выделяется память, тело не выполняется, результат
+не записывается. Неподдерживаемые обычные Goat-композиты по-прежнему не
+допускаются. Привязка проверки к будущему реальному lowering и общий
+предвходовой механизм хоста не заявляются выполненными.
+
+## Checked retained-byte bound (#1285)
+
+The symbolic result from #1284 is not a byte size. For an explicit complete
+placement plan, `c_generate_retention_guard` accepts unique site identities,
+concrete proved C layouts, ownership kinds and proved finite outer-call
+multiplicities. A shared descendant has one placement site, irrespective of
+its number of incoming references. Multiplicities must account for the
+independently supplied symbolic upper bound; unknown layouts or multiplicity,
+an incomplete plan, duplicate sites and validation overflow publish no partial
+C. Eliminating placements requires a new independently proven plan.
+
+The emitted `prefix_check(limit, bytes)` uses actual target C `sizeof` and
+`_Alignof`. `goat_native_shared_allocation_size` uses the same shared header
+and alignment padding as allocation itself. `goat_native_retention_add`
+checks size, alignment, the multiplication by multiplicity, and addition
+to the previous total against the requested limit. An exclusive layout
+contributes its concrete struct size only. These are context allocator
+request bytes, not internal host allocator bookkeeping. Both helpers are
+allocation-free and leave the output unchanged on failure.
+
+An explicit adapter for either ABI can invoke the generated guard before its
+native body. The adapter entry itself may already have been reached: this is
+not a universal host pre-invoke gate. Every emitted guard rejection maps to
+terminal BAD_REQUEST, since legacy RESOURCE_LIMIT on a PURE descriptor may
+permit VM replay. Rejection performs no body work or allocation and does not
+publish a result. Unsupported ordinary Goat composites remain inadmissible.
+Integration with their eventual lowering and a general host pre-invoke
+mechanism are not claimed by this proof.

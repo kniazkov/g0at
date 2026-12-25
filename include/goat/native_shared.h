@@ -9,6 +9,30 @@
 extern "C" {
 #endif
 
+/** @brief Exact requested context bytes for one shared allocation on this target,
+ * including its header and alignment padding, excluding host allocator bookkeeping.
+ * Output is unchanged on invalid input or overflow.
+ */
+uint32_t goat_native_shared_allocation_size(size_t payload_size, size_t *out);
+
+enum {
+    GOAT_NATIVE_RETENTION_EXCLUSIVE = 1,
+    GOAT_NATIVE_RETENTION_SHARED = 2
+};
+
+/** @brief Accumulate one independently bounded placement site's requested bytes.
+ * The concrete target layout supplies size and alignment; multiplicity is finite.
+ * Invalid layout or kind returns BAD_REQUEST; overflow or exceeding limit returns
+ * RESOURCE_LIMIT. The accumulator is unchanged on failure. No context or body
+ * is entered. The compiler must count each distinct allocation site once.
+ */
+uint32_t goat_native_retention_add(size_t payload_size,
+                                   size_t alignment,
+                                   uint32_t kind,
+                                   uint64_t multiplicity,
+                                   size_t limit,
+                                   size_t *total);
+
 /** @brief Allocates one shared header and aligned payload, initially one owner.
  * size counts payload bytes only. A zero-length payload has a live owner, but
  * no readable bytes. The output is published only on success; caller supplies
