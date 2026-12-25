@@ -98,6 +98,11 @@ typedef struct function_summary_t {
     function_c_support_t c_support;
     bool
         operator_proofs_complete; /**< Unvisited receiver sites are infeasible in this signature. */
+    size_t c_local_allocation_sites;  /**< Distinct proved fresh allocation syntax. */
+    bool c_local_repeated_allocation; /**< Local allocation underneath a loop. */
+    bool c_cycle_budget_report;       /**< Symbolic result is relevant to this specialization. */
+    bool c_cycle_budget_known;
+    size_t c_cycle_budget; /**< Upper envelope of retained identities, never bytes. */
     native_cycle_evidence_t c_local_cycles; /**< Snapshot witnesses, not allocation bounds. */
     bool c_ownership_inconclusive;          /**< Relevant pass stopped before complete evidence. */
     const struct native_ownership_event_t *c_ownership; /**< Diagnostic-only ownership facts. */

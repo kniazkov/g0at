@@ -351,8 +351,11 @@ check_body(function_call_graph_t *graph, function_summary_t *summary, bool colle
     summary->c_storage = storage;
     summary->c_expressions = context.head;
     summary->c_calls = context.calls;
-    if (collect_ownership)
+    if (collect_ownership) {
         summary->c_local_cycles = (native_cycle_evidence_t){0};
+        summary->c_local_allocation_sites = 0;
+        summary->c_local_repeated_allocation = false;
+    }
     if (collect_ownership && native_ownership_relevant(&context)) {
         summary->c_ownership = NULL;
         summary->c_ownership_inconclusive = true;
@@ -370,6 +373,8 @@ check_body(function_call_graph_t *graph, function_summary_t *summary, bool colle
             summary->c_ownership =
                 summary->c_ownership_inconclusive ? NULL : ownership.ownership_head;
             summary->c_local_cycles = ownership.local_cycles;
+            summary->c_local_allocation_sites = ownership.cycle_allocation_count;
+            summary->c_local_repeated_allocation = ownership.cycle_repeated_allocation;
             summary->c_local_cycles.unknown |= ownership.ownership_limited || ownership_incomplete;
         }
     } else if (collect_ownership) {
@@ -390,6 +395,8 @@ void analyze_function_c_bodies(function_call_graph_t *graph, size_t max_iteratio
             node->summary->c_expressions = NULL;
             node->summary->c_storage = NULL;
             node->summary->c_local_cycles = (native_cycle_evidence_t){0};
+            node->summary->c_local_allocation_sites = 0;
+            node->summary->c_local_repeated_allocation = false;
             node->summary->c_ownership = NULL;
             c_expression_context_t unavailable = {.summary = node->summary};
             node->summary->c_ownership_inconclusive = native_ownership_relevant(&unavailable);

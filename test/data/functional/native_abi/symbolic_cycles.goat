@@ -1,0 +1,16 @@
+const makeCycle=func(){const a={var next=null;};const b={var next=a;};a.next=b;return 0;};
+const retained=func(){var data=[1];var leaf=[data];var a=[null,leaf];var b=[a,leaf];a[0]=b;a=null;b=null;return 2;};
+const twice=func(){makeCycle();makeCycle();return 1;};
+const fixed=func(){for(var i=0;i<3;i++)makeCycle();return 3;};
+const nested=func(){twice();retained();return 4;};
+const repeat=func(n){for(var i=0;i<n;i++)makeCycle();return 5;};
+const recursive=func(n){makeCycle();if(n>0)recursive(n-1);return 6;};
+var mutable=makeCycle;
+const dynamic=func(){mutable();return 7;};
+const escape=func(a){var b=[a];b[0]=b;return 8;};
+const cross=func(){var a=[1];return escape(a);};
+const scalar=func(n){if(n<1)return 0;return scalar(n-1)+1;};
+const counterChanged=func(){for(var i=0;i<3;i++){makeCycle();i++;}return 9;};
+println(makeCycle());println(retained());println(twice());println(fixed());println(nested());
+println(repeat(2));println(recursive(2));println(dynamic());println(cross());println(scalar(4));
+println(counterChanged());

@@ -12,5 +12,6 @@ bool test_nullable_storage_proof(void);
 bool test_native_ownership_proofs(void);
 bool test_native_composite_ownership(void);
 bool test_native_retained_ownership(void);
+bool test_native_symbolic_cycles(void);
 bool test_native_local_cycles(void);
 bool test_native_slot_ownership(void);

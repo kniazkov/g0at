@@ -7,6 +7,7 @@
 #include "analysis/abstract_state.h"
 #include "analysis/analysis.h"
 #include "analysis/c_storage.h"
+#include "analysis/native_cycle_budget.h"
 #include "analysis/native_ownership.h"
 #include "analysis_test_support.h"
 #include "cli/options.h"
@@ -591,6 +592,58 @@ bool test_native_retained_ownership(void) {
     ASSERT(retained);
     destroy_options(options);
     destroy_arena(arena);
+    return true;
+}
+
+bool test_native_symbolic_cycles(void) {
+    const string_value_t sources[] = {
+        STATIC_STRING(U"const pair=func(){var a=[null];var b=[a];a[0]=b;return 0;};\npair();"),
+        STATIC_STRING(U"const pair=func(){var a=[null];var b=[a];a[0]=b;return 0;};\n"
+                      U"const twice=func(){pair();pair();return 0;};\ntwice();"),
+        STATIC_STRING(U"const pair=func(){var a=[null];var b=[a];a[0]=b;return 0;};\n"
+                      U"const fixed=func(){for(var i=0;i<3;i++)pair();return 0;};\nfixed();"),
+        STATIC_STRING(U"const pair=func(){var a=[null];var b=[a];a[0]=b;return 0;};\n"
+                      U"const overflow=func(){for(var i=0;i<9223372036854775807;i++){"
+                      U"pair();pair();}return 0;};\noverflow();")};
+    const size_t expected[] = {2, 4, 6};
+    for (size_t i = 0; i < 4; ++i) {
+        /* Separate programs keep a prior unknown-effect top-level call from
+           invalidating later function bindings before the tested invocation. */
+        arena_t *arena = create_arena(32);
+        parser_memory_t memory = {arena, arena, arena, arena};
+        node_t *root = parse_analysis_test_program(&memory, sources[i]);
+        ASSERT(root);
+        options_t *options = create_options();
+        analysis_collector_t *collector = create_analysis_collector(arena);
+        ASSERT(!analyze(root, &memory, options, collector));
+        analysis_event_query_t query = {.kind = ANALYSIS_FUNCTION_SUMMARY, .row = i ? 2 : 1};
+        const analysis_event_t *item = find_analysis_event(collector, NULL, &query);
+        ASSERT(item && !find_analysis_event(collector, item, &query));
+        const function_summary_t *summary = item->function_summary;
+        ASSERT(summary->c_cycle_budget_report && summary->c_cycle_budget_known == (i < 3));
+        if (i < 3)
+            ASSERT(summary->c_cycle_budget == expected[i]);
+        if (!i) {
+            ASSERT(summary->c_local_allocation_sites == 2 && summary->c_local_cycles.cyclic == 2);
+            /* A truncated specialization graph cannot publish a finite estimate,
+               even when the local witness was complete and unchanged. */
+            function_summary_t copy = *summary;
+            function_call_graph_t graph = {.arena = arena, .count = 1, .truncated = true};
+            function_call_graph_node_t vertex = {.id = 1,
+                                                 .summary = &copy,
+                                                 .complete = true,
+                                                 .graph = &graph};
+            graph.head = graph.tail = &vertex;
+            analyze_native_cycle_budgets(&graph);
+            ASSERT(copy.c_cycle_budget_report && !copy.c_cycle_budget_known);
+            graph.truncated = false;
+            vertex.complete = false;
+            analyze_native_cycle_budgets(&graph);
+            ASSERT(!copy.c_cycle_budget_known);
+        }
+        destroy_options(options);
+        destroy_arena(arena);
+    }
     return true;
 }
 

@@ -647,6 +647,44 @@ tr -d '\r' < "$output_dir/local-cycles.report" | grep -qx 'attempts=1'
 tr -d '\r' < "$output_dir/local-cycles.report" | grep -qx 'succeeded=1'
 tr -d '\r' < "$output_dir/local-cycles.report" | grep -qx 'retries=0'
 ok
+current='symbolic bounds count independent activations and private literal loops'
+symbolic="$output_dir/symbolic_cycles.goat"
+cp "$repo_root/test/data/functional/native_abi/symbolic_cycles.goat" "$symbolic"
+"$interpreter" --native off --optimize none "$symbolic" > "$output_dir/symbolic.vm"
+"$interpreter" --native off --save-analysis "$output_dir/symbolic.analysis" "$symbolic" > "$output_dir/symbolic.analysis.out"
+diff -b --strip-trailing-cr "$output_dir/symbolic.vm" "$output_dir/symbolic.analysis.out"
+"$interpreter" --native off --save-analysis "$output_dir/symbolic-repeat.analysis" "$symbolic" > "$output_dir/symbolic-repeat.out"
+cmp "$output_dir/symbolic.analysis" "$output_dir/symbolic-repeat.analysis"
+for bound in \
+    '1\.17:.*c-local-cycles=observed:cyclic=2:retained=2 c-cycle-symbolic=upper:2' \
+    '2\.16:.*c-local-cycles=observed:cyclic=2:retained=4 c-cycle-symbolic=upper:4' \
+    '3\.13:.*c-cycle-symbolic=upper:4' \
+    '4\.13:.*c-cycle-symbolic=upper:6' \
+    '5\.14:.*c-cycle-symbolic=upper:8' \
+    '6\.14:.*c-cycle-symbolic=unknown' \
+    '7\.17:.*c-cycle-symbolic=unknown' \
+    '9\.15:.*c-cycle-symbolic=unknown' \
+    '10\.14:.*c-cycle-symbolic=unknown' \
+    '11\.13:.*c-cycle-symbolic=unknown' \
+    '13\.22:.*c-cycle-symbolic=unknown'; do
+    grep -Eq "symbolic_cycles\.goat, $bound" "$output_dir/symbolic.analysis"
+done
+# All recursive specializations with retention risk must remain unknown.
+if grep -Eq 'symbolic_cycles\.goat, 7\.17:.*c-cycle-symbolic=upper:' "$output_dir/symbolic.analysis"; then
+    echo 'Recursive retention risk acquired a finite bound' >&2
+    exit 1
+fi
+grep -Eq 'symbolic_cycles\.goat, 12\.14: function-summary .*c=supported' "$output_dir/symbolic.analysis"
+"$interpreter" --save-c "$symbolic"
+grep -q 'Goat function: scalar' "${symbolic%.goat}.c"
+test "$(grep -c 'Goat function:' "${symbolic%.goat}.c")" = 1
+"$interpreter" --native required --save-native "$output_dir/symbolic.report" "$symbolic" > "$output_dir/symbolic.out"
+diff -b --strip-trailing-cr "$output_dir/symbolic.vm" "$output_dir/symbolic.out"
+tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'bound=1'
+tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'attempts=1'
+tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'succeeded=1'
+tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'retries=0'
+ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \
     "$repo_root/test/src/functional/native_call/nullable_driver.c" \

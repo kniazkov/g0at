@@ -112,6 +112,12 @@ typedef struct native_ownership_event_t {
     const node_t *receiver_site;      /**< Accessed container origin, independent of slot value. */
 } native_ownership_event_t;
 
+/** @brief Unique evaluated allocation syntax sites within one supplemental pass. */
+typedef struct native_cycle_allocation_site_t {
+    const struct native_cycle_allocation_site_t *next;
+    const node_t *site;
+} native_cycle_allocation_site_t;
+
 /** @brief Local graph observations, never an outer-call allocation budget.
  * Counts are maxima of individual observed snapshots, not cumulative allocation bounds.
  */

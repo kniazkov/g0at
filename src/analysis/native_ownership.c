@@ -10,6 +10,7 @@
 #include "c_expression.h"
 #include "c_storage.h"
 #include "codegen/c_string_methods.h"
+#include "graph/loop.h"
 #include "graph/member_access.h"
 #include "graph/variable.h"
 #include "native_builtin.h"
@@ -519,6 +520,27 @@ static bool nonempty_literal(const node_t *node) {
     return get_node_data(node).text.length != 0;
 }
 
+static void record_cycle_allocation(abstract_state_t *state, const node_t *site) {
+    c_expression_context_t *context = state->c_expressions;
+    /* Count a syntax site once, never the number of abstract interpreter visits. */
+    for (const native_cycle_allocation_site_t *item = context->cycle_allocations; item;
+         item = item->next)
+        if (item->site == site)
+            return;
+    if (context->cycle_allocation_count == 1024) {
+        context->local_cycles.unknown = true;
+        return;
+    }
+    native_cycle_allocation_site_t *item = alloc_from_arena(state->arena, sizeof(*item));
+    *item = (native_cycle_allocation_site_t){.next = context->cycle_allocations, .site = site};
+    context->cycle_allocations = item;
+    ++context->cycle_allocation_count;
+    for (const node_t *parent = site->parent; parent && parent != context->summary->function;
+         parent = parent->parent)
+        if (is_loop_node(parent))
+            context->cycle_repeated_allocation = true;
+}
+
 static native_ownership_fact_t fresh(abstract_state_t *state,
                                      const node_t *node,
                                      const lattice_element_t *value,
@@ -529,6 +551,7 @@ static native_ownership_fact_t fresh(abstract_state_t *state,
             return no_storage();
         nonempty = true;
     }
+    record_cycle_allocation(state, node);
     native_ownership_identity_t *identity =
         alloc_zeroed_from_arena(state->arena, sizeof(*identity));
     identity->site = node;
