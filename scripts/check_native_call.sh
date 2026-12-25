@@ -45,3 +45,10 @@ GOAT
 "$interpreter" build "$cold_dir/dep.gmod" --module-dir "$cold_dir/modules" --native required --cc "$compiler_env"
 "$interpreter" build "$cold_dir/root.gmod" --module-dir "$cold_dir/modules" --native off
 "$tests" --cold-module-first-call-tests "$cold_dir/modules/coldapp/1.gbin" "$cold_dir/modules"
+
+# A cold filename is compiled at admission using the selected native mode,
+# without replacing the child process or falling back to the parent streams.
+cat > "$cold_dir/file.goat" <<'GOAT'
+external f=func(x){return x+1;};f(1);println(f(Process.current().arguments[0]));
+GOAT
+CC="$compiler_env" "$tests" --cold-file-native-tests "$cold_dir/file.goat"

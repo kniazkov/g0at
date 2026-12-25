@@ -96,10 +96,11 @@ static const char ending[] = "\n";
 static bool print_bytes(const byte_stream_backend_t *backend,
                         void *payload,
                         const byte_buffer_t *buffer,
-                        int *status) {
+                        int *status,
+                        bool track_stdout) {
     if (!write_bytes(backend, true, payload, buffer, status))
         return false;
-    if (buffer->length)
+    if (track_stdout && buffer->length)
         set_stdout_line_start(buffer->data[buffer->length - 1] == '\n');
     *status = backend->flush(payload);
     return !*status;
@@ -114,7 +115,7 @@ static bool write_integer_line(native_output_t *output, int64_t value) {
     if (!output->control || !begin_resource_operation(output->control, &lease))
         return false;
     byte_buffer_t buffer = {.data = (uint8_t *)text, .length = (size_t)length};
-    bool ok = print_bytes(output->backend, lease.payload, &buffer, &output->status);
+    bool ok = print_bytes(output->backend, lease.payload, &buffer, &output->status, true);
     end_resource_operation(&lease, NULL);
     return ok;
 }
@@ -244,10 +245,16 @@ operation_result_t read_standard_input(thread_t *thread) {
     return supervised_transfer(input, STREAM_READ_LINE, false, &buffer, 0, &request, thread, true);
 }
 
-operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline) {
-    stream_object_t *stream =
-        (stream_object_t *)get_standard_stream(thread->process, STANDARD_OUTPUT);
-    if (!stream)
+static operation_result_t print_standard_channel(thread_t *thread,
+                                                 standard_channel_t channel,
+                                                 string_view_t value,
+                                                 bool newline) {
+    stream_object_t *stream = (stream_object_t *)get_standard_stream(thread->process, channel);
+    if (!stream || !(stream->capabilities & STREAM_WRITABLE))
+        return operation_exception(get_exception_invalid_operation());
+    if (!(channel == STANDARD_ERROR && is_byte_array_stream(stream))
+        && (!stream->bytes || (!stream->bytes->write && !stream->bytes->write_text)
+            || !stream->bytes->flush))
         return operation_exception(get_exception_invalid_operation());
     byte_buffer_t buffer = {0};
     buffer.data = (uint8_t *)encode_utf8_view(value, &buffer.length);
@@ -264,6 +271,14 @@ operation_result_t print_standard_output(thread_t *thread, string_view_t value, 
         memcpy(buffer.data + buffer.length, ending, size);
         buffer.length += size;
     }
+    /* The host may install an already-owned managed stderr while the VM is cold.
+       This is not a cross-process redirection: only the child graph is touched. */
+    if (channel == STANDARD_ERROR && is_byte_array_stream(stream)) {
+        operation_result_t result =
+            transfer_byte_array_stream(stream, STREAM_WRITE, &buffer, 0, thread);
+        byte_buffer_destroy(&buffer);
+        return result;
+    }
     /* The print builtin is also called by direct native module hosts. Keep
        its established output admission rather than requiring an I/O ticket. */
     process_t *p = thread->process;
@@ -275,7 +290,11 @@ operation_result_t print_standard_output(thread_t *thread, string_view_t value, 
         size_t depth = process_execution_suspend(p);
         resource_operation_t lease = {0};
         if (begin_resource_operation(stream->control, &lease)) {
-            ok = print_bytes(stream->bytes, lease.payload, &buffer, &status);
+            ok = print_bytes(stream->bytes,
+                             lease.payload,
+                             &buffer,
+                             &status,
+                             channel == STANDARD_OUTPUT);
             end_resource_operation(&lease, NULL);
         }
         process_execution_resume(p, depth);
@@ -285,8 +304,17 @@ operation_result_t print_standard_output(thread_t *thread, string_view_t value, 
     byte_buffer_destroy(&buffer);
     if (ok)
         return operation_success(get_null_object());
-    return operation_exception(status && stream->bytes->error ? stream->bytes->error(p, status)
-                                                              : get_exception_invalid_operation());
+    return operation_exception(status && stream->bytes && stream->bytes->error
+                                   ? stream->bytes->error(p, status)
+                                   : get_exception_invalid_operation());
+}
+
+operation_result_t print_standard_output(thread_t *thread, string_view_t value, bool newline) {
+    return print_standard_channel(thread, STANDARD_OUTPUT, value, newline);
+}
+
+operation_result_t print_standard_error(thread_t *thread, string_view_t value, bool newline) {
+    return print_standard_channel(thread, STANDARD_ERROR, value, newline);
 }
 
 static bool encode_output(stream_encoding_t encoding,
