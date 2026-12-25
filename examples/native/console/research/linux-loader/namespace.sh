@@ -40,6 +40,12 @@ done
 mkdir "$work/bad-7"
 "$cc" -std=c11 -O2 -fPIC -shared -nostdlib -DMARKER=1 "${atomic[@]}"   -Wl,-z,defs,-soname,libmissing.so "$src/ink.c" -o "$work/bad-7/libmissing.so"
 "$cc" -std=c11 -O2 -fPIC -shared -nostdlib -DMARKER=1   -Wl,-z,defs,-soname,libbadge.so '-Wl,-rpath,$ORIGIN' "$src/badge.c"   -L"$work/bad-7" -lmissing -o "$work/bad-7/libbadge.so"
+for mode in {1..5}; do
+    mkdir "$work/state-$mode"
+    for name in libjournal.so libextra.so; do
+        "$cc" -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -nostdlib "${atomic[@]}"           "-DSTATE_MODE=$mode" -I"$root/include" "-Wl,-z,defs,-soname,$name"           "$root/test/src/component/module_extension_state_fixture.c" -o "$work/state-$mode/$name"
+    done
+done
 mkdir "$work/extract"
 export GOAT_EXTENSION_SENTINEL="$work/loaded"
 # This ambient B search path would defeat ordinary RUNPATH-based dlopen of A.

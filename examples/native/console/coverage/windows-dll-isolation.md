@@ -35,3 +35,5 @@
 - #1277 [qualified mapped exports](../../../../docs/native-extension-exports.md) / [проверенные экспорты](../../../../docs/native-extension-exports.ru.md): own symbol checks, no invocation; Linux actual and Windows hosted tests.
 
 - #1278 [descriptor contract](../../../../docs/native-extension-contract.md) / [контракт дескриптора](../../../../docs/native-extension-contract.ru.md): checked group readiness and permanent refusal; VM native/callable remains separate.
+
+- #1279 [state lifecycle](../../../../docs/native-extension-state.md) / [жизненный цикл состояния](../../../../docs/native-extension-state.ru.md): internal SDK fixtures, no public frame; #1280, #1147 and #1149 remain independent integration steps.

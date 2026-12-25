@@ -547,3 +547,5 @@ The internal Windows receiver is described in [Windows SxS receiver](../windows-
 See [qualified mapped exports](../native-extension-exports.md) for the non-invoking internal receiver lookup.
 
 See [descriptor contract validation](../native-extension-contract.md) for the checked receiver before readiness.
+
+See [per-instance state lifecycle](../native-extension-state.md) for the internal preparation and disposal owner.
