@@ -25,6 +25,7 @@
 #include "test_c_locals.h"
 #include "test_c_module.h"
 #include "test_c_module_output.h"
+#include "test_c_owned_payload.h"
 #include "test_c_recursion.h"
 #include "test_c_replacement.h"
 #include "test_character.h"
@@ -104,6 +105,8 @@ static test_description_t test_list[] = {
     {"retained composite edges count reachable containers and pending owners",
      test_native_retained_ownership},
     {"retained slot replacement preserves independent path snapshots", test_native_slot_ownership},
+    {"native payload destructor plans are transactional and ownership-specific",
+     test_c_owned_payload},
     {"C recursive bindings", test_c_recursive_bindings},
     {"C module identity", test_c_module_identity},
     {"C module output", test_c_module_output},
