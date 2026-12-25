@@ -1,0 +1,18 @@
+const makeCycle=func(){const a={var next=null;};const b={var next=a;};a.next=b;return 0;};
+const selfCycle=func(){var a=[null];a[0]=a;a=null;return 1;};
+const retained=func(){var data=[1];var leaf=[data];var a=[null,leaf];var b=[a,leaf];a[0]=b;a=null;b=null;return 2;};
+const acyclic=func(){var data=[1];var a=[null,data];a[0]=data;return a[0][0];};
+const broken=func(){var a=[null];a[0]=a;a[0]=null;return 3;};
+const uncertain=func(i){var a=[null];a[i]=a;return 4;};
+const branching=func(k){var a=[null];if(k)a[0]=a;return 5;};
+const pairAndEffect=func(i){var a=[null];a[0]=a;a[i]=null;return 6;};
+const control=func(n){return n+1;};
+println(makeCycle());println(selfCycle());println(retained());println(acyclic());
+println(broken());println(uncertain(0));println(branching(true));println(branching(false));
+println(pairAndEffect(0));println(control(8));
+const exceptional=func(n){var a=[null];a[0]=a;return 1/n;};
+const repeatCycles=func(n){for(var i=0;i<n;i++)makeCycle();return 7;};
+try{println(exceptional(0));}catch(e){println(e==Exceptions.DIVISION_BY_ZERO);}
+println(exceptional(1));println(repeatCycles(2));
+const separate=func(){var a=[null];var b=[null];a[0]=a;b[0]=b;a=null;b=null;return 8;};
+println(separate());

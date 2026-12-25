@@ -403,6 +403,13 @@ void native_ownership_seed_parameter(abstract_state_t *state,
                                      const lattice_element_t *value) {
     if (!native_ownership_active(state) || !reference_domain(value))
         return;
+    const lattice_element_t *domain =
+        value->type == LATTICE_NULLABLE ? ((const nullable_element_t *)value)->non_null : value;
+    if (is_array_lattice_element(domain) || is_user_defined_object_lattice_element(domain)) {
+        /* The caller's reference graph is outside this local observation. */
+        state->c_expressions->local_cycles.observed = true;
+        state->c_expressions->local_cycles.unknown = true;
+    }
     native_ownership_fact_t fact = {.kind = NATIVE_OWNERSHIP_BORROWED,
                                     .origin = NATIVE_OWNERSHIP_ORIGIN_PARAMETER};
     if (value->type == LATTICE_NULLABLE)
@@ -490,6 +497,7 @@ invalidate_receivers(arena_t *arena, const native_ownership_receiver_t *receiver
 void native_ownership_invalidate(abstract_state_t *state) {
     if (!native_ownership_active(state))
         return;
+    state->c_expressions->local_cycles.unknown = true;
     /* Iterate the old immutable list while building a new conservative snapshot. */
     for (const native_ownership_binding_t *entry = state->ownership; entry; entry = entry->next)
         set(state, entry->declaration, unknown());
@@ -535,6 +543,7 @@ void native_ownership_begin_container(abstract_state_t *state, const node_t *nod
     if (!native_ownership_active(state) || block_statement(node)
         || (node->parent && node->parent->vtbl->type == NODE_INHERITANCE))
         return;
+    state->c_expressions->local_cycles.observed = true;
     size_t depth = 0;
     for (const native_ownership_builder_t *item = state->ownership_builder; item;
          item = item->outer)
@@ -742,6 +751,91 @@ static const native_ownership_overlay_t *update_overlay(arena_t *arena,
     return copy;
 }
 
+/** @brief Bounded graph closure over known allocation tokens, not source sites. */
+#define LOCAL_CYCLE_LIMIT 128
+#define LOCAL_CYCLE_WORDS (LOCAL_CYCLE_LIMIT / 64)
+
+typedef struct {
+    const native_ownership_identity_t *vertices[LOCAL_CYCLE_LIMIT];
+    uint64_t reachable[LOCAL_CYCLE_LIMIT][LOCAL_CYCLE_WORDS];
+    size_t count;
+    bool unknown;
+} local_cycle_graph_t;
+
+static size_t cycle_vertex(local_cycle_graph_t *graph,
+                           const native_ownership_identity_t *identity) {
+    for (size_t i = 0; i < graph->count; ++i)
+        if (graph->vertices[i] == identity)
+            return i;
+    if (graph->count == LOCAL_CYCLE_LIMIT) {
+        graph->unknown = true;
+        return LOCAL_CYCLE_LIMIT;
+    }
+    graph->vertices[graph->count] = identity;
+    return graph->count++;
+}
+
+static bool cycle_reaches(const local_cycle_graph_t *graph, size_t from, size_t to) {
+    return (graph->reachable[from][to / 64] & (UINT64_C(1) << (to % 64))) != 0;
+}
+
+native_cycle_evidence_t native_ownership_cycle_snapshot(const abstract_state_t *state) {
+    local_cycle_graph_t graph = {0};
+    native_cycle_evidence_t result = {.observed = state->ownership_overlay != NULL};
+    /* Constructors point only at already evaluated values. A cycle can first
+       appear only through a slot replacement. Start with every overlay, not
+       just currently rooted objects: an unrooted cycle can still retain data. */
+    for (const native_ownership_overlay_t *entry = state->ownership_overlay; entry;
+         entry = entry->next)
+        cycle_vertex(&graph, entry->identity);
+    for (size_t i = 0; i < graph.count; ++i) {
+        for (const native_ownership_edge_t *edge = native_ownership_edges(state, graph.vertices[i]);
+             edge;
+             edge = edge->next) {
+            if (!edge->fact.identity) {
+                /* Borrowed parameter data of an unknown shape is not a proof
+                   of a graph without additional strong edges. */
+                if (edge->fact.kind != NATIVE_OWNERSHIP_NONE
+                    && edge->fact.origin != NATIVE_OWNERSHIP_ORIGIN_LITERAL)
+                    graph.unknown = true;
+                continue;
+            }
+            size_t j = cycle_vertex(&graph, edge->fact.identity);
+            if (j < LOCAL_CYCLE_LIMIT)
+                graph.reachable[i][j / 64] |= UINT64_C(1) << (j % 64);
+        }
+    }
+    /* Do not seed the diagonal: a nonempty path to self is exactly the witness
+       of a cycle. Reachability also includes every downstream retained identity. */
+    for (size_t k = 0; k < graph.count; ++k)
+        for (size_t i = 0; i < graph.count; ++i)
+            if (cycle_reaches(&graph, i, k))
+                for (size_t word = 0; word < LOCAL_CYCLE_WORDS; ++word)
+                    graph.reachable[i][word] |= graph.reachable[k][word];
+    bool retained[LOCAL_CYCLE_LIMIT] = {0};
+    for (size_t i = 0; i < graph.count; ++i)
+        if (cycle_reaches(&graph, i, i)) {
+            ++result.cyclic;
+            for (size_t j = 0; j < graph.count; ++j)
+                retained[j] |= cycle_reaches(&graph, i, j);
+        }
+    for (size_t i = 0; i < graph.count; ++i)
+        result.retained += retained[i];
+    result.unknown = graph.unknown;
+    return result;
+}
+
+static void observe_local_cycles(abstract_state_t *state) {
+    native_cycle_evidence_t snapshot = native_ownership_cycle_snapshot(state);
+    native_cycle_evidence_t *evidence = &state->c_expressions->local_cycles;
+    evidence->observed |= snapshot.observed;
+    evidence->unknown |= snapshot.unknown;
+    if (evidence->cyclic < snapshot.cyclic)
+        evidence->cyclic = snapshot.cyclic;
+    if (evidence->retained < snapshot.retained)
+        evidence->retained = snapshot.retained;
+}
+
 bool native_ownership_write_slot(abstract_state_t *state,
                                  const native_ownership_receiver_t *receiver,
                                  native_ownership_slot_t slot,
@@ -770,6 +864,7 @@ bool native_ownership_write_slot(abstract_state_t *state,
         replace_slot(state->arena, native_ownership_edges(state, receiver->identity), slot, fact);
     state->ownership_overlay =
         update_overlay(state->arena, state->ownership_overlay, receiver->identity, edges);
+    observe_local_cycles(state);
     end_access(state, receiver);
     record_event(state, assignment, NULL, true, slot, true, receiver->identity->site, fact);
     if (fact.identity && !tracked_consumer(state, assignment)) {
@@ -873,6 +968,7 @@ void native_ownership_observe(abstract_state_t *state,
         else
             native_ownership_invalidate(state);
     } else if (type == NODE_INHERITANCE) {
+        context->local_cycles.observed = true;
         native_ownership_invalidate(state);
     } else if ((type == NODE_MEMBER_ACCESS || type == NODE_INDEX_ACCESS)
                && c_expression_type(context, get_node_child(node, 0)) != C_VALUE_STRING) {

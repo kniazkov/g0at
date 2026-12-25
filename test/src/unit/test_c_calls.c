@@ -594,6 +594,64 @@ bool test_native_retained_ownership(void) {
     return true;
 }
 
+bool test_native_local_cycles(void) {
+    native_ownership_identity_t a = {0}, b = {0}, child = {0}, leaf = {0};
+    native_ownership_fact_t a_ref = {.identity = &a,
+                                     .kind = NATIVE_OWNERSHIP_EXCLUSIVE,
+                                     .origin = NATIVE_OWNERSHIP_ORIGIN_ALLOCATION};
+    native_ownership_fact_t b_ref = a_ref, child_ref = a_ref, leaf_ref = a_ref;
+    b_ref.identity = &b;
+    child_ref.identity = &child;
+    leaf_ref.identity = &leaf;
+    native_ownership_edge_t leaf_edge = {.fact = leaf_ref};
+    child.edges = &leaf_edge;
+    native_ownership_edge_t alias = {.fact = child_ref};
+    native_ownership_edge_t retained = {.next = &alias, .fact = child_ref};
+    native_ownership_edge_t back = {.next = &retained, .fact = a_ref};
+    b.edges = &back;
+    native_ownership_edge_t forward = {.fact = b_ref};
+    native_ownership_overlay_t overlay = {.identity = &a, .edges = &forward};
+    abstract_state_t state = {.ownership_overlay = &overlay};
+    /* No lexical roots are needed: the cycle itself keeps the downstream graph alive. */
+    native_cycle_evidence_t result = native_ownership_cycle_snapshot(&state);
+    ASSERT(result.observed && !result.unknown && result.cyclic == 2 && result.retained == 4);
+
+    native_ownership_edge_t self = {.fact = a_ref};
+    overlay.edges = &self;
+    result = native_ownership_cycle_snapshot(&state);
+    ASSERT(result.cyclic == 1 && result.retained == 1 && !result.unknown);
+
+    /* A second disconnected cycle and a shared descendant are counted once each. */
+    native_ownership_edge_t other_self = {.next = &retained, .fact = b_ref};
+    native_ownership_overlay_t other = {.identity = &b, .edges = &other_self};
+    overlay.next = &other;
+    result = native_ownership_cycle_snapshot(&state);
+    ASSERT(result.cyclic == 2 && result.retained == 4 && !result.unknown);
+    overlay.next = NULL;
+
+    /* Remove the strong back edge; a diamond is not a cycle. */
+    overlay.edges = &retained;
+    result = native_ownership_cycle_snapshot(&state);
+    ASSERT(!result.cyclic && !result.retained && !result.unknown);
+    native_ownership_edge_t borrowed = {
+        .fact = {.kind = NATIVE_OWNERSHIP_BORROWED, .origin = NATIVE_OWNERSHIP_ORIGIN_PARAMETER}};
+    overlay.edges = &borrowed;
+    ASSERT(native_ownership_cycle_snapshot(&state).unknown);
+
+    /* Exhaustion must not turn a truncated graph into an acyclic proof. */
+    native_ownership_identity_t chain[129] = {0};
+    native_ownership_edge_t links[128] = {0};
+    for (size_t i = 0; i < 128; ++i) {
+        links[i].fact = a_ref;
+        links[i].fact.identity = &chain[i + 1];
+        chain[i].edges = &links[i];
+    }
+    overlay.identity = &chain[0];
+    overlay.edges = chain[0].edges;
+    ASSERT(native_ownership_cycle_snapshot(&state).unknown);
+    return true;
+}
+
 bool test_native_slot_ownership(void) {
     native_ownership_identity_t child = {0};
     native_ownership_fact_t child_fact = {.identity = &child,

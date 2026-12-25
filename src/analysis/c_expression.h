@@ -32,6 +32,7 @@ typedef struct c_expression_context_t {
     bool collect_storage;
     bool collect_ownership;
     bool ownership_limited;
+    native_cycle_evidence_t local_cycles;
     size_t ownership_event_count;
     native_ownership_event_t *ownership_head, *ownership_tail;
     struct c_call_t *calls;

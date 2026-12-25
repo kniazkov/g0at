@@ -61,3 +61,23 @@ help distinguish “not proven”, unavailable toolchain, fallback and a backend
 Detailed contracts: [native scalars](https://github.com/kniazkov/g0at/blob/master/docs/native-scalars.md),
 [module native API](https://github.com/kniazkov/g0at/blob/master/docs/module-native-api.md),
 [dispatch](https://github.com/kniazkov/g0at/blob/master/docs/module-dispatch-api.md).
+
+## Local cycle observations (#1281)
+
+The supplemental ownership pass inspects the path-local strong-reference graph
+after a proved slot replacement. Constructors retain already evaluated values;
+a cycle of known fresh allocation identities can first arise through a later
+slot write. The graph includes every surviving slot overlay, even if no lexical
+binding reaches it. A nonempty path back to the same allocation identifies a
+cycle; all downstream allocated identities are included in its retention
+witness. Aliases and multiple slots pointing to the same allocation count once.
+
+The analysis report's `c-local-cycles=observed:cyclic=N:retained=M` records the
+largest counts witnessed in individual graph snapshots, even if a later write
+breaks the cycle. The two maxima need not describe the same snapshot.
+`unknown` instead of `observed` indicates missing graph/path evidence or a
+budget limit. A zero count is not a proof that cycles are impossible over the
+entire invocation. Counts are not bytes and are not added across loop visits,
+recursion or nested calls. This report does not change native admission,
+allocation, reference counts, bulk cleanup or C lowering. Outer-call
+multiplicity, actual native layout sizes and cleanup remain separate proofs.
