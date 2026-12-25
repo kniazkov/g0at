@@ -142,6 +142,31 @@ perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, t
     return operation_success(get_null_object());
 }
 
+object_t *byte_array_stream_transfer_source(const stream_object_t *stream) {
+    return ((const memory_stream_t *)stream)->array;
+}
+
+object_t *create_byte_array_stream_transfer_shell(process_t *process,
+                                                  const stream_object_t *source) {
+    memory_stream_t *copy = CALLOC(sizeof(*copy));
+    copy->stream.base = (object_t){.process = process, .vtbl = &vtbl};
+    copy->stream.kind = source->kind;
+    copy->stream.capabilities = source->capabilities;
+    copy->stream.perform = perform;
+    copy->position = ((const memory_stream_t *)source)->position;
+    copy->refs = 1;
+    add_object_to_list(&process->objects, &copy->stream.base);
+    return &copy->stream.base;
+}
+
+void link_byte_array_stream_transfer(object_t *shell, object_t *array) {
+    memory_stream_t *copy = (memory_stream_t *)shell;
+    if (array) {
+        INCREF(array);
+        copy->array = array;
+    }
+}
+
 operation_result_t
 open_byte_array_stream(object_t *array, object_t **args, uint16_t count, thread_t *thread) {
     if (count || !get_byte_array_storage(array))

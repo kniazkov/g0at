@@ -37,3 +37,10 @@ operation_result_t transfer_encoded_stream(stream_object_t *view,
                                            object_t **args,
                                            uint16_t count,
                                            thread_t *thread);
+
+/** A managed encoded view has no native resource control. Its source (if open)
+ * is a graph edge to a ByteArray stream, not a native handle. */
+bool is_managed_encoded_stream(const stream_object_t *stream);
+object_t *encoded_stream_transfer_source(const stream_object_t *stream);
+object_t *create_encoded_stream_transfer_shell(process_t *process, const stream_object_t *source);
+void link_encoded_stream_transfer(object_t *shell, object_t *source);

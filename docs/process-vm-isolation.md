@@ -652,3 +652,62 @@ Native-подготовка присоединённых графов выпол
 освобождаются корни и циклы частичного графа, затем откатываются новые lease
 кода и графов. Механизм един для обеих форм входа; функции ребёнка переживают
 уничтожение родителя и удаление архивов.
+
+
+## Complete transfer policy and native owner refusal (#1029)
+
+Every current object-model type has an explicit structural transfer policy.
+Immutable static singleton namespaces (including Exceptions), prototypes and
+built-in functions can be shared; the per-VM builtins namespace and Process
+prototype map to child counterparts, never to parent state. A concrete Process
+handle, failed module scope, or unknown native owner is not portable. Scalars
+retain their value, arrays retain their graph identity and mutability flags,
+ordinary storage retains all fields and prototypes; StringBuilder and ByteArray
+payloads are copied rather than shared. Dynamic functions still require positive
+proof on their exact immutable bodies, even in unused methods.
+
+A ByteArray-backed stream has no external handle. It is reconstructed with its
+own cursor and the corresponding copied array, including closed state, shared
+backing storage and cycles. Its managed encoded view similarly gets a fresh gate,
+copied encoding, pending CR/LF state and line ending, and the corresponding copied
+stream; it never retains the parent's native synchronization state. Closing or
+mutating a copied view affects only the child's graph.
+
+Native file streams, standard streams, module-resource streams and their native
+encoded views are rejected, even when closed, because their ownership/control
+and lifecycle cannot be reconstructed as managed graph data. No native handle
+is read, leased, closed or invoked by transfer. Standard stream redirection is a
+separate operation. A prohibited edge anywhere in the graph (including prototypes,
+hidden fields and cycles) aborts argument capture before child execution; the
+destination roots, partial objects and newly retained images/graph attachments are
+rolled back. The source's contents, file cursor and open state are untouched.
+
+## Политика переноса объектов и отказ для внешних ресурсов (#1029)
+
+Каждый существующий тип модели имеет явную политику структурного переноса.
+Неизменяемые статические пространства имён (включая Exceptions), прототипы и
+встроенные функции можно переиспользовать. Пространство встроенных имён и
+прототип Process конкретной VM сопоставляются с дочерними экземплярами, а не
+с родительским состоянием. Конкретный дескриптор Process, неуспешно
+инициализированное хранилище модуля и неизвестный нативный владелец не
+переносятся. Скалярные значения сохраняют содержимое, массивы — идентичность
+и признаки изменяемости, обычные хранилища — все ячейки и прототипы. Собственные
+данные StringBuilder и ByteArray копируются. Для динамической функции, включая
+неиспользуемый метод, по-прежнему обязательно доказательство на точном теле.
+
+Стрим над ByteArray не владеет внешним дескриптором: он воссоздаётся со своей
+позицией и соответствующим скопированным массивом. Сохраняются закрытое
+состояние, общие хранилища и циклы. Управляемое кодирующее представление
+получает новый mutex, копию кодировки, состояния CR/LF и окончания строки,
+а также соответствующий скопированный стрим. Закрытие или изменение копии
+влияет только на дочерний граф.
+
+Нативные файловые, стандартные, ресурсные стримы модулей и их нативные
+кодирующие представления отклоняются даже после закрытия: их ownership и
+жизненный цикл нельзя восстановить как управляемый граф. Копирование не
+читает, не захватывает и не закрывает реальный дескриптор. Перенаправление
+стандартных стримов — отдельная операция. Запрещённое ребро на любой глубине,
+в том числе в прототипах, скрытых полях и циклах, прерывает захват до запуска
+ребёнка. Временные корни, частичные объекты и новые lease образов/графов
+освобождаются. Содержимое исходного графа, позиция и открытость файла
+остаются прежними.

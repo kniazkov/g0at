@@ -278,6 +278,43 @@ perform(object_t *obj, stream_operation_t op, object_t **args, uint16_t count, t
     return result;
 }
 
+bool is_managed_encoded_stream(const stream_object_t *stream) {
+    return is_encoded_stream(stream) && !stream->control;
+}
+
+object_t *encoded_stream_transfer_source(const stream_object_t *stream) {
+    stream_object_t *source = ((const encoded_stream_t *)stream)->memory;
+    return source ? &source->base : NULL;
+}
+
+object_t *create_encoded_stream_transfer_shell(process_t *process, const stream_object_t *source) {
+    const encoded_stream_t *original = (const encoded_stream_t *)source;
+    encoded_stream_t *copy = CALLOC(sizeof(*copy));
+    if (create_os_mutex(&copy->gate) != OS_THREAD_OK) {
+        FREE(copy);
+        return NULL;
+    }
+    /* A managed operation never suspends the parent's model lock. The codec
+       state is stable here and no original gate/control gets retained. */
+    copy->encoding = original->encoding;
+    copy->pending_lf = original->pending_lf;
+    memcpy(copy->line_ending, original->line_ending, sizeof(copy->line_ending));
+    copy->refs = 1;
+    copy->stream.base = (object_t){.process = process, .vtbl = &vtbl};
+    copy->stream.kind = source->kind;
+    copy->stream.capabilities = source->capabilities;
+    copy->stream.perform = perform;
+    add_object_to_list(&process->objects, &copy->stream.base);
+    return &copy->stream.base;
+}
+
+void link_encoded_stream_transfer(object_t *shell, object_t *source) {
+    if (source) {
+        INCREF(source);
+        ((encoded_stream_t *)shell)->memory = (stream_object_t *)source;
+    }
+}
+
 operation_result_t
 open_encoded_stream(object_t *receiver, object_t **args, uint16_t count, thread_t *thread) {
     if (receiver->vtbl->type != TYPE_STREAM)

@@ -7,7 +7,9 @@
 #include "model/array.h"
 #include "model/array_internal.h"
 #include "model/byte_array.h"
+#include "model/byte_array_stream.h"
 #include "model/common_methods.h"
+#include "model/encoded_stream.h"
 #include "model/function_code.h"
 #include "model/module_files.h"
 #include "model/stream.h"
@@ -93,48 +95,83 @@ static object_t *builtin_counterpart(copy_graph_t *graph, object_t *source) {
         return &graph->child->builtins;
     if (source == &graph->parent->process_proto.base)
         return &graph->child->process_proto.base;
-    if (source == get_root_object() || source == get_array_proto() || source == get_boolean_proto()
-        || source == get_numeric_proto() || source == get_integer_proto()
-        || source == get_real_proto() || source == get_character_proto()
-        || source == get_string_proto() || source == get_function_proto()
-        || source == get_byte_array_proto() || source == get_string_builder_proto()
-        || source == get_closeable_proto() || source == get_stream_proto()
-        || source == get_byte_stream_proto() || source == get_string_stream_proto())
+    /* Static namespaces and prototypes implement the immutable singleton
+       contract; they carry no VM-specific state. Do not confuse a process-owned
+       singleton (including Process.current()) with these objects. */
+    if (!source->process && source->vtbl->clone == clone_singleton)
         return source;
     return NULL;
 }
 
+static object_t *managed_stream_edge(const object_t *source) {
+    if (source->vtbl->type != TYPE_STREAM)
+        return NULL;
+    const stream_object_t *stream = (const stream_object_t *)source;
+    if (is_byte_array_stream(stream))
+        return byte_array_stream_transfer_source(stream);
+    if (is_managed_encoded_stream(stream))
+        return encoded_stream_transfer_source(stream);
+    return NULL;
+}
+
 static object_t *copy_shell(copy_graph_t *graph, object_t *source) {
-    if (source == get_null_object() || source->vtbl->type == TYPE_BOOLEAN
-        || is_integer_object(source) || is_real_object(source) || is_character_object(source)
-        || source->vtbl->type == TYPE_STRING)
-        return clone_object(graph->child, source);
-    if (source->vtbl->type == TYPE_ARRAY)
-        return create_array_object(graph->child, (object_array_t){0});
-    if (is_function_object(source)) {
-        object_t *function = create_graph_function_shell(&graph->functions, source);
-        if (!function)
-            graph->status = PROCESS_ARGUMENTS_UNSUPPORTED;
-        return function;
-    }
     object_t *builtin = builtin_counterpart(graph, source);
     if (builtin) {
         INCREF(builtin);
         return builtin;
     }
-    if (source->vtbl->type == TYPE_USER_DEFINED_OBJECT && !get_string_builder_storage(source)
-        && !module_scope_failure(source)) {
-        module_t *module = argument_metadata_module(&graph->metadata, get_object_module(source));
-        access_domain_t *domain =
-            argument_metadata_domain(&graph->metadata, get_object_access_domain(source));
-        object_t *shell =
-            create_transfer_storage_shell(graph->child, module, get_object_file_id(source), domain);
-        if (shell)
-            copy_byte_array_storage(shell, source); /* Parent model lock also protects payload. */
-        return shell;
+    /* Exhaustive policy for current model types. The few trusted scalar clone
+       implementations copy immutable values, never execute a Goat operation.
+       Other types use structural shells, not arbitrary native clone hooks. */
+    switch (source->vtbl->type) {
+        case TYPE_BOOLEAN:
+        case TYPE_CHARACTER:
+        case TYPE_STRING:
+            return clone_object(graph->child, source);
+        case TYPE_NUMBER:
+            if (is_integer_object(source) || is_real_object(source))
+                return clone_object(graph->child, source);
+            break;
+        case TYPE_ARRAY:
+            return create_array_object(graph->child, (object_array_t){0});
+        case TYPE_USER_DEFINED_OBJECT:
+            if (!module_scope_failure(source)) {
+                module_t *module =
+                    argument_metadata_module(&graph->metadata, get_object_module(source));
+                access_domain_t *domain =
+                    argument_metadata_domain(&graph->metadata, get_object_access_domain(source));
+                object_t *shell = create_transfer_storage_shell(graph->child,
+                                                                module,
+                                                                get_object_file_id(source),
+                                                                domain);
+                if (shell) {
+                    copy_byte_array_storage(shell, source);
+                    copy_string_builder_storage(shell, source);
+                }
+                return shell;
+            }
+            /* Failed module scopes are execution state, not ordinary storage. */
+            break;
+        case TYPE_STREAM: {
+            const stream_object_t *stream = (const stream_object_t *)source;
+            if (is_byte_array_stream(stream))
+                return create_byte_array_stream_transfer_shell(graph->child, stream);
+            if (is_managed_encoded_stream(stream))
+                return create_encoded_stream_transfer_shell(graph->child, stream);
+            /* File, standard, module-resource and native encoded streams own
+               external controls, even after close. Do not inspect or lease them. */
+            break;
+        }
+        case TYPE_OTHER:
+            if (is_function_object(source)) {
+                object_t *function = create_graph_function_shell(&graph->functions, source);
+                if (!function)
+                    graph->status = PROCESS_ARGUMENTS_UNSUPPORTED;
+                return function;
+            }
+            /* Concrete Process handles and unknown native owners cannot move. */
+            break;
     }
-    /* Remaining native payloads belong to the following resource stage.
-     * Never invoke an arbitrary object's clone operation. */
     graph->status = PROCESS_ARGUMENTS_UNSUPPORTED;
     return NULL;
 }
@@ -229,7 +266,11 @@ static void plan_function_graph(copy_graph_t *graph, object_array_t arguments) {
             plan_graph_function(&graph->functions, source);
         else if (source->vtbl->type == TYPE_ARRAY)
             preflight_edges(seen, pending, graph->parent, get_array_elements(source));
-        else if (ordinary_storage(graph, source)) {
+        else if (source->vtbl->type == TYPE_STREAM) {
+            object_t *edge = managed_stream_edge(source);
+            if (edge)
+                preflight_add(seen, pending, graph->parent, edge);
+        } else if (ordinary_storage(graph, source)) {
             preflight_edges(seen, pending, graph->parent, get_object_prototypes(source));
             preflight_edges(seen, pending, graph->parent, get_object_topology(source));
             for (size_t j = 0; j < get_object_field_count(source); ++j) {
@@ -426,6 +467,12 @@ copy_process_arguments_with_code(process_t *parent,
             discover_storage(&graph, node.source);
             continue;
         }
+        if (node.source->vtbl->type == TYPE_STREAM) {
+            object_t *edge = managed_stream_edge(node.source);
+            if (edge)
+                discover(&graph, edge);
+            continue;
+        }
         if (node.source->vtbl->type != TYPE_ARRAY)
             continue;
         object_array_t source = get_array_elements(node.source);
@@ -451,8 +498,18 @@ copy_process_arguments_with_code(process_t *parent,
                 && !graph.checkpoint(graph.context))
                 graph.status = PROCESS_ARGUMENTS_CANCELLED;
         }
-    for (size_t i = 0; graph.status == PROCESS_ARGUMENTS_OK && i < graph.count; ++i)
-        link_graph_function(&graph, graph.nodes[i]);
+    for (size_t i = 0; graph.status == PROCESS_ARGUMENTS_OK && i < graph.count; ++i) {
+        copy_node_t node = graph.nodes[i];
+        if (node.source->vtbl->type == TYPE_STREAM) {
+            object_t *edge = managed_stream_edge(node.source);
+            object_t *mapped = edge ? mapped_node(&graph, edge) : NULL;
+            if (is_byte_array_stream((const stream_object_t *)node.source))
+                link_byte_array_stream_transfer(node.target, mapped);
+            else
+                link_encoded_stream_transfer(node.target, mapped);
+        }
+        link_graph_function(&graph, node);
+    }
     if (graph.status == PROCESS_ARGUMENTS_OK) {
         object_t *array =
             create_read_only_array_object(child, (object_array_t){positions, arguments.size});

@@ -23,3 +23,10 @@ operation_result_t transfer_byte_array_stream(stream_object_t *stream,
 void close_marked_byte_array_stream(stream_object_t *source);
 /** Copy bytes from the current cursor under the model lock. */
 int read_byte_array_chunk(void *payload, uint8_t *out, size_t capacity, size_t *used);
+
+/** Cross-process transfer: source storage is an ordinary graph edge. A closed
+ * stream has no edge; shell preserves the cursor without sharing storage. */
+object_t *byte_array_stream_transfer_source(const stream_object_t *stream);
+object_t *create_byte_array_stream_transfer_shell(process_t *process,
+                                                  const stream_object_t *source);
+void link_byte_array_stream_transfer(object_t *shell, object_t *array);
