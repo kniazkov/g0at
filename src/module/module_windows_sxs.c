@@ -1030,7 +1030,8 @@ const goat_extension_checked_contract *goat_windows_sxs_contract(const void *han
 goat_extension_image_receiver goat_windows_sxs_receiver(goat_windows_sxs *ctx) {
     return ctx ? (goat_extension_image_receiver){.open = open_group,
                                                  .close = close_group,
-                                                 .context = ctx}
+                                                 .context = ctx,
+                                                 .contract = goat_windows_sxs_contract}
                : (goat_extension_image_receiver){0};
 }
 

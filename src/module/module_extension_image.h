@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "module_extension_bundle.h"
+#include "module_extension_contract.h"
 
 typedef struct goat_extension_image goat_extension_image;
 typedef struct goat_extension_instance goat_extension_instance;
@@ -47,6 +48,7 @@ typedef struct {
  * permit explicit retry; never report failure after consuming the handle.
  * No automatic retry on first open failure. Optional wait observation is
  * invoked under the image lock, synchronously, no reentry or managed state.
+ * It observes waiting for image opening or instance initialization.
  * Context remains owned by the caller until successful destruction.
  */
 typedef struct {
@@ -54,6 +56,10 @@ typedef struct {
     bool (*close)(void *context, void *handle, char **diagnostic);
     void (*waiting)(void *context);
     void *context;
+    /** Optional checked contract for a live pin in its required platform scope.
+     * It must be a read-only nonblocking getter, no reentry or image locking.
+     * Raw platform research and fake receivers may leave NULL. */
+    const goat_extension_checked_contract *(*contract)(const void *handle);
 } goat_extension_image_receiver;
 
 /** Initialize with {0}; clear before reuse. Cached failures copy diagnostics
@@ -91,7 +97,7 @@ goat_extension_image_create(goat_extension_bundle **bundle,
 
 /** Create a new VM-local instance handle. Repeat import of the same module
  * instance uses retain on this handle, not another creation. This layer never
- * stores VM/GC pointers, allocates extension state, or invokes init/dispose.
+ * stores VM/GC pointers or allocates state until explicit preparation.
  * Creation/retain do not load. A failed image is still importable. */
 goat_extension_image_status goat_extension_instance_create(goat_extension_image *image,
                                                            goat_extension_instance **out);
@@ -103,7 +109,8 @@ goat_extension_image_status goat_extension_instance_retain(goat_extension_instan
 goat_extension_image_status goat_extension_instance_stop(goat_extension_instance *instance);
 
 /** Consume one retained instance reference. Caller retains an instance until
- * its independently managed state has been finalized. Outstanding code pins
+ * its state has been finalized (or a disposal pin owns that obligation);
+ * the final release otherwise returns BUSY and preserves the pointer. Outstanding code pins
  * retain the instance and owner even after the last explicit reference releases.
  * A pointer variable must not be concurrently released/used without another ref. */
 goat_extension_image_status goat_extension_instance_release(goat_extension_instance **instance);
@@ -125,7 +132,7 @@ goat_extension_image_status goat_extension_instance_begin_call(goat_extension_in
 /** Acquire a one-shot pin for a future destructor of successfully prepared
  * caller-owned state. Only a stopped instance with zero other active/pending
  * pins and a ready image may obtain it. Does not load or execute a destructor;
- * #1146 decides whether state was successfully prepared and requires disposal.
+ * The state disposal operation below decides whether a callback is required.
  * The caller may release its last instance reference while this token is live.
  */
 goat_extension_image_status goat_extension_instance_begin_dispose(goat_extension_instance *instance,
@@ -161,3 +168,49 @@ goat_extension_image_status goat_extension_image_destroy(goat_extension_image **
  * never authorizes removal of a replacement. Does not abandon a loaded image. */
 goat_extension_image_status
 goat_extension_image_abandon_failed_cleanup(goat_extension_image **image, char **residual);
+
+typedef enum {
+    GOAT_INSTANCE_STATE_COLD,
+    GOAT_INSTANCE_STATE_PREPARING,
+    GOAT_INSTANCE_STATE_READY,
+    GOAT_INSTANCE_STATE_FAILED,
+    GOAT_INSTANCE_STATE_DISPOSING,
+    GOAT_INSTANCE_STATE_DISPOSED
+} goat_extension_state_phase;
+
+typedef enum {
+    GOAT_STATE_OK,
+    GOAT_STATE_ARGUMENT,
+    GOAT_STATE_NOT_CHECKED,
+    GOAT_STATE_STOPPED,
+    GOAT_STATE_INIT_FAILED,
+    GOAT_STATE_SYNC,
+    GOAT_STATE_BUSY
+} goat_extension_state_status;
+
+typedef struct {
+    goat_extension_state_phase phase;
+    uint32_t failure_status; /**< Original native init status or host size failure. */
+} goat_extension_state_statistics;
+
+/** Read only, never open or initialize; failure is cached per instance. */
+bool goat_extension_instance_state_statistics(goat_extension_instance *instance,
+                                              goat_extension_state_statistics *out);
+
+/** Prepare once for an ordinary live pin after successful checked image open
+ * and entry into its required platform scope. Call only outside the VM
+ * execution lock. Allocation/foreign init run outside the image mutex. If the
+ * instance stops, waiters wake; a late successful init is retained solely for
+ * later disposal and the caller receives STOPPED. A failed native init
+ * returns its original status for every call, without retry or dispose.
+ * No actual Goat entry invocation or call-frame API. */
+goat_extension_state_status goat_extension_state_prepare(goat_extension_code_use *use,
+                                                         uint32_t *failure_status);
+/** Borrow prepared state only from an ordinary prepared pin in its required
+ * scope. A valid zero-size state returns true and NULL. Pin owns its lifetime. */
+bool goat_extension_state_borrow(const goat_extension_code_use *use, void **out);
+/** Dispose a successfully prepared state once under the stopped instance's
+ * one-shot disposal pin and required scope. No foreign code under mutex.
+ * Cold/failed state has no destructor obligation. A READY disposal pin
+ * cannot end until this operation has successfully completed. */
+goat_extension_state_status goat_extension_state_dispose(goat_extension_code_use *use);

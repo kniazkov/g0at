@@ -9,6 +9,7 @@
 #include "goat/extension.h"
 #include "lib/files/file_system_internal.h"
 #include "lib/memory/allocate.h"
+#include "module_extension_state_harness.h"
 #include "module_windows_pe.h"
 #include "module_windows_sxs.h"
 #include "test/support/format_binary.h"
@@ -847,8 +848,9 @@ static void malformed(const kit *valid, const char *work, const char *parent, co
                                             NULL)
                == GOAT_BUNDLE_OK);
         goat_extension_image_receiver receiver =
-            mode == 3 ? (goat_extension_image_receiver){pause_open, race_close, observe_wait, &race}
-                      : race.actual;
+            mode == 3
+                ? (goat_extension_image_receiver){pause_open, race_close, observe_wait, &race, NULL}
+                : race.actual;
         opened o = {0};
         assert(goat_extension_image_create(&bundle, &receiver, &o.image) == GOAT_IMAGE_OK);
         assert(goat_extension_instance_create(o.image, &o.instance) == GOAT_IMAGE_OK);
@@ -873,6 +875,68 @@ static void malformed(const kit *valid, const char *work, const char *parent, co
     retire(&o, false);
     destroy(&ctx);
     goat_module_container_free(m);
+}
+
+static void *state_enter(goat_extension_code_use *pin) {
+    return enter(pin);
+}
+
+static void state_leave(void *s) {
+    goat_windows_sxs_scope *scope = s;
+    leave(&scope);
+}
+
+static const void *
+state_lookup(goat_extension_code_use *pin, const char *name, bool function, size_t *extent) {
+    const void *address = NULL;
+    assert(goat_windows_sxs_export(goat_extension_code_use_handle(pin),
+                                   name,
+                                   function,
+                                   &address,
+                                   extent));
+    return address;
+}
+
+static void actual_state(const kit *valid, const char *work, const char *parent, const char *bc) {
+    const fixture_state_platform ops = {state_enter, state_leave, state_lookup};
+    for (unsigned mode = 1; mode <= 5; ++mode) {
+        char name[32];
+        snprintf(name, sizeof(name), "SxS state/%u", mode);
+        char *dir = join_fs_path(work, name, NULL);
+        kit k = *valid;
+        k.primary = read_dll(dir, "journal.dll");
+        k.extra = read_dll(dir, "extra.dll");
+        FREE(dir);
+        goat_module_container *module = container("state", &k, &k, bc);
+        FREE(k.primary.bytes);
+        FREE(k.extra.bytes);
+        goat_windows_sxs *ctx = NULL;
+        assert(goat_windows_sxs_create_checked(module, fixture_state_test_api(), &ctx, NULL));
+        unsigned count = mode == 1 ? 2u : 1u;
+        fixture_state_receiver owners[2] = {0};
+        goat_extension_image *images[2] = {0};
+        for (unsigned group = 0; group < count; ++group) {
+            const char *key = group ? "extra" : "journal";
+            goat_native_environment h = host();
+            goat_extension_abi_support supported = {1, 1};
+            goat_extension_bundle *bundle = NULL;
+            assert(
+                goat_extension_bundle_create(module, key, &h, &supported, 1, parent, &bundle, NULL)
+                == GOAT_BUNDLE_OK);
+            owners[group].actual = goat_windows_sxs_receiver(ctx);
+            goat_extension_image_receiver receiver = fixture_state_wrapped_receiver(&owners[group]);
+            assert(goat_extension_image_create(&bundle, &receiver, &images[group])
+                   == GOAT_IMAGE_OK);
+            fixture_state_test(images[group], &owners[group], &ops, key, mode);
+        }
+        // Keep both actual images mapped until each group's independent state
+        // and failure tests finished, then retire them in reverse order.
+        for (unsigned group = count; group-- > 0;) {
+            assert(goat_extension_image_destroy(&images[group], NULL) == GOAT_IMAGE_OK);
+        }
+        destroy(&ctx);
+        goat_module_container_free(module);
+    }
 }
 
 #endif
@@ -904,6 +968,7 @@ int main(int argc, char **argv) {
     concurrent_shared(both, parent);
     ambient(A, argv[2], parent);
     malformed(&a, argv[3], parent, argv[4]);
+    actual_state(&a, argv[3], parent, argv[4]);
     // Full teardown/reopen starts the static dependency state over again.
     sequence(A, B, parent, 1111, 2221);
     goat_module_container_free(A);

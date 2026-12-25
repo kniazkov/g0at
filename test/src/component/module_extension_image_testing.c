@@ -44,6 +44,7 @@ struct fake_receiver {
     bool block_open, entered, release_open, reject, reject_handle, fail_close, replace_on_close;
     char *original, *moved;
     fs_info_t moved_identity;
+    const goat_extension_checked_contract *state_contract;
 };
 
 static char *copy(const char *text) {
@@ -170,6 +171,11 @@ static void fake_wait(void *context) {
     unlock(r);
 }
 
+static const goat_extension_checked_contract *fake_contract(const void *handle) {
+    const fake_image *image = handle;
+    return image->receiver->state_contract;
+}
+
 static void setup(fake_receiver *r, const void *sdk, size_t size, const char *b, const char *i) {
     *r = (fake_receiver){.sdk = sdk, .sdk_size = size, .badge_bytes = b, .ink_bytes = i};
     assert(create_os_mutex(&r->mutex) == OS_THREAD_OK);
@@ -210,7 +216,7 @@ image_for(const goat_module_container *container, const char *parent, fake_recei
                                         &bundle,
                                         NULL)
            == GOAT_BUNDLE_OK);
-    goat_extension_image_receiver receiver = {fake_open, fake_close, fake_wait, r};
+    goat_extension_image_receiver receiver = {fake_open, fake_close, fake_wait, r, fake_contract};
     goat_extension_image *image = NULL;
     assert(goat_extension_image_create(&bundle, &receiver, &image) == GOAT_IMAGE_OK && image
            && !bundle);
@@ -592,6 +598,238 @@ cleanup_failure(const goat_module_container *a, const char *parent, const void *
     }
 }
 
+/* Portable state fault injection uses the real image mutex and pin lifecycle.
+ * The fake checked descriptor is deliberately not a fabricated VM frame. */
+static fake_receiver *state_r;
+static unsigned state_inits, state_disposes;
+static uint32_t state_return;
+static bool state_block, state_entered, state_resume;
+static size_t state_expect;
+
+static goat_extension_status_v1 GOAT_MODULE_CALL state_init(void *data) {
+    fake_receiver *r = state_r;
+    lock(r);
+    ++state_inits;
+    assert((data != NULL) == (state_expect != 0));
+    if (data) {
+        assert((uintptr_t)data % 64 == 0);
+        assert(!*(unsigned *)data);
+        *(unsigned *)data = 17;
+    }
+    state_entered = true;
+    signal(r);
+    if (state_block)
+        wait_flag(r, &state_resume);
+    uint32_t result = state_return;
+    unlock(r);
+    return result;
+}
+
+static void GOAT_MODULE_CALL state_dispose(void *data) {
+    assert((data != NULL) == (state_expect != 0));
+    if (data)
+        assert(*(unsigned *)data >= 17);
+    ++state_disposes;
+}
+
+static void dispose_state(goat_extension_instance **vm, bool release_first) {
+    assert(goat_extension_instance_stop(*vm) == GOAT_IMAGE_OK);
+    goat_extension_code_use *pin = NULL;
+    assert(goat_extension_instance_begin_dispose(*vm, &pin) == GOAT_IMAGE_OK);
+    if (release_first)
+        assert(goat_extension_instance_release(vm) == GOAT_IMAGE_OK && !*vm);
+    assert(goat_extension_state_dispose(pin) == GOAT_STATE_OK);
+    assert(goat_extension_state_dispose(pin) == GOAT_STATE_OK); // idempotent within pin
+    end(&pin, false);
+    if (!release_first)
+        assert(goat_extension_instance_release(vm) == GOAT_IMAGE_OK && !*vm);
+}
+
+typedef struct {
+    goat_extension_instance *vm;
+    goat_extension_state_status result;
+    uint32_t reason;
+    fake_receiver *r;
+    bool done;
+} prepare_worker;
+
+static void *prepare_task(void *opaque) {
+    prepare_worker *w = opaque;
+    goat_extension_code_use *pin = begin(w->vm);
+    w->result = goat_extension_state_prepare(pin, &w->reason);
+    void *data = (void *)1;
+    assert(goat_extension_state_borrow(pin, &data) == (w->result == GOAT_STATE_OK));
+    bool accepted;
+    assert(goat_extension_code_use_end(&pin, &accepted) == GOAT_IMAGE_OK && !pin);
+    lock(w->r);
+    w->done = true;
+    signal(w->r);
+    unlock(w->r);
+    return NULL;
+}
+
+static os_thread_t *start_prepare(prepare_worker *w) {
+    os_thread_t *thread = NULL;
+    assert(create_os_thread(&thread, prepare_task, w, 0) == OS_THREAD_OK);
+    return thread;
+}
+
+static void state_lifecycle(const goat_module_container *a,
+                            const goat_module_container *b,
+                            const char *parent,
+                            const void *sdk,
+                            size_t size) {
+    fake_receiver r, other;
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    setup(&other, sdk, size, "badge-B", "ink-B");
+    goat_extension_checked_contract contract = {
+        .descriptor = {.struct_size = sizeof(goat_extension_descriptor_v1_t),
+                       .state = {64, 64},
+                       .init = state_init,
+                       .dispose = state_dispose}};
+    r.state_contract = other.state_contract = &contract;
+    state_r = &r;
+    state_expect = 64;
+    state_inits = state_disposes = 0;
+    state_return = GOAT_EXT_OK;
+    goat_extension_image *image = image_for(a, parent, &r),
+                         *separate = image_for(b, parent, &other);
+    goat_extension_instance *one = instance(image), *two = instance(image),
+                            *independent = instance(separate), *cold = instance(image);
+    goat_extension_code_use *first = begin(one), *second = begin(two), *third = begin(independent);
+    uint32_t reason = 999;
+    void *x = NULL, *y = NULL, *z = NULL;
+    assert(!goat_extension_state_borrow(first, &x));
+    assert(goat_extension_state_prepare(first, &reason) == GOAT_STATE_OK && !reason);
+    assert(goat_extension_state_prepare(first, &reason) == GOAT_STATE_OK);
+    assert(goat_extension_state_prepare(second, &reason) == GOAT_STATE_OK);
+    assert(goat_extension_state_prepare(third, &reason) == GOAT_STATE_OK);
+    assert(goat_extension_state_borrow(first, &x) && goat_extension_state_borrow(second, &y)
+           && goat_extension_state_borrow(third, &z) && x != y && x != z && y != z);
+    assert(++*(unsigned *)x == 18 && ++*(unsigned *)y == 18 && ++*(unsigned *)x == 19
+           && *(unsigned *)z == 17 && state_inits == 3);
+    assert(atomic_fetch_add(&handle(first)->shared_counter, 1) == 0);
+    assert(atomic_fetch_add(&handle(second)->shared_counter, 1) == 1);
+    assert(atomic_fetch_add(&handle(first)->shared_counter, 1) == 2);
+    assert(goat_extension_instance_release(&one) == GOAT_IMAGE_BUSY && one);
+    assert(goat_extension_instance_stop(one) == GOAT_IMAGE_OK);
+    goat_extension_code_use *dispose = NULL;
+    assert(goat_extension_instance_begin_dispose(one, &dispose) == GOAT_IMAGE_BUSY && !dispose);
+    end(&first, false);
+    assert(goat_extension_instance_begin_dispose(one, &dispose) == GOAT_IMAGE_OK);
+    bool accepted;
+    assert(goat_extension_code_use_end(&dispose, &accepted) == GOAT_IMAGE_BUSY && dispose);
+    assert(goat_extension_instance_release(&one) == GOAT_IMAGE_OK && !one);
+    assert(goat_extension_state_dispose(dispose) == GOAT_STATE_OK && state_disposes == 1);
+    end(&dispose, false);
+    end(&second, true);
+    end(&third, true);
+    dispose_state(&two, false);
+    dispose_state(&independent, true);
+    assert(state_disposes == 3);
+    assert(goat_extension_instance_release(&cold) == GOAT_IMAGE_OK && !cold && state_inits == 3);
+    assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_OK);
+    assert(goat_extension_image_destroy(&separate, NULL) == GOAT_IMAGE_OK);
+    finish_receiver(&r);
+    finish_receiver(&other);
+
+    // The initializer runs once, while a second pin blocks. Stop wakes
+    // waiters immediately without unmapping or abandoning the late init.
+    for (unsigned stop = 0; stop < 2; ++stop) {
+        setup(&r, sdk, size, "badge-A", "ink-A");
+        r.state_contract = &contract;
+        state_r = &r;
+        state_inits = state_disposes = 0;
+        state_return = stop ? GOAT_EXT_OK : GOAT_EXT_OUT_OF_MEMORY;
+        state_block = true;
+        state_entered = state_resume = false;
+        image = image_for(a, parent, &r);
+        one = instance(image);
+        // ensure the image is already READY so wait observation belongs to init.
+        first = begin(one);
+        end(&first, true);
+        size_t before = get_allocated_memory_size();
+        prepare_worker opener = {.vm = one, .r = &r}, waiter = {.vm = one, .r = &r};
+        os_thread_t *t1 = start_prepare(&opener);
+        lock(&r);
+        wait_flag(&r, &state_entered);
+        unlock(&r);
+        os_thread_t *t2 = start_prepare(&waiter);
+        lock(&r);
+        wait_waiters(&r, 1);
+        unlock(&r);
+        assert(goat_extension_instance_release(&one) == GOAT_IMAGE_BUSY && one);
+        if (stop) {
+            assert(goat_extension_instance_stop(one) == GOAT_IMAGE_OK);
+            lock(&r);
+            wait_flag(&r, &waiter.done);
+            unlock(&r);
+            join_thread(t2);
+            assert(waiter.result == GOAT_STATE_STOPPED);
+            assert(goat_extension_instance_begin_dispose(one, &dispose) == GOAT_IMAGE_BUSY
+                   && !dispose);
+        }
+        lock(&r);
+        state_resume = true;
+        signal(&r);
+        unlock(&r);
+        join_thread(t1);
+        if (!stop) {
+            join_thread(t2);
+            assert(opener.result == GOAT_STATE_INIT_FAILED
+                   && waiter.result == GOAT_STATE_INIT_FAILED
+                   && opener.reason == GOAT_EXT_OUT_OF_MEMORY && waiter.reason == opener.reason);
+            first = begin(one);
+            assert(goat_extension_state_prepare(first, &reason) == GOAT_STATE_INIT_FAILED
+                   && reason == opener.reason);
+            end(&first, true);
+        } else
+            assert(opener.result == GOAT_STATE_STOPPED);
+        goat_extension_state_statistics state;
+        assert(goat_extension_instance_state_statistics(one, &state));
+        assert(state.phase == (stop ? GOAT_INSTANCE_STATE_READY : GOAT_INSTANCE_STATE_FAILED)
+               && state_inits == 1 && !state_disposes);
+        // Only late successful initialization retains the original aligned
+        // allocation. Failed initialization releases every byte before retry.
+        assert(get_allocated_memory_size() == before + (stop ? 127u : 0u));
+        dispose_state(&one, false);
+        assert(state_disposes == stop);
+        assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_OK);
+        finish_receiver(&r);
+    }
+    state_block = false;
+    state_return = GOAT_EXT_OK;
+    // NULL state, init-only/dispose-only/none and impossible host extent.
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        setup(&r, sdk, size, "badge-A", "ink-A");
+        state_r = &r;
+        state_expect = 0;
+        state_inits = state_disposes = 0;
+        contract.descriptor.state = (goat_extension_state_v1){0, 0};
+        contract.descriptor.init = mode == 0 || mode == 3 ? state_init : NULL;
+        contract.descriptor.dispose = mode == 1 || mode == 3 ? state_dispose : NULL;
+        if (mode == 3)
+            contract.descriptor.state = (goat_extension_state_v1){SIZE_MAX, 1};
+        r.state_contract = &contract;
+        image = image_for(a, parent, &r);
+        one = instance(image);
+        first = begin(one);
+        reason = 0;
+        void *data = (void *)1;
+        goat_extension_state_status result = goat_extension_state_prepare(first, &reason);
+        if (mode == 3)
+            assert(result == GOAT_STATE_INIT_FAILED && reason == GOAT_EXT_OUT_OF_MEMORY
+                   && !goat_extension_state_borrow(first, &data));
+        else
+            assert(result == GOAT_STATE_OK && goat_extension_state_borrow(first, &data) && !data);
+        end(&first, true);
+        dispose_state(&one, true);
+        assert(state_inits == (mode == 0) && state_disposes == (mode == 1));
+        assert(goat_extension_image_destroy(&image, NULL) == GOAT_IMAGE_OK);
+        finish_receiver(&r);
+    }
+}
+
 /** Called only by the independently verified archive fixture harness. */
 void test_extension_image_lifetime(const goat_module_container *a,
                                    const goat_module_container *b,
@@ -604,6 +842,7 @@ void test_extension_image_lifetime(const goat_module_container *a,
     cached_failures(a, parent, sdk, size);
     ready_unload_failure(a, parent, sdk, size);
     cleanup_failure(a, parent, sdk, size);
+    state_lifecycle(a, b, parent, sdk, size);
     puts("Fake extension image: shared static 1/2/3, VM-local 1/1/2, independent delivery 1; stop "
          "and one-time unload verified");
 }

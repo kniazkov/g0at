@@ -9,6 +9,7 @@
 #include "goat/extension.h"
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "module_extension_state_harness.h"
 #include "module_linux_elf.h"
 #include "module_linux_namespace.h"
 #include "test/support/format_binary.h"
@@ -781,8 +782,9 @@ static void malformed(const kit *valid,
                                             NULL)
                == GOAT_BUNDLE_OK);
         goat_extension_image_receiver receiver =
-            mode == 3 ? (goat_extension_image_receiver){pause_open, race_close, observe_wait, &race}
-                      : race.actual;
+            mode == 3
+                ? (goat_extension_image_receiver){pause_open, race_close, observe_wait, &race, NULL}
+                : race.actual;
         opened o = {0};
         assert(goat_extension_image_create(&bundle, &receiver, &o.image) == GOAT_IMAGE_OK);
         assert(goat_extension_instance_create(o.image, &o.instance) == GOAT_IMAGE_OK);
@@ -808,6 +810,72 @@ static void malformed(const kit *valid,
     retire(&o, false);
     destroy(&ns);
     goat_module_container_free(m);
+}
+
+static void *state_enter(goat_extension_code_use *pin) {
+    (void)pin;
+    return NULL;
+}
+
+static void state_leave(void *scope) {
+    assert(!scope);
+}
+
+static const void *
+state_lookup(goat_extension_code_use *pin, const char *name, bool function, size_t *extent) {
+    const void *address = NULL;
+    assert(goat_linux_namespace_export(goat_extension_code_use_handle(pin),
+                                       name,
+                                       function,
+                                       &address,
+                                       extent));
+    return address;
+}
+
+static void actual_state(const kit *valid,
+                         const char *work,
+                         const char *parent,
+                         const char *bc,
+                         const char *schema) {
+    const fixture_state_platform ops = {state_enter, state_leave, state_lookup};
+    for (unsigned mode = 1; mode <= 5; ++mode) {
+        char name[32];
+        snprintf(name, sizeof(name), "state-%u", mode);
+        char *dir = join_fs_path(work, name, NULL);
+        kit k = *valid;
+        k.primary = read_library(dir, "libjournal.so");
+        k.extra = read_library(dir, "libextra.so");
+        FREE(dir);
+        goat_module_container *module = container("state", &k, &k, bc, schema);
+        FREE(k.primary.data);
+        FREE(k.extra.data);
+        goat_linux_namespace *ns = NULL;
+        assert(goat_linux_namespace_create_checked(module, fixture_state_test_api(), &ns, NULL));
+        unsigned count = mode == 1 ? 2u : 1u;
+        fixture_state_receiver owners[2] = {0};
+        goat_extension_image *images[2] = {0};
+        for (unsigned group = 0; group < count; ++group) {
+            const char *key = group ? "extra" : "journal";
+            goat_native_environment h = host();
+            goat_extension_abi_support supported = {1, 1};
+            goat_extension_bundle *bundle = NULL;
+            assert(
+                goat_extension_bundle_create(module, key, &h, &supported, 1, parent, &bundle, NULL)
+                == GOAT_BUNDLE_OK);
+            owners[group].actual = goat_linux_namespace_receiver(ns);
+            goat_extension_image_receiver receiver = fixture_state_wrapped_receiver(&owners[group]);
+            assert(goat_extension_image_create(&bundle, &receiver, &images[group])
+                   == GOAT_IMAGE_OK);
+            fixture_state_test(images[group], &owners[group], &ops, key, mode);
+        }
+        // Keep both actual images mapped until each group's independent state
+        // and failure tests finished, then retire them in reverse order.
+        for (unsigned group = count; group-- > 0;) {
+            assert(goat_extension_image_destroy(&images[group], NULL) == GOAT_IMAGE_OK);
+        }
+        destroy(&ns);
+        goat_module_container_free(module);
+    }
 }
 
 static void capacity(const kit *a, const char *parent, const char *bc, const char *schema) {
@@ -880,6 +948,7 @@ int main(int argc, char **argv) {
     concurrent_shared(both, argv[4]);
     close_while_active(A, B, argv[4]);
     malformed(&a, argv[7], argv[4], argv[5], argv[6]);
+    actual_state(&a, argv[7], argv[4], argv[5], argv[6]);
     capacity(&a, argv[4], argv[5], argv[6]);
     goat_module_container_free(A);
     goat_module_container_free(B);

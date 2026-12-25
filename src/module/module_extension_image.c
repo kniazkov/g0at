@@ -25,12 +25,16 @@ struct goat_extension_instance {
     goat_extension_image *image;
     size_t references, pins;
     bool stopping, dispose_started;
+    goat_extension_state_phase state_phase;
+    uint32_t state_failure;
+    void *state_storage, *state_data;
+    goat_extension_dispose_v1 state_dispose;
 };
 
 struct goat_extension_code_use {
     goat_extension_instance *instance;
     void *handle;
-    bool dispose, platform_scope;
+    bool dispose, platform_scope, state_prepared;
 };
 
 void goat_extension_image_clear_error(goat_extension_image_error *error) {
@@ -169,6 +173,10 @@ goat_extension_image_status goat_extension_instance_stop(goat_extension_instance
 
 static void maybe_free_instance(goat_extension_instance *instance) {
     if (!instance->references && !instance->pins) {
+        if (instance->state_phase == GOAT_INSTANCE_STATE_PREPARING
+            || instance->state_phase == GOAT_INSTANCE_STATE_READY
+            || instance->state_phase == GOAT_INSTANCE_STATE_DISPOSING || instance->state_storage)
+            abort(); // caller must retain a disposal obligation
         --instance->image->state.instances;
         FREE(instance);
     }
@@ -181,6 +189,14 @@ goat_extension_image_status goat_extension_instance_release(goat_extension_insta
     goat_extension_image *image = instance->image;
     if (lock_os_mutex(image->mutex) != OS_THREAD_OK)
         return GOAT_IMAGE_SYNC;
+    if (instance->references == 1
+        && (instance->state_phase == GOAT_INSTANCE_STATE_PREPARING
+            || instance->state_phase == GOAT_INSTANCE_STATE_READY
+            || instance->state_phase == GOAT_INSTANCE_STATE_DISPOSING)
+        && !instance->dispose_started) {
+        unlock(image);
+        return GOAT_IMAGE_BUSY;
+    }
     *reference = NULL;
     if (!--instance->references)
         stop_locked(instance);
@@ -382,6 +398,12 @@ goat_extension_image_status goat_extension_code_use_end(goat_extension_code_use 
     goat_extension_image *image = instance->image;
     if (lock_os_mutex(image->mutex) != OS_THREAD_OK)
         return GOAT_IMAGE_SYNC;
+    if (use->dispose
+        && (instance->state_phase == GOAT_INSTANCE_STATE_READY
+            || instance->state_phase == GOAT_INSTANCE_STATE_DISPOSING)) {
+        unlock(image);
+        return GOAT_IMAGE_BUSY;
+    }
     if (accept_result)
         *accept_result = !use->dispose && !instance->stopping;
     *reference = NULL;
@@ -389,6 +411,168 @@ goat_extension_image_status goat_extension_code_use_end(goat_extension_code_use 
     unpin(instance);
     unlock(image);
     return GOAT_IMAGE_OK;
+}
+
+bool goat_extension_instance_state_statistics(goat_extension_instance *instance,
+                                              goat_extension_state_statistics *out) {
+    if (out)
+        *out = (goat_extension_state_statistics){0};
+    if (!instance || !out || lock_os_mutex(instance->image->mutex) != OS_THREAD_OK)
+        return false;
+    *out = (goat_extension_state_statistics){instance->state_phase, instance->state_failure};
+    unlock(instance->image);
+    return true;
+}
+
+/* The checked descriptor is borrowed under the actual image pin/scope.
+ * The platform receiver enforces the scope instead of guessing its type. */
+static const goat_extension_checked_contract *state_contract(const goat_extension_code_use *use) {
+    return use && use->instance->image->receiver.contract
+               ? use->instance->image->receiver.contract(use->handle)
+               : NULL;
+}
+
+typedef struct {
+    void *storage, *data;
+    uint32_t status;
+} state_attempt;
+
+static state_attempt initialize_state(const goat_extension_descriptor_v1_t *d) {
+    state_attempt a = {0};
+    size_t size = d->state.size, align = d->state.alignment;
+    if (size) {
+        // An impossible extent is not a valid host allocation. Actual malloc
+        // failure follows the established Goat fatal allocator policy.
+        if (!align || (align & (align - 1)) || size % align || size > allocation_max_payload_size()
+            || align - 1 > allocation_max_payload_size() - size) {
+            a.status = GOAT_EXT_OUT_OF_MEMORY;
+            return a;
+        }
+        a.storage = CALLOC(size + align - 1);
+        uintptr_t offset = (-(uintptr_t)a.storage) & (align - 1);
+        a.data = (unsigned char *)a.storage + offset;
+    }
+    if (d->init)
+        a.status = d->init(a.data);
+    if (a.status != GOAT_EXT_OK) {
+        // A failed initializer releases its own external resources; the
+        // host frees only its block and must not call dispose.
+        FREE(a.storage);
+        a.storage = NULL;
+        a.data = NULL;
+    }
+    return a;
+}
+
+goat_extension_state_status goat_extension_state_prepare(goat_extension_code_use *use,
+                                                         uint32_t *failure_status) {
+    if (failure_status)
+        *failure_status = 0;
+    if (!use || use->dispose)
+        return GOAT_STATE_ARGUMENT;
+    const goat_extension_checked_contract *contract = state_contract(use);
+    if (!contract)
+        return GOAT_STATE_NOT_CHECKED;
+    goat_extension_instance *instance = use->instance;
+    goat_extension_image *image = instance->image;
+    if (lock_os_mutex(image->mutex) != OS_THREAD_OK)
+        return GOAT_STATE_SYNC;
+    if (instance->stopping) {
+        unlock(image);
+        return GOAT_STATE_STOPPED;
+    }
+    if (instance->state_phase == GOAT_INSTANCE_STATE_COLD) {
+        instance->state_phase = GOAT_INSTANCE_STATE_PREPARING;
+        unlock(image);
+        state_attempt result = initialize_state(&contract->descriptor);
+        if (lock_os_mutex(image->mutex) != OS_THREAD_OK)
+            abort();
+        instance->state_failure = result.status;
+        instance->state_storage = result.storage;
+        instance->state_data = result.data;
+        instance->state_dispose =
+            result.status == GOAT_EXT_OK ? contract->descriptor.dispose : NULL;
+        instance->state_phase =
+            result.status == GOAT_EXT_OK ? GOAT_INSTANCE_STATE_READY : GOAT_INSTANCE_STATE_FAILED;
+        // STOP does not discard a successfully initialized block. It remains
+        // owned by the instance until all pins drain and dispose runs.
+        notify(image);
+    }
+    bool observed = false;
+    while (!instance->stopping && instance->state_phase == GOAT_INSTANCE_STATE_PREPARING) {
+        if (!observed && image->receiver.waiting) {
+            image->receiver.waiting(image->receiver.context);
+            observed = true;
+        }
+        if (wait_os_condition(image->changed, image->mutex) != OS_THREAD_OK) {
+            unlock(image);
+            return GOAT_STATE_SYNC;
+        }
+    }
+    goat_extension_state_status status = GOAT_STATE_BUSY;
+    if (instance->stopping)
+        status = GOAT_STATE_STOPPED;
+    else if (instance->state_phase == GOAT_INSTANCE_STATE_READY) {
+        use->state_prepared = true;
+        status = GOAT_STATE_OK;
+    } else if (instance->state_phase == GOAT_INSTANCE_STATE_FAILED) {
+        if (failure_status)
+            *failure_status = instance->state_failure;
+        status = GOAT_STATE_INIT_FAILED;
+    }
+    unlock(image);
+    return status;
+}
+
+bool goat_extension_state_borrow(const goat_extension_code_use *use, void **out) {
+    if (out)
+        *out = NULL;
+    if (!out || !use || use->dispose || !use->state_prepared || !state_contract(use))
+        return false;
+    // A prepared ordinary pin prevents disposal. No writer can change the
+    // pointer while this token is alive; state contents are owner-synchronized.
+    *out = use->instance->state_data;
+    return true;
+}
+
+goat_extension_state_status goat_extension_state_dispose(goat_extension_code_use *use) {
+    if (!use || !use->dispose)
+        return GOAT_STATE_ARGUMENT;
+    goat_extension_instance *instance = use->instance;
+    goat_extension_image *image = instance->image;
+    if (lock_os_mutex(image->mutex) != OS_THREAD_OK)
+        return GOAT_STATE_SYNC;
+    if (instance->state_phase == GOAT_INSTANCE_STATE_COLD
+        || instance->state_phase == GOAT_INSTANCE_STATE_FAILED
+        || instance->state_phase == GOAT_INSTANCE_STATE_DISPOSED) {
+        unlock(image);
+        return GOAT_STATE_OK;
+    }
+    if (instance->state_phase != GOAT_INSTANCE_STATE_READY || instance->pins != 1
+        || !instance->stopping) {
+        unlock(image);
+        return GOAT_STATE_BUSY;
+    }
+    if (!state_contract(use)) {
+        unlock(image);
+        return GOAT_STATE_NOT_CHECKED;
+    }
+    instance->state_phase = GOAT_INSTANCE_STATE_DISPOSING;
+    void *storage = instance->state_storage, *data = instance->state_data;
+    goat_extension_dispose_v1 dispose = instance->state_dispose;
+    unlock(image);
+    if (dispose)
+        dispose(data);
+    FREE(storage);
+    if (lock_os_mutex(image->mutex) != OS_THREAD_OK)
+        abort();
+    instance->state_storage = NULL;
+    instance->state_data = NULL;
+    instance->state_dispose = NULL;
+    instance->state_phase = GOAT_INSTANCE_STATE_DISPOSED;
+    notify(image);
+    unlock(image);
+    return GOAT_STATE_OK;
 }
 
 static void free_image(goat_extension_image *image) {
