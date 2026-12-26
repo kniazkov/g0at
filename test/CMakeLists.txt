@@ -535,7 +535,7 @@ target_link_libraries(module_extension_testing PRIVATE goat_module goat_format_o
 add_dependencies(module_extension_testing extension_journal_fixture)
 add_executable(module_extension_bundle_testing src/component/module_extension_bundle_testing.c
   src/component/module_extension_image_testing.c)
-target_link_libraries(module_extension_bundle_testing PRIVATE goat_module goat_format_oracle)
+target_link_libraries(module_extension_bundle_testing PRIVATE core goat_validation goat_module goat_format_oracle m)
 add_dependencies(module_extension_bundle_testing extension_journal_fixture)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MINGW)
   target_compile_definitions(module_extension_testing PRIVATE GOAT_TEST_WRAP_EXTENSION_VISIT)

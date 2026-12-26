@@ -346,7 +346,8 @@ bool test_cold_child_standalone() {
     process_t *parent = create_process();
     process_registration_t registration = {0};
     process_registry_t *registry = create_process_registry(&registration);
-    ASSERT(parent && registry);
+    ASSERT(parent && registry && process_extensions_allowed(parent));
+    restrict_process_extensions(parent);
     process_execution_enter(parent);
     ASSERT(configure_process_host_registration(parent, &registration));
     process_execution_leave(parent);
@@ -382,6 +383,22 @@ bool test_cold_child_standalone() {
                                NULL,
                                children + 1));
     ASSERT(cold_child_process(children[0]) != cold_child_process(children[1]));
+    ASSERT(!process_extensions_allowed(cold_child_process(children[0]))
+           && !process_extensions_allowed(cold_child_process(children[1])));
+    process_t *first_vm = cold_child_process(children[0]);
+    process_execution_enter(first_vm);
+    cold_child_t *grandchild = NULL;
+    ASSERT(!prepare_cold_child(first_vm,
+                               cold_child_entry(children[0]),
+                               cold_child_code(children[0]),
+                               NULL,
+                               "/test/worker.goat",
+                               NULL,
+                               NULL,
+                               &grandchild));
+    ASSERT(!process_extensions_allowed(cold_child_process(grandchild)));
+    process_execution_leave(first_vm);
+    destroy_cold_child(grandchild);
     ASSERT(cold_child_code(children[0]) != cold_child_code(children[1]));
     ASSERT(cold_child_code(children[0])->buffer == code->buffer);
     ASSERT(get_function_parameter_names(entry).items[0]
@@ -398,6 +415,7 @@ bool test_cold_child_standalone() {
     free_bytecode(code);
     free_bytecode(other);
     ASSERT(verify_cold(children[1], false));
+    ASSERT(!process_extensions_allowed(cold_child_process(children[1])));
     destroy_cold_child(children[0]);
     ASSERT(verify_cold(children[1], false));
     destroy_cold_child(children[1]);
@@ -446,6 +464,8 @@ bool test_cold_child_module() {
     ASSERT(!load_module_snapshot(path, search, NULL, &snapshot, NULL));
     const char *canonical = module_search_root(search);
     process_t *parent = module_snapshot_process(snapshot);
+    ASSERT(process_extensions_allowed(parent));
+    restrict_process_extensions(parent);
     module_file_t *file_scope = module_files_main(module_snapshot_files(snapshot, 0));
     ASSERT(!run_module_file(parent, file_scope));
     object_t *entry = property(parent, module_file_scope(file_scope), U"worker");
@@ -485,6 +505,8 @@ bool test_cold_child_module() {
     ASSERT(!prepare_cold_child(parent, entry, NULL, snapshot, canonical, NULL, NULL, children + 1));
     ASSERT(module_snapshot_graph(cold_child_snapshot(children[0]))
            == module_snapshot_graph(snapshot));
+    ASSERT(!process_extensions_allowed(cold_child_process(children[0]))
+           && !process_extensions_allowed(cold_child_process(children[1])));
     ASSERT(module_files_identity(module_snapshot_files(cold_child_snapshot(children[0]), 0))
            != module_files_identity(module_snapshot_files(snapshot, 0)));
     ASSERT(get_function_parameter_names(entry).items[0]
@@ -1063,7 +1085,8 @@ bool test_deferred_cold_file_entry() {
     ASSERT(cold_file_write(paths[0], "throw \"stale source must never execute\";"));
     ASSERT(cold_file_write(paths[3], "const broken = ;"));
     process_t *parent = create_process();
-    ASSERT(parent);
+    ASSERT(parent && process_extensions_allowed(parent));
+    restrict_process_extensions(parent);
     process_execution_enter(parent);
     object_t *one = get_static_integer_object(1);
     object_t *data = create_array_object(parent, (object_array_t){&one, 1});
@@ -1096,6 +1119,7 @@ bool test_deferred_cold_file_entry() {
         ASSERT(!prepare_cold_file_child(parent, name, NULL, NULL, children + i));
         DECREF(name); /* Native name copy survives parent heap destruction. */
         process_t *child = cold_child_process(children[i]);
+        ASSERT(!process_extensions_allowed(child));
         ASSERT(!cold_child_code(children[i]) && !child->launch_module && !child->module_files
                && !child->execution && !child->active_threads);
         ASSERT(
@@ -1345,6 +1369,8 @@ bool test_public_process_creation() {
     ASSERT(a != &parent->current_process.base && b != &parent->current_process.base);
     process_t *f = cold_child_process(first), *g = cold_child_process(second);
     ASSERT(f && g && f != g && f != parent && g != parent);
+    ASSERT(process_extensions_allowed(parent) && process_extensions_allowed(f)
+           && process_extensions_allowed(g));
     object_array_t x = cold_child_arguments(first), y = cold_child_arguments(second);
     ASSERT(x.size == 4 && y.size == 2 && x.items[0] == x.items[1] && x.items[0] != data
            && x.items[0]->process == f && y.items[0]->process == g && y.items[0] != x.items[0]);
@@ -1621,6 +1647,7 @@ bool test_public_process_start() {
     ASSERT(code);
     process_t *parent = create_process();
     ASSERT(parent);
+    restrict_process_extensions(parent);
     process_registration_t initial = {0};
     process_registry_t *registry = create_process_registry(&initial);
     ASSERT(registry);
@@ -1636,6 +1663,7 @@ bool test_public_process_start() {
     cold_child_t *saved = created_process_child(quick);
     process_completion_t *quick_record = created_process_completion(quick);
     ASSERT(saved && quick_record && register_process_observer(quick_record, 91));
+    ASSERT(!process_extensions_allowed(cold_child_process(saved)));
     process_start_platform_t failing = {.launch = fail_process_launch};
     parent->main_thread->initialization_depth = 1;
     ASSERT(!start_created_process(quick, parent->main_thread, NULL));

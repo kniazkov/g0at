@@ -31,6 +31,7 @@ static messages_t english = {
             U"  --cc <path>                  Use only the specified C compiler\n"
             U"  --native-probe-timeout <seconds>  Compiler probe budget (default: 10)\n"
             U"  --native <off|auto|required>  Native mode (source: off, module/binary: auto)\n"
+            U"  --extensions <on|off>        Permit module extensions (default: on; independent)\n"
             U"  --print-native               Print native execution counters\n"
             U"  --save-native <file>         Save native execution counters\n"
             U"  --print-analysis              Print analysis observations\n"
@@ -57,6 +58,7 @@ static messages_t english = {
     .bad_optimization_level = U"Unknown optimization level: '%a' (expected none or all)",
     .bad_native_probe_timeout =
         U"Invalid native probe timeout: %a (expected 1..4294967295 seconds)",
+    .bad_extensions_mode = U"Unknown extension policy: '%a' (expected on or off)",
     .bad_native_mode = U"Unknown native mode: '%a' (expected off, auto or required)",
     .bad_native_options = U"Native execution requires --optimize all; C/library export cannot be "
                           U"combined with native execution or reports",
@@ -169,6 +171,7 @@ static messages_t russian = {
         U"  --cc <путь>                  Использовать только указанный C-компилятор\n"
         U"  --native-probe-timeout <секунды>  Срок проверки компилятора (по умолчанию: 10)\n"
         U"  --native <off|auto|required>  Нативный режим (исходник: off, модуль/байткод: auto)\n"
+        U"  --extensions <on|off>       Разрешить расширения (по умолчанию on, независимо)\n"
         U"  --print-native               Напечатать счётчики нативных вызовов\n"
         U"  --save-native <file>         Сохранить счётчики нативных вызовов\n"
         U"  --print-analysis              Вывести события анализа\n"
@@ -190,6 +193,7 @@ static messages_t russian = {
     .native_input_conflict = U"Библиотека не должна перезаписывать исходный файл",
     .bad_native_probe_timeout =
         U"Неверный таймаут проверки компилятора: %a (ожидается 1..4294967295 секунд)",
+    .bad_extensions_mode = U"Неизвестная политика расширений: '%a' (ожидается on или off)",
     .bad_native_mode = U"Неизвестный нативный режим: '%a' (ожидается off, auto или required)",
     .bad_native_options = U"Нативное исполнение требует --optimize all; экспорт C/библиотеки "
                           U"несовместим с нативным исполнением и отчётами",
