@@ -66,6 +66,48 @@ uint32_t goat_native_shared_retain(native_shared_t *owner);
 uint32_t goat_native_shared_release(const goat_native_context_v2_t *context,
                                     native_shared_t *owner);
 
+/** @brief Acquire one result reference from a borrowed descriptor.
+ * A live shared owner is retained without copying, including an interior view.
+ * Otherwise a nonempty value is copied unless static_storage is a proved static
+ * lifetime. Empty ownerless values are canonicalized to an empty descriptor.
+ * The caller supplies a distinct unowned output cell; errors leave it unchanged.
+ * Borrowing the input itself requires no retain. The original context and thread
+ * must remain live, and shared data must belong to its owner.
+ */
+uint32_t goat_native_string_acquire(const goat_native_context_v2_t *context,
+                                    const native_string_t *borrowed,
+                                    bool static_storage,
+                                    native_string_t *out);
+
+/** @brief Transfer existing ownership to a distinct unowned output cell.
+ * Nonempty ownerless input requires explicit static lifetime proof. On success
+ * source becomes empty, without changing the shared count; errors change neither.
+ * Only an owning (or proved static) source may be moved, never a borrowed alias.
+ */
+uint32_t
+goat_native_string_move(native_string_t *source, bool static_storage, native_string_t *out);
+
+/** @brief Release an owning descriptor, resetting it only on success.
+ * Ownerless values do not free the data pointer. Borrowed aliases with an owner
+ * must not be passed here, since they have not acquired a reference.
+ */
+uint32_t goat_native_string_drop(const goat_native_context_v2_t *context, native_string_t *value);
+
+/** @brief Acquire a nullable string; its inactive payload is never read. */
+uint32_t goat_native_nullable_string_acquire(const goat_native_context_v2_t *context,
+                                             const native_nullable_string_t *borrowed,
+                                             bool static_storage,
+                                             native_nullable_string_t *out);
+
+/** @brief Move a nullable owning string; success resets source to null. */
+uint32_t goat_native_nullable_string_move(native_nullable_string_t *source,
+                                          bool static_storage,
+                                          native_nullable_string_t *out);
+
+/** @brief Release a nullable owning string; success resets it to null. */
+uint32_t goat_native_nullable_string_drop(const goat_native_context_v2_t *context,
+                                          native_nullable_string_t *value);
+
 #ifdef __cplusplus
 }
 #endif

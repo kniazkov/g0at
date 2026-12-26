@@ -100,3 +100,113 @@ uint32_t goat_native_shared_release(const goat_native_context_v2_t *context,
     goat_native_deallocate(context, owner);
     return GOAT_NATIVE_OK;
 }
+
+/** @brief Validate the descriptor shape before reading any of its code units.
+ * Pointer provenance and the original context are caller obligations.
+ */
+static bool valid_string(const native_string_t *value) {
+    return value && value->length <= SIZE_MAX / sizeof(gchar_t) - 1
+           && (!value->length || value->data);
+}
+
+uint32_t goat_native_string_acquire(const goat_native_context_v2_t *context,
+                                    const native_string_t *borrowed,
+                                    bool static_storage,
+                                    native_string_t *out) {
+    if (!out || borrowed == out || !valid_string(borrowed))
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (borrowed->owner) {
+        if (!goat_native_has_memory_services(context))
+            return GOAT_NATIVE_ABI_MISMATCH;
+        uint32_t status = goat_native_shared_retain(borrowed->owner);
+        if (status == GOAT_NATIVE_OK)
+            *out = *borrowed;
+        return status;
+    }
+    if (!borrowed->length) {
+        *out = (native_string_t){0};
+        return GOAT_NATIVE_OK;
+    }
+    if (static_storage) {
+        *out = *borrowed;
+        return GOAT_NATIVE_OK;
+    }
+    /* The backing lifetime is unproved; allocate first, then publish the copy. */
+    native_shared_t *owner = NULL;
+    size_t length = borrowed->length;
+    uint32_t status =
+        goat_native_shared_allocate(context, (length + 1) * sizeof(gchar_t), NULL, &owner);
+    if (status != GOAT_NATIVE_OK)
+        return status;
+    gchar_t *data = goat_native_shared_payload(owner);
+    MEMCPY(data, borrowed->data, length);
+    data[length] = 0;
+    *out = (native_string_t){.data = data, .length = length, .owner = owner};
+    return GOAT_NATIVE_OK;
+}
+
+uint32_t
+goat_native_string_move(native_string_t *source, bool static_storage, native_string_t *out) {
+    if (!out || source == out || !valid_string(source)
+        || (!source->owner && source->length && !static_storage)
+        || (source->owner && !source->owner->references))
+        return GOAT_NATIVE_BAD_REQUEST;
+    *out = !source->owner && !source->length ? (native_string_t){0} : *source;
+    *source = (native_string_t){0};
+    return GOAT_NATIVE_OK;
+}
+
+uint32_t goat_native_string_drop(const goat_native_context_v2_t *context, native_string_t *value) {
+    if (!value)
+        return GOAT_NATIVE_BAD_REQUEST;
+    uint32_t status = goat_native_shared_release(context, value->owner);
+    if (status == GOAT_NATIVE_OK)
+        *value = (native_string_t){0};
+    return status;
+}
+
+uint32_t goat_native_nullable_string_acquire(const goat_native_context_v2_t *context,
+                                             const native_nullable_string_t *borrowed,
+                                             bool static_storage,
+                                             native_nullable_string_t *out) {
+    if (!borrowed || !out || borrowed == out)
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_string_t result = {.has_value = borrowed->has_value};
+    if (result.has_value) {
+        uint32_t status =
+            goat_native_string_acquire(context, &borrowed->value, static_storage, &result.value);
+        if (status != GOAT_NATIVE_OK)
+            return status;
+    }
+    *out = result;
+    return GOAT_NATIVE_OK;
+}
+
+uint32_t goat_native_nullable_string_move(native_nullable_string_t *source,
+                                          bool static_storage,
+                                          native_nullable_string_t *out) {
+    if (!source || !out || source == out)
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_string_t result = {.has_value = source->has_value};
+    if (result.has_value) {
+        uint32_t status = goat_native_string_move(&source->value, static_storage, &result.value);
+        if (status != GOAT_NATIVE_OK)
+            return status;
+    }
+    *out = result;
+    *source = (native_nullable_string_t){0};
+    return GOAT_NATIVE_OK;
+}
+
+uint32_t goat_native_nullable_string_drop(const goat_native_context_v2_t *context,
+                                          native_nullable_string_t *value) {
+    if (!value)
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (value->has_value) {
+        uint32_t status = goat_native_string_drop(context, &value->value);
+        if (status != GOAT_NATIVE_OK)
+            return status;
+    }
+    *value = (native_nullable_string_t){0};
+    return GOAT_NATIVE_OK;
+}
