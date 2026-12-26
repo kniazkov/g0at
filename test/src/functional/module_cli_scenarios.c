@@ -1643,6 +1643,136 @@ static const char *extension_mutation(suite_t *s,
     return put(r, path(s, output), (bytes_t){bytes, size});
 }
 
+/** Actual module-local bindings across imports, reexports and ordinary object
+ * transfers. The host fixture has an observable load sentinel, but no binding
+ * operation in this leaf can load it (even a missing declared export).
+ */
+static void extension_binding_cases(suite_t *s,
+                                    bytes_t sdk,
+                                    const char *profile,
+                                    const char *host_name,
+                                    const char *foreign,
+                                    const char *foreign_name,
+                                    bytes_t foreign_bytes,
+                                    const char *const *env,
+                                    const char *sentinel) {
+    scenario_run_t *r = s->r;
+    project_t a = project(s, "bind-a", "bind-a", "basic", NULL);
+    project_t b = project(s, "bind-b", "bind-b", "basic", NULL);
+    project_t facade =
+        project(s, "bind-facade", "bind-facade", "basic", ",\"dependencies\":{\"bind-a\":\"1\"}");
+    project_t app = project(s,
+                            "bind-app",
+                            "bind-app",
+                            "basic",
+                            ",\"dependencies\":{\"bind-a\":\"1\",\"bind-b\":\"1\","
+                            "\"bind-facade\":\"1\"}");
+    const char *modules = language_join(r, app.dir, "modules");
+    const char *desc =
+        "{\"formatVersion\":2,\"name\":\"%s\",\"version\":\"1\",\"main\":\"main.goat\","
+        "\"extensions\":{\"%s\":{\"abi\":\"goat.extension.v1\",\"functions\":{%s},"
+        "\"variants\":{\"%s\":{\"library\":\"%s\",\"bundledLibraries\":[]}}}}}";
+    put(r, language_join(r, a.dir, host_name), sdk);
+    put(r, language_join(r, b.dir, foreign_name), foreign_bytes);
+    text_file(
+        r,
+        a.descriptor,
+        string(r,
+               desc,
+               a.name,
+               "journal",
+               "\"same\":\"goat_journal_count_v1\",\"path/name.ext\":\"goat_journal_write_v1\"",
+               profile,
+               host_name));
+    text_file(r,
+              b.descriptor,
+              string(r,
+                     desc,
+                     b.name,
+                     "different",
+                     "\"same\":\"missing_export_v1\"",
+                     foreign,
+                     foreign_name));
+    text_file(r,
+              language_join(r, a.dir, "main.goat"),
+              "external x=native(\"same\");external path=native(\"path/name.ext\");"
+              "external bind=func(){return native(\"same\");};"
+              "external bad=func(key){return native(key);};");
+    text_file(r,
+              language_join(r, b.dir, "main.goat"),
+              "external x=native(\"same\");external echo=func(x){return x;};"
+              "external bad=func(key){return native(key);};");
+    text_file(r,
+              language_join(r, facade.dir, "main.goat"),
+              "const a=import \"bind-a\";external copied=a.x;");
+    text_file(r,
+              language_join(r, app.dir, "main.goat"),
+              "const a=import \"bind-a\";const b=import \"bind-b\";"
+              "const facade=import \"bind-facade\";"
+              "println(a.x.instanceOf(Function));println(callable(a.x));"
+              "println(b.x.instanceOf(Function));println(callable(b.x));"
+              "println(a.x==b.x);println(facade.copied==a.x);"
+              "println(b.echo(a.x)==a.x);println(a.x.clone()==a.x);"
+              "var holder={var f=a.x;};println(holder.clone().f==a.x);"
+              "println(holder.flat().f==a.x);println(a.bind().instanceOf(Function));"
+              "println(a.path.instanceOf(Function));"
+              "holder[\"()\"]=a.x;println(callable(holder));"
+              "try {holder();}catch(e){println(e);}"
+              "try {a.path();}catch(e){println(e);}"
+              "try {native(\"same\");}catch(e){println(e);}"
+              "try {a.bad(\"goat_journal_count_v1\");}catch(e){println(e);}"
+              "try {a.bad(\"/tmp/not-declared.so\");}catch(e){println(e);}"
+              "try {b.bad(\"path/name.ext\");}catch(e){println(e);}"
+              "try {native(42);}catch(e){println(\"argument rejected\");}"
+              "const reject=func(f){try{Process.create(f);println(\"BAD\");}"
+              "catch(e){println(\"entry rejected\");}};reject(a.x);"
+              "const worker=func(x){return x;};"
+              "try{Process.create(worker,[a.x]);println(\"BAD\");}"
+              "catch(e){println(\"graph rejected\");}"
+              "println(callable(worker));println(worker(7));");
+    build(s, a, modules, "off", false, env);
+    build(s, b, modules, "off", false, env);
+    build(s, facade, modules, "off", false, env);
+    const char *binary = build(s, app, modules, "off", false, env);
+    const char *expected =
+        "true\nfalse\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n"
+        "Extension receiver not installed: same\nExtension receiver not installed: path/name.ext\n"
+        "Unknown local extension key\nUnknown local extension key\nUnknown local extension key\n"
+        "Unknown local extension key\nargument rejected\nentry rejected\ngraph rejected\ntrue\n7\n";
+    bytes_t before = read_bytes(r, binary);
+    for (size_t i = 0; i < 2; ++i) {
+        const char *policy = i ? "off" : "on";
+        invoke(
+            s,
+            ARGS("run", binary, "--module-dir", modules, "--native", "off", "--extensions", policy),
+            expected,
+            false,
+            env,
+            NULL);
+        REQUIRE(!exists(r, sentinel));
+    }
+    equal(r, "binding checks do not rewrite archive", before, read_bytes(r, binary));
+
+    // A verified extension-free v2 table is also absent, not an iterable
+    // object. The unknown-key diagnostic must be safe for both formats.
+    project_t empty = project(s, "bind-empty", "bind-empty", "basic", NULL);
+    text_file(r,
+              empty.descriptor,
+              "{\"formatVersion\":2,\"name\":\"bind-empty\",\"version\":\"1\","
+              "\"main\":\"main.goat\"}");
+    text_file(r,
+              language_join(r, empty.dir, "main.goat"),
+              "try {native(\"same\");}catch(e){println(e);}");
+    build(s, empty, NULL, "off", false, env);
+    invoke(s,
+           ARGS("run", empty.binary, "--native", "off", "--extensions", "off"),
+           "Unknown local extension key\n",
+           false,
+           env,
+           NULL);
+    REQUIRE(!exists(r, sentinel));
+}
+
 static void extensions(suite_t *s) {
     scenario_run_t *r = s->r;
     const char *profile = GOAT_TEST_EXTENSION_PROFILE;
@@ -2208,6 +2338,15 @@ static void extensions(suite_t *s) {
     equal(r, "oversize sparse dependency rejected", old, read_bytes(r, first.binary));
 #endif
     REQUIRE(!exists(r, sentinel));
+    extension_binding_cases(s,
+                            sdk,
+                            profile,
+                            host_name,
+                            foreign,
+                            foreign_name,
+                            foreign_bytes,
+                            env,
+                            sentinel);
     (void)changed_file;
 }
 

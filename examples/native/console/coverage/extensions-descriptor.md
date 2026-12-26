@@ -9,8 +9,9 @@
 | [§§108.1,108.3](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7947423509), [#1132](https://github.com/kniazkov/g0at/issues/1132) | `journal.gmod.in`: count has zero arguments, Integer result and readState effect; line/write have effects only; shorthand and explicit empty vs absent round-trip. Incomplete pair, invalid types/effects rejected. / Сохранены формы, различия, неполные и неизвестные отклонены. | `core.json`, `integration.module_sources`, `format.oracle.reference-artifacts`, `format.schema.*` |
 
 Guides: [EN](../../../../docs/module-format-v2/README.md), [RU](../../../../docs/module-format-v2/README.ru.md).
-`journal.goat` and `native/entry.c` are prototypes. No Goat call or window is
-implemented by #1131. / Привязка и точка входа — заглушки; окна и вызова пока нет.
+`journal.goat` now binds its verified declarations (#1291); `native/entry.c` remains
+an SDK prototype, without extension invocation or a window. / Привязка
+реализована в #1291, вызова и окна пока нет.
 
 #1132: descriptor-only. Linux verifies real stub library build and parsed metadata; Windows is covered by hosted CI, not a local runtime test. / Пока лишь метаданные; Linux — сборка заглушки, Windows — CI, без исполнения расширения.
 
@@ -37,3 +38,5 @@ no archive publication, loading or extension invocation. /
 | [#1142](https://github.com/kniazkov/g0at/issues/1142), [§§5–7,65,105.1,106.3](https://github.com/kniazkov/g0at/issues/1010) | Verified journal bytes + fake image receiver: shared counter A/B/A 1/2/3, independent VM-local 1/1/2, different delivery 1; one OPENING, stopped waiter and late stopped opener, active-call/dispose pins before one unload, checked failure and cleanup. / Один общий образ, локальные данные VM, отказ, остановка, владения вызова и деструктора; только стенд. | [EN](../../../../docs/module-format-v2/README.md), [RU](../../../../docs/module-format-v2/README.ru.md), `core.extension_image_lifetime`, `core.extension_bundle` |
 
 | [#1137](https://github.com/kniazkov/g0at/issues/1137), [§104](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7945367778) | One journal archive in all four policy/native combinations: pure output 3/resource, explicit on, invalid/missing value, -- boundary, unchanged bytes, transitive import, corrupt archive rejected; cold child inherits off; denied bundle receiver zero extraction/load. / Один архив в четырёх режимах, ресурсы и импорт, запрет наследуется; ноль извлечений и загрузок. Runtime call binding is still a sketch. | [EN](../../../../docs/module-format-v2/README.md), [RU](../../../../docs/module-format-v2/README.ru.md), `core.unit`, `core.extension_bundle`, `integration.module_cli.extensions` |
+
+| [#1291](https://github.com/kniazkov/g0at/issues/1291), [§65](https://github.com/kniazkov/g0at/issues/1010#issuecomment-7949946382) | `journal.goat` local native() declarations now bind immutable exact module instance/group/key; real import/reexport/clone/flat, distinct modules, declared slash key, unknown path/raw export, catchable pending call; no load, rejects cross-VM proof/args, GC. / Точная привязка, переэкспорт, копирование, отказ чужого ключа и вызова, GC, ноль загрузок. Invocation remains pending. | [EN](../../../../docs/module-format-v2/README.md), [RU](../../../../docs/module-format-v2/README.ru.md), `core.unit`, `integration.module_cli.extensions` |
