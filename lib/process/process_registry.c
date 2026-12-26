@@ -14,7 +14,7 @@ struct process_registry_t {
     os_mutex_t *mutex;
     os_condition_t *quiescent;
     process_registration_t *members;
-    bool initial_retired, host_sealed;
+    bool initial_retired, host_sealed, detached_cleanup;
     uint8_t initial_code;
 };
 
@@ -133,23 +133,47 @@ bool set_process_registration_quarantine(process_registration_t *member,
     return changed;
 }
 
-bool retire_process_registration(process_registration_t *member, uint8_t code) {
+static bool retire_registration(process_registration_t *member,
+                                uint8_t code,
+                                bool owned,
+                                bool detached_exit_cleanup) {
     if (!member || !member->registry)
         return false;
     process_registry_t *registry = member->registry;
     require_ok(lock_os_mutex(registry->mutex));
-    bool accepted = member->state == PROCESS_REGISTRATION_RUNNING
-                    || member->state == PROCESS_REGISTRATION_QUARANTINED;
+    bool accepted = (!owned || !member->initial)
+                    && (member->state == PROCESS_REGISTRATION_RUNNING
+                        || member->state == PROCESS_REGISTRATION_QUARANTINED);
     if (accepted) {
         if (member->initial) {
             /* Preserve zero as a valid result, independent of surviving VMs. */
             registry->initial_retired = true;
             registry->initial_code = code;
         }
+        registry->detached_cleanup |= detached_exit_cleanup;
         unlink_member(member);
+        if (owned)
+            FREE(member);
     }
     require_ok(unlock_os_mutex(registry->mutex));
     return accepted;
+}
+
+bool retire_process_registration(process_registration_t *member, uint8_t code) {
+    return retire_registration(member, code, false, false);
+}
+
+bool retire_owned_process_registration(process_registration_t *member,
+                                       uint8_t code,
+                                       bool detached_exit_cleanup) {
+    return retire_registration(member, code, true, detached_exit_cleanup);
+}
+
+bool process_registry_has_detached_cleanup(process_registry_t *registry) {
+    require_ok(lock_os_mutex(registry->mutex));
+    bool detached = registry->detached_cleanup;
+    require_ok(unlock_os_mutex(registry->mutex));
+    return detached;
 }
 
 static bool is_quiescent(const process_registry_t *registry) {

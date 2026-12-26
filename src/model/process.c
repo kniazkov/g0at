@@ -535,7 +535,7 @@ void settle_process_exit_output(process_t *process) {
     process->exit_flush = NULL;
     process->exit_flush_dispatched = false;
     process->exit_flush_settling = false;
-    release_exit_flush(flush);
+    process->exit_flush_detached |= release_exit_flush(flush);
     // A stopped VM may now become eligible for the last-host boundary.
     refresh_process_native_quarantine(process);
     broadcast_os_condition(process->threads_changed);

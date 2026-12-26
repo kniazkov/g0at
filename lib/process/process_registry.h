@@ -54,6 +54,17 @@ bool set_process_registration_quarantine(process_registration_t *member,
 /** Retire a running or quarantined member after actual teardown. */
 bool retire_process_registration(process_registration_t *member, uint8_t code);
 
+/** As retirement, but consumes a heap-allocated noninitial member (CALLOC).
+ * Release its memory under the registry lock before observers see quiescence.
+ * Failure leaves ownership unchanged. */
+bool retire_owned_process_registration(process_registration_t *member,
+                                       uint8_t code,
+                                       bool detached_exit_cleanup);
+
+/** Read after host quiescence. True only if an executor retired with an
+ * intentionally detached, dispatched exit-flush lane still owning resources. */
+bool process_registry_has_detached_cleanup(process_registry_t *registry);
+
 /** Observes the same quiescence predicate as wait, without blocking. */
 bool read_process_registry_code(process_registry_t *registry, uint8_t *code);
 

@@ -18,6 +18,7 @@ bool test_cold_child_argument_graph();
 bool test_process_launch_argument_identity();
 bool test_deferred_cold_file_entry();
 bool test_public_process_creation();
+bool test_public_process_start();
 bool test_public_process_retained_entry();
 bool test_cold_file_native_modes(const char *path);
 

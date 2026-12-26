@@ -16,7 +16,8 @@ typedef struct {
  * A NULL vector denotes an empty argument list. */
 bool configure_cli_execution(process_t *process,
                              const vector_t *arguments,
-                             process_registration_t *registration);
+                             process_registration_t *registration,
+                             native_execution_mode_t child_native_mode);
 /** Restore the session frame and finish cleanup before the next VM entry.
  * The previous run has returned and all its workers have joined. */
 void prepare_interactive_line(process_t *process,

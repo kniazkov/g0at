@@ -1,0 +1,2 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+println(Process.current().arguments[0]);

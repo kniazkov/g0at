@@ -194,9 +194,9 @@ void notify_exit_flush_clock_changed(exit_flush_t *flush) {
     unlock_os_mutex(flush->mutex);
 }
 
-void release_exit_flush(exit_flush_t *flush) {
+bool release_exit_flush(exit_flush_t *flush) {
     if (!flush)
-        return;
+        return false;
     lock_os_mutex(flush->mutex);
     flush->closed = true;
     broadcast_os_condition(flush->changed);
@@ -206,6 +206,8 @@ void release_exit_flush(exit_flush_t *flush) {
         if (wait_os_condition(flush->changed, flush->mutex) != OS_THREAD_OK)
             abort();
     }
+    bool detached = flush->dispatched && atomic_load(&flush->refs) != 1;
     unlock_os_mutex(flush->mutex);
     drop_batch(flush);
+    return detached;
 }

@@ -1,6 +1,6 @@
 /** @file process_object.h
  * @copyright 2026 Ivan Kniazkov
- * @brief Internal ownership of a created, not-yet-started Process handle.
+ * @brief Internal ownership and atomic admission of a Process handle.
  */
 #pragma once
 
@@ -12,3 +12,21 @@ typedef struct cold_child_t cold_child_t;
  * Valid only while the parent-owned handle is retained under its model lock. */
 cold_child_t *created_process_child(object_t *object);
 process_completion_t *created_process_completion(object_t *object);
+
+/** Native launch seam for deterministic admission failure/race tests. Launch
+ * has the same contract as start_detached_os_thread: a successful call starts
+ * a separate thread exactly once and returns without waiting for it. The
+ * optional notification runs after commit/gate opening; it must not access
+ * either model. No platform callback or context is retained by the worker. */
+typedef struct {
+    os_thread_status_t (*launch)(os_thread_function_t, void *);
+    void (*admitted)(process_completion_t *, void *);
+    void *context;
+} process_start_platform_t;
+
+/** Under the parent's model lock, admit the actual created handle once.
+ * NULL platform uses the normal detached OS executor. False is retryable if
+ * no previous launch won. The handle itself remains parent-owned throughout. */
+bool start_created_process(object_t *object,
+                           thread_t *thread,
+                           const process_start_platform_t *platform);

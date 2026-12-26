@@ -93,7 +93,7 @@ static string_value_t read_command(thread_t *thread) {
 static int
 run_interactive(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
     process_t *process = create_process();
-    if (!configure_cli_execution(process, opt->script_args, registration)) {
+    if (!configure_cli_execution(process, opt->script_args, registration, opt->native_execution)) {
         FPRINTF(stderr, "Could not initialize the interactive session.\n");
         destroy_process(process);
         return -1;
@@ -304,27 +304,12 @@ run_interactive(options_t *opt, process_registration_t *registration, bool *expl
 
 /** @brief Compile/execute with an already fixed canonical launch path. */
 static int go_prepared(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
-    long previously_allocated = get_allocated_memory_size();
-    if (opt->language) {
+    if (opt->language)
         set_language(opt->language);
-    }
-
-    if (opt->interactive) {
-        int status = run_interactive(opt, registration, explicit_exit);
-        if (!*explicit_exit && get_allocated_memory_size() != previously_allocated) {
-            FPRINTF(stderr, "Memory leak after interactive execution.\n");
-            return -1;
-        }
-        return status;
-    }
-
+    if (opt->interactive)
+        return run_interactive(opt, registration, explicit_exit);
     bool handled = false;
-    int status = try_module_program(opt, &handled, registration, explicit_exit);
-    if (!*explicit_exit && get_allocated_memory_size() != previously_allocated) {
-        FPRINTF(stderr, "Memory leak after module execution.\n");
-        return -1;
-    }
-    return status;
+    return try_module_program(opt, &handled, registration, explicit_exit);
 }
 
 static int execute_cli(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
@@ -366,6 +351,7 @@ static void *execute_initial_process(void *argument) {
 }
 
 int go_with_exit(options_t *opt, bool *explicit_exit) {
+    size_t previously_allocated = get_allocated_memory_size();
     initial_execution_t execution = {.options = opt};
     process_registry_t *registry = create_process_registry(&execution.registration);
     *explicit_exit = false;
@@ -382,7 +368,18 @@ int go_with_exit(options_t *opt, bool *explicit_exit) {
             || destroy_os_thread(runner) != OS_THREAD_OK))
         abort();
     *explicit_exit = execution.explicit_exit;
+    bool detached_cleanup = process_registry_has_detached_cleanup(registry);
     destroy_process_registry(registry);
+    /* The allocation counter is host-wide, not VM-local. Children may still
+       own heaps after the initial VM has returned. Check only after the last
+       registered executor has released its storage, preserving CLI diagnostics. */
+    if (!*explicit_exit && !detached_cleanup
+        && get_allocated_memory_size() != previously_allocated) {
+        FPRINTF(stderr,
+                opt->interactive ? "Memory leak after interactive execution.\n"
+                                 : "Memory leak after module execution.\n");
+        return EXIT_FAILURE;
+    }
     return code;
 }
 

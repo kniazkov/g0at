@@ -3633,5 +3633,64 @@
         "stderr_policy": "empty"
       }
     ]
+  },
+  {
+    "id": "integration.module_exit.process-start-import-initializer",
+    "name": "process-start-import-initializer",
+    "steps": [
+      {
+        "kind": "compile",
+        "name": "library",
+        "code": "external child=Process.create(func(x){println(x);},42); const launch=func(){child.start();}; try {launch();throw \"initializer accepted start\";} catch(e){if(e!=Exceptions.INVALID_OPERATION)throw e;}",
+        "version": "1",
+        "files": {}
+      },
+      {
+        "kind": "compile",
+        "name": "app",
+        "code": "const lib=import \"library@1\"; if(lib.child.start()!=lib.child)throw \"not the same child\";",
+        "version": "1",
+        "files": {}
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/app.gbin"
+        ],
+        "expected": "42\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/sources/app-1/module.gmod"
+        ],
+        "expected": "42\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "42\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      }
+    ]
   }
 ]

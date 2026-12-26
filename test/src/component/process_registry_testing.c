@@ -233,6 +233,23 @@ static void check_quarantine_reservation(void) {
     check_code(registry, 0);
 }
 
+static void check_owned_retirement(void) {
+    for (unsigned detached = 0; detached <= 1; ++detached) {
+        process_registration_t root = {0};
+        process_registry_t *registry = create_process_registry(&root);
+        process_registration_t *child = CALLOC(sizeof(*child));
+        assert(registry && !process_registry_has_detached_cleanup(registry));
+        assert(reserve_process_registration(&root, child));
+        assert(commit_process_registration(child));
+        assert(attach_process_registration(child));
+        assert(retire_process_registration(&root, 0));
+        assert(!read_process_registry_code(registry, NULL));
+        assert(retire_owned_process_registration(child, 7, detached));
+        assert(process_registry_has_detached_cleanup(registry) == (bool)detached);
+        check_code(registry, 0);
+    }
+}
+
 int main(void) {
     size_t before = get_allocated_memory_size();
     check_child_first();
@@ -240,6 +257,7 @@ int main(void) {
     check_reservation();
     check_commit_after_parent_retirement();
     check_quarantine_reservation();
+    check_owned_retirement();
     assert(get_allocated_memory_size() == before);
     return 0;
 }
