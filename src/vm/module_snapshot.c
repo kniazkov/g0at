@@ -77,21 +77,9 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
             free_module_graph(graph);
         return status;
     }
-    // V2 containers retain verified extension bytes, but the execution policy,
-    // binding and loader are not implemented yet. Refuse the entire reachable
-    // graph before creating a VM, even if no extension is called.
-    for (size_t i = 0; i < module_graph_node_count(graph); ++i) {
-        const validated_module_t *module = module_graph_node(graph, i)->snapshot;
-        const yyjson_doc *metadata =
-            goat_module_container_metadata(validated_module_container(module));
-        if (yyjson_obj_get(yyjson_doc_get_root(metadata), "extensions")) {
-            if (diagnostics)
-                *diagnostics = graph;
-            else
-                free_module_graph(graph);
-            return MODULE_GRAPH_EXTENSIONS_UNSUPPORTED;
-        }
-    }
+    // All extension variants have already been verified with the graph.
+    // Retain their immutable bytes, but do not select, extract or load them
+    // while constructing scopes; native(name) binding is a later stage.
     size_t count = module_graph_node_count(graph), edges = module_graph_edge_count(graph);
     if (count >= SIZE_MAX / sizeof(size_t) || count > SIZE_MAX / sizeof(module_files_t *)
         || edges > SIZE_MAX / sizeof(size_t)) {
@@ -242,12 +230,15 @@ module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent
         return MODULE_GRAPH_ARGUMENT;
     /* Existing snapshots only contain validated, executable graphs. A fresh
        runtime gets its own scopes, resources and import bindings from those bytes. */
-    return create_snapshot(retain_module_snapshot_graph(parent),
-                           MODULE_GRAPH_OK,
-                           canonical_path,
-                           NULL,
-                           out,
-                           NULL);
+    module_graph_status_t status = create_snapshot(retain_module_snapshot_graph(parent),
+                                                   MODULE_GRAPH_OK,
+                                                   canonical_path,
+                                                   NULL,
+                                                   out,
+                                                   NULL);
+    if (!status && !process_extensions_allowed(parent->process))
+        restrict_process_extensions((*out)->process);
+    return status;
 }
 
 module_graph_status_t

@@ -59,6 +59,15 @@ process_t *create_process() {
     return process;
 }
 
+bool process_extensions_allowed(const process_t *process) {
+    return process && !process->extensions_disabled;
+}
+
+void restrict_process_extensions(process_t *process) {
+    assert(process);
+    process->extensions_disabled = true;
+}
+
 void enqueue_last_ref_release(object_t *obj) {
     process_t *process = obj->process;
     object_t **link = obj->vtbl->gc_link(obj);

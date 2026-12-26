@@ -39,6 +39,7 @@ struct options_t {
     bool build_module;         /**< Explicit build command, restricted to .gmod input. */
     bool run_command;          /**< Explicit run command; dispatch follows the input format. */
     bool list_native_targets;  /**< Enumerate verified toolchains without an input file. */
+    bool extensions_disabled;  /**< Independent execution policy; false allows extensions. */
     bool native_explicit;      /**< Native mode was supplied rather than defaulted. */
     path_t *module_directory;  /**< Owned explicit repository/output directory. */
     const char *native_target; /**< Borrowed optional native build target override. */
