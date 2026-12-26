@@ -67,6 +67,19 @@ static const c_retention_plan_t budget_plan = {.sites = budget_sites,
                                                .symbolic_upper = 12,
                                                .symbolic_known = true,
                                                .complete = true};
+/* The cleanup fixture has a shared descendant which itself owns another
+   allocation; both cycle members refer to that one descendant. */
+static const c_retention_site_t cleanup_sites[] = {
+    {1, &cycle, C_OWNED_PAYLOAD_SHARED, 3, true},
+    {2, &cycle, C_OWNED_PAYLOAD_SHARED, 3, true},
+    {3, &cycle, C_OWNED_PAYLOAD_SHARED, 3, true},
+    {4, &leaf, C_OWNED_PAYLOAD_EXCLUSIVE, 3, true},
+};
+static const c_retention_plan_t cleanup_plan = {.sites = cleanup_sites,
+                                                .site_count = 4,
+                                                .symbolic_upper = 12,
+                                                .symbolic_known = true,
+                                                .complete = true};
 static const c_retention_site_t overflow_site = {1, &cycle, C_OWNED_PAYLOAD_SHARED, SIZE_MAX, true};
 static const c_retention_plan_t overflow_plan = {.sites = &overflow_site,
                                                  .site_count = 1,
@@ -233,6 +246,7 @@ bool write_c_owned_payload_tests(const char *filename) {
         const c_retention_plan_t *plan;
         string_view_t prefix;
     } guards[] = {{&budget_plan, NAME("g_budget")},
+                  {&cleanup_plan, NAME("g_cleanup_budget")},
                   {&overflow_plan, NAME("g_overflow")},
                   {&zero_plan, NAME("g_zero")}};
 
