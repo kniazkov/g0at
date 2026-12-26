@@ -10,7 +10,8 @@
 typedef struct {
     process_t *parent, *child;
     const bytecode_t *source_code;
-    bytecode_t *target_code;
+    bytecode_t *target_code;       /**< Matching default image, may be mapped during preflight. */
+    bytecode_t *entry_target_code; /**< Original child launch image, never replaced by traversal. */
     avl_tree_t *functions;
     standalone_image_t *images_before;
     module_snapshot_t *graphs_before;

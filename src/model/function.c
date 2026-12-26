@@ -216,6 +216,7 @@ typedef struct {
         image_identity; /**< Nonreused immutable allocation identity, never a parent pointer. */
     /** @brief Positive evidence from this function body's validated FUNC instruction. */
     bool parent_independent;
+    bytecode_t *interactive_origin; /**< Owned exact REPL image lease, not a GC edge. */
 
     /** @brief The lexical closure environment of the function. */
     object_t *closure;
@@ -255,6 +256,7 @@ static void clear(object_dynamic_function_t *dfobj, bool deep_cleaning) {
         FREE(dfobj->lazy);
     }
     release_native_function_descriptor(dfobj->native_function);
+    free_bytecode(dfobj->interactive_origin);
     if (dfobj->closure)
         clear_function_access(&dfobj->access, deep_cleaning);
     FREE(dfobj->arg_names);
@@ -991,6 +993,12 @@ void set_function_code_identity(object_t *function,
                                 bool parent_independent) {
     if (function && function->vtbl == &dynamic_vtbl) {
         object_dynamic_function_t *dynamic = (object_dynamic_function_t *)function;
+        if (dynamic->interactive_origin
+            && (dynamic->image_identity != image_identity || dynamic->function_id != function_id
+                || !parent_independent)) {
+            free_bytecode(dynamic->interactive_origin);
+            dynamic->interactive_origin = NULL;
+        }
         dynamic->image_identity = image_identity;
         dynamic->function_id = function_id;
         dynamic->parent_independent = image_identity && function_id && parent_independent;
@@ -1058,6 +1066,34 @@ const bytecode_function_t *resolve_parent_independent_function(const object_t *f
     return NULL;
 }
 
+const bytecode_t *interactive_function_origin(const object_t *function) {
+    if (!function || function->vtbl != &dynamic_vtbl || !function->process
+        || !function->process->interactive_function_origins
+        || get_object_module(function) != function->process->module
+        || find_module_files(function->process, get_object_module(function)))
+        return NULL;
+    const object_dynamic_function_t *dynamic = (const object_dynamic_function_t *)function;
+    return resolve_parent_independent_function(function, dynamic->interactive_origin)
+               ? dynamic->interactive_origin
+               : NULL;
+}
+
+void preserve_interactive_function_origin(object_t *function, const bytecode_t *code) {
+    if (!function || function->vtbl != &dynamic_vtbl || !function->process
+        || !function->process->interactive_function_origins || !code || code->file_count != 1
+        || get_object_module(function) != function->process->module
+        || find_module_files(function->process, get_object_module(function))
+        || vm_entry_bytecode(function->process, function->process->module) != code
+        || !resolve_parent_independent_function(function, code))
+        return;
+    object_dynamic_function_t *dynamic = (object_dynamic_function_t *)function;
+    // Positive proof is still bound to the executable body and image ID.
+    // A fresh standalone wrapper retains immutable bytes and native bindings,
+    // never the parent declaration identity or any managed closure.
+    if (!dynamic->interactive_origin)
+        dynamic->interactive_origin = retain_standalone_bytecode(code);
+}
+
 bool matches_native_module_method(const object_t *function,
                                   module_files_t *files,
                                   const object_t *receiver,
@@ -1119,6 +1155,10 @@ object_t *create_transferred_function(process_t *process, object_t *source) {
     clear_function_access(access, true);
     init_function_access_in_file(access, original->access.module, original->access.file_id);
     access->process = process;
+    const bytecode_t *origin = interactive_function_origin(source);
+    if (origin && resolve_parent_independent_function(result, origin))
+        ((object_dynamic_function_t *)result)->interactive_origin =
+            retain_standalone_bytecode(origin);
     return result;
 }
 

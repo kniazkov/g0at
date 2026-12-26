@@ -160,6 +160,8 @@ struct process_t {
     struct module_snapshot *attached_module_graphs; /**< Independent cold graph leases. */
     void (*release_attached_graphs)(process_t *process);
     struct module_snapshot *primary_module_snapshot; /**< Borrowed by owning snapshot lifetime. */
+    bool interactive_function_origins; /**< Exclusive REPL host opt-in; retain proven exact
+                                          standalone FUNC images. */
 };
 
 /** @brief Creates a new process. */

@@ -34,6 +34,7 @@ void init_function_transfer_plan(function_transfer_plan_t *plan,
                                        .child = child,
                                        .source_code = source_code,
                                        .target_code = target_code,
+                                       .entry_target_code = target_code,
                                        .functions = create_avl_tree(compare_object_address_keys),
                                        .images_before = child->standalone_images,
                                        .graphs_before = child->attached_module_graphs,
@@ -46,7 +47,12 @@ void plan_graph_function(function_transfer_plan_t *plan, object_t *source) {
         return;
     module_t *module = get_object_module(source);
     module_files_t *files = find_module_files(plan->parent, module);
-    const bytecode_t *code = files ? module_files_bytecode(files) : NULL;
+    const module_graph_t *graph =
+        files ? find_process_graph_for_module(plan->parent, module) : NULL;
+    if (files && !graph)
+        return; // no exact module graph lease
+    const bytecode_t *code =
+        files ? module_files_bytecode(files) : interactive_function_origin(source);
     if (!code && module == plan->parent->module) {
         code = plan->source_code ? plan->source_code : vm_entry_bytecode(plan->parent, module);
         if (!plan->source_code)
@@ -61,7 +67,7 @@ void plan_graph_function(function_transfer_plan_t *plan, object_t *source) {
     origin->source_code = code;
     origin->body = body;
     origin->source_module = module;
-    origin->source_graph = files ? find_process_graph_for_module(plan->parent, module) : NULL;
+    origin->source_graph = graph;
     set_in_avl_tree(plan->functions, source, (value_t){.ptr = origin});
 }
 
@@ -86,11 +92,11 @@ static void prepare_one_origin(void *context, void *key, value_t value) {
         origin->target_module = module_files_identity(target);
         return;
     }
-    if (origin->source_module == plan->parent->module && plan->target_code
-        && bytecode_image_identity(plan->target_code) == identity) {
+    if (origin->source_module == plan->parent->module && plan->entry_target_code
+        && bytecode_image_identity(plan->entry_target_code) == identity) {
         standalone_image_t *image = find_standalone_image(plan->child, identity);
-        origin->target_code = plan->target_code;
-        origin->target_module = image && standalone_image_code(image) == plan->target_code
+        origin->target_code = plan->entry_target_code;
+        origin->target_module = image && standalone_image_code(image) == plan->entry_target_code
                                     ? standalone_image_module(image)
                                     : plan->child->module;
         return;
@@ -107,7 +113,11 @@ static void prepare_one_origin(void *context, void *key, value_t value) {
     }
     origin->target_code = standalone_image_code(image);
     origin->target_module = standalone_image_module(image);
-    if (origin->source_module == plan->parent->module)
+    // Multiple old REPL images can share the parent module identity. Keep
+    // the default metadata correspondence tied only to the supplied source
+    // image, never replace it according to arbitrary function traversal order.
+    if (origin->source_module == plan->parent->module && plan->source_code
+        && bytecode_image_identity(plan->source_code) == identity)
         plan->target_code = origin->target_code;
 }
 
