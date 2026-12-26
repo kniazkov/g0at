@@ -306,12 +306,13 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     const char *start_source = join(r, work, "start.goat");
     const char *start_binary = join(r, work, "start.gbin");
     const char start_program[] = "const child=Process.create(func(x){println(x);},42);"
-                                 "if(child.start()!=child)throw \"not the same child\";";
+                                 "if(child.start()!=child)throw \"not the same child\";"
+                                 "println(child.wait());println(child.exitCode);";
     language_write(r, start_source, start_program, sizeof(start_program) - 1);
-    output(r, RUN(isolated, "--native", "off", start_source), "42");
+    output(r, RUN(isolated, "--native", "off", start_source), "42\n0\n0");
     output(r, RUN(isolated, "--compile", "--native", "off", start_source), "");
     language_remove(r, start_source);
-    output(r, RUN(isolated, "--run", "--native", "off", start_binary), "42");
+    output(r, RUN(isolated, "--run", "--native", "off", start_binary), "42\n0\n0");
     const char *rep = join(r, work, "identity.report");
     const char *examples[] = {"native_string_identity.goat",
                               "native_string_concat.goat",

@@ -216,8 +216,12 @@ static wchar_t *wide(scenario_run_t *r, const char *text) {
     return value;
 }
 #endif
-static owner_t *
-launch(scenario_run_t *r, config_t *c, const char *exe, const char *mode, const char *marker) {
+static owner_t *launch_command(scenario_run_t *r,
+                               config_t *c,
+                               const char *exe,
+                               const char *mode,
+                               const char *marker,
+                               const char *const *args) {
     owner_t *o = calloc(1, sizeof(*o));
     REQUIRE(o);
     o->run = r;
@@ -243,7 +247,6 @@ launch(scenario_run_t *r, config_t *c, const char *exe, const char *mode, const 
                     marker ? marker : "none")
             > 0);
     REQUIRE(!fflush(o->log));
-    const char *args[] = {exe, mode, marker, NULL};
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
     HANDLE inherited[3] = {0};
@@ -342,6 +345,12 @@ launch(scenario_run_t *r, config_t *c, const char *exe, const char *mode, const 
         REQUIRE(fcntl(o->output[i], F_SETFL, fcntl(o->output[i], F_GETFL) | O_NONBLOCK) >= 0);
 #endif
     return o;
+}
+
+static owner_t *
+launch(scenario_run_t *r, config_t *c, const char *exe, const char *mode, const char *marker) {
+    const char *args[] = {exe, mode, marker, NULL};
+    return launch_command(r, c, exe, mode, marker, args);
 }
 
 static void wait_owner(owner_t *o, uint64_t duration) {
@@ -512,11 +521,66 @@ static double coordinated(scenario_run_t *r, config_t *c, const char *mode) {
     return elapsed;
 }
 
+/** The grandchild awaits an external signal. The initial VM creates the
+ * marker only after waiting for its immediate child, and the watchdog will
+ * not release the grandchild before that marker exists. A wait that wrongly
+ * includes independent descendants therefore cannot pass. */
+static void wait_descendants(scenario_run_t *r, config_t *c) {
+    const char *root = scenario_work_directory(scenario_run_context(r));
+    const char *script = language_join(r, root, "wait-descendants.goat");
+    const char *marker = language_join(r, root, "parent-waited");
+    const char *grandchild = language_join(r, root, "grandchild.goat");
+    const char *gate = language_join(r, root, "release-grandchild");
+    /* A filesystem rendezvous is independent of the parent VM's standard
+       streams. The watchdog creates the release file only after parent wait. */
+    const char leaf[] = "const gate=Process.current().arguments[0];"
+                        "while(true){try {open(gate).close();break;}catch(e){}}"
+                        "println(\"descendant\");";
+    language_write(r, grandchild, leaf, sizeof(leaf) - 1);
+    const char code[] =
+        "const args=Process.current().arguments;"
+        "const "
+        "child=Process.create(func(path,gate){Process.create(path,gate).start();},args[1],args[2]);"
+        "println(child.start().wait()); open(args[0],\"wct\").close();";
+    language_write(r, script, code, sizeof(code) - 1);
+    const char *args[] = {c->normal,
+                          "--lang",
+                          "en",
+                          "--native",
+                          "off",
+                          script,
+                          "--",
+                          marker,
+                          grandchild,
+                          gate,
+                          NULL};
+    owner_t *owner = launch_command(r, c, c->normal, "wait-descendants", marker, args);
+    ready(owner, marker);
+    REQUIRE(poll_owner(owner) && !owner->reaped);
+    language_write(r, gate, "ready", 5);
+    close_native(&owner->input);
+    wait_owner(owner, 15000);
+    REQUIRE(owner->normal && owner->status == 0);
+    capture(owner);
+    const char expected[] = "0\ndescendant\n";
+    scenario_require_bytes(r,
+                           "wait immediate child, then release grandchild",
+                           expected,
+                           sizeof(expected) - 1,
+                           owner->bytes[0],
+                           owner->sizes[0],
+                           true);
+    REQUIRE(!owner->sizes[1]);
+}
+
 static void body(scenario_run_t *r, void *arg) {
     config_t *c = arg;
     const char *kind = c->kind;
-    if (!strcmp(kind, "arbiter") || !strcmp(kind, "unprepared") || !strcmp(kind, "prepare-race")
-        || !strcmp(kind, "failed-prepare") || !strcmp(kind, "delayed-prepare")) {
+    if (!strcmp(kind, "wait-descendants")) {
+        wait_descendants(r, c);
+    } else if (!strcmp(kind, "arbiter") || !strcmp(kind, "unprepared")
+               || !strcmp(kind, "prepare-race") || !strcmp(kind, "failed-prepare")
+               || !strcmp(kind, "delayed-prepare")) {
         bool failed = !strcmp(kind, "failed-prepare"), delayed = !strcmp(kind, "delayed-prepare"),
              unprepared = !strcmp(kind, "unprepared");
         uint64_t started = now(r);
@@ -567,12 +631,12 @@ int main(int argc, char **argv) {
             clear_fs_error(&e);
             valid &= paths[i] != NULL;
         }
-        const char *names[] = {"arbiter",         "unprepared",    "prepare-race", "failed-prepare",
-                               "delayed-prepare", "fast-three",    "error",        "pipe-error",
-                               "write-stdout",    "write-stderr",  "write-both",   "lock-stdout",
-                               "lock-stderr",     "shared-budget", "race-00",      "race-01",
-                               "race-02",         "race-03",       "race-04",      "race-05",
-                               "race-06",         "race-07"};
+        const char *names[] = {
+            "arbiter",    "unprepared",  "prepare-race",    "failed-prepare", "delayed-prepare",
+            "fast-three", "error",       "pipe-error",      "write-stdout",   "write-stderr",
+            "write-both", "lock-stdout", "lock-stderr",     "shared-budget",  "race-00",
+            "race-01",    "race-02",     "race-03",         "race-04",        "race-05",
+            "race-06",    "race-07",     "wait-descendants"};
 
         enum {
             COUNT = sizeof(names) / sizeof(names[0])

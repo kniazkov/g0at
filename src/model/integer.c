@@ -401,6 +401,22 @@ object_t *get_static_integer_object(int value) {
     return &static_integers[value - MIN_STATIC_INTEGER].base;
 }
 
+object_t *get_exit_code_object(uint8_t value) {
+    /* Keep the ordinary integer cache/pool policy unchanged. The unsigned
+       exit-code extension is only used for immutable completion properties. */
+    if (value <= MAX_STATIC_INTEGER)
+        return get_static_integer_object(value);
+    static object_static_integer_t high_codes[UINT8_MAX - MAX_STATIC_INTEGER];
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
+        for (int i = MAX_STATIC_INTEGER + 1; i <= UINT8_MAX; ++i)
+            high_codes[i - MAX_STATIC_INTEGER - 1] =
+                (object_static_integer_t){{&static_vtbl, NULL, NULL, NULL}, i};
+        finish_static_publication(&ready);
+    }
+    return &high_codes[value - MAX_STATIC_INTEGER - 1].base;
+}
+
 object_t *get_integer_zero() {
     return get_static_integer_object(0);
 }
