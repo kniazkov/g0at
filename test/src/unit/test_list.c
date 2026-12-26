@@ -192,6 +192,7 @@ static test_description_t test_list[] = {
     {"deferred cold file entry", test_deferred_cold_file_entry},
     {"public process creation", test_public_process_creation},
     {"public process start", test_public_process_start},
+    {"public process wait", test_public_process_wait},
     {"public process retained entry", test_public_process_retained_entry},
     {"interactive process exact origin", test_interactive_process_origin},
     {"copied Goat object graph", test_copied_goat_objects},

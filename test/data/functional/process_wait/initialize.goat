@@ -1,0 +1,4 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const other=Process.create(func(){return 0;});
+try { other.wait(); throw "initializer accepted wait"; }
+catch(e) { if(e != Exceptions.INVALID_OPERATION) throw e; }

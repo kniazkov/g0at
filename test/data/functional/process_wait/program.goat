@@ -1,0 +1,28 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const invalid = Exceptions.INVALID_ARGUMENT;
+const operation = Exceptions.INVALID_OPERATION;
+const check = func(action, error) {
+    try { action(); } catch(e) { if(e == error) return; throw e; }
+    throw "missing error";
+};
+const child = Process.create(func() { spawn(func(){ exit(255); }); });
+println(child.exitCode);
+check(func(){ child.wait(); }, operation);
+check(func(){ Process.current().wait(); }, operation);
+check(func(){ Process.wait(); }, operation);
+const detached = child.wait;
+check(func(){ detached(); }, operation);
+child.start();
+check(func(){ child.wait(1); }, invalid);
+const one = spawn(func(){ return child.wait(); });
+const two = spawn(func(){ return child.wait(); });
+println(child.wait());
+println(join(one));
+println(join(two));
+println(child.exitCode);
+println(child.wait());
+try { child.exitCode = 0; throw "assignment succeeded"; }
+catch(e) { if(e == "assignment succeeded") throw e; }
+println(Process.create(func(){ return 5; }).start().wait());
+println(Process.create(func(){ throw "child failure"; }).start().wait());
+include "initialize.goat";

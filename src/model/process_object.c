@@ -190,6 +190,26 @@ start(object_t *receiver, object_t **args, uint16_t count, thread_t *thread) {
     return operation_success(receiver);
 }
 
+static operation_result_t
+wait_child(object_t *receiver, object_t **args, uint16_t count, thread_t *thread) {
+    if (!receiver || receiver->vtbl != &created_vtbl || receiver->process != thread->process
+        || thread->initialization_depth)
+        return operation_exception(get_exception_invalid_operation());
+    process_completion_t *completion = created_process_completion(receiver);
+    if (get_process_completion_state(completion) == PROCESS_CREATED)
+        return operation_exception(get_exception_invalid_operation());
+    if (count)
+        return operation_exception(get_exception_invalid_argument());
+    process_outcome_t result;
+    /* Published outcomes never need a wait ticket. The slow boundary pins a
+       native ticket, publishes the reviewed CALL roots and releases the model
+       lock. Cancellation affects only this waiting thread/VM. */
+    if (!read_process_completion(completion, &result)
+        && !wait_for_other_process(thread, completion, &result))
+        return operation_exception(get_exception_invalid_operation());
+    return operation_success(get_exit_code_object(result.code));
+}
+
 static operation_result_t detached_create(object_t **args, uint16_t count, thread_t *thread) {
     return operation_exception(get_exception_invalid_operation());
 }
@@ -282,6 +302,18 @@ static object_t *get_start_method(void) {
     return get_builtin_function_object(&storage, &method);
 }
 
+static object_t *get_wait_method(void) {
+    static builtin_function_object_t storage;
+    static const builtin_function_t method = {.name = U"Process.wait",
+                                              .reviewed_wait = true,
+                                              .effects = BUILTIN_EFFECT_BINDINGS,
+                                              .execute = detached_create,
+                                              .execute_method = wait_child,
+                                              .interpret = interpret_current,
+                                              .get_object = get_wait_method};
+    return get_builtin_function_object(&storage, &method);
+}
+
 static bool is_prototype(const object_t *obj) {
     return obj == &obj->process->process_proto.base;
 }
@@ -298,30 +330,39 @@ static object_array_t get_topology(const object_t *obj) {
     return (object_array_t){obj->process->process_topology, 2};
 }
 
-/** Only the prototype defines current/create/start; an opaque created handle has no
- * own argument array in the parent heap. */
+/** Only the prototype defines current/create/start/wait. A created handle owns
+ * the read-only exitCode property, but no parent-managed argument array. */
 static object_array_t get_keys(const object_t *obj) {
-    static object_static_string_t arguments_key, current_key, create_key, start_key;
-    static object_t *keys[4];
+    static object_static_string_t arguments_key, current_key, create_key, start_key, wait_key,
+        exit_code_key;
+    static object_t *keys[6];
     static static_publication_t ready;
     if (claim_static_publication(&ready)) {
         keys[0] = get_static_string_object(&arguments_key, U"arguments");
         keys[1] = get_static_string_object(&current_key, U"current");
         keys[2] = get_static_string_object(&create_key, U"create");
         keys[3] = get_static_string_object(&start_key, U"start");
+        keys[4] = get_static_string_object(&wait_key, U"wait");
+        keys[5] = get_static_string_object(&exit_code_key, U"exitCode");
         finish_static_publication(&ready);
     }
     if (obj->vtbl == &created_vtbl)
-        return (object_array_t){0};
-    return (object_array_t){keys, is_prototype(obj) ? 4 : 1};
+        return (object_array_t){keys + 5, 1};
+    return (object_array_t){keys, is_prototype(obj) ? 5 : 1};
 }
 
 static object_t *get_property(const object_t *obj, const object_t *key) {
     if (key->vtbl->type != TYPE_STRING)
         return NULL;
     object_array_t keys = get_keys(obj);
-    if (!keys.size)
-        return NULL;
+    if (obj->vtbl == &created_vtbl) {
+        if (compare_objects_using_vtbl(key, keys.items[0]))
+            return NULL;
+        process_outcome_t result;
+        return read_process_completion(((const created_process_t *)obj)->completion, &result)
+                   ? get_exit_code_object(result.code)
+                   : get_null_object();
+    }
     if (!compare_objects_using_vtbl(key, keys.items[0])) {
         process_t *owner = obj->process;
         process_object_t *target =
@@ -330,15 +371,21 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
             target->arguments = create_read_only_array_object(owner, (object_array_t){0});
         return target->arguments;
     }
-    if (keys.size == 4) {
+    if (keys.size == 5) {
         if (!compare_objects_using_vtbl(key, keys.items[1]))
             return get_current_method();
         if (!compare_objects_using_vtbl(key, keys.items[2]))
             return get_create_method();
         if (!compare_objects_using_vtbl(key, keys.items[3]))
             return get_start_method();
+        if (!compare_objects_using_vtbl(key, keys.items[4]))
+            return get_wait_method();
     }
     return NULL;
+}
+
+static model_status_t set_created_property(object_t *obj, object_t *key, object_t *value) {
+    return get_property(obj, key) ? MSTAT_PROPERTY_IS_CONSTANT : MSTAT_IMMUTABLE_OBJECT;
 }
 
 /** Both objects live inside process_t. The GC traces their array slots directly. */
@@ -457,6 +504,7 @@ static object_t *create_handle(process_t *parent, cold_child_t *child) {
         created_vtbl.drop_swept_reference = drop_swept_created;
         created_vtbl.sweep = sweep_created;
         created_vtbl.release = release_created;
+        created_vtbl.set_property = set_created_property;
         created_vtbl.gc_owned_payload = created_payload;
         finish_static_publication(&ready);
     }

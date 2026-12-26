@@ -997,9 +997,10 @@ child. The host registry keeps the interpreter alive until descendants
 complete; only the initial VM determines the CLI exit status. Completion
 is published after teardown; the last heap-owned registration is freed
 under the registry lock before the host sees quiescence. The host-wide
-allocation check runs after quiescence, preserving the existing explicit
-exit exception only where an actual dispatched output-flush lane may
-still own native state. Ordinary completion does not skip this check.
+allocation check runs after quiescence. The existing explicit-exit exemption
+for the initial VM is unchanged; a child adds an exemption only if an actual
+dispatched output-flush lane may still own native state. Ordinary completion
+does not skip this check.
 
 ## Асинхронный публичный child.start (#1033)
 
@@ -1027,5 +1028,54 @@ still own native state. Ordinary completion does not skip this check.
 только исходной VM. Завершение публикуется после освобождения VM; последняя
 нативная регистрация освобождается под lock реестра до наблюдения
 опустошения. Проверка общего счётчика памяти выполняется после этого.
-Сохраняется исключение для явного exit с действительно отложенным
-нативным flush; обычный выход не пропускает проверку.
+Прежнее исключение при явном exit исходной VM не меняется. Для ребёнка
+исключение появляется только при действительно отложенном нативном flush;
+обычный выход не пропускает проверку.
+
+## Public child.wait and exitCode (#1034)
+
+A created child exposes a read-only `exitCode` property: null before native
+completion publication, then an immutable integer from 0 to 255. No reference
+to the child's heap is needed. The normal small-integer cache is unchanged;
+exit codes 128–255 use a separate static immutable array, not a managed edge
+from the parent handle. Property writes are rejected.
+
+`child.wait()` accepts no explicit arguments and reads the same permanent
+completion record. Before start, on the wrong receiver, or during a dynamic
+include/import initializer it raises INVALID_OPERATION; extra arguments on an
+otherwise valid started receiver raise INVALID_ARGUMENT. The fast path reads
+a published result immediately. A pending result uses the existing reviewed
+CALL wait boundary: the native waiter owns a completion reference, publishes
+the CALL roots for GC, and releases the parent model lock. Other threads
+continue, and parent exit cancels only this waiter and unlinks its native
+stop hook. No child stop or observer notification is initiated. Every waiter,
+including late waiters, observes the same code after actual VM teardown and
+all its own thread completions. Independently started descendants do not
+delay that VM's result; they stay registered in the host. A real CLI watchdog
+observes a marker created after the immediate child's wait, before allowing
+the independent file-entry grandchild to finish via a second filesystem
+signal. Timeout detects a hang; it does not order the events.
+
+## Публичные child.wait и exitCode (#1034)
+
+Созданный ребёнок предоставляет свойство `exitCode` только для чтения:
+null до публикации нативной записи завершения, затем неизменяемое целое
+от 0 до 255. Ссылок в кучу ребёнка не требуется. Обычный кэш малых целых
+не изменён; для кодов 128–255 используется отдельный статический массив,
+а не управляемое ребро дескриптора. Запись в свойство отклоняется.
+
+`child.wait()` не принимает аргументов и читает ту же постоянную запись.
+До старта, при неверном получателе и в динамическом инициализаторе include
+или import возникает INVALID_OPERATION; лишний аргумент у допустимого
+запущенного получателя даёт INVALID_ARGUMENT. Уже опубликованный код
+возвращается немедленно. Для незавершённого процесса используется
+существующая проверенная граница CALL: нативный ticket удерживает запись
+завершения, корни CALL публикуются для GC, lock родительской VM освобождается.
+Другие треды продолжают работу; exit родителя отменяет лишь его ожидающий
+тред и удаляет stop hook, не останавливая ребёнка и не инициируя уведомление.
+Все ожидающие, в том числе поздние, получают один код после уничтожения VM
+и завершения всех её собственных тредов. Независимые дочерние процессы
+не задерживают этот результат: их регистрации остаются у хоста. В реальном
+CLI тесте watchdog наблюдает marker после wait непосредственного ребёнка
+и только затем создаёт отдельный файловый сигнал, разрешающий завершение
+независимого потомка. Тайм-аут обнаруживает зависание, а не задаёт порядок.
