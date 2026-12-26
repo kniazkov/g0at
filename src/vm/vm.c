@@ -1390,6 +1390,7 @@ static bool exec_FUNC(runtime_t *runtime, instruction_t instr, thread_t *thread)
         }
     }
     inherit_function_access(get_function_access(function), &thread->context->access);
+    preserve_interactive_function_origin(function, runtime->code);
     push_object_onto_stack(thread->data_stack, function);
     thread->args_count = 0;
     thread->instr_id++;

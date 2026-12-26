@@ -455,6 +455,29 @@ bool test_cold_child_module() {
         set_module_snapshot_native_state(snapshot, &native_destructions, count_native_destruction));
     process_execution_enter(parent);
     ASSERT(rollback_cases(parent, entry, NULL, snapshot, canonical));
+    /* Losing the graph registration cannot be repaired using a standalone
+       REPL fallback, even with the original positive function proof. */
+    ASSERT(parent->primary_module_snapshot == snapshot);
+    parent->primary_module_snapshot = NULL;
+    parent->interactive_function_origins = true;
+    cold_child_t *missing = (void *)(uintptr_t)1;
+    ASSERT(!interactive_function_origin(entry));
+    ASSERT(prepare_cold_child_from_entry(parent, entry, &missing) == COLD_CHILD_INVALID_SOURCE
+           && !missing);
+    process_t *receiver = create_process();
+    ASSERT(receiver
+           && capture_process_launch_arguments(parent,
+                                               receiver,
+                                               NULL,
+                                               NULL,
+                                               (object_array_t){&entry, 1},
+                                               NULL,
+                                               NULL)
+                  == PROCESS_ARGUMENTS_UNSUPPORTED);
+    ASSERT(!receiver->standalone_images && !receiver->attached_module_graphs);
+    destroy_process(receiver);
+    parent->interactive_function_origins = false;
+    parent->primary_module_snapshot = snapshot;
     ASSERT(!native_destructions);
     ASSERT(remove_fs_entry(path, NULL)); /* All later preparation is memory-only. */
     cold_child_t *children[2];
@@ -1365,6 +1388,176 @@ bool test_public_process_creation() {
            && !read_process_completion(record, NULL));
     release_process_completion(record);
     free_bytecode(code);
+    return true;
+}
+
+/* Mirror append-only REPL compilation without retaining the host wrappers.
+ * Ordinary calls still use the complete current session image. */
+static bytecode_t *append_interactive_test_line(process_t *process,
+                                                code_builder_t *code,
+                                                data_builder_t *data,
+                                                const gchar_t *source) {
+    arena_t *arena = create_arena(16);
+    parser_memory_t memory = {arena, arena, arena, arena};
+    node_t *root =
+        parse_analysis_test_program(&memory, (string_value_t){source, STRLEN(source), false});
+    options_t *options = create_options();
+    options->optimization_level = OPTIMIZATION_NONE;
+    if (process->main_thread->context != get_root_context())
+        options->session_object = process->main_thread->context->data;
+    bytecode_t *result = NULL;
+    if (root && !analyze(root, &memory, options, NULL)) {
+        process->main_thread->instr_id = get_next_instruction_index(code);
+        process->main_thread->args_count = 0;
+        generate_bytecode_from_node(root, code, data);
+        deferred(root, code, data);
+        result = link_code_and_data(code, data);
+    }
+    destroy_options(options);
+    destroy_arena(arena);
+    return result;
+}
+
+bool test_interactive_process_origin() {
+    const gchar_t *line1 = U"var f=func(x,g,h){return x+g(2)+h(3);};var alias=f.clone();"
+                           U"var h=func(x){return x+30;};var capturedValue=8;"
+                           U"var captured=func(){return capturedValue;};"
+                           U"var indirect=func(){return func(){return capturedValue;};};";
+    process_t *parent = create_process();
+    ASSERT(parent);
+    parent->interactive_function_origins = true;
+    code_builder_t *builder = create_code_builder();
+    data_builder_t *data = create_data_builder();
+    bytecode_t *one = append_interactive_test_line(parent, builder, data, line1);
+    bytecode_t *unrelated = compile_source(line1);
+    ASSERT(one && unrelated && !run(parent, one));
+    uint64_t old_identity = bytecode_image_identity(one);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *f = property(parent, scope, U"f"), *alias = property(parent, scope, U"alias"),
+             *h = property(parent, scope, U"h"), *captured = property(parent, scope, U"captured"),
+             *indirect = property(parent, scope, U"indirect");
+    ASSERT(f && alias && h && captured && indirect);
+    ASSERT(interactive_function_origin(f) && interactive_function_origin(alias)
+           && interactive_function_origin(h));
+    ASSERT(!interactive_function_origin(captured) && !interactive_function_origin(indirect));
+    ASSERT(bytecode_image_identity(interactive_function_origin(f)) == old_identity);
+    ASSERT(!resolve_parent_independent_function(f, unrelated));
+    free_bytecode(unrelated);
+    free_bytecode(one); // host no longer retains this immutable snapshot
+    ASSERT(bytecode_image_identity(interactive_function_origin(alias)) == old_identity);
+    process_execution_enter(parent);
+    object_t *transferred = create_transferred_function(parent, alias);
+    ASSERT(transferred
+           && bytecode_image_identity(interactive_function_origin(transferred)) == old_identity);
+    DECREF(transferred);
+    process_execution_leave(parent);
+    bytecode_t *two = append_interactive_test_line(
+        parent,
+        builder,
+        data,
+        U"var g=func(x){return x+20;};var child=Process.create(alias,5,g,h);");
+    ASSERT(two && !run(parent, two));
+    uint64_t current_identity = bytecode_image_identity(two);
+    ASSERT(current_identity != old_identity);
+    scope = parent->main_thread->context->data;
+    object_t *g = property(parent, scope, U"g"), *handle = property(parent, scope, U"child");
+    cold_child_t *created = created_process_child(handle);
+    ASSERT(g && created && bytecode_image_identity(cold_child_code(created)) == old_identity);
+    process_t *target = cold_child_process(created);
+    object_array_t args = cold_child_arguments(created);
+    ASSERT(!target->execution && !target->active_threads && !target->host_registration);
+    ASSERT(args.size == 3 && get_object_integer_value(args.items[0]).value == 5);
+    ASSERT(get_object_module(args.items[2]) == get_object_module(cold_child_entry(created)));
+    ASSERT(get_object_module(args.items[1]) != get_object_module(args.items[2]));
+    ASSERT(resolve_parent_independent_function(args.items[2], cold_child_code(created)));
+    standalone_image_t *new_image = find_standalone_image(target, current_identity);
+    ASSERT(new_image
+           && resolve_parent_independent_function(args.items[1], standalone_image_code(new_image)));
+    ASSERT(!resolve_parent_independent_function(alias, two));
+    process_execution_enter(parent);
+    cold_child_t *prepared = NULL, *refused = (void *)(uintptr_t)1;
+    ASSERT(prepare_cold_child(parent, alias, two, NULL, "/test/wrong.goat", NULL, NULL, &refused)
+               == COLD_CHILD_INVALID_SOURCE
+           && !refused);
+    ASSERT(prepare_cold_child_from_entry(parent, captured, &refused) == COLD_CHILD_INVALID_ENTRY
+           && !refused);
+    ASSERT(prepare_cold_child_from_entry(parent, indirect, &refused) == COLD_CHILD_INVALID_ENTRY
+           && !refused);
+    ASSERT(prepare_cold_child_from_entry(parent, alias, &prepared) == COLD_CHILD_OK && prepared);
+    object_t *positions[] = {get_static_integer_object(5), g, h};
+    ASSERT(capture_cold_child_arguments(prepared,
+                                        parent,
+                                        two,
+                                        (object_array_t){positions, 3},
+                                        NULL,
+                                        NULL)
+           == PROCESS_ARGUMENTS_OK);
+    process_execution_leave(parent);
+    free_bytecode(two);
+    // A new definition may reuse the lexical name, not the old image or proof.
+    bytecode_t *three =
+        append_interactive_test_line(parent,
+                                     builder,
+                                     data,
+                                     U"f=func(x,g,h){return 99;};var answer=alias(5,g,h);");
+    ASSERT(three && !run(parent, three));
+    scope = parent->main_thread->context->data;
+    ASSERT(get_object_integer_value(property(parent, scope, U"answer")).value == 60);
+    ASSERT(bytecode_image_identity(interactive_function_origin(property(parent, scope, U"f")))
+           == bytecode_image_identity(three));
+    ASSERT(bytecode_image_identity(interactive_function_origin(alias)) == old_identity);
+    const bytecode_function_t *old =
+        resolve_parent_independent_function(alias, interactive_function_origin(alias));
+    ASSERT(old);
+    uint32_t old_id = old->id;
+    process_execution_enter(parent);
+    set_function_code_identity(alias, old_identity, old_id, false);
+    ASSERT(!interactive_function_origin(alias));
+    ASSERT(prepare_cold_child_from_entry(parent, alias, &refused) == COLD_CHILD_INVALID_ENTRY
+           && !refused);
+    // Merely restoring numeric proof metadata cannot manufacture an image
+    // lease. Another live function h still retains that same exact image.
+    set_function_code_identity(alias, old_identity, old_id, true);
+    ASSERT(interactive_function_origin(h) && !interactive_function_origin(alias));
+    ASSERT(prepare_cold_child_from_entry(parent, alias, &refused) == COLD_CHILD_INVALID_SOURCE
+           && !refused);
+    process_execution_leave(parent);
+    free_bytecode(three);
+    collect_garbage(parent);
+    destroy_process(parent);
+    destroy_code_builder(builder);
+    destroy_data_builder(data);
+    // The independent child retains exactly its selected code and arguments
+    // even after REPL wrappers, lexical environment and GC owners are gone.
+    module_loading_options_t off = {.mode = NATIVE_OFF};
+    cold_child_process(prepared)->gc_force_boundaries = true;
+    ASSERT(!run_cold_child(prepared, &off, NULL, 0));
+    ASSERT(get_object_integer_value(
+               peek_object_from_stack(cold_child_process(prepared)->main_thread->data_stack, 0))
+               .value
+           == 60);
+    destroy_cold_child(prepared);
+
+    // An old snapshot is owned by live function objects, not session history.
+    // Dropping its last function while the REPL remains alive releases the
+    // immutable backing allocation, including in ordinary RC/GC cleanup.
+    process_t *collector = create_process();
+    collector->interactive_function_origins = true;
+    bytecode_t *single = compile_source(U"var fn=func(x){return x+1;};");
+    ASSERT(single && !run(collector, single));
+    object_t *root = collector->main_thread->context->data;
+    ASSERT(interactive_function_origin(property(collector, root, U"fn")));
+    size_t archive_bytes = single->buffer_size;
+    free_bytecode(single);
+    process_execution_enter(collector);
+    object_t *key = create_string_object(collector, STATIC_STRING(U"fn"));
+    size_t before = get_allocated_memory_size();
+    ASSERT(set_object_property(root, key, get_null_object()) == MSTAT_OK);
+    DECREF(key);
+    collect_garbage(collector);
+    ASSERT(get_allocated_memory_size() <= before - archive_bytes);
+    process_execution_leave(collector);
+    destroy_process(collector);
     return true;
 }
 

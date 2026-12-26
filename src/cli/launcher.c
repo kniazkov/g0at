@@ -98,10 +98,12 @@ run_interactive(options_t *opt, process_registration_t *registration, bool *expl
         destroy_process(process);
         return -1;
     }
+    process->interactive_function_origins = true; // exclusive host before first execution
     thread_t *thread = process->main_thread;
 
     /* Bytecode accumulates into a session-wide image because Goat function objects reference the
-       bytecode of their bodies by absolute instruction index. */
+       bytecode of their bodies by absolute instruction index. Positive cold-entry
+       proof additionally retains the exact defining immutable image. */
     code_builder_t *session_code = create_code_builder();
     data_builder_t *session_data = create_data_builder();
     unsigned int line_counter = 0;

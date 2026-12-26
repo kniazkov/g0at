@@ -846,11 +846,48 @@ observer notification takes place at creation.
 A function from a module dependency or retained standalone origin keeps
 that exact origin, with independent child scopes and access identities.
 A function's launch directory is copied from the current host VM, or the
-canonical working directory for a session without launch context. The
-incrementally relinked REPL currently cannot prove the exact immutable image
-of a previous-line callable whose wrapper has been discarded: its ordinary
-calls still work, but create conservatively rejects that entry (follow-up
-#1286). A function created in the same REPL line is supported.
+canonical working directory for a session without launch context.
+
+### Exact REPL function provenance (#1286)
+
+The REPL appends to its session code and relinks an immutable image for each
+line. A positively proven standalone FUNC retains its exact defining image
+through an owned function-object lease, not a reference to a subsequently
+replaced runtime wrapper. Ordinary REPL calls continue dispatching against the
+append-only current image. Cold creation, however, revalidates the retained
+image allocation identity, exact body record, parameters, file and positive
+FUNC proof. No session-wide fallback accepts a merely same-numbered body.
+A direct/indirect lexical capture, changed or missing proof, lost lease or
+missing packaged module graph is still rejected. Ordinary noninteractive
+processes do not retain these REPL-specific leases.
+
+Multiple previous-line callable arguments can belong to distinct immutable
+images even though their parent REPL module identity is the same. Each
+argument's child code and access identity are resolved independently. The
+entry's exact image correspondence cannot be overwritten by an argument from
+another image, and the default metadata correspondence is tied only to its
+matching source image. A function's lease shares immutable bytes/native
+descriptors, not parent declarations, access identities or managed references;
+it is freed with that live function (including cyclic collection). It does
+not keep all historical session images alive after the last corresponding
+function disappears.
+
+For example, in an interactive session:
+
+```goat
+var f=func(x){return x+1;};
+var saved=f;
+f=func(x){return x+100;};
+var cold=Process.create(saved,5);
+println(cold.instanceOf(Process)); // true, no function execution
+println(saved(5)); // 6
+println(f(5)); // 105
+```
+
+Tests inspect the exact retained child image and argument graph, run its first
+call after parent and host wrappers are destroyed, reject coincident function
+IDs in a distinct image, missing graph registration and forged restored proof
+without a lease, and exercise ordinary REPL calls, GC and captures.
 
 A last ordinary reference, cyclic-GC sweep, or parent teardown destroys an
 unstarted handle's independent cold runtime and completion owner exactly once,
@@ -883,11 +920,47 @@ link as a pair for every core consumer, not just for CLI hosts.
 Функция зависимости или удержанного standalone-образа сохраняет точное
 происхождение с независимыми scope и доменами доступа ребёнка. Каталог запуска
 функции копируется из текущей VM, а для сессии без контекста запуска
-используется канонический рабочий каталог. REPL при каждой строке пересобирает
-образ: у функции из предыдущей строки уже освобождён исходный wrapper.
-Обычный вызов такой функции работает, create пока консервативно отклоняет её
-без точного доказательства образа (отдельная задача #1286). Функция из той же
-строки REPL поддерживается.
+используется канонический рабочий каталог.
+
+### Точное происхождение функции REPL (#1286)
+
+REPL дописывает код сессии и пересобирает неизменяемый образ для каждой
+строки. Standalone-функция с положительным доказательством удерживает
+именно определивший её образ собственной арендой объекта функции, а не
+ссылкой на позже освобождённую рабочую обёртку. Обычный вызов REPL по-прежнему
+использует накопленный текущий код. При холодном создании повторно проверяются
+точная идентичность выделения образа, запись тела, параметры, файл и
+положительное доказательство FUNC. Нет общего fallback по совпадению
+числовых индексов. Прямой/косвенный захват, изменённое или отсутствующее
+доказательство, утрата аренды или графа пакетного модуля отвергаются.
+Обычные неинтерактивные процессы не удерживают специальные REPL-аренды.
+
+Несколько аргументов-функций из разных строк могут иметь разные точные
+образы при одинаковой идентичности модуля родительской сессии. Код и
+идентичность доступа каждой копии в ребёнке определяются независимо.
+Соответствие образа входа нельзя переписать при обходе аргумента из другого
+образа; соответствие метаданных по умолчанию привязано только к совпавшему
+исходному образу. Аренда функции разделяет неизменяемые байты и нативные
+дескрипторы, но не объявления, идентичности доступа или управляемые ссылки
+родителя. Она освобождается вместе с функцией, в том числе при сборке циклов,
+а не удерживает все исторические снимки сессии после исчезновения функций.
+
+Пример в REPL:
+
+```goat
+var f=func(x){return x+1;};
+var saved=f;
+f=func(x){return x+100;};
+var cold=Process.create(saved,5);
+println(cold.instanceOf(Process)); // true, выполнения функции ещё нет
+println(saved(5)); // 6
+println(f(5)); // 105
+```
+
+Тесты проверяют точный образ ребёнка и граф аргументов, первый вызов после
+уничтожения родителя и рабочих обёрток, отказ при совпадении ID функций в
+чужом образе, утраченном графе и восстановлении числового proof без аренды,
+обычные вызовы REPL, GC и захваты.
 
 Последняя обычная ссылка, сборка недостижимого цикла либо уничтожение родителя
 освобождают независимую холодную VM и её запись завершения однократно, без

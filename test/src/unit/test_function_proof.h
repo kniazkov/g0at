@@ -32,3 +32,5 @@ bool test_rejected_function_graph();
 
 bool test_managed_argument_payloads();
 bool test_external_argument_rejection();
+
+bool test_interactive_process_origin();

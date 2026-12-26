@@ -274,7 +274,11 @@ prepare_cold_child_from_entry(process_t *parent, object_t *entry, cold_child_t *
     module_t *owner = get_object_module(entry);
     const module_graph_t *graph = find_process_graph_for_module(parent, owner);
     module_snapshot_t *snapshot = graph ? find_process_module_graph(parent, graph) : NULL;
-    const bytecode_t *source = snapshot ? NULL : vm_entry_bytecode(parent, owner);
+    if ((graph && !snapshot) || (!snapshot && find_module_files(parent, owner)))
+        return COLD_CHILD_INVALID_SOURCE;
+    const bytecode_t *source = snapshot ? NULL : interactive_function_origin(entry);
+    if (!snapshot && !source)
+        source = vm_entry_bytecode(parent, owner);
     if (!snapshot && !source)
         return COLD_CHILD_INVALID_SOURCE;
     char *directory;

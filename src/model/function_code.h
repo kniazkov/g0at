@@ -19,3 +19,11 @@ object_t *function_code_closure(const object_t *function);
 bool function_code_native_disabled(const object_t *function);
 /** Replace the isolated shell's closure; caller reconstructs access metadata separately. */
 bool set_function_code_closure(object_t *function, object_t *closure);
+
+/** Preserve exact verified standalone REPL provenance while the defining
+ * wrapper is still current and live. Ordinary VM calls keep append-only
+ * session dispatch; no module graph or parent access identity is retained. */
+void preserve_interactive_function_origin(object_t *function, const bytecode_t *code);
+/** Borrow an exact positive retained REPL origin only for its owning function.
+ * A missing/changed proof, foreign owner or ordinary process yields NULL. */
+const bytecode_t *interactive_function_origin(const object_t *function);

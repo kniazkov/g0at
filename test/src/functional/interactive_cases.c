@@ -139,13 +139,25 @@ void interactive_cases(scenario_run_t *run, const char *exe) {
          "6",
          {NULL, NULL},
          false},
-        {"cold creation requires a retained exact function image",
+        {"cold creation retains the exact previous-line function image",
          "const f=func(n){return n+1;};const local=Process.create(f,1);"
          "println(local.instanceOf(Process));\n"
          "println(f(4));\n"
-         "try{Process.create(f,1);}catch(e){println(e==Exceptions.INVALID_ARGUMENT);}\n"
+         "var prior=Process.create(f,1);println(prior.instanceOf(Process));\n"
          "println(f(6));\n",
          "true\n5\ntrue\n7",
+         {NULL, NULL},
+         false},
+        {"prior independent entry and argument, redefinition and capture refusals",
+         "var f=func(x){println(\"MUST NOT RUN\");return x+1;};var alias=f.clone();\n"
+         "var g=func(x){return x+2;};var "
+         "a=Process.create(alias,g);println(a.instanceOf(Process));\n"
+         "f=func(x){return x+100;};println(alias(4));println(f(4));\n"
+         "var x=7;var captured=func(){return x;};var indirect=func(){return func(){return x;};};\n"
+         "try{Process.create(captured);}catch(e){println(e==Exceptions.INVALID_ARGUMENT);}\n"
+         "try{Process.create(indirect);}catch(e){println(e==Exceptions.INVALID_ARGUMENT);}\n"
+         "var b=Process.create(alias,5);println(b.instanceOf(Process));\n",
+         "true\nMUST NOT RUN\n5\n104\ntrue\ntrue\ntrue",
          {NULL, NULL},
          false},
         {"EOF without newline", "println(8);", "8", {NULL, NULL}, false},
