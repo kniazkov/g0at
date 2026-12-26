@@ -46,6 +46,89 @@ static const c_owned_layout_t record = {
     .proven = true,
 };
 
+static const c_owned_field_t cycle_fields[] = {
+    {.name = NAME_INIT("g_next"), .kind = C_OWNED_FIELD_SHARED_BLOCK},
+    {.name = NAME_INIT("g_leaf"), .kind = C_OWNED_FIELD_SHARED_BLOCK},
+    {.name = NAME_INIT("g_extra"), .kind = C_OWNED_FIELD_EXCLUSIVE_PAYLOAD, .nested = &leaf},
+};
+static const c_owned_layout_t cycle = {.type_name = NAME_INIT("g_cycle"),
+                                       .fields = cycle_fields,
+                                       .field_count = 3,
+                                       .proven = true};
+static const c_retention_site_t budget_sites[] = {
+    {1, &cycle, C_OWNED_PAYLOAD_SHARED, 3, true},
+    {2, &cycle, C_OWNED_PAYLOAD_SHARED, 3, true},
+    /* Both pair members retain this one shared descendant, not two allocations. */
+    {3, &leaf, C_OWNED_PAYLOAD_SHARED, 3, true},
+    {4, &leaf, C_OWNED_PAYLOAD_EXCLUSIVE, 3, true},
+};
+static const c_retention_plan_t budget_plan = {.sites = budget_sites,
+                                               .site_count = 4,
+                                               .symbolic_upper = 12,
+                                               .symbolic_known = true,
+                                               .complete = true};
+static const c_retention_site_t overflow_site = {1, &cycle, C_OWNED_PAYLOAD_SHARED, SIZE_MAX, true};
+static const c_retention_plan_t overflow_plan = {.sites = &overflow_site,
+                                                 .site_count = 1,
+                                                 .symbolic_upper = SIZE_MAX,
+                                                 .symbolic_known = true,
+                                                 .complete = true};
+static const c_retention_plan_t zero_plan = {.symbolic_known = true, .complete = true};
+
+static bool rejected_guard(c_generation_result_t result, c_generation_status_t status) {
+    bool ok = result.status == status && !result.source.data;
+    if (result.source.data)
+        FREE_STRING(result.source);
+    return ok;
+}
+
+bool test_c_retention_guard(void) {
+    c_generation_result_t result = c_generate_retention_guard(&budget_plan, NAME("g_budget"));
+    c_generation_result_t repeat = c_generate_retention_guard(&budget_plan, NAME("g_budget"));
+    ASSERT(result.status == C_GENERATION_OK && repeat.status == C_GENERATION_OK);
+    ASSERT(string_view_equals(VALUE_TO_VIEW(result.source), VALUE_TO_VIEW(repeat.source)));
+    ASSERT(STRSTR(result.source.data, U"sizeof(g_cycle), _Alignof(g_cycle)"));
+    ASSERT(STRSTR(result.source.data, U"GOAT_NATIVE_RETENTION_EXCLUSIVE, UINT64_C(3)"));
+    ASSERT(STRSTR(result.source.data, U"return GOAT_NATIVE_BAD_REQUEST;"));
+    ASSERT(!STRSTR(result.source.data, U"goat_native_allocate("));
+    ASSERT(!STRSTR(result.source.data, U"return GOAT_NATIVE_RESOURCE_LIMIT"));
+    FREE_STRING(result.source);
+    FREE_STRING(repeat.source);
+
+    c_retention_plan_t plan = budget_plan;
+    plan.symbolic_known = false;
+    ASSERT(rejected_guard(c_generate_retention_guard(&plan, NAME("g_guard")),
+                          C_GENERATION_NOT_PROVEN));
+    plan = budget_plan;
+    plan.complete = false;
+    ASSERT(rejected_guard(c_generate_retention_guard(&plan, NAME("g_guard")),
+                          C_GENERATION_NOT_PROVEN));
+    plan = budget_plan;
+    plan.symbolic_upper = 11;
+    ASSERT(rejected_guard(c_generate_retention_guard(&plan, NAME("g_guard")),
+                          C_GENERATION_NOT_PROVEN));
+    c_retention_site_t sites[4];
+    memcpy(sites, budget_sites, sizeof(sites));
+    plan = budget_plan;
+    plan.sites = sites;
+    sites[0].multiplicity_known = false;
+    ASSERT(rejected_guard(c_generate_retention_guard(&plan, NAME("g_guard")),
+                          C_GENERATION_NOT_PROVEN));
+    sites[0] = budget_sites[0];
+    sites[0].site_id = sites[1].site_id;
+    ASSERT(rejected_guard(c_generate_retention_guard(&plan, NAME("g_guard")),
+                          C_GENERATION_INVALID_REQUEST));
+    sites[0] = budget_sites[0];
+    sites[0].layout = NULL;
+    ASSERT(rejected_guard(c_generate_retention_guard(&plan, NAME("g_guard")),
+                          C_GENERATION_NOT_PROVEN));
+    sites[0] = budget_sites[0];
+    sites[0].multiplicity = SIZE_MAX;
+    ASSERT(rejected_guard(c_generate_retention_guard(&plan, NAME("g_guard")),
+                          C_GENERATION_INVALID_REQUEST));
+    return true;
+}
+
 static bool rejected(c_owned_payload_result_t result, c_generation_status_t status) {
     bool ok = result.status == status && !result.source.data && !result.has_destroy;
     if (result.source.data)
@@ -132,6 +215,7 @@ bool write_c_owned_payload_tests(const char *filename) {
         {&leaf, NAME("g_leaf_exclusive"), C_OWNED_PAYLOAD_EXCLUSIVE},
         {&record, NAME("g_shared"), C_OWNED_PAYLOAD_SHARED},
         {&record, NAME("g_exclusive"), C_OWNED_PAYLOAD_EXCLUSIVE},
+        {&cycle, NAME("g_cycle_shared"), C_OWNED_PAYLOAD_SHARED},
     };
 
     bool success = true;
@@ -143,6 +227,20 @@ bool write_c_owned_payload_tests(const char *filename) {
             break;
         }
         add_formatted_source(builder, 0, result.source);
+    }
+
+    const struct {
+        const c_retention_plan_t *plan;
+        string_view_t prefix;
+    } guards[] = {{&budget_plan, NAME("g_budget")},
+                  {&overflow_plan, NAME("g_overflow")},
+                  {&zero_plan, NAME("g_zero")}};
+
+    for (size_t i = 0; success && i < sizeof(guards) / sizeof(*guards); ++i) {
+        c_generation_result_t result = c_generate_retention_guard(guards[i].plan, guards[i].prefix);
+        success = result.status == C_GENERATION_OK;
+        if (success)
+            add_formatted_source(builder, 0, result.source);
     }
     if (success) {
         string_value_t contents = build_source(builder);

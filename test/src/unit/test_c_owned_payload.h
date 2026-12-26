@@ -5,5 +5,6 @@
 #pragma once
 #include <stdbool.h>
 
+bool test_c_retention_guard(void);
 bool test_c_owned_payload(void);
 bool write_c_owned_payload_tests(const char *filename);

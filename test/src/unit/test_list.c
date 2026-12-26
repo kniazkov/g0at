@@ -107,6 +107,8 @@ static test_description_t test_list[] = {
     {"symbolic whole-call cycle retention bound and overflow", test_native_symbolic_cycles},
     {"local cycle topology and retained allocation identity witnesses", test_native_local_cycles},
     {"retained slot replacement preserves independent path snapshots", test_native_slot_ownership},
+    {"explicit byte-retention plans reject unknown and duplicate placements",
+     test_c_retention_guard},
     {"native payload destructor plans are transactional and ownership-specific",
      test_c_owned_payload},
     {"C recursive bindings", test_c_recursive_bindings},
