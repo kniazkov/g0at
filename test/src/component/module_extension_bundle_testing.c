@@ -9,10 +9,12 @@
 #include "lib/memory/allocate.h"
 #include "lib/process/child_process.h"
 #include "lib/threads/os_thread.h"
+#include "model/process.h"
 #include "module_extension_bundle.h"
 #include "module_extension_contract.h"
 #include "test/support/format_binary.h"
 #include "test/support/format_zip.h"
+#include "vm/cold_child.h"
 
 #include <assert.h>
 #include <goat/extension.h>
@@ -594,11 +596,34 @@ int main(int argc, char **argv) {
     goat_extension_bundle *one = owner(a, parent), *two = owner(b, parent);
     goat_extension_bundle_error error = {0};
     goat_extension_lease *lease = NULL;
+    process_t *restricted = create_process(), *ordinary = create_process();
+    assert(restricted && ordinary && process_extensions_allowed(restricted)
+           && process_extensions_allowed(ordinary) && !process_extensions_allowed(NULL));
+    restrict_process_extensions(restricted);
+    process_execution_enter(restricted);
+    // Actual cold VM construction captures the denial without opening the file.
+    object_t *entry = create_string_object(restricted, STATIC_STRING(U"not-read.goat"));
+    cold_child_t *cold = NULL;
+    assert(prepare_cold_file_child(restricted, entry, NULL, NULL, &cold) == COLD_CHILD_OK);
+    DECREF(entry);
+    process_execution_leave(restricted);
+    assert(!process_extensions_allowed(cold_child_process(cold)));
     assert(!files(parent));
-    assert(goat_extension_bundle_acquire(one, false, forbidden_callback, NULL, &lease, &error)
+    assert(goat_extension_bundle_acquire(one,
+                                         process_extensions_allowed(restricted),
+                                         forbidden_callback,
+                                         NULL,
+                                         &lease,
+                                         &error)
                == GOAT_BUNDLE_DENIED
            && !lease && !files(parent));
-    lease = acquire(one);
+    assert(goat_extension_bundle_acquire(one,
+                                         process_extensions_allowed(ordinary),
+                                         NULL,
+                                         NULL,
+                                         &lease,
+                                         &error)
+           == GOAT_BUNDLE_OK);
     contract_vectors(lease);
     receiver(lease, sdk, sdk_size, "badge-A", "ink-A");
     goat_extension_lease *same = acquire(one), *other = acquire(two);
@@ -607,9 +632,19 @@ int main(int argc, char **argv) {
     receiver(other, sdk, sdk_size, "badge-B", "ink-B");
     assert(files(parent) == 2);
     goat_extension_lease *denied = NULL;
-    assert(goat_extension_bundle_acquire(one, false, forbidden_callback, NULL, &denied, &error)
+    // The denied child cannot acquire an already-live bundle from another VM.
+    assert(goat_extension_bundle_acquire(one,
+                                         process_extensions_allowed(cold_child_process(cold)),
+                                         forbidden_callback,
+                                         NULL,
+                                         &denied,
+                                         &error)
                == GOAT_BUNDLE_DENIED
            && !denied && files(parent) == 2);
+    destroy_process(restricted);
+    assert(!process_extensions_allowed(cold_child_process(cold)));
+    destroy_cold_child(cold);
+    destroy_process(ordinary);
     assert(goat_extension_bundle_destroy(&one, &error) == GOAT_BUNDLE_BUSY && one);
     assert(goat_extension_lease_release(&lease, &error) == GOAT_BUNDLE_OK && !lease);
     receiver(same, sdk, sdk_size, "badge-A", "ink-A");

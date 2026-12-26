@@ -44,8 +44,8 @@ typedef struct {
  * immutable only during this call; successful result owns the bytecode, native
  * payloads and one immutable compressed snapshot of any resource or extension
  * archive. All extension profiles are checked and retained before the result
- * escapes, without extracting or loading files. Execution remains gated until
- * extension binding/policy and loader support are implemented.
+ * escapes, without extracting or loading files. Pure Goat execution may
+ * consume the verified graph; extension call binding is independent.
  * max_expanded limits the sum of declared uncompressed sizes, before allocation.
  * Use SIZE_MAX for the address-space limit. Failure clears *out; error is optional.
  * No filesystem operations, OS loading, bytecode semantics or graph validation.

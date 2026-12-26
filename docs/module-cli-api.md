@@ -37,6 +37,17 @@ Goat-инициализаторы и не загружая DLL/SO. Прямой 
 совпадающий с именем опции. Команда перечисления целей не принимает программу
 и не совмещается со сборкой или выбором режима native.
 
+### Независимая политика расширений
+
+`--extensions on|off` по умолчанию `on`, независимо от `--native`.
+`goat run output/app/1.0.0.gbin --native off --extensions off` отключает и
+оптимизацию Goat, и разрешение расширений; одного `--native off` недостаточно
+для последнего. Запрет распространяется на все зависимости и холодных
+потомков VM, не отменяет проверку архива и доступ к обычному коду/ресурсам.
+Привязка функций расширений к загрузчику ещё не реализована (#1138); обе
+политики пока обходятся без извлечения и загрузки библиотек расширений.
+[Подробности и матрица](module-format-v2/README.ru.md#независимая-политика-расширений-vm-1137).
+
 ### Пути, проверки и публикация
 
 Сначала полностью проверяется строгая схема `.gmod`, включая неиспользуемые
@@ -66,7 +77,7 @@ Goat-инициализаторы и не загружая DLL/SO. Прямой 
 без расширения, версия равна `0`. Недопустимое имя требует переименования или
 явного описания `.gmod`. Каждый import указывает точную версию. `--compile`
 сохраняет соседний ZIP `.gbin` со встроенными нативными вариантами. Прямой запуск
-передаёт проверенные части в памяти без промежуточной упаковки ZIP.
+передаёт проверенные части в памяти; для расширений создаёт и проверяет полный ZIP в памяти без публикации файла.
 Снимки, области, native и диагностические сведения живут
 до завершения всех потоков. Ошибки графа и исключения выводятся общими форматтерами,
 без повторного чтения исходников или архивов.
@@ -137,6 +148,17 @@ been supplied. This permits an argument whose spelling is also a CLI option.
 Target listing accepts no program and cannot be combined with build/native-mode
 selection.
 
+### Independent extensions policy
+
+`--extensions on|off` defaults to `on`, independently of `--native`.
+`goat run output/app/1.0.0.gbin --native off --extensions off` disables both
+Goat native optimization and permission to use extensions; `--native off`
+alone does not deny extensions. Denial applies to every dependency and cold
+child VM without skipping archive verification or ordinary code/resource
+access. Binding extension functions to the loader is still future work
+(#1138); neither setting extracts or loads extension libraries at this stage.
+[Details and matrix](module-format-v2/README.md#independent-vm-extension-policy-1137).
+
 ### Paths, validation and publication
 
 Validate the entire strict `.gmod` schema first, including unused dependencies
@@ -164,7 +186,7 @@ All sources use the same multifile pipeline. The basename without extension is
 the module name and its version is `0`; invalid names require renaming the source
 or an explicit `.gmod` description. Every import specifies its exact version.
 `--compile` saves an adjacent ZIP `.gbin` with native variants embedded inside.
-Direct execution passes validated parts in memory without a ZIP round trip.
+Direct execution passes validated parts in memory; with extensions it builds and validates the complete ZIP in memory without publishing a file.
 Snapshots, scopes, native
 resources and diagnostic metadata survive all
 program threads. Shared formatters report graph failures and exception origins

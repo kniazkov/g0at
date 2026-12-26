@@ -10,8 +10,7 @@ typedef enum {
     MODULE_GRAPH_OK,
     MODULE_GRAPH_ARGUMENT,
     MODULE_GRAPH_INVALID,
-    MODULE_GRAPH_MEMORY,
-    MODULE_GRAPH_EXTENSIONS_UNSUPPORTED /**< Packing-only graph, no executable snapshot yet. */
+    MODULE_GRAPH_MEMORY
 } module_graph_status_t;
 
 typedef enum {

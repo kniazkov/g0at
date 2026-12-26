@@ -12,6 +12,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+static _Thread_local const native_memory_audit_t *test_audit;
+
+const native_memory_audit_t *set_native_memory_test_audit(const native_memory_audit_t *audit) {
+    const native_memory_audit_t *previous = test_audit;
+    test_audit = audit;
+    return previous;
+}
+
+void observe_native_memory(bool module,
+                           native_memory_event_t event,
+                           const void *context,
+                           const void *pointer,
+                           size_t size) {
+    const native_memory_audit_t *scope = test_audit;
+    if (scope && scope->observe)
+        scope->observe(scope->state, module, event, context, pointer, size);
+}
+
 /** @brief Aligned list header included in the interpreter's tracked allocation. */
 struct native_memory_block_t {
     _Alignas(memory_alignment_t) native_memory_block_t *previous;
@@ -32,6 +50,7 @@ static void *GOAT_NATIVE_CALL allocate_memory(void *state, size_t size) {
     if (memory->first)
         memory->first->previous = block;
     memory->first = block;
+    observe_native_memory(false, NATIVE_MEMORY_ALLOCATE, memory, block + 1, size);
     return block + 1;
 }
 
@@ -46,13 +65,16 @@ static void GOAT_NATIVE_CALL deallocate_memory(void *state, void *pointer) {
         memory->first = block->next;
     if (block->next)
         block->next->previous = block->previous;
+    observe_native_memory(false, NATIVE_MEMORY_FREE, memory, pointer, 0);
     FREE(block);
 }
 
 static void GOAT_NATIVE_CALL deallocate_all_memory(void *state) {
     native_memory_t *memory = state;
+    observe_native_memory(false, NATIVE_MEMORY_BULK_BEGIN, memory, NULL, 0);
     while (memory->first)
         deallocate_memory(state, memory->first + 1);
+    observe_native_memory(false, NATIVE_MEMORY_BULK_END, memory, NULL, 0);
 }
 
 /** @brief Uses the same pinned Unicode classification as the interpreter. */

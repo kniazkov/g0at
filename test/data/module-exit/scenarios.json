@@ -3692,5 +3692,73 @@
         "stderr_policy": "empty"
       }
     ]
+  },
+  {
+    "id": "integration.module_exit.process-wait-import-initializer",
+    "name": "process-wait-import-initializer",
+    "steps": [
+      {
+        "kind": "compile",
+        "name": "owner",
+        "code": "external child=Process.create(func(){return 5;});",
+        "version": "1",
+        "files": {}
+      },
+      {
+        "kind": "compile",
+        "name": "observer",
+        "code": "const lib=import \"owner@1\"; try {lib.child.wait();throw \"initializer accepted wait\";} catch(e){if(e!=Exceptions.INVALID_OPERATION)throw e;} external ok=true;",
+        "version": "1",
+        "files": {}
+      },
+      {
+        "kind": "compile",
+        "name": "app",
+        "code": "const lib=import \"owner@1\"; lib.child.start(); include \"init.goat\"; const observer=import \"observer@1\"; if(!observer.ok)throw \"observer failed\"; println(lib.child.wait());",
+        "version": "1",
+        "files": {
+          "init.goat": "const lib=import \"owner@1\"; try {lib.child.wait();throw \"included initializer accepted wait\";} catch(e){if(e!=Exceptions.INVALID_OPERATION)throw e;}"
+        }
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/app.gbin"
+        ],
+        "expected": "0\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/sources/app-1/module.gmod"
+        ],
+        "expected": "0\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--native",
+          "off",
+          "$ROOT/sources/app-1/main.goat"
+        ],
+        "expected": "0\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      }
+    ]
   }
 ]

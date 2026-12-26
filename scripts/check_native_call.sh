@@ -52,3 +52,31 @@ cat > "$cold_dir/file.goat" <<'GOAT'
 external f=func(x){return x+1;};f(1);println(f(Process.current().arguments[0]));
 GOAT
 CC="$compiler_env" "$tests" --cold-file-native-tests "$cold_dir/file.goat"
+
+# Real generated cyclic payloads are dispatched by the interpreter's actual
+# legacy and module outer contexts. Both normal and exception outcomes must
+# release exactly the original blocks in one bulk cleanup.
+"$tests" --emit-owned-payload-tests "$output_dir/generated_destroy.h"
+"$compiler" -std=c11 -Wall -Wextra -Werror -pedantic-errors -O2 -I"$repo_root/include" \
+    -I"$output_dir" "${shared[@]}" -DGOAT_NATIVE_BUILD \
+    "$repo_root/test/src/functional/native_cycle_cleanup/provider.c" \
+    "$repo_root/src/native/shared.c" -o "$output_dir/cycle-provider.$ext"
+"$tests" --native-cycle-cleanup-tests "$output_dir/cycle-provider.$ext"
+cat > "$output_dir/cycle-oracle.goat" <<'GOAT'
+const makeCycle=func(n){
+    var a=[null];var b=[a];a[0]=b;
+    if(n==1)return 1/(n-1);
+    return 42;
+};
+println(makeCycle(0));
+try{println(makeCycle(1));}catch(e){if(e==Exceptions.DIVISION_BY_ZERO)println(77);}
+GOAT
+"$interpreter" --native off --optimize none "$output_dir/cycle-oracle.goat" > "$output_dir/cycle-oracle.out"
+printf '42\n77\n' > "$output_dir/cycle-oracle.expected"
+diff -b --strip-trailing-cr "$output_dir/cycle-oracle.expected" "$output_dir/cycle-oracle.out"
+# Unsupported ordinary composite lowering must still omit the function.
+"$interpreter" --save-c "$output_dir/cycle-oracle.goat"
+if grep -q 'Goat function: makeCycle' "$output_dir/cycle-oracle.c"; then
+    echo 'Unsupported cyclic composite escaped native admission' >&2
+    exit 1
+fi

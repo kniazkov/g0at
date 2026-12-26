@@ -11,6 +11,7 @@
 #include "module/module_json_internal.h"
 #include "native_invocation.h"
 #include "native_library.h"
+#include "native_services.h"
 #include "native_trace.h"
 #include "object.h"
 #include "process.h"
@@ -53,6 +54,7 @@ static void *GOAT_MODULE_CALL allocate_memory(void *state, uint64_t size) {
     block->next = memory->blocks;
     block->size = length;
     memory->blocks = block;
+    observe_native_memory(true, NATIVE_MEMORY_ALLOCATE, memory, block + 1, length);
     return block + 1;
 }
 
@@ -66,14 +68,17 @@ static void GOAT_MODULE_CALL deallocate_memory(void *state, void *pointer) {
     if (*link) {
         call_block_t *block = *link;
         *link = block->next;
+        observe_native_memory(true, NATIVE_MEMORY_FREE, memory, pointer, 0);
         FREE(block);
     }
 }
 
 static void GOAT_MODULE_CALL deallocate_all(void *state) {
     call_memory_t *memory = state;
+    observe_native_memory(true, NATIVE_MEMORY_BULK_BEGIN, memory, NULL, 0);
     while (memory->blocks)
         deallocate_memory(memory, memory->blocks + 1);
+    observe_native_memory(true, NATIVE_MEMORY_BULK_END, memory, NULL, 0);
 }
 
 static uint32_t GOAT_MODULE_CALL is_space(uint32_t value) {

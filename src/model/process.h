@@ -77,6 +77,7 @@ struct process_t {
     bool exit_requested;
     bool native_terminal_stop; /**< A native adapter unwound for an accepted exit or confirmed stop.
                                 */
+    bool extensions_disabled;  /**< Monotone host policy, inherited before cold VM publication. */
     native_execution_mode_t child_native_mode; /**< Owned value, inherited at child admission. */
     struct process_registration_t *host_registration; /**< Borrowed for the VM lifetime. */
     size_t foreign_activations; /**< Potentially uncancellable calls, counted under VM lock. */
@@ -169,6 +170,17 @@ struct process_t {
 
 /** @brief Creates a new process. */
 process_t *create_process();
+
+/** @brief Query the independent VM-wide extension policy.
+ * Requires the execution lock or exclusive access; NULL fails closed.
+ */
+bool process_extensions_allowed(const process_t *process);
+
+/** @brief Permanently deny extension extraction/loading for this VM.
+ * Exclusive host preparation before executing any Goat code. Never changes
+ * the native optimization mode, and there is deliberately no enabling setter.
+ */
+void restrict_process_extensions(process_t *process);
 
 /** @brief Bind the Process prototype and its current instance to their runtime owner. */
 void init_process_objects(process_t *process);

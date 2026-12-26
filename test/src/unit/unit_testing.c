@@ -15,6 +15,7 @@
 #include "unit/test_list.h"
 #include "unit/test_model.h"
 #include "unit/test_native_call.h"
+#include "unit/test_native_cycle_cleanup.h"
 #include "unit/test_native_pipeline.h"
 #include "unit/test_os_thread.h"
 #include "unit/test_output.h"
@@ -126,6 +127,8 @@ int main(int argc, char **argv) {
         return test_cold_module_first_call(argv[2], argv[3]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 5 && !strcmp(argv[1], "--native-call-tests"))
         return test_native_calls(argv[2], argv[3], argv[4]) ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (argc == 3 && !strcmp(argv[1], "--native-cycle-cleanup-tests"))
+        return test_native_cycle_cleanup(argv[2]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 3 && !strcmp(argv[1], "--emit-owned-payload-tests"))
         return write_c_owned_payload_tests(argv[2]) ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 3 && !strcmp(argv[1], "--emit-c-tests"))

@@ -630,6 +630,9 @@ object_t *get_real_proto(void);
  */
 object_t *get_static_integer_object(int value);
 
+/** @brief Immutable borrowed integer for any published process exit code (0–255). */
+object_t *get_exit_code_object(uint8_t value);
+
 /** @brief Retrieves a static object representing the integer value `0`. */
 object_t *get_integer_zero();
 
