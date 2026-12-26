@@ -70,8 +70,8 @@ bytecode and specialization ABI versions have not changed in this step.
 A valid descriptor with nonempty `extensions` can be packed (#1245).
 `goat build` validates its paths and packages only declared files without
 execution. Since #1137, `goat run` can execute its ordinary Goat code and
-read resources after verifying the complete graph; actual extension function
-binding and invocation are not implemented yet. No declaration is discarded
+read resources after verifying the complete graph. Local extension function
+values can be bound (#1291); invocation is not implemented yet. No declaration is discarded
 and no extension is loaded.
 An explicitly missing library produces an earlier path error. Ordinary v1 and
 extension-free v2 modules still build. No command is taken from the descriptor.
@@ -396,9 +396,9 @@ required and host versions, AVX2 prerequisites, independent groups and ambiguity
 The linker-instrumented visitor must see zero calls; the SDK load sentinel
 must remain absent. The same test runs on Linux and Windows hosted CI (foreign
 payloads are never executed). Linux local checks exercise the host detector
-only for actual facts, not to fill missing requirement minima. The independent VM policy is now implemented in #1137; `native(name)`
-binding and runtime invocation remain later work. This selector makes no
-promise of extension callability.
+only for actual facts, not to fill missing requirement minima. The independent VM policy is implemented in #1137 and local `native(name)`
+binding in #1291. Availability and runtime invocation remain separate; this
+selector by itself makes no promise of extension callability.
 
 ## Independent VM extension policy (#1137)
 
@@ -433,15 +433,63 @@ fail before initialization. The denied bundle receiver does not touch files,
 call its extraction callback or load code even if another allowed VM has
 already acquired a bundle.
 
-This step does not wire `native(name)`, `callable` or actual extension calls
-to the loader (#1138 and subsequent tasks). No extension code runs in either
-mode yet. This is not a sandbox for untrusted Goat or native code.
+This step does not wire extension calls to the loader. Local `native(name)`
+binding is implemented in #1291, but `callable` still returns false for those
+values until the availability/receiver step and no extension code runs yet. This is not a sandbox for untrusted Goat or native code.
 
 Tests: `core.unit`, `core.extension_bundle`, `integration.module_cli.basic`
 and `integration.module_cli.extensions`; the latter uses a real SDK library
 with a constructor marker, unchanged archives across the policy table,
 a transitive import/resource and CRC-correct corrupt variants. Linux is
 tested locally; Windows execution is verified by the platform CI.
+
+## Module-bound extension function values (#1291)
+
+`native(name)` accepts exactly one String that names a local key in the
+verified metadata of the executing lexical module. For example, the journal
+entry file can publish or rename an extension:
+
+```goat
+external count = native("count");
+external readCount = count;
+println(count.instanceOf(Function)); // true
+println(callable(count)); // false at this stage
+try { count(); } catch(e) { println(e); }
+// Extension receiver not installed: count
+```
+
+The function owns its VM-local declaring identity, with a borrowed immutable
+binding to the exact verified container, group, key and declared export.
+Aliases, arguments, return values, reexports, `clone()`, and copied/flattened
+ordinary object properties keep that identity; two modules may declare the same
+key without sharing a binding. There is no path or symbol lookup. A literal
+key such as `"path/name.ext"` is allowed if explicitly declared; an undeclared
+path or raw export is rejected just like any missing or foreign key. No host
+capabilities are queried during binding. A declared key can be bound even with
+no matching variant, denied extension policy or missing receiver. Wrong
+arity/type raises `INVALID_ARGUMENT`; an unknown key (including standalone
+execution) raises the catchable diagnostic `Unknown local extension key`.
+The pending call diagnostic is distinct. Normal callable objects and Goat
+functions are unchanged, including operator dispatch; a user object's
+unavailable extension `"()"` is not callable.
+
+The managed extension function has its own kind and GC/refcount state, not a
+Goat bytecode body, specialization descriptor or lexical capture. The immutable
+metadata is held by the VM graph until all its objects are destroyed. No
+parent-independent proof can be set for this kind; a direct Process.create
+entry or nested cross-VM argument is rejected, while ordinary proven Goat
+functions retain their behavior. A last reference and cycle collection reclaim
+the object; neither initializes a native library. These rules do not establish
+cross-VM extension transfer or actual native invocation.
+
+`core.unit` verifies exact container/file/group/symbol, same-VM copied bindings,
+forged proof refusal, cold argument rejection and last-reference/cyclic GC.
+`integration.module_cli.extensions` imports two modules with the same key
+but different verified variants, reexports, calls pending bindings and checks
+a real SDK constructor marker stays absent with both policies. Linux is
+tested locally; actual Windows execution requires hosted CI. Metadata
+availability and injected test receiver follow in #1292; actual loader
+integration is #1276, not this step.
 
 ## Deferred extraction and bundle leases (#1141)
 

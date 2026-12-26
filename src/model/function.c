@@ -9,6 +9,7 @@
 #include "builtin_function.h"
 #include "common_methods.h"
 #include "context.h"
+#include "extension_function.h"
 #include "function_code.h"
 #include "gc_refcount.h"
 #include "lazy.h"
@@ -836,6 +837,175 @@ static size_t gc_owned_payload(const object_t *obj) {
            + access->captures->size * sizeof(field_capture_t);
 }
 
+/** An extension binding has no bytecode address, closure or scalar native
+ * descriptor. Keep it out of the dynamic function layout entirely. */
+typedef struct {
+    object_t base;
+    gc_refcount_t refs;
+    object_state_t state;
+    object_t *gc_next;
+    function_access_t access;             /**< Exact declaring identity, no captured grants. */
+    extension_function_binding_t binding; /**< Borrowed from the live verified graph. */
+} object_extension_function_t;
+
+static object_vtbl_t extension_vtbl;
+
+const extension_function_binding_t *get_extension_function_binding(const object_t *function) {
+    return function && function->vtbl == &extension_vtbl
+               ? &((const object_extension_function_t *)function)->binding
+               : NULL;
+}
+
+static void clear_extension(object_extension_function_t *function, bool deep) {
+    remove_object_from_list(&function->base.process->objects, &function->base);
+    clear_function_access(&function->access, deep);
+    FREE(function);
+}
+
+static void extension_inc_ref(object_t *object) {
+    retain_gc_ref(&((object_extension_function_t *)object)->refs);
+}
+
+static void extension_dec_ref(object_t *object) {
+    object_extension_function_t *function = (object_extension_function_t *)object;
+    if (function->state == DYING || !release_gc_ref(&function->refs))
+        return;
+    function->state = DYING;
+    enqueue_last_ref_release(object);
+}
+
+static void extension_finalize(object_t *object) {
+    object_extension_function_t *function = (object_extension_function_t *)object;
+    assert(function->state == DYING && !function->refs);
+    clear_extension(function, true);
+}
+
+static void extension_release(object_t *object) {
+    clear_extension((object_extension_function_t *)object, false);
+}
+
+static void extension_mark(object_t *object, object_t **pending) {
+    object_extension_function_t *function = (object_extension_function_t *)object;
+    if (function->state != UNMARKED)
+        return;
+    assert(!function->gc_next);
+    function->state = MARKED;
+    function->gc_next = *pending;
+    *pending = object;
+}
+
+static object_t **extension_gc_link(object_t *object) {
+    return &((object_extension_function_t *)object)->gc_next;
+}
+
+static void extension_visit(object_t *object, gc_edge_visitor_t visit, void *data) {
+    visit_function_access_gc_edges(&((object_extension_function_t *)object)->access, visit, data);
+}
+
+static void extension_drop_swept_reference(object_t *object) {
+    object_extension_function_t *function = (object_extension_function_t *)object;
+    if (function->state == MARKED)
+        drop_swept_gc_ref(&function->refs);
+}
+
+static void extension_reconcile(object_t *object) {
+    if (((object_extension_function_t *)object)->state == UNMARKED)
+        extension_visit(object, drop_owned_swept_edge, object->process);
+}
+
+static bool extension_sweep(object_t *object) {
+    object_extension_function_t *function = (object_extension_function_t *)object;
+    if (function->state == UNMARKED) {
+        clear_extension(function, false);
+        return true;
+    }
+    function->state = UNMARKED;
+    return false;
+}
+
+static size_t extension_payload(const object_t *object) {
+    const function_access_t *access = &((const object_extension_function_t *)object)->access;
+    return sizeof(object_extension_function_t) + gc_payload_of_vector(access->domains)
+           + gc_payload_of_vector(access->protected_domains)
+           + gc_payload_of_vector(access->captures) + gc_payload_of_vector(access->lexical_scopes)
+           + access->captures->size * sizeof(field_capture_t);
+}
+
+static string_value_t extension_to_string(const object_t *object) {
+    return STATIC_STRING(U"func");
+}
+
+/* #1291 deliberately cannot issue an extension call. Preserve the ordinary
+ * failed declaring-file exception; otherwise report a catchable pending
+ * receiver rather than falling into Goat bytecode dispatch or native probes.
+ */
+static bool extension_call(object_t *object, uint16_t count, object_t *receiver, thread_t *thread) {
+    clear_exception(&thread->exception);
+    if (!object_belongs_to_process(thread->process, object)
+        || (receiver && !object_belongs_to_process(thread->process, receiver))) {
+        thread->exception.value = get_exception_invalid_argument();
+        return false;
+    }
+    require_object_stack_size(thread->data_stack, count);
+    const object_extension_function_t *function = (const object_extension_function_t *)object;
+    if (module_files_failure(thread->process, function->access.module, function->access.file_id)) {
+        thread->exception = retain_exception(module_files_exception(thread->process,
+                                                                    function->access.module,
+                                                                    function->access.file_id));
+        return false;
+    }
+    string_builder_t error;
+    init_string_builder(&error, 64);
+    append_string(&error, U"Extension receiver not installed: ");
+    string_value_t key = decode_utf8(function->binding.key);
+    string_value_t message = append_string_value(&error, key);
+    FREE_STRING(key);
+    thread->exception.value = create_string_object(thread->process, message);
+    return false;
+}
+
+object_t *create_extension_function_object(process_t *process,
+                                           module_t *module,
+                                           uint32_t file_id,
+                                           const char *key,
+                                           size_t length) {
+    extension_function_binding_t binding;
+    if (!resolve_extension_function_binding(process, module, file_id, key, length, &binding))
+        return NULL;
+    static static_publication_t ready;
+    if (claim_static_publication(&ready)) {
+        // Function's ordinary value operations are identical to the static
+        // vtable; all lifetime/GC methods and dispatch use our own layout.
+        extension_vtbl = static_vtbl;
+        extension_vtbl.inc_ref = extension_inc_ref;
+        extension_vtbl.dec_ref = extension_dec_ref;
+        extension_vtbl.finalize_last_ref = extension_finalize;
+        extension_vtbl.gc_owned_payload = extension_payload;
+        extension_vtbl.mark = extension_mark;
+        extension_vtbl.gc_link = extension_gc_link;
+        extension_vtbl.visit_gc_edges = extension_visit;
+        extension_vtbl.sweep = extension_sweep;
+        extension_vtbl.drop_swept_reference = extension_drop_swept_reference;
+        extension_vtbl.reconcile_swept_edges = extension_reconcile;
+        extension_vtbl.release = extension_release;
+        extension_vtbl.to_string = extension_to_string;
+        extension_vtbl.to_string_notation = extension_to_string;
+        extension_vtbl.call = extension_call;
+        finish_static_publication(&ready);
+    }
+    object_extension_function_t *object = CALLOC(sizeof(*object));
+    object->base = (object_t){.vtbl = &extension_vtbl, .process = process};
+    object->refs = 1;
+    object->state = UNMARKED;
+    object->binding = binding;
+    init_function_access_in_file(&object->access, module, file_id);
+    object->access.process = process;
+    // The graph and file set survive until all this VM's objects are destroyed.
+    // No caller lexical scope, receiver grant or mutable parent identity is captured.
+    add_object_to_list(&process->objects, &object->base);
+    return &object->base;
+}
+
 static object_vtbl_t dynamic_vtbl = {.type = TYPE_OTHER,
                                      .inc_ref = inc_ref,
                                      .dec_ref = dec_ref,
@@ -1128,6 +1298,8 @@ bool function_accepts_gc_participant(const object_t *function) {
 }
 
 function_access_t *get_function_access(object_t *function) {
+    if (get_extension_function_binding(function))
+        return &((object_extension_function_t *)function)->access;
     return function->vtbl == &dynamic_vtbl && !get_lazy_binding(function)
                ? &((object_dynamic_function_t *)function)->access
                : NULL;
@@ -1136,6 +1308,12 @@ function_access_t *get_function_access(object_t *function) {
 object_t *create_transferred_function(process_t *process, object_t *source) {
     if (!object_belongs_to_process(process, source))
         return NULL;
+    if (get_extension_function_binding(source)) {
+        // Same-VM object copying must not rebind a module-level extension to
+        // the new receiver's environment; retain the immutable function.
+        INCREF(source);
+        return source;
+    }
     object_dynamic_function_t *original = (object_dynamic_function_t *)source;
     object_t **names = original->arg_count ? ALLOC(original->arg_count * sizeof(*names)) : NULL;
     for (size_t i = 0; i < original->arg_count; i++)
@@ -1163,7 +1341,8 @@ object_t *create_transferred_function(process_t *process, object_t *source) {
 }
 
 void link_transferred_function(object_t *destination, object_t *source, transfer_t *transfer) {
-    if (!object_belongs_to_process(destination->process, source))
+    if (!object_belongs_to_process(destination->process, source)
+        || get_extension_function_binding(source))
         return;
     object_dynamic_function_t *copy = (object_dynamic_function_t *)destination;
     object_dynamic_function_t *original = (object_dynamic_function_t *)source;
@@ -1176,7 +1355,7 @@ void link_transferred_function(object_t *destination, object_t *source, transfer
 
 bool is_function_object(const object_t *object) {
     return object
-           && (object->vtbl == &static_vtbl
+           && (object->vtbl == &static_vtbl || object->vtbl == &extension_vtbl
                || (object->vtbl == &dynamic_vtbl && !get_lazy_binding(object)));
 }
 
@@ -1190,6 +1369,8 @@ bool call_function_with_operator_receiver(object_t *function,
         thread->exception.value = get_exception_invalid_operation();
         return false;
     }
+    if (get_extension_function_binding(function))
+        return extension_call(function, count, receiver, thread);
     if (function->vtbl != &static_vtbl)
         return dynamic_call_impl(function, count, receiver, thread, true);
     /* Builtins pop their arguments before execution. A tracing collection inside a builtin

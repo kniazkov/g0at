@@ -8,6 +8,7 @@
 #include "analysis/lattice.h"
 #include "builtins/registry.h"
 #include "graph/declarations.h"
+#include "lib/memory/allocate.h"
 #include "model/context.h"
 #include "model/process.h"
 #include "model/thread.h"
@@ -23,7 +24,7 @@ static const builtin_function_t *lookup(const gchar_t *name) {
 bool test_builtin_registry() {
     size_t count;
     const builtin_function_t *const *functions = get_builtin_functions(&count);
-    ASSERT(count == 58 && count == BUILTIN_FUNCTION_COUNT);
+    ASSERT(count == 59 && count == BUILTIN_FUNCTION_COUNT);
     ASSERT(get_object_keys(get_root_context()->data).size == count + 2 + 16);
     for (size_t i = 0; i < count; i++) {
         const builtin_function_t *f = functions[i];
@@ -40,11 +41,11 @@ bool test_builtin_registry() {
                        ? BUILTIN_EFFECT_OUTPUT
                    : (!STRCMP(f->name, U"spawn") || !STRCMP(f->name, U"join"))
                        ? BUILTIN_EFFECT_BINDINGS
-                   : f == &builtin_open         ? BUILTIN_EFFECT_INPUT | BUILTIN_EFFECT_OUTPUT
-                   : f == &builtin_resource     ? BUILTIN_EFFECT_INPUT
-                   : !STRCMP(f->name, U"exit")  ? BUILTIN_EFFECT_TERMINATION
-                   : !STRCMP(f->name, U"input") ? BUILTIN_EFFECT_INPUT
-                                                : BUILTIN_EFFECT_NONE));
+                   : f == &builtin_open ? BUILTIN_EFFECT_INPUT | BUILTIN_EFFECT_OUTPUT
+                   : (f == &builtin_resource || f == &builtin_native) ? BUILTIN_EFFECT_INPUT
+                   : !STRCMP(f->name, U"exit")                        ? BUILTIN_EFFECT_TERMINATION
+                   : !STRCMP(f->name, U"input")                       ? BUILTIN_EFFECT_INPUT
+                                                                      : BUILTIN_EFFECT_NONE));
     }
     /* Thread operations are not numeric functions. Their abstract domains and
        binding effects conservatively account for concurrently executed code. */
@@ -56,7 +57,21 @@ bool test_builtin_registry() {
     ASSERT(builtin_spawn.interpret(NULL, NULL, 1)->type == LATTICE_INTEGER);
     ASSERT(builtin_join.interpret(NULL, NULL, 1)->type == LATTICE_TOP);
     process_t *inactive = create_process();
+    ASSERT(lookup(U"native") == &builtin_native && builtin_native.min_args == 1);
     object_t *path = create_string_object(inactive, STATIC_STRING(U"absent.bin"));
+    operation_result_t no_binding = builtin_native.execute(&path, 1, inactive->main_thread);
+    ASSERT(no_binding.is_exception);
+    string_value_t reason = convert_object_to_string(no_binding.value);
+    ASSERT(!STRCMP(reason.data, U"Unknown local extension key"));
+    FREE_STRING(reason);
+    DECREF(no_binding.value);
+    object_t *bad_native[] = {path, get_static_integer_object(1)};
+    no_binding = builtin_native.execute(bad_native, 2, inactive->main_thread);
+    ASSERT(no_binding.is_exception && no_binding.value == get_exception_invalid_argument());
+    DECREF(no_binding.value);
+    no_binding = builtin_native.execute(bad_native + 1, 1, inactive->main_thread);
+    ASSERT(no_binding.is_exception && no_binding.value == get_exception_invalid_argument());
+    DECREF(no_binding.value);
     operation_result_t unopened = builtin_open.execute(&path, 1, inactive->main_thread);
     ASSERT(unopened.is_exception && unopened.value == get_exception_invalid_operation());
     DECREF(unopened.value);
@@ -111,20 +126,20 @@ bool test_builtin_numeric_results() {
     for (size_t f = 0; f < total; f++) {
         const builtin_function_t *descriptor = functions[f];
         if (descriptor == &builtin_open || descriptor == &builtin_resource
-            || descriptor == &builtin_print || descriptor == &builtin_println
-            || descriptor == &builtin_input || descriptor == &builtin_exit
-            || descriptor == &builtin_spawn || descriptor == &builtin_join
-            || descriptor == &builtin_int || descriptor == &builtin_ord
-            || descriptor == &builtin_chr || descriptor == &builtin_trim
-            || descriptor == &builtin_instance_of || descriptor == &builtin_char_at
-            || descriptor == &builtin_substring || descriptor == &builtin_contains
-            || descriptor == &builtin_index_of || descriptor == &builtin_last_index_of
-            || descriptor == &builtin_starts_with || descriptor == &builtin_ends_with
-            || descriptor == &builtin_is_empty || descriptor == &builtin_is_blank
-            || descriptor == &builtin_to_upper_case || descriptor == &builtin_to_lower_case
-            || descriptor == &builtin_replace || descriptor == &builtin_repeat
-            || descriptor == &builtin_format || descriptor == &builtin_str
-            || descriptor == &builtin_callable)
+            || descriptor == &builtin_native || descriptor == &builtin_print
+            || descriptor == &builtin_println || descriptor == &builtin_input
+            || descriptor == &builtin_exit || descriptor == &builtin_spawn
+            || descriptor == &builtin_join || descriptor == &builtin_int
+            || descriptor == &builtin_ord || descriptor == &builtin_chr
+            || descriptor == &builtin_trim || descriptor == &builtin_instance_of
+            || descriptor == &builtin_char_at || descriptor == &builtin_substring
+            || descriptor == &builtin_contains || descriptor == &builtin_index_of
+            || descriptor == &builtin_last_index_of || descriptor == &builtin_starts_with
+            || descriptor == &builtin_ends_with || descriptor == &builtin_is_empty
+            || descriptor == &builtin_is_blank || descriptor == &builtin_to_upper_case
+            || descriptor == &builtin_to_lower_case || descriptor == &builtin_replace
+            || descriptor == &builtin_repeat || descriptor == &builtin_format
+            || descriptor == &builtin_str || descriptor == &builtin_callable)
             continue;
         for (size_t i = 0; i < sizeof(samples) / sizeof(*samples); i++) {
             for (size_t j = 0;
@@ -213,9 +228,9 @@ bool test_builtin_errors() {
     }
     for (size_t i = 0; i < count; i++) {
         const builtin_function_t *f = functions[i];
-        if (f == &builtin_open || f == &builtin_resource || f == &builtin_print
-            || f == &builtin_println || f == &builtin_input || f == &builtin_int
-            || f == &builtin_str || f == &builtin_spawn || f == &builtin_join
+        if (f == &builtin_open || f == &builtin_resource || f == &builtin_native
+            || f == &builtin_print || f == &builtin_println || f == &builtin_input
+            || f == &builtin_int || f == &builtin_str || f == &builtin_spawn || f == &builtin_join
             || f == &builtin_callable)
             continue;
         for (size_t bad = 0; bad < f->min_args; bad++) {
