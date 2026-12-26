@@ -14,7 +14,7 @@ bool test_native_options(void) {
     options_t *options = create_options();
     ASSERT(options->native_execution == NATIVE_OFF && !options->print_native
            && !options->native_output_file);
-    ASSERT(options->native_probe_timeout == 10);
+    ASSERT(options->native_probe_timeout == 10 && !options->extensions_disabled);
     destroy_options(options);
     char *modes[] = {"off", "auto", "required"};
     for (size_t i = 0; i < 3; i++) {
@@ -39,6 +39,35 @@ bool test_native_options(void) {
     ASSERT(options && options->native_execution == NATIVE_OFF
            && options->optimization_level == OPTIMIZATION_NONE);
     destroy_options(options);
+    char *policies[] = {"on", "off"};
+    for (size_t i = 0; i < 2; i++) {
+        for (size_t j = 0; j < 3; j++) {
+            char *argv[] = {"goat",
+                            "--native",
+                            modes[j],
+                            "--extensions",
+                            policies[i],
+                            "test.goat",
+                            "--",
+                            "--extensions",
+                            "on"};
+            options = parse_options(9, argv);
+            ASSERT(options && options->extensions_disabled == (i == 1)
+                   && options->native_execution == (native_execution_mode_t)j);
+            ASSERT(options->script_args->size == 2
+                   && !strcmp(options->script_args->data[0], "--extensions")
+                   && !strcmp(options->script_args->data[1], "on"));
+            destroy_options(options);
+        }
+    }
+    char *repeated[] = {"goat", "--extensions", "off", "--extensions", "on", "test.goat"};
+    options = parse_options(6, repeated);
+    ASSERT(options && !options->extensions_disabled);
+    destroy_options(options);
+    char *bad_extension[] = {"goat", "--extensions", "auto", "test.goat"};
+    ASSERT(!parse_options(4, bad_extension));
+    char *missing_extension[] = {"goat", "test.goat", "--extensions"};
+    ASSERT(!parse_options(3, missing_extension));
     char *timeout_args[] = {"goat", "--native-probe-timeout", "4294967295", "test.goat"};
     options = parse_options(4, timeout_args);
     ASSERT(options && options->native_probe_timeout == UINT32_MAX);

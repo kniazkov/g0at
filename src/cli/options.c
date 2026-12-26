@@ -168,6 +168,22 @@ options_t *parse_options(int argc, char **argv) {
                 continue;
             }
 
+            if (!strcmp(arg, "--extensions")) {
+                if (index + 1 >= argc || !argv[index + 1][0] || argv[index + 1][0] == '-') {
+                    fprintf_utf8(stderr, get_messages()->missing_specification, arg);
+                    goto error;
+                }
+                const char *mode = argv[++index];
+                if (!strcmp(mode, "off"))
+                    opt->extensions_disabled = true;
+                else if (!strcmp(mode, "on"))
+                    opt->extensions_disabled = false;
+                else {
+                    fprintf_utf8(stderr, get_messages()->bad_extensions_mode, mode);
+                    goto error;
+                }
+                continue;
+            }
             if (strcmp(arg, "--native") == 0) {
                 opt->native_explicit = true;
                 if (index + 1 >= argc || !argv[index + 1][0] || argv[index + 1][0] == '-') {

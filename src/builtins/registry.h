@@ -81,6 +81,8 @@ object_t *get_function_open(void);
 
 extern const builtin_function_t builtin_resource;
 object_t *get_function_resource(void);
+extern const builtin_function_t builtin_native;
+object_t *get_function_native(void);
 
 extern const builtin_function_t builtin_input;
 object_t *get_function_input(void);
@@ -204,6 +206,7 @@ object_t *get_function_trunc(void);
     X(hypot)                                                                                       \
     X(index_of)                                                                                    \
     X(resource)                                                                                    \
+    X(native)                                                                                      \
     X(open)                                                                                        \
     X(input)                                                                                       \
     X(instance_of)                                                                                 \

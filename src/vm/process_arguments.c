@@ -10,6 +10,7 @@
 #include "model/byte_array_stream.h"
 #include "model/common_methods.h"
 #include "model/encoded_stream.h"
+#include "model/extension_function.h"
 #include "model/function_code.h"
 #include "model/module_files.h"
 #include "model/stream.h"
@@ -262,6 +263,13 @@ static void plan_function_graph(copy_graph_t *graph, object_array_t arguments) {
        reachable data storage may become a copied closure. */
     for (size_t i = 0; i < pending->size; ++i) {
         object_t *source = pending->data[i];
+        // An extension reference denotes a VM-local native binding, never a
+        // proven Goat function body. Reject the complete graph before copying
+        // storage or acquiring any other image/graph leases.
+        if (get_extension_function_binding(source)) {
+            graph->status = PROCESS_ARGUMENTS_UNSUPPORTED;
+            break;
+        }
         if (is_function_object(source))
             plan_graph_function(&graph->functions, source);
         else if (source->vtbl->type == TYPE_ARRAY)
@@ -282,7 +290,8 @@ static void plan_function_graph(copy_graph_t *graph, object_array_t arguments) {
     }
     destroy_vector(pending);
     destroy_avl_tree(seen);
-    prepare_graph_function_images(&graph->functions);
+    if (graph->status == PROCESS_ARGUMENTS_OK)
+        prepare_graph_function_images(&graph->functions);
 }
 
 static bool discover_edges(copy_graph_t *graph, object_array_t edges) {
@@ -454,6 +463,10 @@ copy_process_arguments_with_code(process_t *parent,
                           .context = context};
     init_function_transfer_plan(&graph.functions, parent, child, source_code, target_code);
     plan_function_graph(&graph, arguments);
+    if (graph.status != PROCESS_ARGUMENTS_OK) {
+        finish_function_transfer_plan(&graph.functions, false);
+        return graph.status;
+    }
     init_argument_metadata(&graph.metadata,
                            parent,
                            child,

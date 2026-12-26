@@ -36,10 +36,6 @@ static bool extension(const options_t *options, const char *value) {
 }
 
 static void graph_error(const module_graph_t *graph, module_graph_status_t status) {
-    if (status == MODULE_GRAPH_EXTENSIONS_UNSUPPORTED) {
-        FPRINTF(stderr, "Extension execution is not yet supported.\n");
-        return;
-    }
     char *text = format_module_graph_diagnostics(graph);
     FPRINTF(stderr, "Module graph validation failed (%d).\n%s", status, text ? text : "");
     FREE(text);
@@ -232,6 +228,9 @@ static int execute_snapshot(const options_t *options,
                             bool native_disabled,
                             process_registration_t *registration,
                             bool *explicit_exit) {
+    process_t *process = module_snapshot_process(snapshot);
+    if (options->extensions_disabled)
+        restrict_process_extensions(process);
     module_loading_options_t loading = {.mode = native_disabled ? NATIVE_OFF : native_mode,
                                         .cleanup = native_build_cleanup(context),
                                         .report = module_loading_warning};
@@ -251,7 +250,6 @@ static int execute_snapshot(const options_t *options,
         print_utf8(text.data);
         FREE_STRING(text);
     }
-    process_t *process = module_snapshot_process(snapshot);
     if (!configure_cli_execution(process, options->script_args, registration, loading.mode)) {
         FPRINTF(stderr, "Could not initialize program execution.\n");
         return 1;
@@ -406,14 +404,6 @@ int try_module_program(const options_t *options,
                     goat_module_json_error_string(source_error.json));
             goto done;
         }
-        // Source execution is unavailable until extension integrity and runtime
-        // support are implemented. Compilation is a nonexecuting graph check.
-        if (!options->compile_only && sources->descriptor
-            && yyjson_obj_size(
-                yyjson_obj_get(yyjson_doc_get_root(sources->descriptor), "extensions"))) {
-            FPRINTF(stderr, "Extension execution is not yet supported.\n");
-            goto done;
-        }
         if (module_imports_collect(sources, 0, &imports, &import_error)) {
             *handled = true;
             FPRINTF(stderr,
@@ -536,22 +526,28 @@ int try_module_program(const options_t *options,
         module_writer_native_t native = {0};
         module_writer_input_t input = module_build_writer_input(build, &native);
         if (yyjson_obj_get(yyjson_doc_get_root(build->compilation->metadata), "extensions")) {
-            // The direct from-parts constructor intentionally has no extension
-            // payloads. Validate the complete writer output and graph instead,
-            // without creating an executable snapshot or running initialization.
+            // The from-parts constructor has no extension payloads. Build a
+            // complete in-memory archive and validate/retain its whole graph
+            // by the same route as a .gbin, without publication or extraction.
             void *archive = NULL;
             size_t archive_size = 0;
-            if (!options->compile_only
-                || module_write_memory(&input, NULL, &archive, &archive_size, &writer_error)) {
+            if (module_write_memory(&input, NULL, &archive, &archive_size, &writer_error)) {
                 FPRINTF(stderr, "Extension archive validation failed (%d).\n", writer_error.status);
                 goto done;
             }
-            status = validate_module_graph_memory(archive,
-                                                  archive_size,
-                                                  options->launch_path,
-                                                  search,
-                                                  NULL,
-                                                  &graph);
+            status = options->compile_only ? validate_module_graph_memory(archive,
+                                                                          archive_size,
+                                                                          options->launch_path,
+                                                                          search,
+                                                                          NULL,
+                                                                          &graph)
+                                           : load_module_snapshot_memory(archive,
+                                                                         archive_size,
+                                                                         options->launch_path,
+                                                                         search,
+                                                                         NULL,
+                                                                         &snapshot,
+                                                                         &graph);
             free_module_writer_bytes(archive);
         } else {
             goat_container_native part = {native.name, native.name_length, native.bytes};

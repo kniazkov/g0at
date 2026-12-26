@@ -1041,6 +1041,12 @@ foreach(process_exit_case IN LISTS process_exit_cases)
   # the shared flush budget and scheduler-sensitive subsecond fast-exit bound.
   set_tests_properties(integration.process_exit.${process_exit_case} PROPERTIES RUN_SERIAL TRUE)
 endforeach()
+# Actual CLI descendant rendezvous uses the same cross-platform no-drain watchdog.
+goat_scenario(integration.process_exit.wait-descendants "integration;process-exit-migration" TIMEOUT 120 COMMAND
+  "$<TARGET_FILE:process_exit_scenarios>" integration.process_exit.wait-descendants
+  "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat>"
+  "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
+set_tests_properties(integration.process_exit.wait-descendants PROPERTIES RUN_SERIAL TRUE)
 set(module_exit_path "${PROJECT_SOURCE_DIR}/test/data/module-exit/scenarios.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${module_exit_path}")
 file(STRINGS "${module_exit_path}" module_exit_lines REGEX "^[ ]+\"id\":")
@@ -1591,7 +1597,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1967 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1969 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

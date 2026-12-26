@@ -19,6 +19,7 @@
 #include "lib/process/process_registry.h"
 #include "lib/threads/os_thread.h"
 #include "model/array.h"
+#include "model/builtin_function.h"
 #include "model/byte_array.h"
 #include "model/byte_array_stream.h"
 #include "model/context.h"
@@ -346,7 +347,8 @@ bool test_cold_child_standalone() {
     process_t *parent = create_process();
     process_registration_t registration = {0};
     process_registry_t *registry = create_process_registry(&registration);
-    ASSERT(parent && registry);
+    ASSERT(parent && registry && process_extensions_allowed(parent));
+    restrict_process_extensions(parent);
     process_execution_enter(parent);
     ASSERT(configure_process_host_registration(parent, &registration));
     process_execution_leave(parent);
@@ -382,6 +384,22 @@ bool test_cold_child_standalone() {
                                NULL,
                                children + 1));
     ASSERT(cold_child_process(children[0]) != cold_child_process(children[1]));
+    ASSERT(!process_extensions_allowed(cold_child_process(children[0]))
+           && !process_extensions_allowed(cold_child_process(children[1])));
+    process_t *first_vm = cold_child_process(children[0]);
+    process_execution_enter(first_vm);
+    cold_child_t *grandchild = NULL;
+    ASSERT(!prepare_cold_child(first_vm,
+                               cold_child_entry(children[0]),
+                               cold_child_code(children[0]),
+                               NULL,
+                               "/test/worker.goat",
+                               NULL,
+                               NULL,
+                               &grandchild));
+    ASSERT(!process_extensions_allowed(cold_child_process(grandchild)));
+    process_execution_leave(first_vm);
+    destroy_cold_child(grandchild);
     ASSERT(cold_child_code(children[0]) != cold_child_code(children[1]));
     ASSERT(cold_child_code(children[0])->buffer == code->buffer);
     ASSERT(get_function_parameter_names(entry).items[0]
@@ -398,6 +416,7 @@ bool test_cold_child_standalone() {
     free_bytecode(code);
     free_bytecode(other);
     ASSERT(verify_cold(children[1], false));
+    ASSERT(!process_extensions_allowed(cold_child_process(children[1])));
     destroy_cold_child(children[0]);
     ASSERT(verify_cold(children[1], false));
     destroy_cold_child(children[1]);
@@ -446,6 +465,8 @@ bool test_cold_child_module() {
     ASSERT(!load_module_snapshot(path, search, NULL, &snapshot, NULL));
     const char *canonical = module_search_root(search);
     process_t *parent = module_snapshot_process(snapshot);
+    ASSERT(process_extensions_allowed(parent));
+    restrict_process_extensions(parent);
     module_file_t *file_scope = module_files_main(module_snapshot_files(snapshot, 0));
     ASSERT(!run_module_file(parent, file_scope));
     object_t *entry = property(parent, module_file_scope(file_scope), U"worker");
@@ -485,6 +506,8 @@ bool test_cold_child_module() {
     ASSERT(!prepare_cold_child(parent, entry, NULL, snapshot, canonical, NULL, NULL, children + 1));
     ASSERT(module_snapshot_graph(cold_child_snapshot(children[0]))
            == module_snapshot_graph(snapshot));
+    ASSERT(!process_extensions_allowed(cold_child_process(children[0]))
+           && !process_extensions_allowed(cold_child_process(children[1])));
     ASSERT(module_files_identity(module_snapshot_files(cold_child_snapshot(children[0]), 0))
            != module_files_identity(module_snapshot_files(snapshot, 0)));
     ASSERT(get_function_parameter_names(entry).items[0]
@@ -1063,7 +1086,8 @@ bool test_deferred_cold_file_entry() {
     ASSERT(cold_file_write(paths[0], "throw \"stale source must never execute\";"));
     ASSERT(cold_file_write(paths[3], "const broken = ;"));
     process_t *parent = create_process();
-    ASSERT(parent);
+    ASSERT(parent && process_extensions_allowed(parent));
+    restrict_process_extensions(parent);
     process_execution_enter(parent);
     object_t *one = get_static_integer_object(1);
     object_t *data = create_array_object(parent, (object_array_t){&one, 1});
@@ -1096,6 +1120,7 @@ bool test_deferred_cold_file_entry() {
         ASSERT(!prepare_cold_file_child(parent, name, NULL, NULL, children + i));
         DECREF(name); /* Native name copy survives parent heap destruction. */
         process_t *child = cold_child_process(children[i]);
+        ASSERT(!process_extensions_allowed(child));
         ASSERT(!cold_child_code(children[i]) && !child->launch_module && !child->module_files
                && !child->execution && !child->active_threads);
         ASSERT(
@@ -1345,6 +1370,8 @@ bool test_public_process_creation() {
     ASSERT(a != &parent->current_process.base && b != &parent->current_process.base);
     process_t *f = cold_child_process(first), *g = cold_child_process(second);
     ASSERT(f && g && f != g && f != parent && g != parent);
+    ASSERT(process_extensions_allowed(parent) && process_extensions_allowed(f)
+           && process_extensions_allowed(g));
     object_array_t x = cold_child_arguments(first), y = cold_child_arguments(second);
     ASSERT(x.size == 4 && y.size == 2 && x.items[0] == x.items[1] && x.items[0] != data
            && x.items[0]->process == f && y.items[0]->process == g && y.items[0] != x.items[0]);
@@ -1621,6 +1648,7 @@ bool test_public_process_start() {
     ASSERT(code);
     process_t *parent = create_process();
     ASSERT(parent);
+    restrict_process_extensions(parent);
     process_registration_t initial = {0};
     process_registry_t *registry = create_process_registry(&initial);
     ASSERT(registry);
@@ -1636,6 +1664,7 @@ bool test_public_process_start() {
     cold_child_t *saved = created_process_child(quick);
     process_completion_t *quick_record = created_process_completion(quick);
     ASSERT(saved && quick_record && register_process_observer(quick_record, 91));
+    ASSERT(!process_extensions_allowed(cold_child_process(saved)));
     process_start_platform_t failing = {.launch = fail_process_launch};
     parent->main_thread->initialization_depth = 1;
     ASSERT(!start_created_process(quick, parent->main_thread, NULL));
@@ -1701,6 +1730,142 @@ bool test_public_process_start() {
     destroy_process_registry(registry);
     ASSERT(destroy_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
     delayed_process_launch = (delayed_process_launch_t){0};
+    return true;
+}
+
+typedef struct {
+    object_t *handle;
+    thread_t *thread;
+    const builtin_function_t *method;
+    os_condition_t *entered;
+    size_t *ready;
+    operation_result_t result;
+} public_waiter_t;
+
+static void *wait_public_child(void *opaque) {
+    public_waiter_t *waiter = opaque;
+    process_execution_enter(waiter->thread->process);
+    ++*waiter->ready;
+    if (broadcast_os_condition(waiter->entered) != OS_THREAD_OK)
+        abort();
+    waiter->result = waiter->method->execute_method(waiter->handle, NULL, 0, waiter->thread);
+    process_execution_leave(waiter->thread->process);
+    return NULL;
+}
+
+static bool check_public_process_wait(bool cancel) {
+    bytecode_t *code = compile_source(U"const child=Process.create(func(){return 5;});");
+    ASSERT(code);
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    /* Exercise the actual explicit-exit arbiter without introducing unrelated
+       output worker timing. These controlled native launch refusals merely
+       mean no output lane is available in this fixture. */
+    exit_flush_platform_t no_lanes = {.launch = fail_process_launch};
+    ASSERT(configure_native_vm_exit_platform(parent, &no_lanes));
+    process_execution_leave(parent);
+    ASSERT(!run(parent, code));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *child = property(parent, scope, U"child");
+    object_static_string_t name = {0};
+    object_t *key = get_static_string_object(&name, U"exitCode");
+    ASSERT(child && get_object_property(child, key) == get_null_object());
+    ASSERT(set_object_property(child, key, get_integer_zero()) == MSTAT_PROPERTY_IS_CONSTANT);
+    object_t *method_object = property(parent, &parent->process_proto.base, U"wait");
+    ASSERT(method_object);
+    const builtin_function_t *method = ((builtin_function_object_t *)method_object)->descriptor;
+    ASSERT(method && method->reviewed_wait && method->execute_method);
+    ASSERT(method->execute_method(child, NULL, 0, parent->main_thread).value
+           == get_exception_invalid_operation());
+    ASSERT(create_os_mutex(&delayed_process_launch.gate) == OS_THREAD_OK
+           && lock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_start_platform_t platform = {.launch = launch_delayed_process};
+    ASSERT(start_created_process(child, parent->main_thread, &platform));
+    process_completion_t *record = retain_process_completion(created_process_completion(child));
+    ASSERT(get_object_property(child, key) == get_null_object());
+    object_t *extra = get_integer_zero();
+    ASSERT(method->execute_method(child, &extra, 1, parent->main_thread).value
+           == get_exception_invalid_argument());
+    parent->main_thread->initialization_depth = 1;
+    ASSERT(method->execute_method(child, NULL, 0, parent->main_thread).value
+           == get_exception_invalid_operation());
+    parent->main_thread->initialization_depth = 0;
+
+    os_condition_t *entered = NULL;
+    ASSERT(create_os_condition(&entered) == OS_THREAD_OK);
+    size_t ready = 0;
+    public_waiter_t fixtures[] = {{child, parent->main_thread, method, entered, &ready, {0}},
+                                  {child, parent->main_thread, method, entered, &ready, {0}}};
+    os_thread_t *waiters[2] = {0};
+    for (size_t i = 0; i < 2; ++i)
+        ASSERT(create_os_thread(&waiters[i], wait_public_child, &fixtures[i], 0) == OS_THREAD_OK);
+    /* Each waiter signals while holding the model lock, then publishes its
+       native wait and releases that lock. Observing both signals with the lock
+       reacquired therefore proves both have entered the reviewed boundary. */
+    while (ready != 2)
+        ASSERT(wait_os_condition(entered, parent->execution_mutex) == OS_THREAD_OK);
+    ASSERT(parent->stop_waits && !read_process_completion(record, NULL));
+    ASSERT(get_object_property(child, key) == get_null_object());
+    collect_garbage(parent);
+    if (cancel) {
+        operation_result_t exit = request_program_exit(parent->main_thread, 25);
+        ASSERT(!exit.is_exception && parent->explicit_vm_exit && process_stop_code(parent) == 25);
+        ASSERT(!read_process_completion(record, NULL));
+    } else {
+        ASSERT(unlock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    }
+    process_execution_leave(parent);
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(join_os_thread(waiters[i], NULL) == OS_THREAD_OK);
+        ASSERT(destroy_os_thread(waiters[i]) == OS_THREAD_OK);
+        ASSERT(fixtures[i].result.is_exception == cancel);
+        ASSERT(fixtures[i].result.value
+               == (cancel ? get_exception_invalid_operation() : get_exit_code_object(0)));
+    }
+    ASSERT(!parent->stop_waits && destroy_os_condition(entered) == OS_THREAD_OK);
+    if (!cancel) {
+        process_execution_enter(parent);
+        ASSERT(get_object_property(child, key) == get_exit_code_object(0));
+        ASSERT(method->execute_method(child, NULL, 0, parent->main_thread).value
+               == get_exit_code_object(0));
+        ASSERT(set_object_property(child, key, get_integer_zero()) == MSTAT_PROPERTY_IS_CONSTANT);
+        process_execution_leave(parent);
+    }
+    destroy_process(parent);
+    free_bytecode(code);
+    ASSERT(retire_process_registration(&initial, cancel ? 25 : 0));
+    if (cancel) {
+        ASSERT(!read_process_registry_code(registry, NULL));
+        ASSERT(unlock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    }
+    process_waiter_t result_waiter = register_process_waiter(record);
+    process_outcome_t result = wait_process_completion(&result_waiter);
+    ASSERT(result.kind == PROCESS_RETURNED && result.code == 0);
+    release_process_completion(record);
+    ASSERT(wait_process_registry(registry) == (cancel ? 25 : 0));
+    destroy_process_registry(registry);
+    ASSERT(destroy_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    delayed_process_launch = (delayed_process_launch_t){0};
+    return true;
+}
+
+bool test_public_process_wait() {
+    ASSERT(check_public_process_wait(false) && check_public_process_wait(true));
+    process_t *process = create_process();
+    for (unsigned i = 0; i <= UINT8_MAX; ++i) {
+        object_t *first = get_exit_code_object(i);
+        object_t *second = create_integer_object(process, i);
+        ASSERT(first == get_exit_code_object(i) && !first->process
+               && get_object_integer_value(first).value == i
+               && !compare_objects_using_vtbl(first, second));
+        DECREF(second);
+    }
+    destroy_process(process);
     return true;
 }
 

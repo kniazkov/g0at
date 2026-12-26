@@ -93,9 +93,16 @@ static string_value_t read_command(thread_t *thread) {
 static int
 run_interactive(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
     process_t *process = create_process();
-    if (!configure_cli_execution(process, opt->script_args, registration, opt->native_execution)) {
+    if (process && opt->extensions_disabled)
+        restrict_process_extensions(process);
+    if (!process
+        || !configure_cli_execution(process,
+                                    opt->script_args,
+                                    registration,
+                                    opt->native_execution)) {
         FPRINTF(stderr, "Could not initialize the interactive session.\n");
-        destroy_process(process);
+        if (process)
+            destroy_process(process);
         return -1;
     }
     process->interactive_function_origins = true; // exclusive host before first execution

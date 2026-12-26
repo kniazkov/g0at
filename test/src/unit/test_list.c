@@ -35,6 +35,7 @@
 #include "test_conditional.h"
 #include "test_direct_recursion.h"
 #include "test_division.h"
+#include "test_extension_binding.h"
 #include "test_file_system.h"
 #include "test_finally.h"
 #include "test_function_analysis.h"
@@ -184,6 +185,7 @@ static test_description_t test_list[] = {
     {"process entry analysis", test_process_entry_analysis},
     {"function proof images", test_function_proof_images},
     {"function proof modules", test_function_proof_modules},
+    {"extension function binding", test_extension_binding},
     {"cold child standalone", test_cold_child_standalone},
     {"cold child module", test_cold_child_module},
     {"cold child first call", test_cold_child_first_call},
@@ -192,6 +194,7 @@ static test_description_t test_list[] = {
     {"deferred cold file entry", test_deferred_cold_file_entry},
     {"public process creation", test_public_process_creation},
     {"public process start", test_public_process_start},
+    {"public process wait", test_public_process_wait},
     {"public process retained entry", test_public_process_retained_entry},
     {"interactive process exact origin", test_interactive_process_origin},
     {"copied Goat object graph", test_copied_goat_objects},

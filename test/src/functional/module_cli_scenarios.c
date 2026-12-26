@@ -520,14 +520,20 @@ static void basic(suite_t *s) {
     build(s, extended, NULL, "off", false, NULL);
     bytes_t packed = read_bytes(r, extended.binary);
     REQUIRE(original.size != packed.size || memcmp(original.data, packed.data, original.size));
-    scenario_command_result_t rejected =
-        invoke(s, ARGS("run", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
-    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "Extension execution is not yet supported"));
-    rejected = invoke(s, ARGS("run", extended.binary, "--native", "off"), "", true, NULL, NULL);
-    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "Extension execution is not yet supported"));
-    equal(r, "execution refusal preserves archive", packed, read_bytes(r, extended.binary));
+    invoke(s,
+           ARGS("run", extended.descriptor, "--native", "off"),
+           "built only when run\n",
+           false,
+           NULL,
+           NULL);
+    invoke(s,
+           ARGS("run", extended.binary, "--native", "off", "--extensions", "off"),
+           "built only when run\n",
+           false,
+           NULL,
+           NULL);
+    equal(r, "pure execution preserves archive", packed, read_bytes(r, extended.binary));
+    scenario_command_result_t rejected;
     language_remove(r, language_join(r, extended.dir, "ready.so"));
     rejected =
         invoke(s, ARGS("build", extended.descriptor, "--native", "off"), "", true, NULL, NULL);
@@ -1637,6 +1643,136 @@ static const char *extension_mutation(suite_t *s,
     return put(r, path(s, output), (bytes_t){bytes, size});
 }
 
+/** Actual module-local bindings across imports, reexports and ordinary object
+ * transfers. The host fixture has an observable load sentinel, but no binding
+ * operation in this leaf can load it (even a missing declared export).
+ */
+static void extension_binding_cases(suite_t *s,
+                                    bytes_t sdk,
+                                    const char *profile,
+                                    const char *host_name,
+                                    const char *foreign,
+                                    const char *foreign_name,
+                                    bytes_t foreign_bytes,
+                                    const char *const *env,
+                                    const char *sentinel) {
+    scenario_run_t *r = s->r;
+    project_t a = project(s, "bind-a", "bind-a", "basic", NULL);
+    project_t b = project(s, "bind-b", "bind-b", "basic", NULL);
+    project_t facade =
+        project(s, "bind-facade", "bind-facade", "basic", ",\"dependencies\":{\"bind-a\":\"1\"}");
+    project_t app = project(s,
+                            "bind-app",
+                            "bind-app",
+                            "basic",
+                            ",\"dependencies\":{\"bind-a\":\"1\",\"bind-b\":\"1\","
+                            "\"bind-facade\":\"1\"}");
+    const char *modules = language_join(r, app.dir, "modules");
+    const char *desc =
+        "{\"formatVersion\":2,\"name\":\"%s\",\"version\":\"1\",\"main\":\"main.goat\","
+        "\"extensions\":{\"%s\":{\"abi\":\"goat.extension.v1\",\"functions\":{%s},"
+        "\"variants\":{\"%s\":{\"library\":\"%s\",\"bundledLibraries\":[]}}}}}";
+    put(r, language_join(r, a.dir, host_name), sdk);
+    put(r, language_join(r, b.dir, foreign_name), foreign_bytes);
+    text_file(
+        r,
+        a.descriptor,
+        string(r,
+               desc,
+               a.name,
+               "journal",
+               "\"same\":\"goat_journal_count_v1\",\"path/name.ext\":\"goat_journal_write_v1\"",
+               profile,
+               host_name));
+    text_file(r,
+              b.descriptor,
+              string(r,
+                     desc,
+                     b.name,
+                     "different",
+                     "\"same\":\"missing_export_v1\"",
+                     foreign,
+                     foreign_name));
+    text_file(r,
+              language_join(r, a.dir, "main.goat"),
+              "external x=native(\"same\");external path=native(\"path/name.ext\");"
+              "external bind=func(){return native(\"same\");};"
+              "external bad=func(key){return native(key);};");
+    text_file(r,
+              language_join(r, b.dir, "main.goat"),
+              "external x=native(\"same\");external echo=func(x){return x;};"
+              "external bad=func(key){return native(key);};");
+    text_file(r,
+              language_join(r, facade.dir, "main.goat"),
+              "const a=import \"bind-a\";external copied=a.x;");
+    text_file(r,
+              language_join(r, app.dir, "main.goat"),
+              "const a=import \"bind-a\";const b=import \"bind-b\";"
+              "const facade=import \"bind-facade\";"
+              "println(a.x.instanceOf(Function));println(callable(a.x));"
+              "println(b.x.instanceOf(Function));println(callable(b.x));"
+              "println(a.x==b.x);println(facade.copied==a.x);"
+              "println(b.echo(a.x)==a.x);println(a.x.clone()==a.x);"
+              "var holder={var f=a.x;};println(holder.clone().f==a.x);"
+              "println(holder.flat().f==a.x);println(a.bind().instanceOf(Function));"
+              "println(a.path.instanceOf(Function));"
+              "holder[\"()\"]=a.x;println(callable(holder));"
+              "try {holder();}catch(e){println(e);}"
+              "try {a.path();}catch(e){println(e);}"
+              "try {native(\"same\");}catch(e){println(e);}"
+              "try {a.bad(\"goat_journal_count_v1\");}catch(e){println(e);}"
+              "try {a.bad(\"/tmp/not-declared.so\");}catch(e){println(e);}"
+              "try {b.bad(\"path/name.ext\");}catch(e){println(e);}"
+              "try {native(42);}catch(e){println(\"argument rejected\");}"
+              "const reject=func(f){try{Process.create(f);println(\"BAD\");}"
+              "catch(e){println(\"entry rejected\");}};reject(a.x);"
+              "const worker=func(x){return x;};"
+              "try{Process.create(worker,[a.x]);println(\"BAD\");}"
+              "catch(e){println(\"graph rejected\");}"
+              "println(callable(worker));println(worker(7));");
+    build(s, a, modules, "off", false, env);
+    build(s, b, modules, "off", false, env);
+    build(s, facade, modules, "off", false, env);
+    const char *binary = build(s, app, modules, "off", false, env);
+    const char *expected =
+        "true\nfalse\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n"
+        "Extension receiver not installed: same\nExtension receiver not installed: path/name.ext\n"
+        "Unknown local extension key\nUnknown local extension key\nUnknown local extension key\n"
+        "Unknown local extension key\nargument rejected\nentry rejected\ngraph rejected\ntrue\n7\n";
+    bytes_t before = read_bytes(r, binary);
+    for (size_t i = 0; i < 2; ++i) {
+        const char *policy = i ? "off" : "on";
+        invoke(
+            s,
+            ARGS("run", binary, "--module-dir", modules, "--native", "off", "--extensions", policy),
+            expected,
+            false,
+            env,
+            NULL);
+        REQUIRE(!exists(r, sentinel));
+    }
+    equal(r, "binding checks do not rewrite archive", before, read_bytes(r, binary));
+
+    // A verified extension-free v2 table is also absent, not an iterable
+    // object. The unknown-key diagnostic must be safe for both formats.
+    project_t empty = project(s, "bind-empty", "bind-empty", "basic", NULL);
+    text_file(r,
+              empty.descriptor,
+              "{\"formatVersion\":2,\"name\":\"bind-empty\",\"version\":\"1\","
+              "\"main\":\"main.goat\"}");
+    text_file(r,
+              language_join(r, empty.dir, "main.goat"),
+              "try {native(\"same\");}catch(e){println(e);}");
+    build(s, empty, NULL, "off", false, env);
+    invoke(s,
+           ARGS("run", empty.binary, "--native", "off", "--extensions", "off"),
+           "Unknown local extension key\n",
+           false,
+           env,
+           NULL);
+    REQUIRE(!exists(r, sentinel));
+}
+
 static void extensions(suite_t *s) {
     scenario_run_t *r = s->r;
     const char *profile = GOAT_TEST_EXTENSION_PROFILE;
@@ -1688,6 +1824,13 @@ static void extensions(suite_t *s) {
         put(r, language_join(r, p.dir, string(r, "foreign/%s", foreign_name)), foreign_bytes);
         text_file(r, language_join(r, p.dir, "bin/undeclared.dll"), "not packaged");
         text_file(r, language_join(r, p.dir, "assets/title"), "resource");
+        text_file(
+            r,
+            language_join(r, p.dir, "main.goat"),
+            "external f=func(x){return x+1;}; println(f(2));"
+            "const stream=resource(\"title\");"
+            "try { println(stream.encodedAs(\"utf-8\").readAll()); } finally { stream.close(); }"
+            "if(Process.current().arguments.length)println(Process.current().arguments[0]);");
         // Opposite order of descriptor object keys and profile variants.
         const char *variants =
             i ? string(r, "%s,%s", other, host) : string(r, "%s,%s", host, other);
@@ -1727,23 +1870,50 @@ static void extensions(suite_t *s) {
                                sizeof(error)));
     REQUIRE(info.count == 6); // only declared files: metadata, bytecode, resource, three libraries.
     REQUIRE(!exists(r, sentinel));
+    // Every policy combination uses exactly the same verified archive.
+    // Ordinary code/resources are available while neither policy loads an extension.
+    const char *normal = "3\nresource\n";
+    invoke(s, ARGS("run", first.binary), normal, false, env, NULL);
+    invoke(s, ARGS("run", first.binary, "--native", "off"), normal, false, env, NULL);
+    invoke(s, ARGS("run", first.binary, "--extensions", "off"), normal, false, env, NULL);
+    invoke(s,
+           ARGS("run", first.binary, "--native", "off", "--extensions", "off"),
+           normal,
+           false,
+           env,
+           NULL);
+    invoke(s, ARGS("run", first.binary, "--extensions", "on"), normal, false, env, NULL);
+    invoke(s,
+           ARGS("run", first.descriptor, "--native", "off", "--extensions", "off"),
+           normal,
+           false,
+           env,
+           NULL);
+    invoke(s,
+           ARGS("run", first.binary, "--extensions", "off", "--", "--extensions", "on"),
+           "3\nresource\n--extensions\n",
+           false,
+           env,
+           NULL);
+    equal(r, "all policies preserve exact archive", packed.zip, read_bytes(r, first.binary));
     scenario_command_result_t rejected =
-        invoke(s, ARGS("run", first.binary, "--native", "off"), "", true, env, NULL);
-    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "Extension execution is not yet supported"));
-    rejected = invoke(s, ARGS("run", first.descriptor, "--native", "off"), "", true, env, NULL);
-    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "Extension execution is not yet supported"));
+        invoke(s, ARGS("run", first.binary, "--extensions", "auto"), "", true, env, NULL);
+    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size}, "Unknown extension policy"));
     REQUIRE(!exists(r, sentinel));
     for (unsigned i = 0; i < 4; ++i) {
         const char *tampered =
             extension_mutation(s, packed, host_path, string(r, "extension-mutant-%u.gbin", i), i);
-        rejected = invoke(s, ARGS("run", tampered, "--native", "off"), "", true, env, NULL);
+        rejected = invoke(s,
+                          ARGS("run", tampered, "--native", "off", "--extensions", "off"),
+                          "",
+                          true,
+                          env,
+                          NULL);
         REQUIRE(
             contains((bytes_t){rejected.err, rejected.err_size}, "Module graph validation failed"));
     }
-    // Transitive imports must not evade the pre-VM guard. Building a consumer
-    // still validates exact graph dependencies without executing an initializer.
+    // Transitive imports preserve valid pure code/resources. Building a
+    // consumer still validates exact graph dependencies without executing an initializer.
     project_t consumer = project(s,
                                  "extension-consumer",
                                  "consumer",
@@ -1751,17 +1921,35 @@ static void extensions(suite_t *s) {
                                  ",\"dependencies\":{\"journal\":\"1\"}");
     text_file(r,
               language_join(r, consumer.dir, "main.goat"),
-              "const journal = import \"journal\"; println(\"MUST NOT RUN\");");
+              "const journal = import \"journal\"; println(\"consumer\");");
     const char *modules = language_join(r, first.dir, "modules");
     const char *consumer_archive = build(s, consumer, modules, "off", false, env);
-    rejected = invoke(s,
-                      ARGS("run", consumer_archive, "--module-dir", modules, "--native", "off"),
-                      "",
-                      true,
-                      env,
-                      NULL);
-    REQUIRE(contains((bytes_t){rejected.err, rejected.err_size},
-                     "Extension execution is not yet supported"));
+    invoke(s,
+           ARGS("run",
+                consumer_archive,
+                "--module-dir",
+                modules,
+                "--native",
+                "off",
+                "--extensions",
+                "off"),
+           "3\nresource\nconsumer\n",
+           false,
+           env,
+           NULL);
+    invoke(s,
+           ARGS("run",
+                consumer_archive,
+                "--module-dir",
+                modules,
+                "--native",
+                "off",
+                "--extensions",
+                "on"),
+           "3\nresource\nconsumer\n",
+           false,
+           env,
+           NULL);
     REQUIRE(!exists(r, sentinel));
 
     // Corrupt an unused foreign-profile payload in a dependency archive with
@@ -1770,7 +1958,14 @@ static void extensions(suite_t *s) {
     const char *foreign_bad = extension_mutation(s, packed, foreign_path, "foreign-bad.gbin", 1);
     put(r, first.binary, read_bytes(r, foreign_bad));
     rejected = invoke(s,
-                      ARGS("run", consumer_archive, "--module-dir", modules, "--native", "off"),
+                      ARGS("run",
+                           consumer_archive,
+                           "--module-dir",
+                           modules,
+                           "--native",
+                           "off",
+                           "--extensions",
+                           "off"),
                       "",
                       true,
                       env,
@@ -2060,6 +2255,25 @@ static void extensions(suite_t *s) {
     REQUIRE(!strcmp(main_hash, field(r, native.metadata, "mainHash")));
     REQUIRE(yyjson_arr_size(yyjson_obj_get(native.metadata, "native")) == 1);
     equal(r, "native specialization preserves extension", sdk, member(r, native.zip, host_path));
+    // Demonstrate actual optimizer activity on the same native-bearing archive,
+    // independently of the extension policy, not only parser flags.
+    const char *policy_report = path(s, "extension-policy-native-report.txt");
+    const char *const flags[][4] = {{NULL},
+                                    {"--native", "off", NULL},
+                                    {"--extensions", "off", NULL},
+                                    {"--native", "off", "--extensions", "off"}};
+    for (size_t i = 0; i < 4; i++) {
+        const char *argv[10] = {"run", first.binary, "--save-native", policy_report};
+        size_t n = 4;
+        for (size_t j = 0; j < 4 && flags[i][j]; j++)
+            argv[n++] = flags[i][j];
+        argv[n] = NULL;
+        invoke(s, argv, normal, false, env, NULL);
+        bytes_t metrics = read_bytes(r, policy_report);
+        REQUIRE((report_integer(r, metrics, "succeeded") > 0) == (i % 2 == 0));
+        REQUIRE(!exists(r, sentinel));
+    }
+    equal(r, "optimizer matrix preserves archive", native.zip, read_bytes(r, first.binary));
     // The existing specialization is merged independently from the extension
     // profile map. The union also keeps the shared resource unchanged.
     const char *mixed = path(s, "extension-native-union.gbin");
@@ -2124,6 +2338,15 @@ static void extensions(suite_t *s) {
     equal(r, "oversize sparse dependency rejected", old, read_bytes(r, first.binary));
 #endif
     REQUIRE(!exists(r, sentinel));
+    extension_binding_cases(s,
+                            sdk,
+                            profile,
+                            host_name,
+                            foreign,
+                            foreign_name,
+                            foreign_bytes,
+                            env,
+                            sentinel);
     (void)changed_file;
 }
 

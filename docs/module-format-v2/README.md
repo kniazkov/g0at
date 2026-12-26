@@ -67,10 +67,12 @@ bytecode and specialization ABI versions have not changed in this step.
   version differ. Authors include all mandatory paths, including cleanup and
   errors, when choosing their minimum revision.
 
-A valid descriptor with nonempty `extensions` can now be **packed, but not run**
-(#1245). `goat build` validates its paths and packages only declared files.
-`goat run` returns a nonzero status with `Extension execution is not yet supported.`
-No declarations are silently discarded; no source or extension is executed.
+A valid descriptor with nonempty `extensions` can be packed (#1245).
+`goat build` validates its paths and packages only declared files without
+execution. Since #1137, `goat run` can execute its ordinary Goat code and
+read resources after verifying the complete graph. Local extension function
+values can be bound (#1291); invocation is not implemented yet. No declaration is discarded
+and no extension is loaded.
 An explicitly missing library produces an earlier path error. Ordinary v1 and
 extension-free v2 modules still build. No command is taken from the descriptor.
 
@@ -236,8 +238,8 @@ goat run modules/journal/1.0.gbin --native off
 The first command publishes a v2 archive containing `module.json`,
 `bytecode.bin`, every declared ordinary resource and every explicitly listed
 extension library under `extensions/<group>/<profile>/<load-name>`. The second
-command deliberately fails with `Extension execution is not yet supported.`
-This applies to the whole reachable graph, even if no extension is called.
+command runs ordinary Goat code, including resource access, after whole-graph
+verification (#1137); it cannot call an extension function yet.
 The writer and graph checker never run an initializer or load a DLL/SO.
 `goat-merge` combines matching common declarations and retains each distinct extension profile (#1135).
 
@@ -296,11 +298,10 @@ The caller's original ZIP buffer is not retained; replacing the archive file
 after validation cannot change the bytes later visited.
 
 The graph validator checks every reachable archive before any executable
-snapshot. The execution guard still rejects extension-containing graphs before
-creating a VM because policy (`--extensions`, #1137), selection and runtime
-binding are not implemented. This issue does not promise execution even when
-extensions are disabled. It introduces no native lifecycle or cancellation
-behavior; verification never calls the extension.
+snapshot. Since #1137, a verified extension-containing graph can execute
+ordinary Goat code. Neither verification nor runtime scope construction
+selects, extracts or loads extensions. Extension invocations are still not
+implemented; no new native lifecycle or cancellation behavior is claimed.
 
 Regression `integration.module_container` creates extension-only and
 resource-coexisting ZIPs independently, tests missing/extra/duplicate/case/path
@@ -339,7 +340,7 @@ can inspect the enriched archive without rebuilding. All input files and the
 published result are checked by the shared validator; expanded bytes are
 owned temporarily by the synchronous merger and released on every exit.
 Neither tool selects or loads an extension, extracts it, starts a Goat thread
-or invokes an initializer. The execution guard remains unchanged.
+or invokes an initializer. The merge and inspection operations never execute modules.
 
 `integration.module_cli.extensions` checks the six input permutations, a
 repeated profile, exact archive digests and resource/specialization coexistence,
@@ -395,9 +396,100 @@ required and host versions, AVX2 prerequisites, independent groups and ambiguity
 The linker-instrumented visitor must see zero calls; the SDK load sentinel
 must remain absent. The same test runs on Linux and Windows hosted CI (foreign
 payloads are never executed). Linux local checks exercise the host detector
-only for actual facts, not to fill missing requirement minima. Runtime policy,
-`native(name)`, actual table/descriptor validation and lazy loading are later
-work; no promise of extension callability is made here.
+only for actual facts, not to fill missing requirement minima. The independent VM policy is implemented in #1137 and local `native(name)`
+binding in #1291. Availability and runtime invocation remain separate; this
+selector by itself makes no promise of extension callability.
+
+## Independent VM extension policy (#1137)
+
+`--extensions on|off` defaults to `on` and is independent of the Goat native
+optimizer. These options operate on exactly the same verified archive:
+
+| Command flags | Native optimization | Extensions policy |
+| --- | --- | --- |
+| none | normal rules | allowed |
+| `--native off` | disabled | allowed |
+| `--extensions off` | normal rules | denied |
+| both off | disabled | denied |
+
+An explicit `on` is equivalent to omission. Unknown/missing values fail;
+after `--` the token is a program argument. Example with a verified module
+whose ordinary main prints `3` and reads a resource containing `resource`:
+
+```sh
+goat run modules/journal/1.gbin --native off --extensions off
+# 3
+# resource
+```
+
+The host sets the policy before execution, all reachable modules use the VM's
+same value and cold child construction inherits the prohibition, including
+standalone, module-graph and file entries. Attaching a graph or admitting a
+child does not reset it. There is no Goat or internal enabling setter; the
+host may only restrict a new VM before execution. The policy is a value, not
+a reference into the parent. Extension archive verification, pure imports
+and resource access are unchanged; invalid unused foreign profiles still
+fail before initialization. The denied bundle receiver does not touch files,
+call its extraction callback or load code even if another allowed VM has
+already acquired a bundle.
+
+This step does not wire extension calls to the loader. Local `native(name)`
+binding is implemented in #1291, but `callable` still returns false for those
+values until the availability/receiver step and no extension code runs yet. This is not a sandbox for untrusted Goat or native code.
+
+Tests: `core.unit`, `core.extension_bundle`, `integration.module_cli.basic`
+and `integration.module_cli.extensions`; the latter uses a real SDK library
+with a constructor marker, unchanged archives across the policy table,
+a transitive import/resource and CRC-correct corrupt variants. Linux is
+tested locally; Windows execution is verified by the platform CI.
+
+## Module-bound extension function values (#1291)
+
+`native(name)` accepts exactly one String that names a local key in the
+verified metadata of the executing lexical module. For example, the journal
+entry file can publish or rename an extension:
+
+```goat
+external count = native("count");
+external readCount = count;
+println(count.instanceOf(Function)); // true
+println(callable(count)); // false at this stage
+try { count(); } catch(e) { println(e); }
+// Extension receiver not installed: count
+```
+
+The function owns its VM-local declaring identity, with a borrowed immutable
+binding to the exact verified container, group, key and declared export.
+Aliases, arguments, return values, reexports, `clone()`, and copied/flattened
+ordinary object properties keep that identity; two modules may declare the same
+key without sharing a binding. There is no path or symbol lookup. A literal
+key such as `"path/name.ext"` is allowed if explicitly declared; an undeclared
+path or raw export is rejected just like any missing or foreign key. No host
+capabilities are queried during binding. A declared key can be bound even with
+no matching variant, denied extension policy or missing receiver. Wrong
+arity/type raises `INVALID_ARGUMENT`; an unknown key (including standalone
+execution) raises the catchable diagnostic `Unknown local extension key`.
+The pending call diagnostic is distinct. Normal callable objects and Goat
+functions are unchanged, including operator dispatch; a user object's
+unavailable extension `"()"` is not callable.
+
+The managed extension function has its own kind and GC/refcount state, not a
+Goat bytecode body, specialization descriptor or lexical capture. The immutable
+metadata is held by the VM graph until all its objects are destroyed. No
+parent-independent proof can be set for this kind; a direct Process.create
+entry or nested cross-VM argument is rejected, while ordinary proven Goat
+functions retain their behavior. A last reference and cycle collection reclaim
+the object; neither initializes a native library. These rules do not establish
+cross-VM extension transfer or actual native invocation.
+
+`core.unit` verifies exact container/file/group/symbol, same-VM copied bindings,
+forged proof refusal, cold argument rejection and last-reference/cyclic GC.
+`integration.module_cli.extensions` imports two modules with the same key
+but different verified variants, reexports, calls pending bindings and checks
+a real SDK constructor marker stays absent with both policies. Linux is
+tested locally; actual Windows execution requires hosted CI. Metadata
+availability and injected test receiver follow in #1292; actual loader
+integration is #1276, not this step.
 
 ## Deferred extraction and bundle leases (#1141)
 
@@ -406,8 +498,8 @@ not an extension loader. Create an owner for one verified module/group and
 its actual host/ABI facts; the metadata selector must find exactly one profile.
 Creation only allocates the owner. A denied request does not touch files, even
 if a bundle already exists. Import, `callable` and `goat-inspect` are not callers
-of this extraction API; runtime call binding and `--extensions` remain later
-work. Its future caller must explicitly authorize extraction.
+of this extraction API. Runtime call binding remains later work; its caller
+must explicitly authorize extraction using the VM policy from #1137.
 
 An allowed first acquisition creates a fresh random owned directory in a
 trusted existing parent and captures its filesystem identity. The selected
