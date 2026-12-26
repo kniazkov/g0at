@@ -60,5 +60,6 @@ void wait_exit_flush(exit_flush_t *flush, exit_flush_result_t results[2]);
 void notify_exit_flush_clock_changed(exit_flush_t *flush);
 
 /** Relinquish the caller's ownership. Cancels unadmitted work and never joins.
+ * Returns whether a dispatched native lane may still own allocations.
  * No concurrent caller operations may use this batch after release. */
-void release_exit_flush(exit_flush_t *flush);
+bool release_exit_flush(exit_flush_t *flush);

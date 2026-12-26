@@ -1561,6 +1561,149 @@ bool test_interactive_process_origin() {
     return true;
 }
 
+typedef struct {
+    os_mutex_t *gate;
+    os_thread_function_t callback;
+    void *argument;
+} delayed_process_launch_t;
+
+/* Only this single controlled fixture installs the launcher. The worker never
+ * relies on timing: it waits for the controller to release the gate. */
+static delayed_process_launch_t delayed_process_launch;
+
+static void *delayed_process_executor(void *context) {
+    delayed_process_launch_t *launch = context;
+    if (lock_os_mutex(launch->gate) != OS_THREAD_OK
+        || unlock_os_mutex(launch->gate) != OS_THREAD_OK)
+        abort();
+    return launch->callback(launch->argument);
+}
+
+static os_thread_status_t launch_delayed_process(os_thread_function_t callback, void *argument) {
+    delayed_process_launch.callback = callback;
+    delayed_process_launch.argument = argument;
+    return start_detached_os_thread(delayed_process_executor, &delayed_process_launch);
+}
+
+static os_thread_status_t fail_process_launch(os_thread_function_t callback, void *argument) {
+    (void)callback;
+    (void)argument;
+    return OS_THREAD_ERROR;
+}
+
+static void wait_admitted_process(process_completion_t *record, void *context) {
+    process_waiter_t waiter = register_process_waiter(record);
+    *(process_outcome_t *)context = wait_process_completion(&waiter);
+}
+
+typedef struct {
+    object_t *handle;
+    thread_t *thread;
+    os_mutex_t *race;
+    const process_start_platform_t *platform;
+    bool started;
+} start_racer_t;
+
+static void *race_process_start(void *context) {
+    start_racer_t *racer = context;
+    if (lock_os_mutex(racer->race) != OS_THREAD_OK || unlock_os_mutex(racer->race) != OS_THREAD_OK)
+        abort();
+    process_execution_enter(racer->thread->process);
+    racer->started = start_created_process(racer->handle, racer->thread, racer->platform);
+    process_execution_leave(racer->thread->process);
+    return NULL;
+}
+
+bool test_public_process_start() {
+    bytecode_t *code =
+        compile_source(U"const quick=Process.create(func(){return 7;});"
+                       U"var delayed=Process.create(func(x){if(x[0]!=42)exit(9);},[42]);");
+    ASSERT(code);
+    process_t *parent = create_process();
+    ASSERT(parent);
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    process_execution_leave(parent);
+    ASSERT(!run(parent, code));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *quick = property(parent, scope, U"quick");
+    object_t *delayed = property(parent, scope, U"delayed");
+    ASSERT(quick && delayed);
+    cold_child_t *saved = created_process_child(quick);
+    process_completion_t *quick_record = created_process_completion(quick);
+    ASSERT(saved && quick_record && register_process_observer(quick_record, 91));
+    process_start_platform_t failing = {.launch = fail_process_launch};
+    parent->main_thread->initialization_depth = 1;
+    ASSERT(!start_created_process(quick, parent->main_thread, NULL));
+    parent->main_thread->initialization_depth = 0;
+    ASSERT(!start_created_process(quick, parent->main_thread, &failing));
+    ASSERT(created_process_child(quick) == saved
+           && get_process_completion_state(quick_record) == PROCESS_CREATED
+           && !read_process_completion(quick_record, NULL) && !take_process_observer(quick_record)
+           && !cold_child_process(saved)->host_registration);
+    process_outcome_t immediate = {0};
+    process_start_platform_t first = {.admitted = wait_admitted_process, .context = &immediate};
+    /* Completion can win before the start helper returns. It must already be
+       committed, and repeated start must not touch its freed executor. */
+    ASSERT(start_created_process(quick, parent->main_thread, &first));
+    ASSERT(!created_process_child(quick)
+           && get_process_completion_state(quick_record) == PROCESS_FINISHED
+           && immediate.kind == PROCESS_RETURNED && immediate.code == 0
+           && take_process_observer(quick_record) == 91 && !take_process_observer(quick_record)
+           && !start_created_process(quick, parent->main_thread, NULL));
+    process_completion_t *record = retain_process_completion(created_process_completion(delayed));
+    ASSERT(record && get_process_completion_state(record) == PROCESS_CREATED);
+    process_execution_leave(parent);
+
+    os_mutex_t *race = NULL;
+    ASSERT(create_os_mutex(&race) == OS_THREAD_OK && lock_os_mutex(race) == OS_THREAD_OK);
+    ASSERT(create_os_mutex(&delayed_process_launch.gate) == OS_THREAD_OK
+           && lock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_start_platform_t platform = {.launch = launch_delayed_process};
+    start_racer_t racers[] = {{delayed, parent->main_thread, race, &platform, false},
+                              {delayed, parent->main_thread, race, &platform, false}};
+    os_thread_t *workers[2] = {0};
+    ASSERT(create_os_thread(&workers[0], race_process_start, &racers[0], 0) == OS_THREAD_OK);
+    ASSERT(create_os_thread(&workers[1], race_process_start, &racers[1], 0) == OS_THREAD_OK);
+    ASSERT(unlock_os_mutex(race) == OS_THREAD_OK);
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(join_os_thread(workers[i], NULL) == OS_THREAD_OK);
+        ASSERT(destroy_os_thread(workers[i]) == OS_THREAD_OK);
+    }
+    ASSERT(destroy_os_mutex(race) == OS_THREAD_OK);
+    ASSERT(racers[0].started != racers[1].started
+           && get_process_completion_state(record) == PROCESS_RUNNING
+           && !read_process_completion(record, NULL));
+    process_execution_enter(parent);
+    ASSERT(!created_process_child(delayed)
+           && !start_created_process(delayed, parent->main_thread, NULL));
+    object_t *key = create_string_object(parent, STATIC_STRING(U"delayed"));
+    ASSERT(set_object_property(scope, key, get_null_object()) == MSTAT_OK);
+    DECREF(key);
+    collect_garbage(parent);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(code);
+    ASSERT(retire_process_registration(&initial, 0));
+    ASSERT(!read_process_registry_code(registry, NULL));
+    /* The handle, parent heap and original code wrapper have disappeared
+       before the delayed worker executes a single Goat instruction. */
+    ASSERT(unlock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_waiter_t waiter = register_process_waiter(record);
+    process_outcome_t result = wait_process_completion(&waiter);
+    ASSERT(result.kind == PROCESS_RETURNED && result.code == 0);
+    release_process_completion(record);
+    ASSERT(wait_process_registry(registry) == 0);
+    destroy_process_registry(registry);
+    ASSERT(destroy_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    delayed_process_launch = (delayed_process_launch_t){0};
+    return true;
+}
+
 bool test_public_process_retained_entry() {
     bytecode_t *origin = compile_source(U"const worker=func(x){return x;};");
     bytecode_t *caller = compile_source(

@@ -20,6 +20,7 @@
 #include "lib/threads/os_thread.h"
 #include "object_list.h"
 #include "vm/gc_policy.h"
+#include "vm/native_mode.h"
 
 #include <stdatomic.h>
 #include <stdint.h>
@@ -76,12 +77,14 @@ struct process_t {
     bool exit_requested;
     bool native_terminal_stop; /**< A native adapter unwound for an accepted exit or confirmed stop.
                                 */
+    native_execution_mode_t child_native_mode; /**< Owned value, inherited at child admission. */
     struct process_registration_t *host_registration; /**< Borrowed for the VM lifetime. */
     size_t foreign_activations; /**< Potentially uncancellable calls, counted under VM lock. */
     bool native_quarantined;    /**< Last host may exit; this VM has not completed. */
     bool native_poll_required;  /**< Reject artifacts without verified backedge checkpoints. */
     bool native_vm_exit;        /**< Fixed before execution; legacy hosts leave it disabled. */
     bool explicit_vm_exit;      /**< The winning request was a validated VM-local exit(). */
+    bool exit_flush_detached;   /**< A dispatched lane may outlive VM teardown. */
     bool exit_flush_dispatched;
     bool exit_flush_settling; /**< One runner owns settlement while the model lock is released. */
     exit_flush_t *exit_flush;

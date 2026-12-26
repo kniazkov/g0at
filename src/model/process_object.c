@@ -11,10 +11,14 @@
 #include "common_methods.h"
 #include "gc_refcount.h"
 #include "lib/memory/allocate.h"
+#include "lib/process/process_registry.h"
 #include "object_state.h"
+#include "resource_release.h"
 #include "thread.h"
 #include "vm/cold_child.h"
 #include "vm/vm.h"
+
+#include <stdlib.h>
 
 typedef struct {
     object_t base;
@@ -35,6 +39,155 @@ cold_child_t *created_process_child(object_t *object) {
 process_completion_t *created_process_completion(object_t *object) {
     return object && object->vtbl == &created_vtbl ? ((created_process_t *)object)->completion
                                                    : NULL;
+}
+
+/** Exclusively native executor state; no pointer into the parent's managed
+ * heap or stack. A successful launch transfers the cold VM to this record. */
+typedef struct {
+    cold_child_t *child;
+    process_completion_t *completion;
+    process_registration_t *registration; /**< Owned heap member, retired last. */
+    os_mutex_t *gate;
+    native_execution_mode_t mode;
+} process_executor_t;
+
+static void require_thread_ok(os_thread_status_t status) {
+    if (status != OS_THREAD_OK)
+        abort();
+}
+
+static void *execute_child(void *argument) {
+    process_executor_t *executor = argument;
+    /* The creator holds this gate until both native reservations are committed
+       and the parent handle has given up all ownership of the cold VM. */
+    require_thread_ok(lock_os_mutex(executor->gate));
+    require_thread_ok(unlock_os_mutex(executor->gate));
+    require_thread_ok(destroy_os_mutex(executor->gate));
+    process_t *child = cold_child_process(executor->child);
+    process_execution_enter(child);
+    if (!configure_process_host_registration(child, executor->registration)
+        || !configure_gc_policy(child, GC_POLICY_DEFAULT_MIN_BYTES, true)
+        || !configure_resource_cleanup(child, true, true))
+        abort();
+    child->child_native_mode = executor->mode;
+    process_execution_leave(child);
+
+    module_loading_options_t options = {.mode = executor->mode};
+    int status = run_cold_child(executor->child, &options, NULL, 0);
+    uint8_t code = status >= 0 && status <= 255 ? (uint8_t)status : 1;
+    process_outcome_t outcome = {.kind = child->explicit_vm_exit         ? PROCESS_EXPLICIT_EXIT
+                                         : process_stop_requested(child) ? PROCESS_STOPPED
+                                         : status ? PROCESS_UNCAUGHT_EXCEPTION
+                                                  : PROCESS_RETURNED,
+                                 .code = code};
+    process_finisher_t finisher = {0};
+    if (!claim_process_completion(executor->completion, outcome, &finisher))
+        abort();
+    /* A dispatched exit-flush lane may intentionally outlive its VM. Release
+       the remaining batch exactly as VM teardown would, recording the actual
+       deferred ownership for the host-wide allocation check. Idle lanes still
+       release synchronously. */
+    bool detached_cleanup = child->exit_flush_detached;
+    detached_cleanup |= release_exit_flush(child->exit_flush);
+    child->exit_flush = NULL;
+    destroy_cold_child(executor->child);
+    if (!publish_process_completion(&finisher))
+        abort();
+    release_process_completion(executor->completion);
+    process_registration_t *registration = executor->registration;
+    FREE(executor);
+    /* Nothing charged to the host allocation counter may be retained past
+       registry quiescence. The host does not join detached child threads. */
+    if (!retire_owned_process_registration(registration, code, detached_cleanup))
+        abort();
+    return NULL;
+}
+
+static bool validate_created_settings(created_process_t *created, process_t *parent) {
+    /* Stream configuration and onExit validation/freeze are deliberately
+       attached here in their own checklist steps, under this same model lock.
+       Do not attach parent-managed objects to the executor. */
+    return created->child && parent->host_registration && !parent->destroying
+           && !process_stop_requested(parent)
+           && cold_child_process(created->child)->current_process.arguments;
+}
+
+bool start_created_process(object_t *object,
+                           thread_t *thread,
+                           const process_start_platform_t *platform) {
+    if (!object || !thread || object->vtbl != &created_vtbl || object->process != thread->process
+        || thread->initialization_depth)
+        return false;
+    process_t *parent = thread->process;
+    if (!os_mutex_depth(parent->execution_mutex))
+        return false;
+    created_process_t *created = (created_process_t *)object;
+    uint64_t ticket = reserve_process_start(created->completion);
+    if (!ticket)
+        return false;
+    if (!validate_created_settings(created, parent)) {
+        if (!resolve_process_start(created->completion, ticket, false))
+            abort();
+        return false;
+    }
+
+    process_executor_t *executor = CALLOC(sizeof(*executor));
+    executor->child = created->child;
+    executor->completion = retain_process_completion(created->completion);
+    executor->registration = CALLOC(sizeof(*executor->registration));
+    executor->mode = parent->child_native_mode;
+    bool gate_ready = create_os_mutex(&executor->gate) == OS_THREAD_OK;
+    bool reserved = false;
+    if (gate_ready) {
+        require_thread_ok(lock_os_mutex(executor->gate));
+        reserved = reserve_process_registration(parent->host_registration, executor->registration);
+    }
+    if (reserved) {
+        os_thread_status_t result = platform && platform->launch
+                                        ? platform->launch(execute_child, executor)
+                                        : start_detached_os_thread(execute_child, executor);
+        if (result == OS_THREAD_OK) {
+            if (!commit_process_registration(executor->registration)
+                || !resolve_process_start(created->completion, ticket, true))
+                abort();
+            /* Future setters use this lock and deny a reserved/committed
+               launch. No setter may race into the child's VM after this point. */
+            created->child = NULL;
+            require_thread_ok(unlock_os_mutex(executor->gate));
+            /* The worker can already have completed, including freeing its
+               entire executor record. Never read executor after gate release. */
+            if (platform && platform->admitted)
+                platform->admitted(created->completion, platform->context);
+            return true;
+        }
+        if (!rollback_process_registration(executor->registration))
+            abort();
+    }
+    if (gate_ready) {
+        require_thread_ok(unlock_os_mutex(executor->gate));
+        require_thread_ok(destroy_os_mutex(executor->gate));
+    }
+    FREE(executor->registration);
+    release_process_completion(executor->completion);
+    FREE(executor);
+    if (!resolve_process_start(created->completion, ticket, false))
+        abort();
+    return false;
+}
+
+static operation_result_t
+start(object_t *receiver, object_t **args, uint16_t count, thread_t *thread) {
+    if (!receiver || receiver->vtbl != &created_vtbl || receiver->process != thread->process
+        || thread->initialization_depth)
+        return operation_exception(get_exception_invalid_operation());
+    if (get_process_completion_state(created_process_completion(receiver)) != PROCESS_CREATED)
+        return operation_exception(get_exception_invalid_operation());
+    if (count)
+        return operation_exception(get_exception_invalid_argument());
+    if (!start_created_process(receiver, thread, NULL))
+        return operation_exception(get_exception_invalid_operation());
+    INCREF(receiver);
+    return operation_success(receiver);
 }
 
 static operation_result_t detached_create(object_t **args, uint16_t count, thread_t *thread) {
@@ -118,6 +271,17 @@ static object_t *get_create_method(void) {
     return get_builtin_function_object(&storage, &method);
 }
 
+static object_t *get_start_method(void) {
+    static builtin_function_object_t storage;
+    static const builtin_function_t method = {.name = U"Process.start",
+                                              .effects = BUILTIN_EFFECT_BINDINGS,
+                                              .execute = detached_create,
+                                              .execute_method = start,
+                                              .interpret = interpret_current,
+                                              .get_object = get_start_method};
+    return get_builtin_function_object(&storage, &method);
+}
+
 static bool is_prototype(const object_t *obj) {
     return obj == &obj->process->process_proto.base;
 }
@@ -134,21 +298,22 @@ static object_array_t get_topology(const object_t *obj) {
     return (object_array_t){obj->process->process_topology, 2};
 }
 
-/** Only the prototype defines current/create; an opaque created handle has no
+/** Only the prototype defines current/create/start; an opaque created handle has no
  * own argument array in the parent heap. */
 static object_array_t get_keys(const object_t *obj) {
-    static object_static_string_t arguments_key, current_key, create_key;
-    static object_t *keys[3];
+    static object_static_string_t arguments_key, current_key, create_key, start_key;
+    static object_t *keys[4];
     static static_publication_t ready;
     if (claim_static_publication(&ready)) {
         keys[0] = get_static_string_object(&arguments_key, U"arguments");
         keys[1] = get_static_string_object(&current_key, U"current");
         keys[2] = get_static_string_object(&create_key, U"create");
+        keys[3] = get_static_string_object(&start_key, U"start");
         finish_static_publication(&ready);
     }
     if (obj->vtbl == &created_vtbl)
         return (object_array_t){0};
-    return (object_array_t){keys, is_prototype(obj) ? 3 : 1};
+    return (object_array_t){keys, is_prototype(obj) ? 4 : 1};
 }
 
 static object_t *get_property(const object_t *obj, const object_t *key) {
@@ -165,11 +330,13 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
             target->arguments = create_read_only_array_object(owner, (object_array_t){0});
         return target->arguments;
     }
-    if (keys.size == 3) {
+    if (keys.size == 4) {
         if (!compare_objects_using_vtbl(key, keys.items[1]))
             return get_current_method();
         if (!compare_objects_using_vtbl(key, keys.items[2]))
             return get_create_method();
+        if (!compare_objects_using_vtbl(key, keys.items[3]))
+            return get_start_method();
     }
     return NULL;
 }
@@ -219,10 +386,10 @@ static object_vtbl_t vtbl = {.type = TYPE_OTHER,
                              .get_real_value = stub_get_real_value,
                              .call = stub_call};
 
-/* A created handle is ordinary managed parent storage, but only owns native
- * state at this stage. A cold child cannot own live workers, foreign handles,
- * parent roots or configured stream/callback values. All three release paths
- * therefore reclaim its independent VM without running a program or callback. */
+/* A created handle owns native state, never a child heap edge. Before start
+ * its cold VM is reclaimed on every release path without running a program.
+ * After commit the executor owns the VM and the handle only retains its
+ * completion record. GC never waits for the independent executor. */
 static void release_created(object_t *object) {
     created_process_t *created = (created_process_t *)object;
     destroy_cold_child(created->child);

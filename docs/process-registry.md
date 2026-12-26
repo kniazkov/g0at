@@ -17,9 +17,11 @@ live through their final operation, and must not be copied.
 The integration fixture runs real independent VMs on OS threads and controls
 retirement with signals. It checks initial-before-child and child-before-initial,
 siblings, three generations, immediate finish and rejected OS launch. The
-current CLI hook applies to ordinary returns. Public `Process.create()` and
-dispatch of explicit `exit` through local VM termination are later steps; the
-existing explicit exit path is unchanged.
+public `Process.create().start()` (#1033) uses the same reservation before
+starting a detached native executor. Heap-owned registrations are released
+under the registry lock, before host quiescence. A dispatched bounded-exit
+cleanup may still own native resources; the registry records that exception
+to the host-wide allocation check. Ordinary retirement never sets it.
 
 # Внутренний реестр процессов Goat
 
@@ -40,6 +42,9 @@ VM своя нативная регистрация. Она не владеет 
 Интеграционный тест запускает независимые VM на тредах ОС и задаёт порядок
 сигналами. Проверяются оба порядка завершения исходной и дочерней VM, два
 независимых ребёнка, три поколения, мгновенное завершение и отказ ОС. В
-текущем CLI подключён штатный возврат. Публичный `Process.create()` и переход
-явного `exit` на локальное завершение VM появятся отдельно; действующий путь
-явного выхода не меняется.
+публичном `Process.create().start()` (#1033) используется тот же механизм
+резервирования до запуска отсоединённого треда ОС. Регистрация из native heap
+освобождается под lock реестра до наблюдения его опустошения. Отложенный
+после bounded exit flush может ещё владеть нативными ресурсами; реестр
+учитывает это исключение из общей проверки памяти. Штатное выбытие его не
+устанавливает.

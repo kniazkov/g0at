@@ -1,0 +1,4 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const localChild = Process.create(func(){ println("MUST NOT RUN"); });
+try { localChild.start(); throw "initializer started a child"; }
+catch(e) { if(e != Exceptions.INVALID_OPERATION) throw e; }

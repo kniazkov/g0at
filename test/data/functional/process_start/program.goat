@@ -1,0 +1,25 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const expected = Exceptions.INVALID_OPERATION;
+const invalid = Exceptions.INVALID_ARGUMENT;
+const check = func(action, error) {
+    try { action(); } catch(e) { if(e == error) return; throw e; }
+    throw "missing error";
+};
+const child = Process.create(func(x) { println(x); }, 42);
+const file = Process.create("process_start/worker.goat", 42);
+const detached = child.start;
+check(func(){ detached(); }, expected);
+check(func(){ Process.current().start(); }, expected);
+check(func(){ Process.start(); }, expected);
+const derived = Process -> {};
+check(func(){ derived.start(); }, expected);
+check(func(){ child.start(1); }, invalid);
+include "initialize.goat";
+if(child.start() != child) throw "not the same handle";
+check(func(){ child.start(); }, expected);
+if(file.start() != file) throw "not the same file handle";
+check(func(){ file.start(); }, expected);
+// A launched descendant may itself start a child after its parent has returned.
+Process.create(func(){ Process.create(func(){ println(42); }).start(); }).start();
+// A child's explicit exit code is local; it does not replace the CLI result.
+Process.create(func(){ exit(17); }).start();

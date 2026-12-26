@@ -8,6 +8,7 @@
 
 #include "lib/collections/vector.h"
 #include "lib/files/path.h"
+#include "vm/native_mode.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,13 +21,6 @@ typedef enum {
     OPTIMIZATION_NONE,
     OPTIMIZATION_ALL
 } optimization_level_t;
-
-/** @brief Optional whole-function native execution. */
-typedef enum {
-    NATIVE_OFF,
-    NATIVE_AUTO,
-    NATIVE_REQUIRED
-} native_execution_mode_t;
 
 /** @brief Storing parsed command-line options. */
 struct options_t {

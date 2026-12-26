@@ -838,7 +838,7 @@ defining immutable image or save a filename, prepare an independent cold VM,
 copy one positional graph, then publish a parent-owned managed handle. Its
 direct prototype is Process, it is distinct from Process.current(), and it
 owns its cold runtime and native CREATED completion record. It exposes no
-child-managed references or launch operations. In particular its inherited
+child-managed references; creation itself does not launch. In particular its inherited
 arguments array is the parent's empty Process prototype array, not the child's
 copied Process.current().arguments. No execution, registry reservation, or
 observer notification takes place at creation.
@@ -912,8 +912,8 @@ link as a pair for every core consumer, not just for CLI hosts.
 скопировать единый позиционный граф и лишь затем опубликовать управляемый
 дескриптор в родительской куче. Его непосредственный прототип — Process,
 он отличен от Process.current() и владеет холодной VM и нативной записью
-завершения в состоянии CREATED. Дочерних управляемых ссылок и операций
-запуска он не выдаёт. В частности, наследуемый массив arguments — пустой
+завершения в состоянии CREATED. Дочерних управляемых ссылок он не выдаёт,
+создание само по себе не запускает ребёнка. В частности, наследуемый массив arguments — пустой
 массив прототипа Process родителя, а не дочерний Process.current().arguments.
 Исполнение, резервирование в реестре и уведомления при создании не происходят.
 
@@ -969,3 +969,63 @@ println(f(5)); // 105
 задач. Публичный create использует общий проверенный загрузчик/компилятор,
 поэтому статические библиотеки core/validation явно связываются парой для
 всех потребителей core, не только CLI.
+
+## Asynchronous public child.start (#1033)
+
+A created handle in its owning VM accepts exactly one successful zero-argument
+`start()`. The returned value is the same handle. A detached method, the
+Process prototype/current object, a handle in another VM, a repeat after
+successful admission, and a call during a dynamic included/imported
+initializer raise INVALID_OPERATION. An extra argument on an otherwise valid
+cold receiver raises INVALID_ARGUMENT. No wait/stop/observer or stream setter
+is introduced by this step.
+
+One parent model lock linearizes reservation, validation and snapshot freeze,
+registration and OS thread creation. The native completion and registry
+reserve before launch; a separate executor is gated until both commit.
+Validation or OS launch failure rolls both reservations back without taking
+the cold VM or publishing completion, allowing retry. Future stream/onExit
+setters and checks share this locked boundary. Only an owned native execution
+mode is inherited, never parent callback or loader storage.
+
+After commit the executor owns the cold VM, immutable leases, independent
+runtime and a retained completion reference. It attaches its registration
+before either function or deferred-file execution and can finish before
+the caller returns. Dropping the handle, collecting the parent heap or
+destroying the original code image cannot cancel or block the admitted
+child. The host registry keeps the interpreter alive until descendants
+complete; only the initial VM determines the CLI exit status. Completion
+is published after teardown; the last heap-owned registration is freed
+under the registry lock before the host sees quiescence. The host-wide
+allocation check runs after quiescence, preserving the existing explicit
+exit exception only where an actual dispatched output-flush lane may
+still own native state. Ordinary completion does not skip this check.
+
+## Асинхронный публичный child.start (#1033)
+
+Созданный дескриптор в своей VM допускает ровно один успешный вызов
+`start()` без аргументов. Возвращается тот же дескриптор. Отвязанный метод,
+прототип Process, текущий процесс, чужой дескриптор, повторный запуск и
+вызов из динамического инициализатора include/import дают INVALID_OPERATION.
+Лишний аргумент при допустимом холодном получателе даёт INVALID_ARGUMENT.
+Методы ожидания, остановки, обработчики и настройки стримов не добавляются.
+
+Одна модельная блокировка родителя линеаризует резервирование, проверку и
+фиксацию настроек, регистрацию и создание треда ОС. Запись завершения и
+реестр резервируются до запуска; отдельный executor ждёт подтверждения
+обоих резервирований. Отказ проверки или ОС откатывает оба, не отбирая
+холодную VM и не публикуя завершение; повтор разрешён. Будущие настройки
+стримов и onExit используют ту же границу. Наследуется собственное значение
+режима native, а не ссылки на callback или загрузчик родителя.
+
+После подтверждения executor владеет холодной VM, неизменяемыми образами,
+независимым runtime и ссылкой на запись завершения. Регистрация подключается
+до исполнения функции либо отложенного файла. Ребёнок может завершиться
+ещё до возврата start. Освобождение дескриптора, сборка родительской кучи и
+уничтожение исходного wrapper не останавливают ребёнка и не ждут его.
+Реестр удерживает интерпретатор до завершения потомков; код CLI определяется
+только исходной VM. Завершение публикуется после освобождения VM; последняя
+нативная регистрация освобождается под lock реестра до наблюдения
+опустошения. Проверка общего счётчика памяти выполняется после этого.
+Сохраняется исключение для явного exit с действительно отложенным
+нативным flush; обычный выход не пропускает проверку.

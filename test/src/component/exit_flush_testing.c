@@ -164,7 +164,7 @@ static void one_blocked(void) {
     rendezvous(&fast, &fast.disposed);
     set_time(accepted + 1000, flush);
     expect(flush, EXIT_FLUSH_TIMEOUT, EXIT_FLUSH_OK);
-    release_exit_flush(flush);
+    assert(release_exit_flush(flush));
     unblock(&blocked);
     join_lanes();
     teardown(&blocked, 1, 1, 1);
@@ -230,7 +230,7 @@ static void expired_before_dispatch(void) {
     join_lanes();
     teardown(&a, 0, 0, 0);
 
-    release_exit_flush(prepare());
+    assert(!release_exit_flush(prepare()));
     join_lanes();
 }
 

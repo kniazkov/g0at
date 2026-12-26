@@ -252,7 +252,7 @@ static int execute_snapshot(const options_t *options,
         FREE_STRING(text);
     }
     process_t *process = module_snapshot_process(snapshot);
-    if (!configure_cli_execution(process, options->script_args, registration)) {
+    if (!configure_cli_execution(process, options->script_args, registration, loading.mode)) {
         FPRINTF(stderr, "Could not initialize program execution.\n");
         return 1;
     }
