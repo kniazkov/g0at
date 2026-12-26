@@ -308,3 +308,60 @@ permit VM replay. Rejection performs no body work or allocation and does not
 publish a result. Unsupported ordinary Goat composites remain inadmissible.
 Integration with their eventual lowering and a general host pre-invoke
 mechanism are not claimed by this proof.
+
+## Общая очистка удержанных циклов (#1283)
+
+Испытание использует сгенерированные функции размещения и проверки байтовой
+границы для конкретной пары, а не обычное lowering объекта Goat. Три пары
+создаются во вложенных C-вызовах в одном внешнем контексте. Обе вершины
+каждого цикла удерживают один общий блок, который в свою очередь владеет
+отдельным exclusive-потомком. Исходные ссылки на пары отпускаются; сильные
+ссылки между вершинами остаются. Никто не запускает деструкторы циклов,
+не освобождает отдельные размещения и не вызывает вложенный `deallocate_all`.
+
+Реальные вызовы VM проходят через legacy-дескриптор и через module
+специализацию с доверенным тестовым разрешителем. В обоих случаях работают
+штатные сервисы контекстной памяти и общий выход хоста. Внутреннее,
+ограниченное текущим OS-потоком наблюдение теста записывает именно
+выданные хостом адреса, их размеры и фактические освобождения во время одного
+прохода общей очистки; callback не изменяет память и не входит в VM. Оно не
+является частью публичного ABI и отсутствует в обычном исполнении без
+установленного тестового scope.
+
+Нормальное завершение и перехваченное или неперехваченное исключение
+DIVISION_BY_ZERO освобождают все 12 исходных блоков ровно один раз.
+VM видит тот же результат обработчика или то же неперехваченное исключение,
+что и без нативного кода. Переполнение доказанной явной границы
+приводит к терминальному BAD_REQUEST до размещений; повтор VM запрещён.
+В module ABI отдельно проверяется отказ существующего host entry guard:
+нет входа в адаптер и разрешения символа, исполнение остаётся в VM.
+Обычный неподдерживаемый составной код не получает native entry.
+Новый сборщик циклов, изменение политики деструкторов и общий lowering
+составных значений не вводятся.
+
+## Outer cleanup of retained cycles (#1283)
+
+The fixture uses compiler-generated placement and byte-guard functions for an
+explicit pair layout, not ordinary Goat object lowering. Three pairs are
+created by nested C calls in a single outer context. Both vertices of each
+cycle retain the same shared child, which in turn owns a separate exclusive
+grandchild. The initial pair owners are dropped while the strong cycle edges
+remain. No cycle destructor is invoked, no individual placement is freed and
+no nested `deallocate_all` is called.
+
+Real VM calls use a legacy descriptor and a module specialization with a
+trusted fixture resolver. Both run production context memory services and
+outer-host completion. An internal scoped test observation, confined to the
+installing OS thread, records the actual original addresses returned by the
+host, requested sizes and exact frees during one bulk sweep. Its callback
+does not mutate memory or reenter the VM. It is not part of the public ABI
+and no observer is present in ordinary execution.
+
+Normal completion and both caught and uncaught DIVISION_BY_ZERO each free
+all 12 original blocks exactly once. The language exception produces the
+same handler result or uncaught exception as the VM oracle. An overflow in the explicit byte guard produces terminal
+BAD_REQUEST before any allocation; there is no VM replay. Module dispatch
+also tests the existing host entry guard rejecting before resolver or adapter
+entry, leaving execution in the VM. Ordinary unsupported composite C
+lowering still supplies no native entry. No cycle collector, new destructor
+policy or general composite native representation is introduced.

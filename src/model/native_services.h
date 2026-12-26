@@ -22,3 +22,35 @@ typedef struct native_memory_t {
 
 /** @brief Binds empty state to interpreter callbacks, without allocating memory. */
 goat_native_context_v2_t init_native_context(native_memory_t *memory);
+
+/** @brief Internal scoped test observation of actual host context memory services.
+ * Not part of either native ABI. A scope runs only on its installing OS thread;
+ * ordinary execution has no observer. Callbacks must not allocate, reenter the
+ * VM, modify context state, or retain pointers after the scope ends.
+ */
+typedef enum {
+    NATIVE_MEMORY_ALLOCATE,
+    NATIVE_MEMORY_FREE,
+    NATIVE_MEMORY_BULK_BEGIN,
+    NATIVE_MEMORY_BULK_END,
+} native_memory_event_t;
+
+typedef struct {
+    void *state;
+    void (*observe)(void *state,
+                    bool module,
+                    native_memory_event_t event,
+                    const void *context,
+                    const void *pointer,
+                    size_t size);
+} native_memory_audit_t;
+
+/** @brief Install a borrowed test scope; returns the previous scope for restoration. */
+const native_memory_audit_t *set_native_memory_test_audit(const native_memory_audit_t *audit);
+
+/** @brief Record an observation of the real host callback, never a simulated free. */
+void observe_native_memory(bool module,
+                           native_memory_event_t event,
+                           const void *context,
+                           const void *pointer,
+                           size_t size);
