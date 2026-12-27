@@ -365,3 +365,57 @@ also tests the existing host entry guard rejecting before resolver or adapter
 entry, leaving execution in the VM. Ordinary unsupported composite C
 lowering still supplies no native entry. No cycle collector, new destructor
 policy or general composite native representation is introduced.
+
+## Передача владения строкой / String ownership transfer (#1293)
+
+Внутренний `native_string_t` допускает заимствование без изменения счётчика:
+вызывающая сторона сохраняет данные живыми до завершения вызова, в том числе
+при вычислении последующих аргументов. Копирование самого дескриптора не
+создаёт владение. При сохранении или возврате за пределы заимствования
+`goat_native_string_acquire` приобретает одну ссылку на существующий
+`owner` (в том числе для среза). Если владельца нет, непустой вид копируется
+в новый совместно управляемый блок с завершающим нулём; встроенные нулевые
+единицы сохраняются. Только явное доказательство статического срока жизни
+(`static_storage`) позволяет вернуть непустую строку без владельца и без
+копирования. Пустая строка без владельца не требует выделения.
+
+`goat_native_string_move` передаёт имеющееся владение из исходного
+дескриптора в отдельную ячейку результата и обнуляет источник; счётчик
+не меняется. Передавать заимствованный дескриптор как собственный нельзя.
+`goat_native_string_drop` освобождает ровно свою ссылку на исходный блок,
+а не адрес среза, и обнуляет дескриптор только при успехе. Варианты
+`goat_native_nullable_string_*` не читают неактивное поле и сохраняют
+различие null и присутствующей пустой строки. Выходная ячейка должна быть
+отдельной и не содержать живого владения; при ошибке результат не
+публикуется, исходное владение сохраняется. Ссылка остаётся внутри
+исходного контекста и треда.
+
+Это операции статической библиотеки, а не новые сервисы хоста или новые
+ABI-поля. Сгенерированный деструктор явного C-layout проверен в цепочке
+вложенных вызовов, но обычное понижение строк Goat пока использует прежние
+view и очистку внешнего контекста; миграция генератора и локальные
+освобождения выделены в #1294 и #1295.
+
+A borrowed `native_string_t` at call entry does not increase the reference
+count. The caller keeps the backing data alive during the call, including
+when evaluating later arguments. Descriptor assignment alone is not ownership.
+`goat_native_string_acquire` obtains one reference to an existing owner,
+including an interior slice, before the borrowed lifetime ends. A nonempty
+ownerless view is copied to a new shared block with a terminal zero unless
+the caller explicitly proves static storage (`static_storage`); embedded
+zero code units are preserved. Ownerless empty strings require no allocation.
+
+`goat_native_string_move` transfers an existing owned reference into a
+distinct output cell and clears the source without incrementing or decreasing
+the count. A borrowed alias must not masquerade as an owning source.
+`goat_native_string_drop` releases one reference to the original block,
+never its interior data pointer, and clears the descriptor only on success.
+The nullable counterparts never read an inactive payload and preserve null
+versus a present empty string. Output cells must be distinct and unowned;
+errors leave them and the original ownership unchanged. References stay in
+the original context and thread.
+
+These are additive static-library operations, not host ABI services or new
+wire fields. Compiler-emitted explicit C-layout cleanup is exercised in
+nested calls; ordinary Goat string lowering still uses its existing views
+and outer-context cleanup pending #1294 and #1295.

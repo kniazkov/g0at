@@ -214,6 +214,20 @@ int main(void) {
     assert(goat_native_shared_release(&ctx, parent2) == GOAT_NATIVE_OK);
     assert(audit.destroyed == 2 && audit.deallocated == 5 && !audit.memory.first);
 
+    /* Link the new ownership operations via both the exported SDK archive and
+       its independently compiled implementation. */
+    gchar_t borrowed_data[] = {U'a', 0, U'z'};
+    native_string_t borrowed = {borrowed_data, 3, NULL}, acquired = {0}, moved = {0};
+    assert(goat_native_string_acquire(&ctx, &borrowed, false, &acquired) == GOAT_NATIVE_OK);
+    assert(acquired.owner && acquired.data != borrowed_data);
+    assert(goat_native_string_move(&acquired, false, &moved) == GOAT_NATIVE_OK);
+    assert(!acquired.owner && moved.owner->references == 1 && moved.data[1] == 0);
+    assert(goat_native_string_drop(&ctx, &moved) == GOAT_NATIVE_OK);
+    native_nullable_string_t absent = {0}, copy = {0};
+    assert(goat_native_nullable_string_acquire(&ctx, &absent, false, &copy) == GOAT_NATIVE_OK);
+    assert(goat_native_nullable_string_move(&copy, false, &absent) == GOAT_NATIVE_OK);
+    assert(goat_native_nullable_string_drop(&ctx, &absent) == GOAT_NATIVE_OK);
+
     /* Outer cleanup still owns outstanding context blocks. No generated
        destructor policy or cycle collector is introduced by this library. */
     make(&ctx, 12, NULL);

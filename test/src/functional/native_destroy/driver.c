@@ -23,10 +23,13 @@ typedef struct {
     size_t released_ids[16];
     size_t allocated, released;
     size_t adapter_entries, body_entries;
+    bool refuse_allocation;
 } audit_t;
 
 static void *GOAT_NATIVE_CALL allocate(void *opaque, size_t size) {
     audit_t *audit = opaque;
+    if (audit->refuse_allocation)
+        return NULL;
     assert(audit->allocated < sizeof(audit->live) / sizeof(*audit->live));
     void *pointer = goat_native_allocate(&audit->real, size);
     audit->sizes[audit->allocated] = size;
@@ -285,6 +288,206 @@ static void test_byte_budget(void) {
            expected);
 }
 
+/** @brief Borrow at entry, acquire the slice before the containing scope exits. */
+static uint32_t first(const goat_native_context_v2_t *context,
+                      const native_string_t *borrowed,
+                      native_string_t *out) {
+    native_shared_t *scope_owner = NULL;
+    g_record *scope = NULL;
+    assert(borrowed->owner->references == 1);
+    assert(g_shared_allocate(context, &scope_owner, &scope) == GOAT_NATIVE_OK);
+    native_string_t slice = {borrowed->data + 1, 3, borrowed->owner};
+    assert(goat_native_string_acquire(context, &slice, false, &scope->g_view) == GOAT_NATIVE_OK);
+    assert(borrowed->owner->references == 2);
+    assert(goat_native_string_move(&scope->g_view, false, out) == GOAT_NATIVE_OK);
+    assert(!scope->g_view.owner);
+    /* This destructor comes from the compiler, not a handwritten cleanup. */
+    assert(g_shared_release(context, scope_owner) == GOAT_NATIVE_OK);
+    return GOAT_NATIVE_OK;
+}
+
+static uint32_t
+calculate(const goat_native_context_v2_t *context, bool fail, native_string_t *out) {
+    gchar_t stack[] = {U'H', U'e', 0, U'l', U'o'};
+    native_string_t borrowed = {stack, 5, NULL}, local = {0}, result = {0};
+    assert(goat_native_string_acquire(context, &borrowed, false, &local) == GOAT_NATIVE_OK);
+    assert(local.data != stack && local.owner->references == 1);
+    assert(first(context, &local, &result) == GOAT_NATIVE_OK);
+    assert(result.owner == local.owner && result.owner->references == 2);
+    assert(goat_native_string_drop(context, &local) == GOAT_NATIVE_OK);
+    assert(result.owner->references == 1 && result.data[0] == U'e' && result.data[1] == 0
+           && result.data[2] == U'l');
+    if (fail) {
+        assert(goat_native_string_drop(context, &result) == GOAT_NATIVE_OK);
+        return GOAT_NATIVE_DIVISION_BY_ZERO;
+    }
+    return goat_native_string_move(&result, false, out);
+}
+
+static uint32_t string_body(const goat_native_context_v2_t *context, bool fail) {
+    native_string_t output; /* Never read on the exceptional path. */
+    uint32_t status = calculate(context, fail, &output);
+    if (status != GOAT_NATIVE_OK)
+        return status;
+    assert(output.length == 3 && output.owner->references == 1 && output.data[0] == U'e'
+           && output.data[1] == 0 && output.data[2] == U'l');
+    return goat_native_string_drop(context, &output);
+}
+
+static uint32_t GOAT_NATIVE_CALL string_legacy(const goat_native_context_v2_t *context,
+                                               uint32_t version,
+                                               uint32_t count,
+                                               const goat_native_value_v2_t *args,
+                                               goat_native_value_v2_t *result) {
+    if (version != GOAT_NATIVE_ABI_VERSION || count != 1 || !args || !result
+        || args[0].type != GOAT_NATIVE_I64)
+        return GOAT_NATIVE_BAD_REQUEST;
+    uint32_t status = string_body(context, args[0].value.integer != 0);
+    if (status == GOAT_NATIVE_OK)
+        *result = (goat_native_value_v2_t){.type = GOAT_NATIVE_I64, .value.integer = 3};
+    return status;
+}
+
+static uint32_t GOAT_MODULE_CALL string_module(const goat_module_context_v1 *context,
+                                               uint32_t version,
+                                               uint32_t count,
+                                               const goat_module_value_v1 *args,
+                                               goat_module_value_v1 *result) {
+    if (version != GOAT_MODULE_ABI_VERSION || !goat_module_has_required_services(context->services)
+        || count != 1 || !args || !result || args[0].tag != GOAT_MODULE_INTEGER)
+        return GOAT_MODULE_BAD_REQUEST;
+    goat_native_context_v2_t lowered = {&bridge_services, (void *)context};
+    uint32_t status = string_body(&lowered, args[0].payload != 0);
+    if (status == GOAT_NATIVE_OK) {
+        *result = (goat_module_value_v1){GOAT_MODULE_INTEGER, 0, 3};
+        return GOAT_MODULE_SUCCESS;
+    }
+    return status == GOAT_NATIVE_DIVISION_BY_ZERO ? GOAT_MODULE_DIVISION_BY_ZERO
+                                                  : GOAT_MODULE_BAD_REQUEST;
+}
+
+static void test_string_boundary(void) {
+    audit_t legacy = {0}, module = {0};
+    legacy.real = init_native_context(&legacy.memory);
+    module.real = init_native_context(&module.memory);
+    goat_native_services_v2_t services = *legacy.real.services;
+    services.allocate = allocate;
+    services.deallocate = deallocate;
+    services.deallocate_all = deallocate_all;
+    goat_native_context_v2_t context = {&services, &legacy};
+    goat_module_context_v1 module_context = {&module_services, &module};
+    const uint32_t types[] = {GOAT_NATIVE_I64};
+    const goat_native_entry_v2_t entry = {.specialization_id = 1,
+                                          .function_id = 1,
+                                          .parameter_count = 1,
+                                          .return_type = GOAT_NATIVE_I64,
+                                          .parameter_types = types,
+                                          .invoke = string_legacy};
+    goat_module_adapter_v2 adapter = string_module;
+    for (size_t fail = 0; fail < 2; ++fail) {
+        goat_native_value_v2_t args = {.type = GOAT_NATIVE_I64, .value.integer = (int64_t)fail};
+        goat_native_value_v2_t result = {.type = GOAT_NATIVE_I64, .value.integer = -1};
+        assert(entry.invoke(&context, GOAT_NATIVE_ABI_VERSION, 1, &args, &result)
+               == (fail ? GOAT_NATIVE_DIVISION_BY_ZERO : GOAT_NATIVE_OK));
+        assert(result.value.integer == (fail ? -1 : 3));
+        goat_module_value_v1 ma = {GOAT_MODULE_INTEGER, 0, fail};
+        goat_module_value_v1 mr = {GOAT_MODULE_INTEGER, 0, UINT64_MAX};
+        assert(adapter(&module_context, GOAT_MODULE_ABI_VERSION, 1, &ma, &mr)
+               == (fail ? GOAT_MODULE_DIVISION_BY_ZERO : GOAT_MODULE_SUCCESS));
+        assert(mr.payload == (fail ? UINT64_MAX : 3));
+    }
+    assert(legacy.allocated == 4 && legacy.released == 4 && !legacy.memory.first);
+    assert(module.allocated == 4 && module.released == 4 && !module.memory.first);
+    for (size_t i = 0; i < 4; ++i) {
+        assert(!legacy.live[i] && !module.live[i]);
+        assert(legacy.released_ids[i] == (i ^ 1) && module.released_ids[i] == (i ^ 1));
+    }
+
+    static const gchar_t literal[] = {U'x', 0, U'y'};
+    native_string_t view = {literal, 3, NULL}, marker = {literal, 1, NULL}, result = marker;
+    assert(goat_native_string_move(&view, false, &result) == GOAT_NATIVE_BAD_REQUEST);
+    assert(result.length == 1 && view.length == 3);
+    assert(goat_native_string_acquire(NULL, &view, true, &result) == GOAT_NATIVE_OK);
+    assert(result.data == literal && !result.owner);
+    assert(goat_native_string_drop(NULL, &result) == GOAT_NATIVE_OK && !result.data);
+    assert(goat_native_string_move(&view, true, &result) == GOAT_NATIVE_OK);
+    assert(!view.data && result.data == literal);
+    assert(goat_native_string_drop(NULL, &result) == GOAT_NATIVE_OK);
+    view = (native_string_t){literal, 3, NULL};
+    result = marker;
+    legacy.refuse_allocation = true;
+    assert(goat_native_string_acquire(&context, &view, false, &result)
+           == GOAT_NATIVE_RESOURCE_LIMIT);
+    legacy.refuse_allocation = false;
+    assert(result.length == 1 && view.length == 3 && legacy.allocated == 4);
+    assert(goat_native_string_acquire(NULL, &view, false, &result) == GOAT_NATIVE_ABI_MISMATCH);
+    native_string_t excessive = {literal, SIZE_MAX, NULL};
+    assert(goat_native_string_acquire(&context, &excessive, false, &result)
+           == GOAT_NATIVE_BAD_REQUEST);
+    assert(result.length == 1);
+    assert(goat_native_string_acquire(&context, &view, false, &view) == GOAT_NATIVE_BAD_REQUEST);
+    assert(goat_native_string_acquire(&context, &view, false, &result) == GOAT_NATIVE_OK);
+    assert(result.data != literal && result.data[2] == U'y' && result.data[3] == 0);
+    native_string_t unchanged = marker;
+    result.owner->references = SIZE_MAX;
+    assert(goat_native_string_acquire(&context, &result, false, &unchanged)
+           == GOAT_NATIVE_RESOURCE_LIMIT);
+    assert(unchanged.length == 1 && result.owner->references == SIZE_MAX);
+    native_nullable_string_t borrowed_optional = {.has_value = true, .value = result};
+    native_nullable_string_t sentinel = {.has_value = true, .value = marker};
+    assert(goat_native_nullable_string_acquire(&context, &borrowed_optional, false, &sentinel)
+           == GOAT_NATIVE_RESOURCE_LIMIT);
+    assert(sentinel.has_value && sentinel.value.data == marker.data && sentinel.value.length == 1);
+    result.owner->references = 0;
+    assert(goat_native_string_move(&result, false, &unchanged) == GOAT_NATIVE_BAD_REQUEST);
+    assert(unchanged.length == 1 && result.owner->references == 0);
+    result.owner->references = 1;
+    assert(goat_native_string_drop(NULL, &result) == GOAT_NATIVE_ABI_MISMATCH);
+    assert(result.owner->references == 1);
+    assert(goat_native_string_drop(&context, &result) == GOAT_NATIVE_OK);
+    assert(goat_native_string_drop(&context, &result) == GOAT_NATIVE_OK);
+
+    native_nullable_string_t absent = {.has_value = false};
+    absent.value.owner = (native_shared_t *)(uintptr_t)1; /* Inactive payload must not be read. */
+    native_nullable_string_t maybe;
+    assert(goat_native_nullable_string_acquire(NULL, &absent, false, &maybe) == GOAT_NATIVE_OK);
+    assert(!maybe.has_value);
+    assert(goat_native_nullable_string_move(&absent, false, &maybe) == GOAT_NATIVE_OK);
+    assert(!absent.has_value && !maybe.has_value);
+    absent.value.owner = (native_shared_t *)(uintptr_t)1;
+    assert(goat_native_nullable_string_drop(NULL, &absent) == GOAT_NATIVE_OK);
+    native_nullable_string_t present = {.has_value = true, .value = {literal, 3, NULL}};
+    assert(goat_native_nullable_string_acquire(&context, &present, false, &maybe)
+           == GOAT_NATIVE_OK);
+    assert(maybe.has_value && maybe.value.owner->references == 1);
+    native_nullable_string_t moved;
+    assert(goat_native_nullable_string_move(&maybe, false, &moved) == GOAT_NATIVE_OK);
+    assert(!maybe.has_value && moved.has_value && moved.value.owner->references == 1);
+    assert(goat_native_nullable_string_drop(&context, &moved) == GOAT_NATIVE_OK);
+    assert(!moved.has_value);
+    native_nullable_string_t empty = {.has_value = true};
+    assert(goat_native_nullable_string_acquire(NULL, &empty, false, &maybe) == GOAT_NATIVE_OK);
+    assert(maybe.has_value && !maybe.value.owner && !maybe.value.length);
+    assert(goat_native_nullable_string_drop(NULL, &maybe) == GOAT_NATIVE_OK);
+    /* Returning an unchanged borrowed argument still acquires its own owner.
+       A later caller replacement of the original variable cannot free the saved value. */
+    gchar_t mutable_data[] = {U'a', U'b'};
+    native_string_t external = {mutable_data, 2, NULL}, local = {0}, returned = {0};
+    assert(goat_native_string_acquire(&context, &external, false, &local) == GOAT_NATIVE_OK);
+    mutable_data[0] = U'z';
+    assert(local.data[0] == U'a');
+    native_string_t borrowed_argument = local; /* No reference acquired at entry. */
+    assert(local.owner->references == 1);
+    assert(goat_native_string_acquire(&context, &borrowed_argument, false, &returned)
+           == GOAT_NATIVE_OK);
+    assert(local.owner->references == 2 && returned.data == local.data);
+    assert(goat_native_string_drop(&context, &local) == GOAT_NATIVE_OK);
+    assert(returned.owner->references == 1 && returned.data[0] == U'a');
+    assert(goat_native_string_drop(&context, &returned) == GOAT_NATIVE_OK);
+    assert(legacy.allocated == 7 && legacy.released == 7 && !legacy.memory.first);
+    puts("String ownership: both ABI nested normal/exception, exact original allocations released");
+}
+
 int main(void) {
     size_t baseline = get_allocated_memory_size();
     audit_t audit = {0};
@@ -398,6 +601,7 @@ int main(void) {
     assert(g_leaf_exclusive_release(NULL, NULL) == GOAT_NATIVE_OK);
     assert(g_shared_release(NULL, NULL) == GOAT_NATIVE_OK);
     test_byte_budget();
+    test_string_boundary();
     assert(get_allocated_memory_size() == baseline);
     return 0;
 }
