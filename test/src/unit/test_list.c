@@ -70,6 +70,7 @@
 #include "test_parser.h"
 #include "test_power.h"
 #include "test_process_arguments.h"
+#include "test_process_control.h"
 #include "test_reachability.h"
 #include "test_replacement.h"
 #include "test_scanner.h"
@@ -195,6 +196,8 @@ static test_description_t test_list[] = {
     {"public process creation", test_public_process_creation},
     {"public process start", test_public_process_start},
     {"public process wait", test_public_process_wait},
+    {"native process control", test_process_control},
+    {"native process control admission", test_process_control_admission},
     {"public process retained entry", test_public_process_retained_entry},
     {"interactive process exact origin", test_interactive_process_origin},
     {"copied Goat object graph", test_copied_goat_objects},

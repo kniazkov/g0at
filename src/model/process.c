@@ -15,6 +15,7 @@
 #include "lib/resources/io_queue.h"
 #include "module_files.h"
 #include "object_list.h"
+#include "process_control.h"
 #include "standard_stream.h"
 #include "thread.h"
 #include "vm/gc.h"
@@ -132,7 +133,7 @@ size_t trim_process_object_pools(process_t *process) {
 void destroy_process(process_t *process) {
     /* All execution, including worker joins, must finish before teardown. */
     if (process->execution || process->gc_session || process->finished_workers
-        || process->stop_waits || process->foreign_activations
+        || process->stop_waits || process->foreign_activations || process->terminal_control
         || os_mutex_depth(process->execution_mutex)
         || os_mutex_depth(process->initialization_mutex))
         abort();
@@ -550,12 +551,13 @@ void settle_process_exit_output(process_t *process) {
     broadcast_os_condition(process->threads_changed);
 }
 
-static bool claim_process_stop(process_t *process, uint8_t code) {
+bool claim_process_stop_status(process_t *process, uint8_t code) {
     unsigned pending = 0;
     return atomic_compare_exchange_strong(&process->stop_status, &pending, (unsigned)code + 1);
 }
 
-static void notify_process_stop(process_t *process) {
+void notify_process_stop(process_t *process) {
+    assert(os_mutex_depth(process->execution_mutex));
     for (process_stop_wait_t *wait = process->stop_waits; wait; wait = wait->next)
         wait->cancel(wait->data);
     refresh_process_native_quarantine(process);
@@ -566,7 +568,11 @@ static void notify_process_stop(process_t *process) {
 void commit_native_vm_exit(process_t *process, uint8_t code) {
     assert(process->native_vm_exit && os_mutex_depth(process->execution_mutex));
     uint64_t selected = process->exit_clock();
-    if (claim_process_stop(process, code)) {
+    bool won =
+        process->terminal_control
+            ? claim_controlled_vm_stop(process->terminal_control, PROCESS_EXPLICIT_EXIT, code)
+            : claim_process_stop_status(process, code);
+    if (won) {
         process->native_terminal_stop = true;
         process->explicit_vm_exit = true;
         dispatch_process_exit_output(process, selected);
@@ -577,7 +583,10 @@ void commit_native_vm_exit(process_t *process, uint8_t code) {
 bool request_process_stop(process_t *process, uint8_t code) {
     /* The bytecode loop can hold the execution lock indefinitely. Publish before
        acquiring that lock; then notify under it so join cannot miss the wakeup. */
-    if (!claim_process_stop(process, code))
+    bool won = process->terminal_control
+                   ? claim_controlled_vm_stop(process->terminal_control, PROCESS_STOPPED, code)
+                   : claim_process_stop_status(process, code);
+    if (!won)
         return false;
     process_execution_enter(process);
     notify_process_stop(process);

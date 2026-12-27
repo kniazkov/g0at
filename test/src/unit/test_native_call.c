@@ -17,6 +17,7 @@
 #include "vm/cold_child.h"
 #undef GOAT_NATIVE_OK
 #include "lib/memory/allocate.h"
+#include "lib/process/process_registry.h"
 #include "model/context.h"
 #include "model/file_stream.h"
 #include "model/function_code.h"
@@ -24,6 +25,7 @@
 #include "model/native_library.h"
 #include "model/object.h"
 #include "model/process.h"
+#include "model/process_control.h"
 #include "model/thread.h"
 #include "test_macro.h"
 #include "test_native_call.h"
@@ -990,14 +992,21 @@ static bool closed_output(void) {
 
 typedef struct {
     process_t *process;
+    process_control_t *control;
     unsigned writes, flushes;
     bool fail;
 } late_native_output_t;
 
 static int late_native_write(void *opaque, const uint8_t *data, size_t size, size_t *used) {
     late_native_output_t *output = opaque;
-    if (!data || !size || output->writes++ || !request_process_stop(output->process, 9))
+    if (!data || !size || output->writes++)
         abort();
+    if (output->control) {
+        if (request_controlled_process_stop(output->control, 9) != PROCESS_CONTROL_ACCEPTED)
+            abort();
+    } else if (!request_process_stop(output->process, 9)) {
+        abort();
+    }
     /* This real shared-library service was already admitted. Its late success
        or failure is allowed, but it cannot change the selected VM outcome. */
     *used = output->fail ? 0 : size;
@@ -1013,24 +1022,61 @@ static int late_native_flush(void *opaque) {
 static bool discard_legacy_late_return(void) {
     static const byte_stream_backend_t backend = {.write_text = late_native_write,
                                                   .flush = late_native_flush};
-    for (unsigned fail = 0; fail <= 1; fail++) {
-        bytecode_t *code =
-            compile(U"const f=func(n){println(n);return n;}; var result=f(1); var late=99;");
-        ASSERT(code && bind_function(code, 0, 9));
-        process_t *proc = create_process();
-        late_native_output_t output = {.process = proc, .fail = fail != 0};
-        resource_control_t *control = create_resource_control(&output, probe_close, probe_dispose);
-        ASSERT(control);
-        proc->standard_streams[STANDARD_OUTPUT] =
-            create_native_byte_stream(proc, control, &backend, STREAM_WRITABLE, NULL);
-        ASSERT(run(proc, code) == 9 && process_stop_code(proc) == 9);
-        ASSERT(proc->main_thread->native_attempts == 1 && !proc->main_thread->native_retries);
-        ASSERT(!proc->main_thread->native_successes && !proc->main_thread->native_status
-               && !proc->main_thread->exception.value && !proc->native_failed);
-        ASSERT(output.writes == 1 && output.flushes == !fail && !variable(proc, U"late"));
-        free_bytecode(code);
-        destroy_process(proc);
-    }
+    for (unsigned controlled = 0; controlled <= 1; ++controlled)
+        for (unsigned fail = 0; fail <= 1; fail++) {
+            bytecode_t *code =
+                compile(U"const f=func(n){println(n);return n;}; var result=f(1); var late=99;");
+            ASSERT(code && bind_function(code, 0, 9));
+            process_t *proc = create_process();
+            process_registration_t registration = {0};
+            process_registry_t *registry = NULL;
+            process_completion_t *completion = NULL;
+            process_control_t *terminal = NULL;
+            if (controlled) {
+                registry = create_process_registry(&registration);
+                completion = create_process_completion();
+                ASSERT(registry && completion);
+                uint64_t ticket = reserve_process_start(completion);
+                terminal = prepare_process_control(completion, NULL);
+                ASSERT(ticket && terminal);
+                process_execution_enter(proc);
+                ASSERT(configure_process_host_registration(proc, &registration));
+                admit_process_control(terminal, proc);
+                process_execution_leave(proc);
+                ASSERT(resolve_process_start(completion, ticket, true));
+            }
+            late_native_output_t output = {.process = proc, .control = terminal, .fail = fail != 0};
+            resource_control_t *control =
+                create_resource_control(&output, probe_close, probe_dispose);
+            ASSERT(control);
+            proc->standard_streams[STANDARD_OUTPUT] =
+                create_native_byte_stream(proc, control, &backend, STREAM_WRITABLE, NULL);
+            ASSERT(run(proc, code) == 9 && process_stop_code(proc) == 9);
+            ASSERT(proc->main_thread->native_attempts == 1 && !proc->main_thread->native_retries);
+            ASSERT(!proc->main_thread->native_successes && !proc->main_thread->native_status
+                   && !proc->main_thread->exception.value && !proc->native_failed);
+            ASSERT(output.writes == 1 && output.flushes == !fail && !variable(proc, U"late"));
+            process_finisher_t finisher = {0};
+            if (controlled) {
+                process_outcome_t winner = {0};
+                finish_process_control(terminal,
+                                       (process_outcome_t){PROCESS_RETURNED, 0},
+                                       &winner,
+                                       &finisher);
+                ASSERT(winner.kind == PROCESS_STOPPED && winner.code == 9
+                       && !read_process_completion(completion, NULL));
+            }
+            free_bytecode(code);
+            destroy_process(proc);
+            if (controlled) {
+                ASSERT(publish_process_completion(&finisher)
+                       && retire_process_registration(&registration, 9)
+                       && wait_process_registry(registry) == 9);
+                destroy_process_registry(registry);
+                release_process_control(terminal);
+                release_process_completion(completion);
+            }
+        }
     return true;
 }
 

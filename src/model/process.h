@@ -166,6 +166,8 @@ struct process_t {
     struct module_snapshot *primary_module_snapshot; /**< Borrowed by owning snapshot lifetime. */
     bool interactive_function_origins; /**< Exclusive REPL host opt-in; retain proven exact
                                           standalone FUNC images. */
+    /** Native admission owner, borrowed only until the executor joins its notifier. */
+    struct process_control_t *terminal_control;
 };
 
 /** @brief Creates a new process. */
@@ -250,6 +252,10 @@ void leave_process_foreign_activation(process_t *process);
 void refresh_process_native_quarantine(process_t *process);
 void commit_native_vm_exit(process_t *process, uint8_t code);
 bool request_process_stop(process_t *process, uint8_t code);
+/** Internal atomic publication after winning terminal admission; no locks or hooks. */
+bool claim_process_stop_status(process_t *process, uint8_t code);
+/** Invoke native stop hooks/quarantine under the target model lock. */
+void notify_process_stop(process_t *process);
 bool process_stop_requested(const process_t *process);
 int process_stop_code(const process_t *process);
 

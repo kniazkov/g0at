@@ -5,6 +5,7 @@
 #pragma once
 
 #include "process.h"
+#include "process_control.h"
 
 typedef struct cold_child_t cold_child_t;
 
@@ -12,6 +13,7 @@ typedef struct cold_child_t cold_child_t;
  * Valid only while the parent-owned handle is retained under its model lock. */
 cold_child_t *created_process_child(object_t *object);
 process_completion_t *created_process_completion(object_t *object);
+process_control_t *created_process_control(object_t *object);
 
 /** Native launch seam for deterministic admission failure/race tests. Launch
  * has the same contract as start_detached_os_thread: a successful call starts
@@ -20,6 +22,7 @@ process_completion_t *created_process_completion(object_t *object);
  * either model. No platform callback or context is retained by the worker. */
 typedef struct {
     os_thread_status_t (*launch)(os_thread_function_t, void *);
+    process_control_launch_t launch_notifier; /**< Optional idle notification lane fault seam. */
     void (*admitted)(process_completion_t *, void *);
     void *context;
 } process_start_platform_t;

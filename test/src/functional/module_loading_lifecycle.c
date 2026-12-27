@@ -21,6 +21,7 @@ typedef enum {
     HELD,
     STOP_POLL,
     LATE_STOP,
+    LATE_CONTROL_STOP,
     QUARANTINE
 } lifecycle_kind_t;
 
@@ -48,6 +49,7 @@ static const lifecycle_case_t cases[] = {
     {"held-required", HELD, "required", NULL, false},
     {"stop-poll-generated", STOP_POLL, "required", NULL, false},
     {"late-stop-return", LATE_STOP, "required", NULL, false},
+    {"late-control-stop-return", LATE_CONTROL_STOP, "required", NULL, false},
     {"native-quarantine-boundary", QUARANTINE, "required", NULL, true},
 };
 
@@ -193,7 +195,7 @@ void loading_lifecycle_case_run(scenario_run_t *r,
         result = loading_owner_end(owner, 0, true, false);
         loading_owner_expect_output(owner, "49\n64\n");
         REQUIRE(yyjson_get_uint(yyjson_obj_get(result, "native_attempts")) == 0);
-    } else if (c->kind == LATE_STOP) {
+    } else if (c->kind == LATE_STOP || c->kind == LATE_CONTROL_STOP) {
         const char *compiled =
             loading_build(fixture,
                           "late-stop-source",
@@ -216,8 +218,14 @@ void loading_lifecycle_case_run(scenario_run_t *r,
         static const char replies[] = {'S', 'E', 'T'};
         static const char *const modes[] = {"late-success", "late-error", "late-retry"};
         for (size_t i = 0; i < sizeof(replies); i++) {
-            owner =
-                loading_owner_start(r, runner, root, modes[i], archive, c->mode, "late-stop", NULL);
+            owner = loading_owner_start(r,
+                                        runner,
+                                        root,
+                                        modes[i],
+                                        archive,
+                                        c->mode,
+                                        c->kind == LATE_CONTROL_STOP ? "late-control" : "late-stop",
+                                        NULL);
             loading_owner_wait_line(owner, "49");
             loading_owner_wait_line(owner, "PARENT-EXIT");
             loading_owner_expect_calls(owner, "LCP");

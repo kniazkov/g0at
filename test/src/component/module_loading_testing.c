@@ -13,6 +13,7 @@
 #include "lib/process/process_channel.h"
 #include "lib/process/process_completion.h"
 #include "lib/process/process_registry.h"
+#include "model/process_control.h"
 #include "model/thread.h"
 #include "vm/module_loading.h"
 #include "vm/vm.h"
@@ -114,6 +115,8 @@ typedef struct {
     size_t peer_successes;
     process_registry_t *registry;
     process_registration_t peer_registration;
+    process_completion_t *completion;
+    process_control_t *control;
 } stop_fixture_t;
 
 static module_snapshot_t *load_poll_peer(const char *target_path) {
@@ -184,8 +187,24 @@ static void *stop_parked_native(void *opaque) {
     const char *target_directory = module_snapshot_native_directory(fixture->target_snapshot);
     assert(target_directory);
     marker("target.directory.log", target_directory);
-    assert(request_process_stop(fixture->target, 9));
-    assert(!request_process_stop(fixture->target, 77));
+    if (fixture->control) {
+        assert(request_controlled_process_stop(fixture->control, 9) == PROCESS_CONTROL_ACCEPTED);
+        assert(request_controlled_process_stop(fixture->control, 77) == PROCESS_CONTROL_TERMINAL);
+        assert(get_process_completion_state(fixture->completion) == PROCESS_FINISHING
+               && !read_process_completion(fixture->completion, NULL));
+        /* The real provider is still blocked, and stop already returned.
+           Wait only in this test observer for the asynchronous quarantine
+           notification before checking host readiness and releasing the peer. */
+        process_execution_enter(fixture->target);
+        while (!fixture->target->native_quarantined)
+            assert(wait_os_condition(fixture->target->threads_changed,
+                                     fixture->target->execution_mutex)
+                   == OS_THREAD_OK);
+        process_execution_leave(fixture->target);
+    } else {
+        assert(request_process_stop(fixture->target, 9));
+        assert(!request_process_stop(fixture->target, 77));
+    }
     assert(!process_registry_host_ready(fixture->registry));
     process_t *peer = module_snapshot_process(fixture->peer);
     assert(!process_stop_requested(peer));
@@ -332,7 +351,8 @@ static int execute(int argc, char **argv) {
         return 2;
     }
     process_t *process = module_snapshot_process(snapshot);
-    bool late_stop = !strcmp(fault, "late-stop");
+    bool late_control = !strcmp(fault, "late-control");
+    bool late_stop = !strcmp(fault, "late-stop") || late_control;
     bool has_peer = !strcmp(fault, "poll-stop") || late_stop;
     bool polling = !strcmp(fault, "poll-stop") || !strcmp(fault, "poll-vm");
     if (polling || !strcmp(fault, "poll-old")) {
@@ -389,6 +409,17 @@ static int execute(int argc, char **argv) {
         attach_registration(process, &registration);
         attach_registration(module_snapshot_process(stop_fixture.peer),
                             &stop_fixture.peer_registration);
+        if (late_control) {
+            stop_fixture.completion = create_process_completion();
+            assert(stop_fixture.completion);
+            uint64_t ticket = reserve_process_start(stop_fixture.completion);
+            stop_fixture.control = prepare_process_control(stop_fixture.completion, NULL);
+            assert(ticket && stop_fixture.control);
+            process_execution_enter(process);
+            admit_process_control(stop_fixture.control, process);
+            process_execution_leave(process);
+            assert(resolve_process_start(stop_fixture.completion, ticket, true));
+        }
     }
     if (polling || late_stop)
         assert(create_os_thread(&observer,
@@ -469,7 +500,22 @@ static int execute(int argc, char **argv) {
         fs_info_t information;
         assert(!directory || inspect_fs_path(directory, true, &information, NULL));
     }
+    process_finisher_t controlled_finisher = {0};
+    if (late_control) {
+        process_outcome_t winner;
+        finish_process_control(stop_fixture.control,
+                               (process_outcome_t){PROCESS_RETURNED, 0},
+                               &winner,
+                               &controlled_finisher);
+        assert(winner.kind == PROCESS_STOPPED && winner.code == status
+               && !read_process_completion(stop_fixture.completion, NULL));
+    }
     free_module_snapshot(snapshot);
+    if (late_control) {
+        assert(publish_process_completion(&controlled_finisher));
+        release_process_control(stop_fixture.control);
+        release_process_completion(stop_fixture.completion);
+    }
     if (late_stop) {
         assert(retire_process_registration(&registration, (uint8_t)status));
         assert(finish_process_registry_host(stop_fixture.registry) == status);
