@@ -26,6 +26,37 @@ static const goat_module_container *find_container(process_t *process, module_fi
     return NULL;
 }
 
+bool extension_binding_is_live(process_t *process, const extension_function_binding_t *binding) {
+    if (!process || !binding || !binding->module || !binding->files || !binding->container)
+        return false;
+    module_files_t *files = find_module_files(process, binding->module);
+    if (files != binding->files || !module_files_get(files, binding->file_id)
+        || find_container(process, files) != binding->container)
+        return false;
+    // Pointer membership in the immutable table, not a second textual lookup,
+    // prevents a copied/forged view from changing the group's identity.
+    const yyjson_doc *metadata = goat_module_container_metadata(binding->container);
+    yyjson_val *groups = yyjson_obj_get(yyjson_doc_get_root(metadata), "extensions");
+    if (!yyjson_is_obj(groups))
+        return false;
+    yyjson_val *group_key, *group;
+    size_t i, n;
+    yyjson_obj_foreach(groups, i, n, group_key, group) {
+        if (yyjson_get_str(group_key) != binding->group)
+            continue;
+        yyjson_val *functions = yyjson_obj_get(group, "functions"), *name, *record;
+        if (!yyjson_is_obj(functions))
+            return false;
+        size_t j, m;
+        yyjson_obj_foreach(functions, j, m, name, record) {
+            if (yyjson_get_str(name) == binding->key && record == binding->declaration)
+                return goat_module_extension_function(record).symbol == binding->symbol;
+        }
+        return false;
+    }
+    return false;
+}
+
 bool resolve_extension_function_binding(process_t *process,
                                         module_t *module,
                                         uint32_t file_id,
@@ -61,6 +92,7 @@ bool resolve_extension_function_binding(process_t *process,
                 continue;
             goat_module_extension_function_t declared = goat_module_extension_function(record);
             *out = (extension_function_binding_t){.files = files,
+                                                  .module = module,
                                                   .file_id = file_id,
                                                   .container = container,
                                                   .group = yyjson_get_str(group_key),

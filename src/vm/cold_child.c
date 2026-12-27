@@ -10,6 +10,7 @@
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 #include "model/array.h"
+#include "model/extension_runtime.h"
 #include "model/function_code.h"
 #include "model/process_entry.h"
 #include "model/resource_release.h"
@@ -165,8 +166,7 @@ cold_child_status_t prepare_cold_child(process_t *parent,
     }
     // Inherit at construction, before the cold VM can escape to its handle.
     // The executor and graph attachments must never reset this restriction.
-    if (!process_extensions_allowed(parent))
-        restrict_process_extensions(child->process);
+    inherit_process_extension_runtime(child->process, parent);
     if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_VM_READY))
         goto cancelled;
 
@@ -247,8 +247,7 @@ cold_child_status_t prepare_cold_file_child(process_t *parent,
     child->process = create_process();
     if (!child->process)
         goto failed;
-    if (!process_extensions_allowed(parent))
-        restrict_process_extensions(child->process);
+    inherit_process_extension_runtime(child->process, parent);
     if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_VM_READY)
         || !allowed(checkpoint, checkpoint_context, COLD_CHILD_ENTRY_READY)
         || !allowed(checkpoint, checkpoint_context, COLD_CHILD_ROOT_READY))

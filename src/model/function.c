@@ -18,6 +18,9 @@
 #include "module_files.h"
 #include "module_native.h"
 #include "native_library.h"
+#define GOAT_NATIVE_OK GOAT_MODULE_NATIVE_OK
+#include "extension_runtime.h"
+#undef GOAT_NATIVE_OK
 #include "native_services.h"
 #include "native_trace.h"
 #include "object.h"
@@ -935,9 +938,8 @@ static string_value_t extension_to_string(const object_t *object) {
     return STATIC_STRING(U"func");
 }
 
-/* #1291 deliberately cannot issue an extension call. Preserve the ordinary
- * failed declaring-file exception; otherwise report a catchable pending
- * receiver rather than falling into Goat bytecode dispatch or native probes.
+/* Recheck metadata and policy at the actual call. No code is loaded: this
+ * path can only reach an explicitly installed synchronous test receiver.
  */
 static bool extension_call(object_t *object, uint16_t count, object_t *receiver, thread_t *thread) {
     clear_exception(&thread->exception);
@@ -946,6 +948,8 @@ static bool extension_call(object_t *object, uint16_t count, object_t *receiver,
         thread->exception.value = get_exception_invalid_argument();
         return false;
     }
+    if (thread->process->native_failed)
+        return false;
     require_object_stack_size(thread->data_stack, count);
     const object_extension_function_t *function = (const object_extension_function_t *)object;
     if (module_files_failure(thread->process, function->access.module, function->access.file_id)) {
@@ -954,14 +958,40 @@ static bool extension_call(object_t *object, uint16_t count, object_t *receiver,
                                                                     function->access.file_id));
         return false;
     }
-    string_builder_t error;
-    init_string_builder(&error, 64);
-    append_string(&error, U"Extension receiver not installed: ");
-    string_value_t key = decode_utf8(function->binding.key);
-    string_value_t message = append_string_value(&error, key);
-    FREE_STRING(key);
-    thread->exception.value = create_string_object(thread->process, message);
-    return false;
+    // Root the callable and every argument through test-receiver completion,
+    // including extras and aliases. Unlike a native frame, no pointer escapes.
+    object_t **args = count ? ALLOC(count * sizeof(*args)) : NULL;
+    for (size_t i = count; i > 0; --i)
+        args[i - 1] = pop_object_from_stack(thread->data_stack);
+    object_t *owners[] = {object, receiver ? receiver : get_null_object()};
+    gc_root_scope_t call_root = {0}, arguments = {0};
+    if (!enter_gc_root_scope(&call_root, thread->process, owners, 2)
+        || !enter_gc_root_scope(&arguments, thread->process, args, count))
+        abort();
+    operation_result_t result =
+        dispatch_extension_test_call(&function->binding, args, count, thread);
+    if (!result.value || !object_belongs_to_process(thread->process, result.value))
+        result = operation_exception(get_exception_invalid_operation());
+    const exception_trace_t *trace =
+        result.is_exception ? retain_exception_trace(result.trace) : NULL;
+    leave_gc_root_scope(&arguments);
+    for (size_t i = 0; i < count; ++i)
+        DECREF(args[i]);
+    FREE(args);
+    leave_gc_root_scope(&call_root);
+    if (thread->process->explicit_vm_exit) {
+        release_exception_trace(trace);
+        DECREF(result.value);
+        return false;
+    }
+    if (result.is_exception) {
+        clear_exception(&thread->exception);
+        thread->exception = (exception_t){result.value, trace};
+        return false;
+    }
+    push_object_onto_stack(thread->data_stack, result.value);
+    thread->instr_id++;
+    return true;
 }
 
 object_t *create_extension_function_object(process_t *process,

@@ -187,6 +187,7 @@ static test_description_t test_list[] = {
     {"function proof images", test_function_proof_images},
     {"function proof modules", test_function_proof_modules},
     {"extension function binding", test_extension_binding},
+    {"extension function availability", test_extension_availability},
     {"cold child standalone", test_cold_child_standalone},
     {"cold child module", test_cold_child_module},
     {"cold child first call", test_cold_child_first_call},

@@ -434,8 +434,8 @@ call its extraction callback or load code even if another allowed VM has
 already acquired a bundle.
 
 This step does not wire extension calls to the loader. Local `native(name)`
-binding is implemented in #1291, but `callable` still returns false for those
-values until the availability/receiver step and no extension code runs yet. This is not a sandbox for untrusted Goat or native code.
+binding is implemented in #1291; the metadata-only availability guard and
+explicit test receiver are implemented in #1292. No extension code runs yet. This is not a sandbox for untrusted Goat or native code.
 
 Tests: `core.unit`, `core.extension_bundle`, `integration.module_cli.basic`
 and `integration.module_cli.extensions`; the latter uses a real SDK library
@@ -453,9 +453,9 @@ entry file can publish or rename an extension:
 external count = native("count");
 external readCount = count;
 println(count.instanceOf(Function)); // true
-println(callable(count)); // false at this stage
+println(callable(count)); // false: no real receiver
 try { count(); } catch(e) { println(e); }
-// Extension receiver not installed: count
+// Extension journal@1.0 journal/count: no compatible extension platform
 ```
 
 The function owns its VM-local declaring identity, with a borrowed immutable
@@ -641,3 +641,30 @@ See [qualified mapped exports](../native-extension-exports.md) for the non-invok
 See [descriptor contract validation](../native-extension-contract.md) for the checked receiver before readiness.
 
 See [per-instance state lifecycle](../native-extension-state.md) for the internal preparation and disposal owner.
+
+## Extension availability and guarded calls (#1292)
+
+Binding a name still does not select or load a variant. `callable(value)`
+and a direct call use the same check: the independent VM extension policy,
+the exact live module binding, immutable host facts, and the explicitly
+supported ABI revision table. They do not extract files, open a library,
+look up an export or execute an initializer. Unknown OS/runtime minima
+cannot qualify; multiple compatible variants are ambiguous, not selected
+by declaration order. A module group does not borrow availability from
+any other group, even when names coincide.
+
+Calls to an unavailable extension raise a catchable diagnostic identifying
+module/version, group and key, with the reason: `--extensions off`,
+no compatible platform, insufficient API revision, ambiguous variants,
+or receiver not installed. A missing receiver is not a successful call.
+Ordinary Goat functions and ordinary callable objects are unchanged.
+The journal example above has unknown target minima; denying extensions
+instead returns the independent `--extensions off` reason.
+
+The internal tests supply explicit host facts, known minima, supported
+revisions and a synchronous trusted fake receiver. Its argument values
+remain rooted across GC, and direct and operator calls reach it once.
+The support table and host facts are copied; a cold VM inherits policy
+and host facts, not the receiver, its context or its supported API table.
+This is a test seam only, not a native call frame or loader. Production
+integration and actual extension execution remain separate steps.

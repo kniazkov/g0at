@@ -5,7 +5,7 @@
 #include "operator.h"
 
 #include "context.h"
-#include "extension_function.h"
+#include "extension_runtime.h"
 #include "module_files.h"
 #include "thread.h"
 
@@ -39,8 +39,9 @@ static void observe_callable_wait(void *data, bool waiting) {
 }
 
 bool is_callable_object(const function_access_t *access, object_t *object) {
-    if (get_extension_function_binding(object))
-        return false; // #1291: receiver not installed, metadata-only binding
+    const extension_function_binding_t *binding = get_extension_function_binding(object);
+    if (binding)
+        return query_extension_availability(object->process, binding).status == EXTENSION_AVAILABLE;
     if (is_function_object(object))
         return true;
     if (object->vtbl->type != TYPE_USER_DEFINED_OBJECT)
@@ -53,8 +54,14 @@ bool is_callable_object(const function_access_t *access, object_t *object) {
        before borrowing any handler. This never starts a module initializer. */
     await_accessible_property(access, object, key, observe_callable_wait, NULL);
     operator_lookup_t selected = lookup_operator_handler(access, object, key);
-    bool callable =
-        selected.status == OPERATOR_FOUND && !get_extension_function_binding(selected.function);
+    bool callable = selected.status == OPERATOR_FOUND;
+    if (callable) {
+        const extension_function_binding_t *handler =
+            get_extension_function_binding(selected.function);
+        if (handler)
+            callable = query_extension_availability(object->process, handler).status
+                       == EXTENSION_AVAILABLE;
+    }
     clear_operator_lookup(&selected);
     return callable;
 }

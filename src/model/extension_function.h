@@ -15,6 +15,7 @@ typedef struct yyjson_val yyjson_val;
  */
 typedef struct {
     module_files_t *files;
+    module_t *module; /**< Retained by the owning function access identity. */
     uint32_t file_id;
     const goat_module_container *container;
     const char *group;
@@ -27,6 +28,11 @@ typedef struct {
  * No fallback to a name, path, host or caller module. Output borrows verified
  * metadata from the owning VM graph. Call under the model lock/exclusive access.
  */
+/** Verify the same registered module/file and container without dereferencing a
+ * stale metadata pointer. No variant selection or extension payload access.
+ */
+bool extension_binding_is_live(process_t *process, const extension_function_binding_t *binding);
+
 bool resolve_extension_function_binding(process_t *process,
                                         module_t *module,
                                         uint32_t file_id,
