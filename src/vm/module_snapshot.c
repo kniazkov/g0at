@@ -6,6 +6,7 @@
 
 #include "goat/module_identity.h"
 #include "lib/memory/allocate.h"
+#include "model/extension_runtime.h"
 #include "model/process.h"
 #include "model/thread.h"
 
@@ -236,8 +237,8 @@ module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent
                                                    NULL,
                                                    out,
                                                    NULL);
-    if (!status && !process_extensions_allowed(parent->process))
-        restrict_process_extensions((*out)->process);
+    if (!status)
+        inherit_process_extension_runtime((*out)->process, parent->process);
     return status;
 }
 

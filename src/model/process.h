@@ -168,6 +168,7 @@ struct process_t {
                                           standalone FUNC images. */
     /** Native admission owner, borrowed only until the executor joins its notifier. */
     struct process_control_t *terminal_control;
+    struct extension_runtime_t *extension_runtime; /**< Owned immutable extension host config. */
 };
 
 /** @brief Creates a new process. */

@@ -6,3 +6,4 @@
 #include <stdbool.h>
 
 bool test_extension_binding(void);
+bool test_extension_availability(void);

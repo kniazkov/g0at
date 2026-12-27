@@ -1719,6 +1719,7 @@ static void extension_binding_cases(suite_t *s,
               "holder[\"()\"]=a.x;println(callable(holder));"
               "try {holder();}catch(e){println(e);}"
               "try {a.path();}catch(e){println(e);}"
+              "try {b.x();}catch(e){println(e);}"
               "try {native(\"same\");}catch(e){println(e);}"
               "try {a.bad(\"goat_journal_count_v1\");}catch(e){println(e);}"
               "try {a.bad(\"/tmp/not-declared.so\");}catch(e){println(e);}"
@@ -1734,14 +1735,26 @@ static void extension_binding_cases(suite_t *s,
     build(s, b, modules, "off", false, env);
     build(s, facade, modules, "off", false, env);
     const char *binary = build(s, app, modules, "off", false, env);
-    const char *expected =
-        "true\nfalse\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n"
-        "Extension receiver not installed: same\nExtension receiver not installed: path/name.ext\n"
+    const char *prefix =
+        "true\nfalse\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n";
+    const char *suffix =
         "Unknown local extension key\nUnknown local extension key\nUnknown local extension key\n"
         "Unknown local extension key\nargument rejected\nentry rejected\ngraph rejected\ntrue\n7\n";
     bytes_t before = read_bytes(r, binary);
     for (size_t i = 0; i < 2; ++i) {
         const char *policy = i ? "off" : "on";
+        // Generated requirements omit unknown minima; on cannot assume them.
+        // Off wins before any selection, including a foreign architecture.
+        const char *reason = i ? "--extensions off" : "no compatible extension platform";
+        const char *expected = string(r,
+                                      "%sExtension bind-a@1 journal/same: %s\n"
+                                      "Extension bind-a@1 journal/path/name.ext: %s\n"
+                                      "Extension bind-b@1 different/same: %s\n%s",
+                                      prefix,
+                                      reason,
+                                      reason,
+                                      reason,
+                                      suffix);
         invoke(
             s,
             ARGS("run", binary, "--module-dir", modules, "--native", "off", "--extensions", policy),

@@ -8,6 +8,7 @@
 
 #include "access.h"
 #include "context.h"
+#include "extension_runtime.h"
 #include "lib/memory/allocate.h"
 #include "lib/process/child_process.h"
 #include "lib/process/process_exit.h"
@@ -156,6 +157,7 @@ void destroy_process(process_t *process) {
     clear_gc_roots(process);
     destroy_all_objects_in_the_list(&process->objects);
     trim_process_object_pools(process);
+    release_process_extension_runtime(process);
     destroy_module_files(process);
     if (process->release_attached_graphs)
         process->release_attached_graphs(process);

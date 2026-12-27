@@ -8,6 +8,7 @@
 #include "lib/strings/string_ext.h"
 #include "model/array.h"
 #include "model/context.h"
+#include "model/extension_runtime.h"
 #include "model/resource_release.h"
 #include "model/thread.h"
 #include "vm/gc_policy.h"
@@ -42,8 +43,10 @@ bool configure_cli_execution(process_t *process,
                  && configure_resource_cleanup(process, true, true)
                  && copy_script_arguments(process, arguments) && configure_native_vm_exit(process)
                  && (!registration || configure_process_host_registration(process, registration));
-    if (ready)
+    if (ready) {
         process->child_native_mode = child_native_mode;
+        prepare_process_extension_host(process);
+    }
     process_execution_leave(process);
     return ready;
 }
