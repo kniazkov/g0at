@@ -64,3 +64,43 @@ UTF-8 input to check the byte path separately. No code page change is required.
 ```goat
 println(input());
 ```
+
+## Inherited Windows disk cursor / Общий курсор унаследованного файла в Windows
+
+The standard stream objects of separate VM instances remain independent owners,
+with independent resource lifetimes. On Windows, their duplicated host **disk**
+handles can nevertheless share the operating-system file cursor (including
+`stdout` and `stderr` when redirected to the same descriptor). The native
+backend serializes the full position operation and individual reads/writes on
+these inherited disk handles, including the zero-offset seekability probe.
+Private file handles, pipes and consoles do not use this guard. Separate public
+seek and transfer operations are not an indivisible transaction across VMs.
+
+Verification for [#1381](https://github.com/kniazkov/g0at/issues/1381):
+`core.standard_disk_cursor` runs an actual Win32 alias/guard control and
+numbered binary records with competing position probes. An intentionally
+unguarded raw Win32 comparison reports the observed record counts; a clean raw
+run is not evidence that scheduling can never lose a record. The existing
+`process_start` case still requires all three output lines. A separate
+`process_start_labels` case checks distinct VM outputs and the direct, file,
+descendant and explicit-exit completion statuses through the usual native-mode
+matrix. This distinguishes a missing line from a failed child without changing
+the original no-wait scenario.
+
+У разных VM остаются независимые объекты, владеющие стандартными потоками, и
+независимое время жизни их ресурсов. В Windows дубликаты унаследованных
+**дисковых** дескрипторов могут, однако, иметь общий курсор ОС, в том числе при
+перенаправлении stdout/stderr в один файл. Нативный слой сериализует целую
+операцию позиционирования и отдельные операции чтения/записи этих дубликатов
+(включая проверку возможности позиционирования с нулевым смещением).
+Обычные независимо открытые файлы, каналы и консоли эту блокировку не используют.
+Два отдельных публичных вызова позиционирования и передачи не образуют общей
+атомарной транзакции между VM.
+
+Компонент `core.standard_disk_cursor` проверяет реальное владение общим
+курсором, сигнальное управление конкурирующими операциями и точное множество
+записей. Неограждённый контроль Win32 сообщает фактически наблюдаемый результат;
+отсутствие сбоя в одном таком прогоне не доказывает отсутствие гонки. Исходный
+`process_start` по-прежнему обязан выводить три строки, а отдельный сценарий
+`process_start_labels` проверяет осмысленные метки и коды завершения четырёх
+дочерних VM через обычную матрицу нативных режимов.

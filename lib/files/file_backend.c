@@ -11,6 +11,7 @@
 #include "console_io.h"
 #include "file_system_internal.h"
 #include "lib/memory/allocate.h"
+#include "lib/platform/windows_target.h"
 
 #include <errno.h>
 #include <string.h>
@@ -78,8 +79,43 @@ static native_file_t open_native(const char *path, unsigned flags) {
 
 struct file_backend_t {
     native_file_t handle;
+#ifdef _WIN32
+    bool shared_standard_disk;
+#endif
     char path[];
 };
+
+#ifdef _WIN32
+/* Duplicated host descriptors can refer to one file object, even across
+   stdout/stderr aliases. Its disk cursor is shared across all VM owners.
+   Avoid this lock entirely for pipes, consoles and privately opened files. */
+static SRWLOCK standard_disk_cursor = SRWLOCK_INIT;
+
+#    ifdef GOAT_TEST_STANDARD_DISK_CURSOR
+/* Only the dedicated test object has this observation point. */
+void observe_standard_disk_cursor(SRWLOCK *lock, bool acquired);
+#    endif
+
+static void lock_standard_disk(file_backend_t *file) {
+    if (!file->shared_standard_disk)
+        return;
+#    ifdef GOAT_TEST_STANDARD_DISK_CURSOR
+    observe_standard_disk_cursor(&standard_disk_cursor, false);
+#    endif
+    AcquireSRWLockExclusive(&standard_disk_cursor);
+#    ifdef GOAT_TEST_STANDARD_DISK_CURSOR
+    observe_standard_disk_cursor(&standard_disk_cursor, true);
+#    endif
+}
+
+static void unlock_standard_disk(file_backend_t *file) {
+    if (file->shared_standard_disk) {
+        DWORD code = GetLastError();
+        ReleaseSRWLockExclusive(&standard_disk_cursor);
+        SetLastError(code);
+    }
+}
+#endif
 
 #ifdef _WIN32
 static bool read_console(file_backend_t *file,
@@ -126,6 +162,9 @@ const console_io_t *get_console_io(file_backend_t *file) {
 static file_backend_t *own_handle(native_file_t handle, const char *path) {
     file_backend_t *file = ALLOC(sizeof(*file) + strlen(path) + 1);
     file->handle = handle;
+#ifdef _WIN32
+    file->shared_standard_disk = false;
+#endif
     strcpy(file->path, path);
     return file;
 }
@@ -175,7 +214,11 @@ file_backend_t *duplicate_standard_file(standard_channel_t channel, fs_error_t *
         fs_native_error(error, "duplicate", name);
         return NULL;
     }
-    return own_handle(handle, name);
+    file_backend_t *file = own_handle(handle, name);
+#ifdef _WIN32
+    file->shared_standard_disk = GetFileType(handle) == FILE_TYPE_DISK;
+#endif
+    return file;
 }
 
 bool file_backend_can_seek(file_backend_t *file) {
@@ -191,11 +234,11 @@ bool file_backend_can_seek(file_backend_t *file) {
     return position_file_backend(file, FILE_FROM_CURRENT, 0, &position, NULL);
 }
 
-bool position_file_backend(file_backend_t *file,
-                           file_origin_t origin,
-                           int64_t offset,
-                           int64_t *position,
-                           fs_error_t *error) {
+static bool position_file_backend_unlocked(file_backend_t *file,
+                                           file_origin_t origin,
+                                           int64_t offset,
+                                           int64_t *position,
+                                           fs_error_t *error) {
     int64_t base = 0;
 #ifdef _WIN32
     LARGE_INTEGER value = {0};
@@ -234,6 +277,23 @@ bool position_file_backend(file_backend_t *file,
     return true;
 }
 
+bool position_file_backend(file_backend_t *file,
+                           file_origin_t origin,
+                           int64_t offset,
+                           int64_t *position,
+                           fs_error_t *error) {
+#ifdef _WIN32
+    /* Keep the complete read/modify/set sequence (including a zero-offset
+       seekability probe) indivisible with transfers on inherited aliases. */
+    lock_standard_disk(file);
+#endif
+    bool ok = position_file_backend_unlocked(file, origin, offset, position, error);
+#ifdef _WIN32
+    unlock_standard_disk(file);
+#endif
+    return ok;
+}
+
 bool read_file_backend(file_backend_t *file,
                        void *data,
                        size_t size,
@@ -242,7 +302,10 @@ bool read_file_backend(file_backend_t *file,
     *used = 0;
 #ifdef _WIN32
     DWORD n;
-    if (!ReadFile(file->handle, data, size > MAXDWORD ? MAXDWORD : (DWORD)size, &n, NULL)) {
+    lock_standard_disk(file);
+    BOOL ok = ReadFile(file->handle, data, size > MAXDWORD ? MAXDWORD : (DWORD)size, &n, NULL);
+    unlock_standard_disk(file);
+    if (!ok) {
         if (GetLastError() == ERROR_BROKEN_PIPE)
             return true;
         return fs_native_error(error, "read", file->path);
@@ -267,7 +330,10 @@ bool write_file_backend(file_backend_t *file,
     *used = 0;
 #ifdef _WIN32
     DWORD n;
-    if (!WriteFile(file->handle, data, size > MAXDWORD ? MAXDWORD : (DWORD)size, &n, NULL))
+    lock_standard_disk(file);
+    BOOL ok = WriteFile(file->handle, data, size > MAXDWORD ? MAXDWORD : (DWORD)size, &n, NULL);
+    unlock_standard_disk(file);
+    if (!ok)
         return fs_native_error(error, "write", file->path);
 #else
     ssize_t n;

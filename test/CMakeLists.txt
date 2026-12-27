@@ -1259,6 +1259,21 @@ add_dependencies(unit_testing standard_stream_backend_testing)
 add_test(NAME core.standard_stream_backend COMMAND standard_stream_backend_testing)
 set_tests_properties(core.standard_stream_backend PROPERTIES LABELS "core;integration;file-system" TIMEOUT 30)
 
+# Compile the cursor observation seam only into this isolated Windows host.
+# The ordinary goat_common archive has no diagnostic callback or state.
+if(WIN32)
+  add_library(standard_disk_cursor_fixture OBJECT ../lib/files/file_backend.c)
+  target_compile_definitions(standard_disk_cursor_fixture PRIVATE GOAT_TEST_STANDARD_DISK_CURSOR)
+  target_link_libraries(standard_disk_cursor_fixture PRIVATE goat_common)
+  add_executable(standard_disk_cursor_testing src/component/standard_disk_cursor_testing.c
+    $<TARGET_OBJECTS:standard_disk_cursor_fixture>)
+  target_link_libraries(standard_disk_cursor_testing PRIVATE goat_common)
+  add_dependencies(unit_testing standard_disk_cursor_testing)
+  add_test(NAME core.standard_disk_cursor COMMAND standard_disk_cursor_testing)
+  set_tests_properties(core.standard_disk_cursor PROPERTIES LABELS "core;file-system"
+    TIMEOUT 90 RUN_SERIAL TRUE)
+endif()
+
 add_executable(file_open_arguments_testing src/component/file_open_arguments_testing.c)
 target_link_libraries(file_open_arguments_testing PRIVATE core)
 add_dependencies(unit_testing file_open_arguments_testing)
