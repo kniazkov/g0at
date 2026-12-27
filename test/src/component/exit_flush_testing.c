@@ -15,8 +15,8 @@
 typedef struct {
     os_mutex_t *mutex;
     os_condition_t *changed;
-    bool hold_before, hold_after;
-    unsigned entered, calls, disposed;
+    bool hold_before, hold_after, hold_dispose;
+    unsigned entered, calls, dispose_entered, disposed;
     exit_flush_result_t result;
 } receiver_t;
 
@@ -74,7 +74,7 @@ static void rendezvous(receiver_t *r, const unsigned *counter) {
 
 static void unblock(receiver_t *r) {
     lock_os_mutex(r->mutex);
-    r->hold_before = r->hold_after = false;
+    r->hold_before = r->hold_after = r->hold_dispose = false;
     broadcast_os_condition(r->changed);
     unlock_os_mutex(r->mutex);
 }
@@ -103,6 +103,10 @@ static exit_flush_result_t write_receiver(void *native, const exit_flush_gate_t 
 static void dispose_receiver(void *native) {
     receiver_t *r = native;
     lock_os_mutex(r->mutex);
+    ++r->dispose_entered;
+    broadcast_os_condition(r->changed);
+    while (r->hold_dispose)
+        assert(wait_os_condition(r->changed, r->mutex) == OS_THREAD_OK);
     ++r->disposed;
     broadcast_os_condition(r->changed);
     unlock_os_mutex(r->mutex);
@@ -147,6 +151,28 @@ static void fast_and_failures(void) {
     release_exit_flush(flush);
     join_lanes();
     teardown(&a, 0, 0, 0);
+    teardown(&b, 1, 1, 1);
+}
+
+/* A completed outcome is not a completed disposal, even without a timeout.
+ * Hold both real lanes at the disposer boundary to make that schedule explicit. */
+static void successful_outcomes_before_disposal(void) {
+    exit_flush_t *flush = prepare();
+    receiver_t a, b;
+    init(&a, EXIT_FLUSH_OK, false, false);
+    init(&b, EXIT_FLUSH_OK, false, false);
+    a.hold_dispose = b.hold_dispose = true;
+    exit_flush_receiver_t receivers[] = {endpoint(&a), endpoint(&b)};
+    assert(dispatch_exit_flush(flush, fake_now(), receivers) == 3);
+    expect(flush, EXIT_FLUSH_OK, EXIT_FLUSH_OK);
+    rendezvous(&a, &a.dispose_entered);
+    rendezvous(&b, &b.dispose_entered);
+    assert(release_exit_flush(flush));
+    assert(!a.disposed && !b.disposed);
+    unblock(&a);
+    unblock(&b);
+    join_lanes();
+    teardown(&a, 1, 1, 1);
     teardown(&b, 1, 1, 1);
 }
 
@@ -257,6 +283,7 @@ int main(void) {
     size_t before = get_allocated_memory_size();
     atomic_init(&tick, 10000);
     fast_and_failures();
+    successful_outcomes_before_disposal();
     one_blocked();
     queued_and_late_error();
     independent_batches();

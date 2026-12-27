@@ -15,6 +15,7 @@
 #undef GOAT_NATIVE_OK
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/process/child_process.h"
 #include "lib/process/process_completion.h"
 #include "lib/process/process_registry.h"
 #include "lib/threads/os_thread.h"
@@ -959,6 +960,86 @@ cold_output_attach(process_t *child, standard_channel_t channel, cold_file_outpu
     return true;
 }
 
+/* The production exit path waits for outcomes, not disposal. Track only this
+ * fixture's native lanes so its stack-owned sinks outlive every callback. */
+typedef struct cold_file_exit_lanes_t cold_file_exit_lanes_t;
+
+typedef struct {
+    cold_file_exit_lanes_t *owner;
+    os_thread_function_t run;
+    void *argument;
+    os_thread_t *thread;
+} cold_file_exit_lane_t;
+
+struct cold_file_exit_lanes_t {
+    cold_file_exit_lane_t lanes[2];
+    os_mutex_t *mutex;
+    os_condition_t *changed;
+    size_t count, finished;
+};
+
+static _Thread_local cold_file_exit_lanes_t *arming_cold_file_exit;
+
+static void *run_cold_file_exit_lane(void *argument) {
+    cold_file_exit_lane_t *lane = argument;
+    cold_file_exit_lanes_t *owner = lane->owner;
+    void *result = lane->run(lane->argument);
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        abort();
+    ++owner->finished;
+    if (broadcast_os_condition(owner->changed) != OS_THREAD_OK
+        || unlock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        abort();
+    return result;
+}
+
+static os_thread_status_t track_cold_file_exit_lane(os_thread_function_t run, void *argument) {
+    cold_file_exit_lanes_t *owner = arming_cold_file_exit;
+    if (!owner || owner->count >= 2)
+        abort();
+    cold_file_exit_lane_t *lane = owner->lanes + owner->count;
+    *lane = (cold_file_exit_lane_t){.owner = owner, .run = run, .argument = argument};
+    os_thread_status_t status = create_os_thread(&lane->thread, run_cold_file_exit_lane, lane, 0);
+    if (status == OS_THREAD_OK)
+        ++owner->count;
+    return status;
+}
+
+static bool arm_cold_file_exit_lanes(process_t *process, cold_file_exit_lanes_t *owner) {
+    if (arming_cold_file_exit || create_os_mutex(&owner->mutex) != OS_THREAD_OK
+        || create_os_condition(&owner->changed) != OS_THREAD_OK)
+        abort();
+    exit_flush_platform_t platform = {.launch = track_cold_file_exit_lane};
+    process_execution_enter(process);
+    arming_cold_file_exit = owner;
+    bool configured = configure_native_vm_exit_platform(process, &platform);
+    arming_cold_file_exit = NULL;
+    process_execution_leave(process);
+    return configured;
+}
+
+static void join_cold_file_exit_lanes(cold_file_exit_lanes_t *owner) {
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        abort();
+    uint64_t deadline = child_deadline_after(10000);
+    while (owner->finished != owner->count) {
+        if (wait_os_condition_until(owner->changed, owner->mutex, deadline) != OS_THREAD_OK) {
+            // Fail the test process instead of returning with a live stack sink.
+            fprintf(stderr, "Cold file exit lanes did not finish before the test deadline\n");
+            abort();
+        }
+    }
+    if (unlock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        abort();
+    for (size_t i = 0; i < owner->count; ++i)
+        if (join_os_thread(owner->lanes[i].thread, NULL) != OS_THREAD_OK
+            || destroy_os_thread(owner->lanes[i].thread) != OS_THREAD_OK)
+            abort();
+    if (destroy_os_condition(owner->changed) != OS_THREAD_OK
+        || destroy_os_mutex(owner->mutex) != OS_THREAD_OK)
+        abort();
+}
+
 static bool cold_file_write(const char *path, const char *text) {
     FILE *file = FOPEN(path, "wb");
     ASSERT(file && FWRITE(text, 1, strlen(text), file) == strlen(text) && !FCLOSE(file));
@@ -1259,11 +1340,19 @@ bool test_deferred_cold_file_entry() {
     ASSERT(run_cold_child(managed_error, &off, NULL, 0) == 1
            && get_byte_array_storage(captured_error)->length == captured_length);
     destroy_cold_child(managed_error);
-    ASSERT(run_cold_child(children[4], &off, NULL, 0) == 7
-           && cold_child_process(children[4])->explicit_vm_exit);
-    ASSERT(!output[4].buffer.length && !errors[4].buffer.length);
-    ASSERT(run_cold_child(children[4], &off, NULL, 0) == 1);
+    cold_file_exit_lanes_t exit_lanes = {0};
+    bool configured = arm_cold_file_exit_lanes(cold_child_process(children[4]), &exit_lanes);
+    int first_exit = run_cold_child(children[4], &off, NULL, 0);
+    bool explicit_exit = cold_child_process(children[4])->explicit_vm_exit;
+    bool silent_exit = !output[4].buffer.length && !errors[4].buffer.length;
+    int repeated_exit = run_cold_child(children[4], &off, NULL, 0);
     destroy_cold_child(children[4]);
+    // Preserve the nonblocking VM teardown contract: only the test owns and
+    // joins these lanes, before any assertion can return with live sinks.
+    join_cold_file_exit_lanes(&exit_lanes);
+    ASSERT(configured && exit_lanes.count == 2 && first_exit == 7 && explicit_exit);
+    ASSERT(silent_exit);
+    ASSERT(repeated_exit == 1);
     for (size_t i = 0; i < 5; ++i) {
         ASSERT(output[i].closes == 1 && output[i].disposals == 1 && errors[i].closes == 1
                && errors[i].disposals == 1);
