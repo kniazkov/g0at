@@ -816,7 +816,13 @@ jobs:
       - name: Check Windows build observer
         if: matrix.lane == 'Release'
         shell: msys2 {0}
+        timeout-minutes: 5
         run: bash scripts/check_windows_observer.sh
+      - name: Check delayed Windows observer readiness
+        if: matrix.lane == 'Release' && matrix.msystem == 'UCRT64'
+        shell: msys2 {0}
+        timeout-minutes: 5
+        run: bash scripts/check_windows_observer.sh delayed
       - name: Preserve Windows observer controls
         if: always() && matrix.lane == 'Release'
         uses: actions/upload-artifact@v4
