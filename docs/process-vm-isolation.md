@@ -1079,3 +1079,106 @@ null до публикации нативной записи завершени�
 CLI тесте watchdog наблюдает marker после wait непосредственного ребёнка
 и только затем создаёт отдельный файловый сигнал, разрешающий завершение
 независимого потомка. Тайм-аут обнаруживает зависание, а не задаёт порядок.
+
+## Native terminal control and asynchronous notification (#1296)
+
+This is the internal foundation for the later public stop method; it does not
+add that method. A successful start now shares a refcounted native
+`process_control_t` between the parent handle and the independent executor.
+The control retains the completion record and borrows the target VM only
+until the executor joins the notifier and detaches it. No reference to
+parent-managed storage is kept by either native lane.
+
+A cold create still launches no thread. Both the prearmed joinable stop
+notifier and the independent main executor are prepared within start's
+existing completion/registry reservation. Refusal of either OS launch
+cancels the idle notifier if necessary, rolls back both reservations, and
+leaves the same cold VM in CREATED with no observer delivery. After
+successful main-thread creation, the launcher commits and attaches the
+uniquely owned idle VM's registry membership, admits its control, then
+publishes RUNNING, transfers ownership and opens the worker gate. Thus a
+stop accepted before the first instruction cannot race into an unregistered
+VM or turn legitimate admission into an invariant failure.
+
+All admitted child terminal choices use one completion claim. A successful
+external stop claims PROCESS_STOPPED with the exact unsigned byte code,
+publishes the target's existing atomic stop status and signals its native
+notification lane before returning. It neither takes the target model lock
+nor calls its wait hooks, runs I/O, joins a thread, or waits for cleanup.
+The notifier releases the control mutex before taking the model lock,
+then signals the existing wait hooks and quarantine predicate. Explicit
+exit similarly claims PROCESS_EXPLICIT_EXIT before its existing synchronous
+VM-local notification/flush path. Ordinary success or failure claims a
+fallback outcome at the executor's execution-result boundary if no earlier
+choice won. All later requests observe the first outcome, even if the
+runner's local return value differed or the target has already been freed.
+The initial VM and ordinary direct host stop keep their existing synchronous
+notification semantics.
+
+The control mutex may be taken under a model lock; it is never retained
+while acquiring a model lock, joining, or destroying. The executor closes
+and joins the notifier outside both locks, then detaches the target borrow
+and takes the sole finish ticket. It tears down the independent VM and all
+its roots/leases before publishing completion once and retiring registration.
+Holding or dropping the parent handle cannot block that teardown. The
+already-published result remains readable by late waiters, while
+`exitCode` is null during FINISHING.
+
+Controlled tests hold the target lock across acceptance and verify the
+caller returns first; they release real wait hooks and quarantine gates,
+exercise stop before any file instruction (an observable marker remains
+absent), refuse notifier/main launch and retry the same cold handle, destroy
+the parent before completion, and order normal/error/explicit/stop winners.
+The real legacy native adapter late success/error and module-native parked
+provider success/error/retry are also exercised through this new control
+in addition to preserving their original direct-stop tests.
+
+## Нативный terminal control и асинхронное уведомление (#1296)
+
+Это внутренняя основа будущего публичного stop; сам метод пока не добавлен.
+После успешного start родительский дескриптор и независимый executor делят
+нативный `process_control_t` со счётчиком ссылок. Он удерживает запись
+завершения и заимствует VM только до join уведомителя и detach у executor.
+Ни один нативный тред не удерживает управляемые объекты родителя.
+
+Холодное create по-прежнему не запускает треды. Подготовленный joinable
+уведомитель остановки и отдельный главный executor создаются внутри
+имеющейся транзакции резервирования start. Отказ любого запуска ОС при
+необходимости отменяет ещё бездействующий уведомитель, откатывает оба
+резервирования, оставляет ту же холодную VM в CREATED и не доставляет
+уведомление. После успешного создания главного треда подтверждается и
+подключается регистрация ещё бездействующей VM, допускается control, затем
+публикуется RUNNING, передаётся владение и открывается gate. Поэтому stop,
+принятый до первой инструкции, не сталкивается с незарегистрированной VM
+и не превращается в ошибку инварианта.
+
+Все терминальные исходы допущенного ребёнка используют единственный claim
+записи завершения. Успешный внешний stop выбирает PROCESS_STOPPED с точным
+байтовым кодом, публикует имеющийся атомарный stop status VM и сигнализирует
+нативному уведомителю до возврата. Он не захватывает model lock ребёнка,
+не вызывает wait hooks, не выполняет I/O или join и не ждёт очистки.
+Уведомитель освобождает control mutex до захвата model lock, затем
+сигнализирует действующим hooks ожидания и предикату карантина. Явный exit
+аналогично выбирает PROCESS_EXPLICIT_EXIT до своей существующей синхронной
+VM-local процедуры уведомления/flush. Нормальный исход или ошибка выбираются
+на границе возврата исполнения, если прежде никто не победил. Все
+последующие запросы сохраняют первый результат, даже если локальный
+статус runner другой или VM уже освобождена. Исходная VM и обычный прямой
+host stop сохраняют прежнюю синхронную семантику уведомления.
+
+Control mutex можно взять под model lock; с ним никогда не захватывают
+model lock, не выполняют join и не разрушают VM. Executor закрывает и
+собирает нативный тред уведомления вне обеих блокировок, отзывает заимствование
+VM и получает единственный finish ticket. Независимая VM со своими корнями
+и образами освобождается до однократной публикации результата и выбытия
+регистрации. Наличие дескриптора в родителе не блокирует очистку. Поздние
+wait читают постоянный результат, а в FINISHING exitCode остаётся null.
+
+Управляемые тесты удерживают model lock до возврата принимающего stop,
+проверяют пробуждение wait hooks и карантина, принятие до первой инструкции
+файла (наблюдаемый marker так и не возникает), откат отказов запуска обоих
+тредов и retry той же VM, освобождение родителя до завершения, различные
+порядки normal/error/exit/stop. Через новый control также проверяется реальный
+legacy native adapter с поздним success/error и остановленный на нативной
+границе module provider с поздним success/error/retry; прежние direct-stop
+проверки сохраняются.

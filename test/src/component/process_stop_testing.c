@@ -6,8 +6,10 @@
 #include "common/module_compilation.h"
 #undef GOAT_NATIVE_OK
 #include "lib/memory/allocate.h"
+#include "lib/process/process_registry.h"
 #include "model/builtin_function.h"
 #include "model/module_files.h"
+#include "model/process_control.h"
 #include "model/thread.h"
 #include "vm/vm.h"
 
@@ -65,7 +67,12 @@ static void *run_vm(void *argument) {
     return NULL;
 }
 
-static void check(const char *source, bool joining, bool finish, bool probe_spawn, uint8_t code) {
+static void check(const char *source,
+                  bool joining,
+                  bool finish,
+                  bool probe_spawn,
+                  uint8_t code,
+                  bool controlled) {
     expect_join = joining;
     reject_spawn = probe_spawn;
     entered = false;
@@ -99,6 +106,24 @@ static void check(const char *source, bool joining, bool finish, bool probe_spaw
                                       true)
                == MSTAT_OK);
     stop_probe = get_builtin_function_object(&storage[1], &builtins[1]);
+    process_registration_t initial = {0}, member = {0};
+    process_registry_t *registry = NULL;
+    process_completion_t *completion = NULL;
+    process_control_t *control = NULL;
+    if (controlled) {
+        registry = create_process_registry(&initial);
+        completion = create_process_completion();
+        assert(registry && completion);
+        uint64_t ticket = reserve_process_start(completion);
+        assert(ticket && reserve_process_registration(&initial, &member));
+        control = prepare_process_control(completion, NULL);
+        assert(control && commit_process_registration(&member));
+        process_execution_enter(vm);
+        assert(configure_process_host_registration(vm, &member));
+        admit_process_control(control, vm);
+        process_execution_leave(vm);
+        assert(resolve_process_start(completion, ticket, true));
+    }
     run_t run = {vm, entry, -1};
     os_thread_t *host;
     assert(create_os_thread(&host, run_vm, &run, 0) == OS_THREAD_OK);
@@ -107,8 +132,15 @@ static void check(const char *source, bool joining, bool finish, bool probe_spaw
         assert(wait_os_condition(ready, gate) == OS_THREAD_OK);
     assert(unlock_os_mutex(gate) == OS_THREAD_OK);
     if (!finish) {
-        assert(request_process_stop(vm, code));
-        assert(!request_process_stop(vm, 99));
+        if (controlled) {
+            assert(request_controlled_process_stop(control, code) == PROCESS_CONTROL_ACCEPTED);
+            assert(request_controlled_process_stop(control, 99) == PROCESS_CONTROL_TERMINAL);
+            assert(get_process_completion_state(completion) == PROCESS_FINISHING
+                   && !read_process_completion(completion, NULL));
+        } else {
+            assert(request_process_stop(vm, code));
+            assert(!request_process_stop(vm, 99));
+        }
     }
     assert(join_os_thread(host, NULL) == OS_THREAD_OK);
     assert(destroy_os_thread(host) == OS_THREAD_OK);
@@ -119,7 +151,25 @@ static void check(const char *source, bool joining, bool finish, bool probe_spaw
         assert(sibling && !process_stop_requested(sibling));
         destroy_process(sibling);
     }
-    destroy_process(vm);
+    if (controlled) {
+        process_outcome_t expected = {finish ? PROCESS_RETURNED : PROCESS_STOPPED, code};
+        process_outcome_t outcome;
+        process_finisher_t finisher = {0};
+        finish_process_control(control, expected, &outcome, &finisher);
+        assert(outcome.kind == expected.kind && outcome.code == expected.code);
+        assert(!read_process_completion(completion, NULL));
+        destroy_process(vm);
+        assert(publish_process_completion(&finisher));
+        assert(read_process_completion(completion, &outcome) && outcome.code == code);
+        assert(retire_process_registration(&member, code)
+               && retire_process_registration(&initial, 0));
+        assert(wait_process_registry(registry) == 0);
+        destroy_process_registry(registry);
+        release_process_control(control);
+        release_process_completion(completion);
+    } else {
+        destroy_process(vm);
+    }
     free_module_compilation(compiled);
     assert(destroy_os_condition(ready) == OS_THREAD_OK);
     assert(destroy_os_mutex(gate) == OS_THREAD_OK);
@@ -127,14 +177,25 @@ static void check(const char *source, bool joining, bool finish, bool probe_spaw
 
 int main(void) {
     size_t before = get_allocated_memory_size();
-    check("checkpoint(); while(true) {}", false, false, false, 0);
-    check("checkpoint(); unreachable();", false, false, true, 23);
+    check("checkpoint(); while(true) {}", false, false, false, 0, false);
+    check("checkpoint(); unreachable();", false, false, true, 23, false);
     check("var t = spawn(func(){checkpoint(); while(true) {}});"
           "try { join(t); } catch(e) { unreachable(); } finally { unreachable(); }",
           true,
           false,
           false,
-          42);
-    check("spawn(func(){checkpoint();});", false, true, false, 0);
+          42,
+          false);
+    check("spawn(func(){checkpoint();});", false, true, false, 0, false);
+    check("checkpoint(); while(true) {}", false, false, false, 0, true);
+    check("checkpoint(); unreachable();", false, false, true, 23, true);
+    check("var t = spawn(func(){checkpoint(); while(true) {}});"
+          "try { join(t); } catch(e) { unreachable(); } finally { unreachable(); }",
+          true,
+          false,
+          false,
+          42,
+          true);
+    check("spawn(func(){checkpoint();});", false, true, false, 0, true);
     assert(get_allocated_memory_size() == before);
 }

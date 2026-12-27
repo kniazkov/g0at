@@ -1869,6 +1869,102 @@ bool test_public_process_wait() {
     return true;
 }
 
+static os_thread_status_t fail_notifier_launch(os_thread_t **out,
+                                               os_thread_function_t callback,
+                                               void *argument,
+                                               size_t stack_size) {
+    *out = NULL;
+    return OS_THREAD_ERROR;
+}
+
+bool test_process_control_admission() {
+    char *tmp = temporary_fs_directory(NULL);
+    char *prefix = join_fs_path(tmp, "goat-control-admission", NULL);
+    char *dir = create_fs_temporary(prefix, true, NULL, NULL);
+    FREE(prefix);
+    FREE(tmp);
+    ASSERT(dir);
+    char *worker = join_fs_path(dir, "worker.goat", NULL);
+    char *marker = join_fs_path(dir, "must-not-exist", NULL);
+    ASSERT(worker && marker
+           && cold_file_write(worker,
+                              "open(Process.current().arguments[0],\"wct\").close();exit(9);"));
+    bytecode_t *code = compile_source(
+        U"const args=Process.current().arguments; const child=Process.create(args[0],args[1]);");
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(code && parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    object_t *paths[] = {create_string_object(parent, decode_utf8(worker)),
+                         create_string_object(parent, decode_utf8(marker))};
+    parent->current_process.arguments =
+        create_read_only_array_object(parent, (object_array_t){paths, 2});
+    DECREF(paths[0]);
+    DECREF(paths[1]);
+    process_execution_leave(parent);
+    ASSERT(!run(parent, code));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *handle = property(parent, scope, U"child");
+    cold_child_t *cold = created_process_child(handle);
+    process_completion_t *record = retain_process_completion(created_process_completion(handle));
+    ASSERT(cold && record && register_process_observer(record, 77));
+    process_t *target = cold_child_process(cold);
+    ASSERT(!created_process_control(handle) && !target->host_registration
+           && !target->terminal_control);
+    process_start_platform_t fail_lane = {.launch_notifier = fail_notifier_launch};
+    process_start_platform_t fail_main = {.launch = fail_process_launch};
+    const process_start_platform_t *failures[] = {&fail_lane, &fail_main};
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(!start_created_process(handle, parent->main_thread, failures[i]));
+        ASSERT(created_process_child(handle) == cold && !created_process_control(handle)
+               && !target->host_registration && !target->terminal_control
+               && get_process_completion_state(record) == PROCESS_CREATED
+               && !read_process_completion(record, NULL) && !take_process_observer(record));
+    }
+    ASSERT(create_os_mutex(&delayed_process_launch.gate) == OS_THREAD_OK
+           && lock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_start_platform_t platform = {.launch = launch_delayed_process};
+    ASSERT(start_created_process(handle, parent->main_thread, &platform));
+    process_control_t *control = retain_process_control(created_process_control(handle));
+    ASSERT(control && !created_process_child(handle) && target->host_registration
+           && target->terminal_control == control && !target->execution && !target->active_threads);
+    /* The target is admitted but deliberately cannot execute any instruction,
+       including the file-entry marker. Zero is a real terminal code. */
+    ASSERT(request_controlled_process_stop(control, 0) == PROCESS_CONTROL_ACCEPTED
+           && request_controlled_process_stop(control, 42) == PROCESS_CONTROL_TERMINAL
+           && process_stop_requested(target) && process_stop_code(target) == 0
+           && get_process_completion_state(record) == PROCESS_FINISHING
+           && !read_process_completion(record, NULL));
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(code);
+    ASSERT(retire_process_registration(&initial, 0) && !read_process_registry_code(registry, NULL));
+    ASSERT(unlock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_waiter_t waiter = register_process_waiter(record);
+    process_outcome_t outcome = wait_process_completion(&waiter);
+    ASSERT(outcome.kind == PROCESS_STOPPED && outcome.code == 0
+           && take_process_observer(record) == 77 && !take_process_observer(record));
+    ASSERT(request_controlled_process_stop(control, 12) == PROCESS_CONTROL_TERMINAL);
+    release_process_control(control);
+    release_process_completion(record);
+    ASSERT(wait_process_registry(registry) == 0);
+    destroy_process_registry(registry);
+    ASSERT(destroy_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    delayed_process_launch = (delayed_process_launch_t){0};
+    fs_info_t info = {0};
+    fs_error_t error = {0};
+    ASSERT(!inspect_fs_path(marker, true, &info, &error) && error.status == FS_NOT_FOUND);
+    clear_fs_error(&error);
+    ASSERT(remove_fs_tree(dir, NULL));
+    FREE(worker);
+    FREE(marker);
+    FREE(dir);
+    return true;
+}
+
 bool test_public_process_retained_entry() {
     bytecode_t *origin = compile_source(U"const worker=func(x){return x;};");
     bytecode_t *caller = compile_source(

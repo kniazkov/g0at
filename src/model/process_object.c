@@ -24,6 +24,7 @@ typedef struct {
     object_t base;
     cold_child_t *child; /**< Owned independent cold VM; never a managed parent edge. */
     process_completion_t *completion;
+    process_control_t *control; /**< Retained only after a successful start. */
     gc_refcount_t refs;
     object_state_t state;
     object_t *gc_next;
@@ -41,11 +42,16 @@ process_completion_t *created_process_completion(object_t *object) {
                                                    : NULL;
 }
 
+process_control_t *created_process_control(object_t *object) {
+    return object && object->vtbl == &created_vtbl ? ((created_process_t *)object)->control : NULL;
+}
+
 /** Exclusively native executor state; no pointer into the parent's managed
  * heap or stack. A successful launch transfers the cold VM to this record. */
 typedef struct {
     cold_child_t *child;
     process_completion_t *completion;
+    process_control_t *control;
     process_registration_t *registration; /**< Owned heap member, retired last. */
     os_mutex_t *gate;
     native_execution_mode_t mode;
@@ -65,8 +71,7 @@ static void *execute_child(void *argument) {
     require_thread_ok(destroy_os_mutex(executor->gate));
     process_t *child = cold_child_process(executor->child);
     process_execution_enter(child);
-    if (!configure_process_host_registration(child, executor->registration)
-        || !configure_gc_policy(child, GC_POLICY_DEFAULT_MIN_BYTES, true)
+    if (!configure_gc_policy(child, GC_POLICY_DEFAULT_MIN_BYTES, true)
         || !configure_resource_cleanup(child, true, true))
         abort();
     child->child_native_mode = executor->mode;
@@ -81,8 +86,11 @@ static void *execute_child(void *argument) {
                                                   : PROCESS_RETURNED,
                                  .code = code};
     process_finisher_t finisher = {0};
-    if (!claim_process_completion(executor->completion, outcome, &finisher))
-        abort();
+    /* The first terminal choice may have been selected by another thread
+       before run_cold_child returned. Use its permanent outcome, not stale
+       local status. Join and detach the native notifier before VM teardown. */
+    finish_process_control(executor->control, outcome, &outcome, &finisher);
+    code = outcome.code;
     /* A dispatched exit-flush lane may intentionally outlive its VM. Release
        the remaining batch exactly as VM teardown would, recording the actual
        deferred ownership for the host-wide allocation check. Idle lanes still
@@ -94,6 +102,7 @@ static void *execute_child(void *argument) {
     if (!publish_process_completion(&finisher))
         abort();
     release_process_completion(executor->completion);
+    release_process_control(executor->control);
     process_registration_t *registration = executor->registration;
     FREE(executor);
     /* Nothing charged to the host allocation counter may be retained past
@@ -107,9 +116,15 @@ static bool validate_created_settings(created_process_t *created, process_t *par
     /* Stream configuration and onExit validation/freeze are deliberately
        attached here in their own checklist steps, under this same model lock.
        Do not attach parent-managed objects to the executor. */
-    return created->child && parent->host_registration && !parent->destroying
-           && !process_stop_requested(parent)
-           && cold_child_process(created->child)->current_process.arguments;
+    if (!created->child || !parent->host_registration || parent->destroying
+        || process_stop_requested(parent))
+        return false;
+    const process_t *target = cold_child_process(created->child);
+    /* The uniquely owned cold target must be attachable before either lane
+       is committed. A native host that already stopped it cannot launch it. */
+    return target && target->current_process.arguments && !target->host_registration
+           && !target->terminal_control && !target->execution && !target->active_threads
+           && !target->destroying && !process_stop_requested(target);
 }
 
 bool start_created_process(object_t *object,
@@ -142,14 +157,28 @@ bool start_created_process(object_t *object,
         require_thread_ok(lock_os_mutex(executor->gate));
         reserved = reserve_process_registration(parent->host_registration, executor->registration);
     }
-    if (reserved) {
+    if (reserved)
+        executor->control = prepare_process_control(created->completion,
+                                                    platform ? platform->launch_notifier : NULL);
+    if (reserved && executor->control) {
         os_thread_status_t result = platform && platform->launch
                                         ? platform->launch(execute_child, executor)
                                         : start_detached_os_thread(execute_child, executor);
         if (result == OS_THREAD_OK) {
-            if (!commit_process_registration(executor->registration)
-                || !resolve_process_start(created->completion, ticket, true))
+            if (!commit_process_registration(executor->registration))
                 abort();
+            /* The worker is still gated and the cold VM has one owner.
+               Attach first, so immediate stop can safely be accepted before
+               the child's first instruction (including before the runner wakes). */
+            process_t *child = cold_child_process(executor->child);
+            process_execution_enter(child);
+            if (!configure_process_host_registration(child, executor->registration))
+                abort();
+            admit_process_control(executor->control, child);
+            process_execution_leave(child);
+            if (!resolve_process_start(created->completion, ticket, true))
+                abort();
+            created->control = retain_process_control(executor->control);
             /* Future setters use this lock and deny a reserved/committed
                launch. No setter may race into the child's VM after this point. */
             created->child = NULL;
@@ -160,9 +189,11 @@ bool start_created_process(object_t *object,
                 platform->admitted(created->completion, platform->context);
             return true;
         }
-        if (!rollback_process_registration(executor->registration))
-            abort();
+        cancel_prepared_process_control(executor->control);
+        release_process_control(executor->control);
     }
+    if (reserved && !rollback_process_registration(executor->registration))
+        abort();
     if (gate_ready) {
         require_thread_ok(unlock_os_mutex(executor->gate));
         require_thread_ok(destroy_os_mutex(executor->gate));
@@ -441,6 +472,7 @@ static void release_created(object_t *object) {
     created_process_t *created = (created_process_t *)object;
     destroy_cold_child(created->child);
     release_process_completion(created->completion);
+    release_process_control(created->control);
     remove_object_from_list(&object->process->objects, object);
     FREE(created);
 }
