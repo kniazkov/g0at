@@ -1,0 +1,40 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+// Independent byte markers make the output order observable while children
+// are admitted concurrently. Every status is checked, including the descendant.
+open("process_start_labels/function.done", "wct").writeByte(0).close();
+open("process_start_labels/file.done", "wct").writeByte(0).close();
+const direct=Process.create(func(){
+    println("function");
+    open("process_start_labels/function.done", "wct").writeByte(1).close();
+});
+const file=Process.create("process_start_labels/worker.goat");
+const outer=Process.create(func(){
+    const descendant=Process.create(func(){
+        while(true){
+            const gate=open("process_start_labels/file.done");
+            const ready=gate.readByte();gate.close();
+            if(ready==1)break;
+            if(ready==2)throw "file failed before marker";
+        }
+        println("descendant");
+    });
+    if(descendant.start().wait()!=0)throw "descendant failed";
+});
+const exiting=Process.create(func(){exit(17);});
+direct.start();file.start();outer.start();exiting.start();
+const a=direct.wait();
+const functionGate=open("process_start_labels/function.done");
+const functionReady=functionGate.readByte();functionGate.close();
+if(a!=0 || functionReady!=1){
+    open("process_start_labels/function.done", "wct").writeByte(2).close();
+}
+const b=file.wait();
+const fileGate=open("process_start_labels/file.done");
+const fileReady=fileGate.readByte();fileGate.close();
+if(b!=0 || fileReady!=1){
+    open("process_start_labels/file.done", "wct").writeByte(2).close();
+}
+const c=outer.wait(), e=exiting.wait();
+if(a!=0 || b!=0 || c!=0 || e!=17 || functionReady!=1 || fileReady!=1)
+    throw "child status or marker changed";
+println("statuses: 0,0,0,17");

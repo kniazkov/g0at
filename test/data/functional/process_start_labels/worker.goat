@@ -1,0 +1,9 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+while(true){
+    const gate=open("process_start_labels/function.done");
+    const ready=gate.readByte();gate.close();
+    if(ready==1)break;
+    if(ready==2)throw "function failed before marker";
+}
+println("file");
+open("process_start_labels/file.done", "wct").writeByte(1).close();
