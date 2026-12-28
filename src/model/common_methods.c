@@ -270,6 +270,8 @@ common_set_index(process_t *process, object_t *obj, object_array_t indices, obje
         if (status == MSTAT_PROPERTY_NOT_FOUND)
             status = create_object_property(obj, key, value, false);
     }
+    if (status == MSTAT_INVALID_ARGUMENT)
+        return operation_exception(get_exception_invalid_argument());
     if (status == MSTAT_PROPERTY_IS_CONSTANT)
         return operation_exception(get_exception_property_is_constant());
     if (status == MSTAT_IMMUTABLE_OBJECT)

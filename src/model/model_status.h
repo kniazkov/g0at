@@ -16,5 +16,6 @@ typedef enum {
     MSTAT_ACCESS_DENIED,           /**< The winning declaration is not accessible */
     MSTAT_UNINITIALIZED,           /**< A known declaration has not executed yet */
     MSTAT_FAILED_FILE,             /**< File scope initialization failed; payload is retained */
-    MSTAT_FOREIGN_OBJECT, /**< Foreign module extension or cross-process managed reference */
+    MSTAT_FOREIGN_OBJECT,   /**< Foreign module extension or cross-process managed reference */
+    MSTAT_INVALID_ARGUMENT, /**< Invalid value for a typed model property */
 } model_status_t;

@@ -1272,3 +1272,101 @@ VM: не останавливает родителя, соседей, потом
 сигналам и собственный код выхода родителя. Другой CLI-тест проверяет stop
 дочернего файла после исполнения своей нативной специализации в режиме
 required. Прежние тесты позднего возврата обоих нативных ABI сохранены.
+
+## Parent-local onExit registration (`#1036`)
+
+### English
+
+The created Process handle has a readable `onExit` setting, initially null.
+While CREATED, assign a Goat function (including a closure that captures
+parent variables) or null to clear it; both member and index assignment use
+the same validation. Other values raise INVALID_ARGUMENT without replacing the
+previous handler. Assigning after a successful start is forbidden, as the
+property has become constant. The existing access checker uses a native NULL
+pointer to check writability before evaluating the RHS; this check never
+changes the stored handler and is distinct from assigning Goat null.
+
+The handler is an ordinary owned edge in the parent VM. The collector visits
+it and reconciles swept owned edges, including a child/closure cycle. Losing
+the last cold handle releases its cold VM without executing it. A started
+child without a handler needs no registration or additional GC root and its
+parent handle can still be reclaimed while it runs.
+
+During start the parent model lock serializes setting replacement and
+admission. With a configured handler, the parent first allocates a registration
+and a strong GC root to the original handle, using the never-reused root
+serial as the completion observer's nonzero native identifier. The handle
+keeps the callback reachable, so neither can disappear when the user drops
+the original reference. The native completion record knows only the
+identifier, not a parent managed pointer. The child executor receives no
+registration, root, handle, or function from the parent heap. Both OS lane
+creation failures withdraw the tentative registration and remove the root
+before restoring CREATED, leaving the configured handler intact for retry.
+
+A ready registration is claimed internally only after real terminal
+publication, at most once. Its root remains until the consumer ends the
+event. The parent model lock protects the list and managed references; the
+native completion mutex protects publication and observer withdrawal.
+Publication racing parent teardown either observes the withdrawal, or the
+parent consumes and discards the published token. Parent teardown drains all
+registrations and roots without invoking user code. Subscribers do not count
+as active threads and cannot extend the parent's lifetime.
+
+This stage **does not dispatch onExit**. The internal claim/finish interface
+is tested with genuine normal/explicit/stop publication and exact original
+identity; the next task #1037 will coordinate native completion publication
+with registration of a real parent thread before waiters wake. No simulated
+callback was dispatched in this stage.
+
+Fixtures cover last assignment wins, null clearing, wrong types, member and
+index assignment, post-start freeze, concurrent setting/start winner,
+unreachable cyclic cold objects, a running child without a handler, strong
+root retention across GC, both lane failures, completion followed by
+collection, parent teardown before publication and after publication without
+claim. All ownership is drained with the ordinary tracked-allocation check.
+
+### Русский
+
+У созданного дескриптора Process есть доступная для чтения настройка
+`onExit`, изначально null. До старта допускается присвоить функцию Goat
+(в том числе замыкание, захватывающее переменные родителя), заменить её или
+снять через null. Присваивание по имени свойства и по индексу использует одну
+проверку. Другие типы дают INVALID_ARGUMENT, не изменяя предыдущую настройку.
+После успешного запуска свойство становится константой и менять его нельзя.
+Внутренний NULL-указатель, которым существующая проверка доступа проверяет
+возможность присваивания до вычисления правой части, не изменяет настройку и
+не является присваиванием Goat null.
+
+Функция — обычное принадлежащее ребро в родительской куче: GC обходит
+замыкание и согласует счётчики при удалении циклов с дескриптором. Потеря
+последней ссылки на холодный объект удаляет холодную VM без запуска. У
+запущенного ребёнка без обработчика нет дополнительного корня, поэтому GC
+может убрать его дескриптор до завершения дочерней VM.
+
+При старте под локом родительской модели создаётся регистрация и сильный
+GC-корень на исходный дескриптор. Никогда не переиспользуемый номер корня
+служит нативным идентификатором observer в записи завершения. Обработчик
+достижим через сам дескриптор; GC сохраняет оба объекта, даже когда
+пользователь удалил исходную ссылку. Дочернему executor не передаётся
+регистрация, корень, дескриптор или функция из родительской кучи. Отказ
+любого из двух нативных запусков отменяет временную регистрацию и корень,
+восстанавливая CREATED с неизменённой настройкой для следующего старта.
+Замена настройки и принятие старта сериализованы локом родительской модели.
+
+Внутренний стенд забирает только реально опубликованное событие один раз,
+сохраняя корень до окончания потребителя. При прекращении родительской VM
+снимаются регистрация и корень без вызова обработчика. Если публикация
+успела первой, родитель забирает и отбрасывает готовый нативный идентификатор.
+Подписка не является работающим тредом и не продлевает жизнь родителя.
+
+**Вызов обработчика ещё не подключён.** #1037 согласует публикацию результата
+с регистрацией настоящего родительского треда до пробуждения wait. Текущий
+стенд проверяет идентичность исходного объекта и функции, реально
+опубликованный результат и освобождение всех ресурсов, не имитируя запуск
+пользовательского кода.
+
+Проверены замена и снятие по имени и индексу, исключения для неверных типов,
+замораживание после запуска, гонка установки со стартом, циклы холодного
+объекта, GC работающего ребёнка без подписки, удержание корня при подписке,
+откат обеих нативных подготовок, стоп и exit, освобождение после принятия
+события, раннее завершение родителя до публикации и после неё без принятия.

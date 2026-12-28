@@ -17,6 +17,7 @@
 #include "module_files.h"
 #include "object_list.h"
 #include "process_control.h"
+#include "process_observer.h"
 #include "standard_stream.h"
 #include "thread.h"
 #include "vm/gc.h"
@@ -154,6 +155,7 @@ void destroy_process(process_t *process) {
     DECREFIF(process->process_proto.arguments);
     release_module_identity(process->launch_module);
     clear_standalone_image_caches(process);
+    clear_process_observers(process);
     clear_gc_roots(process);
     destroy_all_objects_in_the_list(&process->objects);
     trim_process_object_pools(process);

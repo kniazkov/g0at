@@ -268,6 +268,9 @@ operation_result_t access_status_result(model_status_t status, object_t *value) 
         case MSTAT_UNINITIALIZED:
             exception = get_exception_uninitialized_declaration();
             break;
+        case MSTAT_INVALID_ARGUMENT:
+            exception = get_exception_invalid_argument();
+            break;
         case MSTAT_FOREIGN_OBJECT:
             exception = get_exception_foreign_object();
             break;

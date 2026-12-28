@@ -13,11 +13,13 @@
 #include "lib/memory/allocate.h"
 #include "lib/process/process_registry.h"
 #include "object_state.h"
+#include "process_observer.h"
 #include "resource_release.h"
 #include "thread.h"
 #include "vm/cold_child.h"
 #include "vm/vm.h"
 
+#include <assert.h>
 #include <stdlib.h>
 
 typedef struct {
@@ -25,6 +27,7 @@ typedef struct {
     cold_child_t *child; /**< Owned independent cold VM; never a managed parent edge. */
     process_completion_t *completion;
     process_control_t *control; /**< Retained only after a successful start. */
+    object_t *on_exit;          /**< Owned parent-managed handler, frozen at admission. */
     gc_refcount_t refs;
     object_state_t state;
     object_t *gc_next;
@@ -44,6 +47,10 @@ process_completion_t *created_process_completion(object_t *object) {
 
 process_control_t *created_process_control(object_t *object) {
     return object && object->vtbl == &created_vtbl ? ((created_process_t *)object)->control : NULL;
+}
+
+object_t *created_process_callback(object_t *object) {
+    return object && object->vtbl == &created_vtbl ? ((created_process_t *)object)->on_exit : NULL;
 }
 
 /** Exclusively native executor state; no pointer into the parent's managed
@@ -153,11 +160,14 @@ bool start_created_process(object_t *object,
     executor->mode = parent->child_native_mode;
     bool gate_ready = create_os_mutex(&executor->gate) == OS_THREAD_OK;
     bool reserved = false;
+    process_observer_registration_t *observer = NULL;
     if (gate_ready) {
         require_thread_ok(lock_os_mutex(executor->gate));
         reserved = reserve_process_registration(parent->host_registration, executor->registration);
     }
-    if (reserved)
+    if (reserved && created->on_exit)
+        observer = prepare_process_observer(parent, object, created->completion);
+    if (reserved && (!created->on_exit || observer))
         executor->control = prepare_process_control(created->completion,
                                                     platform ? platform->launch_notifier : NULL);
     if (reserved && executor->control) {
@@ -192,6 +202,7 @@ bool start_created_process(object_t *object,
         cancel_prepared_process_control(executor->control);
         release_process_control(executor->control);
     }
+    cancel_process_observer(parent, observer);
     if (reserved && !rollback_process_registration(executor->registration))
         abort();
     if (gate_ready) {
@@ -396,11 +407,12 @@ static object_array_t get_topology(const object_t *obj) {
 }
 
 /** Only the prototype defines current/create/start/wait/stop. A created handle owns
- * the read-only exitCode property, but no parent-managed argument array. */
+ * the read-only exitCode and cold-configurable onExit properties, but no parent-managed argument
+ * array. */
 static object_array_t get_keys(const object_t *obj) {
     static object_static_string_t arguments_key, current_key, create_key, start_key, wait_key,
-        stop_key, exit_code_key;
-    static object_t *keys[7];
+        stop_key, exit_code_key, on_exit_key;
+    static object_t *keys[8];
     static static_publication_t ready;
     if (claim_static_publication(&ready)) {
         keys[0] = get_static_string_object(&arguments_key, U"arguments");
@@ -410,10 +422,11 @@ static object_array_t get_keys(const object_t *obj) {
         keys[4] = get_static_string_object(&wait_key, U"wait");
         keys[5] = get_static_string_object(&stop_key, U"stop");
         keys[6] = get_static_string_object(&exit_code_key, U"exitCode");
+        keys[7] = get_static_string_object(&on_exit_key, U"onExit");
         finish_static_publication(&ready);
     }
     if (obj->vtbl == &created_vtbl)
-        return (object_array_t){keys + 6, 1};
+        return (object_array_t){keys + 6, 2};
     return (object_array_t){keys, is_prototype(obj) ? 6 : 1};
 }
 
@@ -422,10 +435,13 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
         return NULL;
     object_array_t keys = get_keys(obj);
     if (obj->vtbl == &created_vtbl) {
+        const created_process_t *created = (const created_process_t *)obj;
+        if (!compare_objects_using_vtbl(key, keys.items[1]))
+            return created->on_exit ? created->on_exit : get_null_object();
         if (compare_objects_using_vtbl(key, keys.items[0]))
             return NULL;
         process_outcome_t result;
-        return read_process_completion(((const created_process_t *)obj)->completion, &result)
+        return read_process_completion(created->completion, &result)
                    ? get_exit_code_object(result.code)
                    : get_null_object();
     }
@@ -453,7 +469,28 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
 }
 
 static model_status_t set_created_property(object_t *obj, object_t *key, object_t *value) {
-    return get_property(obj, key) ? MSTAT_PROPERTY_IS_CONSTANT : MSTAT_IMMUTABLE_OBJECT;
+    object_array_t keys = get_keys(obj);
+    if (key->vtbl->type != TYPE_STRING || compare_objects_using_vtbl(key, keys.items[1]))
+        return get_property(obj, key) ? MSTAT_PROPERTY_IS_CONSTANT : MSTAT_IMMUTABLE_OBJECT;
+    created_process_t *created = (created_process_t *)obj;
+    /* The parent model lock serializes this setting with launch admission.
+       Once committed, the callback retained by the root must never change. */
+    if (!created->child || get_process_completion_state(created->completion) != PROCESS_CREATED)
+        return MSTAT_PROPERTY_IS_CONSTANT;
+    /* A NULL native pointer is the access checker's preflight, not Goat null. */
+    if (!value)
+        return MSTAT_OK;
+    if (value != get_null_object() && !is_function_object(value))
+        return MSTAT_INVALID_ARGUMENT;
+    if (value->process && value->process != obj->process)
+        return MSTAT_FOREIGN_OBJECT;
+    object_t *next = value == get_null_object() ? NULL : value;
+    if (next)
+        INCREF(next);
+    object_t *previous = created->on_exit;
+    created->on_exit = next;
+    DECREFIF(previous);
+    return MSTAT_OK;
 }
 
 /** Both objects live inside process_t. The GC traces their array slots directly. */
@@ -503,8 +540,9 @@ static object_vtbl_t vtbl = {.type = TYPE_OTHER,
 
 /* A created handle owns native state, never a child heap edge. Before start
  * its cold VM is reclaimed on every release path without running a program.
- * After commit the executor owns the VM and the handle only retains its
- * completion record. GC never waits for the independent executor. */
+ * After commit the executor owns the VM and the handle retains its completion
+ * and control records. The handler edge belongs solely to the parent heap;
+ * GC never waits for the independent executor. */
 static void release_created(object_t *object) {
     created_process_t *created = (created_process_t *)object;
     destroy_cold_child(created->child);
@@ -526,12 +564,35 @@ static void drop_created(object_t *object) {
     }
 }
 
+static void finalize_created(object_t *object) {
+    created_process_t *created = (created_process_t *)object;
+    DECREFIF(created->on_exit);
+    release_created(object);
+}
+
 static void mark_created(object_t *object, object_t **pending) {
     created_process_t *created = (created_process_t *)object;
-    /* No parent-managed outgoing edge exists in this stage. Mark a leaf
-       without enqueueing it for the non-leaf tracing visitor. */
-    if (created->state == UNMARKED)
-        created->state = MARKED;
+    if (created->state != UNMARKED)
+        return;
+    created->state = MARKED;
+    /* A handler may capture this very handle, creating a cycle. Trace the
+       owned edge through the ordinary nonrecursive collector worklist. */
+    if (created->on_exit) {
+        assert(!created->gc_next);
+        created->gc_next = *pending;
+        *pending = object;
+    }
+}
+
+static void visit_created(object_t *object, gc_edge_visitor_t visit, void *data) {
+    object_t *callback = ((created_process_t *)object)->on_exit;
+    if (callback)
+        visit(callback, true, data);
+}
+
+static void reconcile_created(object_t *object) {
+    if (((created_process_t *)object)->state == UNMARKED)
+        visit_created(object, drop_owned_swept_edge, object->process);
 }
 
 static object_t **created_gc_link(object_t *object) {
@@ -567,9 +628,11 @@ static object_t *create_handle(process_t *parent, cold_child_t *child) {
         created_vtbl = vtbl;
         created_vtbl.inc_ref = retain_created;
         created_vtbl.dec_ref = drop_created;
-        created_vtbl.finalize_last_ref = release_created;
+        created_vtbl.finalize_last_ref = finalize_created;
         created_vtbl.mark = mark_created;
         created_vtbl.gc_link = created_gc_link;
+        created_vtbl.visit_gc_edges = visit_created;
+        created_vtbl.reconcile_swept_edges = reconcile_created;
         created_vtbl.drop_swept_reference = drop_swept_created;
         created_vtbl.sweep = sweep_created;
         created_vtbl.release = release_created;
