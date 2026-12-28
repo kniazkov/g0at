@@ -1370,3 +1370,117 @@ GC-корень на исходный дескриптор. Никогда не 
 объекта, GC работающего ребёнка без подписки, удержание корня при подписке,
 откат обеих нативных подготовок, стоп и exit, освобождение после принятия
 события, раннее завершение родителя до публикации и после неё без принятия.
+
+## Native parent observer endpoint (`#1302`)
+
+### English
+
+An onExit subscription retained by a successfully started child now carries
+a native endpoint capability, not a parent object, context, thread, closure,
+or GC root. The parent owns one refcounted endpoint. A child's native
+executor retains only the endpoint and an execution-epoch number and releases
+the capability after its own real result has been published. A handle without
+a callback does not create an endpoint. The endpoint owns only native
+synchronization primitives; its parent pointer is borrowed, not managed.
+
+A native borrow has two deliberately separate steps. Under the endpoint's
+short mutex, check the open epoch, parent pointer and stop status, pin the
+physical parent lifetime, retain the endpoint, and release the mutex. Only
+then may the borrower acquire the parent model mutex. Under it, recheck the
+endpoint epoch and permanent closure, actual execution, active program
+threads and stop/native-failure state. A native pin is **not** permission to
+execute in the parent. Refusal releases the model lock, if obtained, without
+executing any user code. On every path release the model lock before reducing
+the borrow count and releasing the endpoint reference.
+
+When the last actual program thread finishes, seal the current epoch under
+the model lock without waiting for borrowers. In a later REPL run a new
+subscription can open a fresh, monotonically increasing epoch on that same
+endpoint. A delayed child from a prior run cannot borrow that new execution.
+If the parent has stopped or has no active execution, it cannot be revived
+by a subscription. These checks do not count subscriptions or native pins
+as program threads.
+
+Physical parent teardown permanently closes the endpoint and removes its
+parent pointer before any managed destruction. With no parent model lock
+held, it waits for **already admitted native borrows** to drain. New borrows
+fail; ordinary child references do not delay teardown. A borrower already
+waiting for the model can obtain the lock, observe closure, release it and
+drop its pin. A child can therefore finish and publish its result independently
+even if the parent is gone. No endpoint can contain or dereference a freed VM.
+
+Creation of either native synchronization primitive can fail, as can either
+of the existing child launch lanes. A newly allocated, never exposed endpoint
+is rolled back on that failed start, together with the child capability,
+temporary native observer token, GC root and registry reservation. A later
+attempt can reuse the unchanged cold configuration. An inactive native
+test host starting an independent child has no live execution capability.
+
+The actual-VM fixture parks a parent at a reviewed child wait using unique
+filesystem signals, admits a native borrower while a different OS thread
+holds the model lock, and releases the last parent thread before the borrower
+tries model admission. It then runs a second real execution on the same VM
+and rejects the stale token. Separate live parents have distinct endpoints;
+a pin obtained before stop cannot enter the stopped parent. Concurrent
+physical close is observed while an outstanding native pin remains, and the
+borrower obtains the model lock and sees closure even while teardown waits.
+Both late subscribed children publish real outcomes after parent destruction.
+Fault-injection, root allocation balance and prior start/wait/stop/onExit
+registration tests remain in the suite. Dispatch of the callback itself,
+including registration of its ordinary program worker before publishing the
+child result, belongs to #1303.
+
+### Русский
+
+При успешном старте ребёнка с onExit нативный executor удерживает только
+endpoint родительской VM и номер эпохи её исполнения, а не объект, тред,
+контекст, замыкание или GC-корень родителя. Родитель владеет одной ссылкой
+на endpoint, executor освобождает свою ссылку после действительной публикации
+собственного результата. Без обработчика endpoint не создаётся. В endpoint
+нет управляемых объектов; указатель на родителя заимствуется под контролем
+нативного протокола.
+
+Заимствование состоит из двух отдельно проверяемых фаз. Под коротким
+нативным локом проверяются открытая эпоха, указатель и stop, увеличивается
+счётчик временных заимствований, удерживается endpoint и освобождается
+нативный лок. Лишь затем допустимо получать лок модели родительской VM.
+Под ним повторно проверяются эпоха, окончательное закрытие, наличие
+исполнения и работающих тредов, отсутствие stop и нативного сбоя.
+Нативное удержание ещё не является допуском к исполнению. При отказе
+пользовательский код не запускается. Лок модели всегда освобождается до
+уменьшения счётчика заимствований и снятия нативной ссылки.
+
+Последний реальный тред запечатывает текущую эпоху под локом модели,
+не дожидаясь уже принятых заимствований. Следующий запуск REPL может
+открыть новую возрастающую эпоху на том же endpoint, но запоздавший ребёнок
+из старой эпохи не может получить новую VM-активацию. Stop и отсутствие
+работающих тредов исключают воскрешение родителя. Подписка и нативное
+заимствование не считаются работающими тредами.
+
+При физическом уничтожении родителя endpoint навсегда закрывается и
+убирает указатель на VM до уничтожения управляемых ресурсов. Ожидание
+только уже взятых временных заимствований выполняется вне лока модели и с
+освобождением нативного лока на условной переменной. Обычные нативные
+ссылки детей не мешают родителю завершиться. Заёмщик, уже ожидающий лок
+модели, получает его, видит закрытие, освобождает лок и снимает удержание.
+Ребёнок продолжает публиковать собственный результат независимо от того,
+существует ли родитель.
+
+При отказе создания нативного мьютекса/условной переменной или запуска
+одного из двух нативных тредов временная подписка и её корень снимаются,
+резервация реестра откатывается. Вновь созданный, ещё никому не переданный
+endpoint тоже освобождается без ожидания. Настройка холодного объекта
+сохраняется для повторного старта.
+
+Стенд использует действительное ожидание дочернего процесса и файловые
+сигналы вместо sleep. Нативное заимствование принимается, пока другой
+OS-тред владеет локом модели; завершается последний реальный тред,
+и допуск к модели по этому заимствованию отвергается. Второй настоящий
+запуск той же VM открывает новую эпоху, старый токен отвергается.
+Две независимые родительские VM имеют разные endpoint; удержание до stop
+не разрешает вход после stop. Физическое закрытие наблюдается при ещё
+удерживаемом заимствовании; ожидающий уничтожитель не мешает получению
+лока модели и отказу в допуске. Два запоздавших ребёнка публикуют результаты
+после уничтожения родителя. Проверены отказные пути и баланс памяти.
+Реальная диспетчеризация обработчика и регистрация его треда до публикации
+результата ребёнка остаются задаче #1303.

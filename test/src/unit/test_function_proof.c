@@ -32,6 +32,7 @@
 #include "model/process_entry.h"
 #include "model/process_object.h"
 #include "model/process_observer.h"
+#include "model/process_observer_endpoint.h"
 #include "model/resource_release.h"
 #include "model/standard_stream.h"
 #include "model/string_builder.h"
@@ -43,6 +44,7 @@
 #include "vm/standalone_images.h"
 #include "vm/vm.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2512,6 +2514,298 @@ bool test_process_observer_roots() {
     ASSERT(check_process_observer_roots(true, false, false, false));
     ASSERT(check_process_observer_roots(true, false, true, false));
     ASSERT(check_process_observer_roots(false, true, false, false));
+    return true;
+}
+
+typedef struct {
+    process_t *parent;
+    bytecode_t *program;
+    bool returned;
+    int status;
+} endpoint_run_t;
+
+static void *run_endpoint_parent(void *opaque) {
+    endpoint_run_t *run_task = opaque;
+    run_task->status = run(run_task->parent, run_task->program);
+    process_execution_enter(run_task->parent);
+    run_task->returned = true;
+    if (broadcast_os_condition(run_task->parent->threads_changed) != OS_THREAD_OK)
+        abort();
+    process_execution_leave(run_task->parent);
+    return NULL;
+}
+
+/** Returns with the live parent's model lock held at an actual wait boundary.
+ * Its child is gated by a unique filesystem signal, not a timing delay. */
+static bool wait_endpoint_parent(endpoint_run_t *task, os_thread_t **thread) {
+    ASSERT(create_os_thread(thread, run_endpoint_parent, task, 0) == OS_THREAD_OK);
+    process_execution_enter(task->parent);
+    while (!task->parent->stop_waits && !task->returned)
+        ASSERT(wait_os_condition(task->parent->threads_changed, task->parent->execution_mutex)
+               == OS_THREAD_OK);
+    ASSERT(!task->returned && task->parent->execution && task->parent->active_threads);
+    return true;
+}
+
+typedef struct {
+    const process_observer_endpoint_ref_t *ref;
+    os_mutex_t *mutex;
+    os_condition_t *changed;
+    bool begun, go, admitted, live;
+} endpoint_racer_t;
+
+static void *race_endpoint_borrow(void *opaque) {
+    endpoint_racer_t *racer = opaque;
+    process_observer_borrow_t borrow = {0};
+    racer->admitted = begin_process_observer_borrow(racer->ref, &borrow);
+    if (lock_os_mutex(racer->mutex) != OS_THREAD_OK)
+        abort();
+    racer->begun = true;
+    if (broadcast_os_condition(racer->changed) != OS_THREAD_OK)
+        abort();
+    while (!racer->go)
+        if (wait_os_condition(racer->changed, racer->mutex) != OS_THREAD_OK)
+            abort();
+    if (unlock_os_mutex(racer->mutex) != OS_THREAD_OK)
+        abort();
+    if (racer->admitted) {
+        racer->live = lock_process_observer_parent(&borrow) != NULL;
+        release_process_observer_borrow(&borrow);
+    }
+    return NULL;
+}
+
+typedef struct {
+    process_t *parent;
+    atomic_bool finished;
+} endpoint_destroy_t;
+
+static void *destroy_endpoint_parent(void *opaque) {
+    endpoint_destroy_t *destroyer = opaque;
+    destroy_process(destroyer->parent);
+    atomic_store(&destroyer->finished, true);
+    return NULL;
+}
+
+static os_thread_status_t fail_endpoint_mutex(os_mutex_t **out) {
+    *out = NULL;
+    return OS_THREAD_ERROR;
+}
+
+static os_thread_status_t fail_endpoint_condition(os_condition_t **out) {
+    *out = NULL;
+    return OS_THREAD_ERROR;
+}
+
+static void
+configure_endpoint_arguments(process_t *parent, const char *const *paths, size_t count) {
+    object_t *args[7] = {0};
+    if (count > sizeof(args) / sizeof(args[0]))
+        abort();
+    for (size_t i = 0; i < count; ++i)
+        args[i] = create_string_object(parent, decode_utf8(paths[i]));
+    parent->current_process.arguments =
+        create_read_only_array_object(parent, (object_array_t){args, count});
+    for (size_t i = 0; i < count; ++i)
+        DECREF(args[i]);
+}
+
+static bool complete_endpoint_child(process_completion_t *record) {
+    process_waiter_t waiter = register_process_waiter(record);
+    process_outcome_t result = wait_process_completion(&waiter);
+    ASSERT(result.kind == PROCESS_RETURNED && result.code == 0 && !take_process_observer(record));
+    release_process_completion(record);
+    return true;
+}
+
+bool test_process_observer_endpoint() {
+    char *tmp = temporary_fs_directory(NULL);
+    char *prefix = join_fs_path(tmp, "goat-observer-endpoint", NULL);
+    char *dir = create_fs_temporary(prefix, true, NULL, NULL);
+    FREE(prefix);
+    FREE(tmp);
+    ASSERT(dir);
+    const char *names[] =
+        {"worker.goat", "old-child", "old-blocker", "new-child", "new-blocker", "other-child"};
+    char *paths[6] = {0};
+    for (size_t i = 0; i < 6; ++i) {
+        paths[i] = join_fs_path(dir, names[i], NULL);
+        ASSERT(paths[i]);
+    }
+    ASSERT(cold_file_write(paths[0],
+                           "const gate=Process.current().arguments[0];"
+                           "while(true){try{open(gate).close();break;}catch(e){}}"));
+    bytecode_t *old_program =
+        compile_source(U"const args=Process.current().arguments;"
+                       U"var old=Process.create(args[0],args[1]);old.onExit=func(p){};"
+                       U"var blocker=Process.create(args[0],args[2]).start();blocker.wait();");
+    bytecode_t *new_program = compile_source(
+        U"const nextArgs=Process.current().arguments;"
+        U"var newer=Process.create(nextArgs[0],nextArgs[3]);newer.onExit=func(p){};newer.start();"
+        U"var nextBlocker=Process.create(nextArgs[0],nextArgs[4]).start();nextBlocker.wait();");
+    bytecode_t *other_program = compile_source(U"const args=Process.current().arguments;"
+                                               U"var "
+                                               U"other=Process.create(args[0],args[5]);other."
+                                               U"onExit=func(p){};other.start();other.wait();");
+    process_t *parent = create_process(), *other_parent = create_process();
+    process_registration_t initial = {0}, other_initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    process_registry_t *other_registry = create_process_registry(&other_initial);
+    ASSERT(old_program && new_program && other_program && parent && other_parent && registry
+           && other_registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    configure_endpoint_arguments(parent, (const char *const *)paths, 6);
+    process_execution_leave(parent);
+    process_execution_enter(other_parent);
+    ASSERT(configure_process_host_registration(other_parent, &other_initial));
+    configure_endpoint_arguments(other_parent, (const char *const *)paths, 6);
+    process_execution_leave(other_parent);
+
+    endpoint_run_t old_run = {.parent = parent, .program = old_program};
+    os_thread_t *old_thread = NULL;
+    ASSERT(wait_endpoint_parent(&old_run, &old_thread));
+    ASSERT(!parent->observer_endpoint && !parent->process_observers);
+    object_t *old_child = property(parent, parent->main_thread->context->data, U"old");
+    ASSERT(old_child && created_process_child(old_child) && created_process_callback(old_child));
+    process_completion_t *old_record =
+        retain_process_completion(created_process_completion(old_child));
+    size_t roots = parent->gc_roots_size;
+    process_observer_endpoint_platform_t fail_mutex = {.create_mutex = fail_endpoint_mutex};
+    process_observer_endpoint_platform_t fail_condition = {.create_condition =
+                                                               fail_endpoint_condition};
+    process_start_platform_t failures[] = {{.endpoint_platform = &fail_mutex},
+                                           {.endpoint_platform = &fail_condition},
+                                           {.launch_notifier = fail_notifier_launch},
+                                           {.launch = fail_process_launch}};
+    for (size_t i = 0; i < 4; ++i) {
+        ASSERT(!start_created_process(old_child, parent->main_thread, &failures[i])
+               && created_process_child(old_child) && created_process_callback(old_child)
+               && !parent->observer_endpoint && !parent->process_observers
+               && parent->gc_roots_size == roots
+               && get_process_completion_state(old_record) == PROCESS_CREATED);
+    }
+    ASSERT(start_created_process(old_child, parent->main_thread, NULL));
+    process_observer_endpoint_ref_t old_ref = {0};
+    ASSERT(prepare_process_observer_endpoint(parent, &old_ref, NULL) && old_ref.endpoint
+           && old_ref.epoch && parent->process_observers);
+    process_execution_leave(parent);
+    process_observer_borrow_t live = {0};
+    ASSERT(begin_process_observer_borrow(&old_ref, &live)
+           && lock_process_observer_parent(&live) == parent);
+    release_process_observer_borrow(&live);
+
+    endpoint_racer_t racer = {.ref = &old_ref};
+    ASSERT(create_os_mutex(&racer.mutex) == OS_THREAD_OK
+           && create_os_condition(&racer.changed) == OS_THREAD_OK);
+    process_execution_enter(parent);
+    ASSERT(lock_os_mutex(racer.mutex) == OS_THREAD_OK);
+    os_thread_t *borrower = NULL;
+    ASSERT(create_os_thread(&borrower, race_endpoint_borrow, &racer, 0) == OS_THREAD_OK);
+    while (!racer.begun)
+        ASSERT(wait_os_condition(racer.changed, racer.mutex) == OS_THREAD_OK);
+    ASSERT(racer.admitted && unlock_os_mutex(racer.mutex) == OS_THREAD_OK);
+    /* Native borrow admission did not wait for the model lock held here.
+       Let the last real program thread finish before allowing model admission. */
+    process_execution_leave(parent);
+    ASSERT(cold_file_write(paths[2], "ready") && join_os_thread(old_thread, NULL) == OS_THREAD_OK
+           && destroy_os_thread(old_thread) == OS_THREAD_OK && !old_run.status);
+    ASSERT(lock_os_mutex(racer.mutex) == OS_THREAD_OK);
+    racer.go = true;
+    ASSERT(signal_os_condition(racer.changed) == OS_THREAD_OK
+           && unlock_os_mutex(racer.mutex) == OS_THREAD_OK);
+    ASSERT(join_os_thread(borrower, NULL) == OS_THREAD_OK
+           && destroy_os_thread(borrower) == OS_THREAD_OK && !racer.live);
+    ASSERT(destroy_os_condition(racer.changed) == OS_THREAD_OK
+           && destroy_os_mutex(racer.mutex) == OS_THREAD_OK);
+    ASSERT(!begin_process_observer_borrow(&old_ref, &live)
+           && get_process_completion_state(old_record) == PROCESS_RUNNING);
+
+    /* Reuse the same parent VM, as REPL execution does. A new epoch must
+       admit new tokens, never the delayed child's old capability. */
+    process_execution_enter(parent);
+    /* A new REPL image starts at its new entry address. The fixture uses
+       independent test images, so that entry is zero. */
+    parent->main_thread->instr_id = 0;
+    process_execution_leave(parent);
+    endpoint_run_t new_run = {.parent = parent, .program = new_program};
+    os_thread_t *new_thread = NULL;
+    ASSERT(wait_endpoint_parent(&new_run, &new_thread));
+    object_t *new_child = property(parent, parent->main_thread->context->data, U"newer");
+    process_completion_t *new_record =
+        retain_process_completion(created_process_completion(new_child));
+    process_observer_endpoint_ref_t new_ref = {0};
+    ASSERT(new_record && prepare_process_observer_endpoint(parent, &new_ref, NULL)
+           && new_ref.endpoint == old_ref.endpoint && new_ref.epoch > old_ref.epoch
+           && !begin_process_observer_borrow(&old_ref, &live));
+    process_execution_leave(parent);
+    ASSERT(begin_process_observer_borrow(&new_ref, &live)
+           && lock_process_observer_parent(&live) == parent);
+    release_process_observer_borrow(&live);
+
+    endpoint_run_t other_run = {.parent = other_parent, .program = other_program};
+    os_thread_t *other_thread = NULL;
+    ASSERT(wait_endpoint_parent(&other_run, &other_thread));
+    object_t *other_child =
+        property(other_parent, other_parent->main_thread->context->data, U"other");
+    process_completion_t *other_record =
+        retain_process_completion(created_process_completion(other_child));
+    process_observer_endpoint_ref_t other_ref = {0};
+    ASSERT(other_record && prepare_process_observer_endpoint(other_parent, &other_ref, NULL)
+           && other_ref.endpoint && other_ref.endpoint != new_ref.endpoint);
+    process_observer_borrow_t stopped_pin = {0};
+    ASSERT(begin_process_observer_borrow(&other_ref, &stopped_pin));
+    ASSERT(request_process_stop(other_parent, 25)
+           && !begin_process_observer_borrow(&other_ref, &live));
+    process_execution_leave(other_parent);
+    /* A pin obtained before stop is not permission to enter a stopped VM. */
+    ASSERT(!lock_process_observer_parent(&stopped_pin));
+    release_process_observer_borrow(&stopped_pin);
+    ASSERT(join_os_thread(other_thread, NULL) == OS_THREAD_OK
+           && destroy_os_thread(other_thread) == OS_THREAD_OK);
+    ASSERT(process_stop_code(other_parent) == 25);
+    destroy_process(other_parent);
+    wait_process_observer_endpoint_closed(&other_ref);
+    ASSERT(!begin_process_observer_borrow(&other_ref, &live));
+    ASSERT(retire_process_registration(&other_initial, 25));
+    ASSERT(cold_file_write(paths[5], "ready") && complete_endpoint_child(other_record)
+           && wait_process_registry(other_registry) == 25);
+    destroy_process_registry(other_registry);
+    release_process_observer_endpoint(&other_ref);
+
+    /* Keep a native borrow across natural finish and physical destruction.
+       The destructor must close first and wait without owning the model. */
+    ASSERT(begin_process_observer_borrow(&new_ref, &live));
+    ASSERT(cold_file_write(paths[4], "ready") && join_os_thread(new_thread, NULL) == OS_THREAD_OK
+           && destroy_os_thread(new_thread) == OS_THREAD_OK && !new_run.status);
+    endpoint_destroy_t destroyer = {.parent = parent};
+    atomic_init(&destroyer.finished, false);
+    os_thread_t *destructor = NULL;
+    ASSERT(create_os_thread(&destructor, destroy_endpoint_parent, &destroyer, 0) == OS_THREAD_OK);
+    wait_process_observer_endpoint_closed(&new_ref);
+    process_observer_borrow_t denied = {0};
+    ASSERT(!atomic_load(&destroyer.finished) && !begin_process_observer_borrow(&new_ref, &denied)
+           && !lock_process_observer_parent(&live));
+    release_process_observer_borrow(&live);
+    ASSERT(join_os_thread(destructor, NULL) == OS_THREAD_OK
+           && destroy_os_thread(destructor) == OS_THREAD_OK && atomic_load(&destroyer.finished));
+    ASSERT(!begin_process_observer_borrow(&old_ref, &denied));
+    ASSERT(retire_process_registration(&initial, 0) && !read_process_registry_code(registry, NULL));
+    /* Both delayed children still own native capabilities, but neither can
+       delay teardown or publish into a freed parent. Their own results are real. */
+    ASSERT(cold_file_write(paths[1], "ready") && cold_file_write(paths[3], "ready")
+           && complete_endpoint_child(old_record) && complete_endpoint_child(new_record)
+           && wait_process_registry(registry) == 0);
+    destroy_process_registry(registry);
+    release_process_observer_endpoint(&old_ref);
+    release_process_observer_endpoint(&new_ref);
+    free_bytecode(old_program);
+    free_bytecode(new_program);
+    free_bytecode(other_program);
+    ASSERT(remove_fs_tree(dir, NULL));
+    for (size_t i = 0; i < 6; ++i)
+        FREE(paths[i]);
+    FREE(dir);
     return true;
 }
 

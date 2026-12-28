@@ -6,6 +6,7 @@
 
 #include "process.h"
 #include "process_control.h"
+#include "process_observer_endpoint.h"
 
 typedef struct cold_child_t cold_child_t;
 
@@ -24,6 +25,7 @@ object_t *created_process_callback(object_t *object);
  * either model. No platform callback or context is retained by the worker. */
 typedef struct {
     os_thread_status_t (*launch)(os_thread_function_t, void *);
+    const process_observer_endpoint_platform_t *endpoint_platform; /**< Native construction seam. */
     process_control_launch_t launch_notifier; /**< Optional idle notification lane fault seam. */
     void (*admitted)(process_completion_t *, void *);
     void *context;

@@ -27,6 +27,7 @@
 #include "model/module_file_declarations.h"
 #include "model/module_files.h"
 #include "model/operator.h"
+#include "model/process_observer_endpoint.h"
 #include "model/string_builder.h"
 #include "model/thread.h"
 
@@ -2582,6 +2583,8 @@ static void complete_program_thread(thread_t *thread, int status) {
     thread->finished = true;
     assert(thread->process->active_threads);
     --thread->process->active_threads;
+    if (!thread->process->active_threads)
+        seal_process_observer_epoch(thread->process);
     refresh_process_native_quarantine(thread->process);
     broadcast_os_condition(thread->process->threads_changed);
 }

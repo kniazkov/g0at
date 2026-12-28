@@ -171,6 +171,8 @@ struct process_t {
     struct extension_runtime_t *extension_runtime; /**< Owned immutable extension host config. */
     /** Parent-owned handler roots; never referenced by a child executor. */
     struct process_observer_registration_t *process_observers;
+    /** Native parent endpoint; retained by subscribed child executors only. */
+    struct process_observer_endpoint_t *observer_endpoint;
 };
 
 /** @brief Creates a new process. */
