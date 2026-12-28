@@ -1958,6 +1958,192 @@ bool test_public_process_wait() {
     return true;
 }
 
+typedef struct {
+    object_t *child, *argument;
+    thread_t *thread;
+    const builtin_function_t *method;
+    uint16_t count;
+    os_mutex_t *mutex;
+    os_condition_t *changed;
+    bool returned;
+    operation_result_t result;
+} public_stopper_t;
+
+static void *stop_public_child(void *opaque) {
+    public_stopper_t *stopper = opaque;
+    process_execution_enter(stopper->thread->process);
+    stopper->result = stopper->method->execute_method(stopper->child,
+                                                      &stopper->argument,
+                                                      stopper->count,
+                                                      stopper->thread);
+    process_execution_leave(stopper->thread->process);
+    if (lock_os_mutex(stopper->mutex) != OS_THREAD_OK)
+        abort();
+    stopper->returned = true;
+    if (signal_os_condition(stopper->changed) != OS_THREAD_OK
+        || unlock_os_mutex(stopper->mutex) != OS_THREAD_OK)
+        abort();
+    return NULL;
+}
+
+static bool check_public_process_stop(uint8_t code, bool default_code, bool drop_parent) {
+    bytecode_t *program = compile_source(U"const child=Process.create(func(){exit(7);});");
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(program && parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    process_execution_leave(parent);
+    ASSERT(!run(parent, program));
+
+    process_execution_enter(parent);
+    object_t *child = property(parent, parent->main_thread->context->data, U"child");
+    object_t *stop_object = property(parent, &parent->process_proto.base, U"stop");
+    object_t *wait_object = property(parent, &parent->process_proto.base, U"wait");
+    ASSERT(child && stop_object && wait_object);
+    const builtin_function_t *stop = ((builtin_function_object_t *)stop_object)->descriptor;
+    const builtin_function_t *wait = ((builtin_function_object_t *)wait_object)->descriptor;
+    thread_t *thread = parent->main_thread;
+    ASSERT(stop && !stop->reviewed_wait && stop->execute_method && wait);
+    object_static_string_t name = {0};
+    object_t *key = get_static_string_object(&name, U"exitCode");
+    ASSERT(stop->execute_method(child, NULL, 0, thread).value == get_exception_invalid_operation());
+    object_t *wrong[] = {NULL,
+                         &parent->process_proto.base,
+                         &parent->current_process.base,
+                         get_integer_zero()};
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); ++i)
+        ASSERT(stop->execute_method(wrong[i], NULL, 0, thread).value
+               == get_exception_invalid_operation());
+    ASSERT(stop->execute(NULL, 0, thread).value == get_exception_invalid_operation());
+    process_t *target = cold_child_process(created_process_child(child));
+    ASSERT(target && create_os_mutex(&delayed_process_launch.gate) == OS_THREAD_OK
+           && lock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_start_platform_t platform = {.launch = launch_delayed_process};
+    ASSERT(start_created_process(child, thread, &platform));
+    process_completion_t *record = retain_process_completion(created_process_completion(child));
+    ASSERT(record);
+    object_t *invalid[] = {create_integer_object(parent, -1),
+                           create_integer_object(parent, 256),
+                           create_real_number_object(parent, 2.0),
+                           create_string_object(parent, decode_utf8("42")),
+                           get_null_object()};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        ASSERT(stop->execute_method(child, &invalid[i], 1, thread).value
+               == get_exception_invalid_argument());
+        DECREF(invalid[i]);
+    }
+    object_t *extra[] = {get_integer_zero(), get_integer_zero()};
+    ASSERT(stop->execute_method(child, extra, 2, thread).value == get_exception_invalid_argument());
+    thread->initialization_depth = 1;
+    ASSERT(stop->execute_method(child, NULL, 0, thread).value == get_exception_invalid_operation());
+    thread->initialization_depth = 0;
+    ASSERT(get_process_completion_state(record) == PROCESS_RUNNING
+           && !process_stop_requested(target)
+           && get_object_property(child, key) == get_null_object()
+           && register_process_observer(record, 89));
+
+    os_condition_t *entered = NULL;
+    size_t ready = 0;
+    public_waiter_t fixtures[2] = {{child, thread, wait, NULL, &ready, {0}},
+                                   {child, thread, wait, NULL, &ready, {0}}};
+    os_thread_t *waiters[2] = {0};
+    if (!drop_parent) {
+        ASSERT(create_os_condition(&entered) == OS_THREAD_OK);
+        for (size_t i = 0; i < 2; ++i) {
+            fixtures[i].entered = entered;
+            ASSERT(create_os_thread(&waiters[i], wait_public_child, &fixtures[i], 0)
+                   == OS_THREAD_OK);
+        }
+        while (ready != 2)
+            ASSERT(wait_os_condition(entered, parent->execution_mutex) == OS_THREAD_OK);
+        ASSERT(parent->stop_waits);
+    }
+
+    public_stopper_t stopper = {.child = child,
+                                .argument = get_exit_code_object(code),
+                                .thread = thread,
+                                .method = stop,
+                                .count = default_code ? 0 : 1};
+    ASSERT(create_os_mutex(&stopper.mutex) == OS_THREAD_OK
+           && create_os_condition(&stopper.changed) == OS_THREAD_OK
+           && lock_os_mutex(stopper.mutex) == OS_THREAD_OK);
+    /* Another OS thread calls the real public method while this thread owns
+       the child's actual model lock. Neither the target nor its executor can
+       progress until the method has returned; no sleep determines ordering. */
+    process_execution_enter(target);
+    process_execution_leave(parent);
+    os_thread_t *caller = NULL;
+    ASSERT(create_os_thread(&caller, stop_public_child, &stopper, 0) == OS_THREAD_OK);
+    while (!stopper.returned)
+        ASSERT(wait_os_condition(stopper.changed, stopper.mutex) == OS_THREAD_OK);
+    ASSERT(unlock_os_mutex(stopper.mutex) == OS_THREAD_OK
+           && join_os_thread(caller, NULL) == OS_THREAD_OK
+           && destroy_os_thread(caller) == OS_THREAD_OK
+           && destroy_os_condition(stopper.changed) == OS_THREAD_OK
+           && destroy_os_mutex(stopper.mutex) == OS_THREAD_OK);
+    process_execution_enter(parent);
+    ASSERT(!stopper.result.is_exception && stopper.result.value == child);
+    DECREF(stopper.result.value);
+    ASSERT(get_process_completion_state(record) == PROCESS_FINISHING
+           && get_object_property(child, key) == get_null_object() && process_stop_requested(target)
+           && process_stop_code(target) == code);
+    operation_result_t repeat = stop->execute_method(child, NULL, 0, thread);
+    ASSERT(!repeat.is_exception && repeat.value == child);
+    DECREF(repeat.value);
+    ASSERT(process_stop_code(target) == code && !read_process_completion(record, NULL));
+    process_execution_leave(target);
+    process_execution_leave(parent);
+
+    if (drop_parent) {
+        destroy_process(parent);
+        parent = NULL;
+        free_bytecode(program);
+        program = NULL;
+        ASSERT(retire_process_registration(&initial, 0)
+               && !read_process_registry_code(registry, NULL));
+    }
+    ASSERT(unlock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    if (!drop_parent) {
+        for (size_t i = 0; i < 2; ++i) {
+            ASSERT(join_os_thread(waiters[i], NULL) == OS_THREAD_OK
+                   && destroy_os_thread(waiters[i]) == OS_THREAD_OK);
+            ASSERT(!fixtures[i].result.is_exception
+                   && fixtures[i].result.value == get_exit_code_object(code));
+        }
+        ASSERT(destroy_os_condition(entered) == OS_THREAD_OK);
+        process_execution_enter(parent);
+        ASSERT(get_object_property(child, key) == get_exit_code_object(code));
+        repeat = stop->execute_method(child, NULL, 0, thread);
+        ASSERT(!repeat.is_exception && repeat.value == child);
+        DECREF(repeat.value);
+        ASSERT(get_object_property(child, key) == get_exit_code_object(code));
+        process_execution_leave(parent);
+        destroy_process(parent);
+        free_bytecode(program);
+        ASSERT(retire_process_registration(&initial, 0));
+    }
+    process_waiter_t waiter = register_process_waiter(record);
+    process_outcome_t result = wait_process_completion(&waiter);
+    ASSERT(result.kind == PROCESS_STOPPED && result.code == code
+           && take_process_observer(record) == 89 && !take_process_observer(record));
+    release_process_completion(record);
+    ASSERT(wait_process_registry(registry) == 0);
+    destroy_process_registry(registry);
+    ASSERT(destroy_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    delayed_process_launch = (delayed_process_launch_t){0};
+    return true;
+}
+
+bool test_public_process_stop() {
+    ASSERT(check_public_process_stop(255, true, false));
+    ASSERT(check_public_process_stop(0, false, false));
+    ASSERT(check_public_process_stop(42, false, true));
+    ASSERT(check_public_process_stop(255, false, false));
+    return true;
+}
+
 static os_thread_status_t fail_notifier_launch(os_thread_t **out,
                                                os_thread_function_t callback,
                                                void *argument,

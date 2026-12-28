@@ -1,0 +1,4 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const child=Process.create(func(){return null;});
+try { child.stop(); throw "initializer accepted stop"; }
+catch(e) { if(e != Exceptions.INVALID_OPERATION) throw e; }

@@ -1182,3 +1182,93 @@ wait читают постоянный результат, а в FINISHING exitC
 legacy native adapter с поздним success/error и остановленный на нативной
 границе module provider с поздним success/error/retry; прежние direct-stop
 проверки сохраняются.
+
+## Public child stop (`#1297`)
+
+### English
+
+`child.stop([code])` is defined on the Process prototype but accepts only the
+actual created-and-started child handle in the caller's VM. A cold child, the
+Process prototype, Process.current(), a derived or detached receiver, and an
+initializer cannot invoke it (INVALID_OPERATION). With zero arguments the
+code is 255. One argument must be an actual integer in 0..255; an extra
+argument, a negative or oversized integer, real, string, or null raises
+INVALID_ARGUMENT before selecting or modifying any terminal state. Zero is a
+valid and independent code, not an absence of cancellation.
+
+The method returns the very same child handle after requesting a stop. It
+never waits for the target model lock, native code to return, I/O, completion,
+or cleanup. The prior native control's short admission lock arbitrates the
+one terminal ticket; a valid repeat while FINISHING or FINISHED is an
+idempotent success returning the same handle, not a new exit-code assignment.
+If normal return, an uncaught exception, or explicit exit already won, the
+stop request changes nothing. A stop that won first cannot be overwritten by
+a late explicit exit or native return. The target's separate native notifier
+and executor retain everything they need even when the parent drops the
+handle or exits.
+
+For example:
+
+```goat
+const child = Process.create(func() { while (true) {} }).start();
+child.stop(42); // returns child; does not join it
+println(child.wait()); // 42, after cleanup and publication
+println(child.exitCode); // 42, read-only
+```
+
+The read-only exitCode remains null until the winning outcome is published,
+and all waiters receive that same code. Stop targets one VM, not its parent,
+sibling, descendants, or their streams. It does not publish completion early
+while a native activation still owns resources: native quarantine and
+notification semantics from #1296 continue unchanged. This method does not
+add completion callbacks or stream setters.
+
+Deterministic fixtures hold the actual target model mutex in another OS
+thread and gate the child executor before its first instruction; both public
+stop and its native notifier are exercised, without using sleep for ordering.
+Two waiters see the same code only after teardown. A separate case destroys
+the parent before releasing the child's executor and verifies the retained
+native record and registry. Actual CLI runs check validation, all stop codes,
+the normal/exception/explicit-exit winners, a sibling and independently
+gated descendant and the host's own explicit exit code. Another CLI fixture
+uses required native mode for both parent and a child file, waits until the
+child has executed its own specialization, then stops it. The earlier
+controlled late-return tests for both native ABIs remain unchanged.
+
+### Русский
+
+Метод `child.stop([code])` находится в прототипе Process, но принимает только
+настоящий дескриптор созданного и уже запущенного дочернего процесса в VM
+вызывающего. Холодный дескриптор, Process, Process.current(), производный
+объект, вызов отделённого метода и вызов во время инициализации дают
+INVALID_OPERATION. Без аргументов используется код 255. Единственный аргумент
+должен быть целым числом в диапазоне 0..255; дополнительные аргументы,
+отрицательное число, 256 и выше, вещественное число, строка и null дают
+INVALID_ARGUMENT до выбора терминального состояния. Ноль — полноценный код
+остановки.
+
+Метод возвращает тот же самый дескриптор, не ждёт лок модели дочерней VM,
+возврат нативной функции, ввод-вывод, освобождение ресурсов или завершение.
+Короткая блокировка нативного control выбирает единственный терминальный
+результат; корректный повтор при FINISHING/FINISHED возвращает тот же
+дескриптор и ничего не меняет. Если штатное завершение, необработанное
+исключение или exit уже победили, stop не изменяет результат. Если победил
+stop, поздние exit и нативный возврат не могут его перезаписать. Отдельный
+исполнитель и notifier владеют всем необходимым, даже если родитель потерял
+дескриптор или уже завершился.
+
+exitCode остаётся null и доступен только для чтения до публикации результата
+после очистки; все wait получают один код. Stop действует только на выбранную
+VM: не останавливает родителя, соседей, потомков и не трогает их стримы.
+Нативный карантин сохраняется до фактического возврата нативного вызова,
+публикация окончания не ускоряется искусственно. Обработчики завершения и
+настройки стримов реализуются отдельными задачами.
+
+Тесты удерживают реальный лок дочерней VM в другом OS-треде и останавливают
+дочерний executor до первой инструкции, используют два wait и проверяют
+освобождение памяти. Отдельно уничтожается родитель после принятого stop,
+до снятия барьера executor. Реальный CLI проверяет все коды, валидацию,
+обычный возврат/ошибку/exit, независимого соседа и потомка по файловым
+сигналам и собственный код выхода родителя. Другой CLI-тест проверяет stop
+дочернего файла после исполнения своей нативной специализации в режиме
+required. Прежние тесты позднего возврата обоих нативных ABI сохранены.

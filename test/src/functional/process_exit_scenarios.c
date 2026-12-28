@@ -573,11 +573,113 @@ static void wait_descendants(scenario_run_t *r, config_t *c) {
     REQUIRE(!owner->sizes[1]);
 }
 
+/** Stop only the named VM. A descendant and a sibling have independent
+ * controls; release the descendant only after the parent has observed the
+ * stopped child, and let the parent's own explicit exit select host status. */
+static void stop_descendants(scenario_run_t *r, config_t *c) {
+    const char *root = scenario_work_directory(scenario_run_context(r));
+    const char *script = language_join(r, root, "stop-descendants.goat");
+    const char *marker = language_join(r, root, "parent-stopped");
+    const char *child_ready = language_join(r, root, "child-ready");
+    const char *grandchild = language_join(r, root, "grandchild.goat");
+    const char *gate = language_join(r, root, "release-grandchild");
+    const char leaf[] = "const gate=Process.current().arguments[0];"
+                        "while(true){try {open(gate).close();break;}catch(e){}}"
+                        "println(\"descendant\");";
+    language_write(r, grandchild, leaf, sizeof(leaf) - 1);
+    const char code[] =
+        "const args=Process.current().arguments;"
+        "const child=Process.create(func(path,gate,ready){"
+        "Process.create(path,gate).start();open(ready,\"wct\").close();while(true){}"
+        "},args[1],args[2],args[3]).start();"
+        "const sibling=Process.create(func(){return 42;}).start();"
+        "while(true){try{open(args[3]).close();break;}catch(e){}}"
+        "if(child.stop(42)!=child)throw \"identity\";"
+        "const a=spawn(func(){return child.wait();});"
+        "const b=spawn(func(){return child.wait();});"
+        "println(join(a));println(join(b));println(child.exitCode);println(sibling.wait());"
+        /* A second accepted stop survives dropping the handle and immediately
+           exiting the parent, without waiting on that child. */
+        "var abandoned=Process.create(func(){while(true){}}).start();"
+        "abandoned.stop(23);abandoned=null;"
+        "open(args[0],\"wct\").close();exit(25);";
+    language_write(r, script, code, sizeof(code) - 1);
+    const char *args[] = {c->normal,
+                          "--lang",
+                          "en",
+                          "--native",
+                          "off",
+                          script,
+                          "--",
+                          marker,
+                          grandchild,
+                          gate,
+                          child_ready,
+                          NULL};
+    owner_t *owner = launch_command(r, c, c->normal, "stop-descendants", marker, args);
+    ready(owner, marker);
+    REQUIRE(poll_owner(owner) && !owner->reaped);
+    language_write(r, gate, "ready", 5);
+    close_native(&owner->input);
+    wait_owner(owner, 15000);
+    REQUIRE(owner->normal && owner->status == 25);
+    capture(owner);
+    const char expected[] = "42\n42\n42\n0\ndescendant\n";
+    scenario_require_bytes(r,
+                           "stop immediate child, sibling and parent survive",
+                           expected,
+                           sizeof(expected) - 1,
+                           owner->bytes[0],
+                           owner->sizes[0],
+                           true);
+    REQUIRE(!owner->sizes[1]);
+}
+
+/** The child really compiles and runs an own native specialization before
+ * signalling readiness. The host uses required mode, not bytecode fallback. */
+static void stop_native_child(scenario_run_t *r, config_t *c) {
+    const char *root = scenario_work_directory(scenario_run_context(r));
+    const char *script = language_join(r, root, "stop-native-parent.goat");
+    const char *worker = language_join(r, root, "stop-native-child.goat");
+    const char *marker = language_join(r, root, "native-child-ready");
+    const char leaf[] = "external add=func(x){return x+1;};add(1);"
+                        "if(add(41)!=42)exit(9);"
+                        "open(Process.current().arguments[0],\"wct\").close();while(true){}";
+    language_write(r, worker, leaf, sizeof(leaf) - 1);
+    const char code[] = "external identity=func(x){return x+1;};identity(1);"
+                        "const args=Process.current().arguments;"
+                        "const child=Process.create(args[0],args[1]).start();"
+                        "while(true){try{open(args[1]).close();break;}catch(e){}}"
+                        "if(child.stop(42)!=child)throw \"identity\";"
+                        "println(child.wait());";
+    language_write(r, script, code, sizeof(code) - 1);
+    const char *args[] =
+        {c->normal, "--lang", "en", "--native", "required", script, "--", worker, marker, NULL};
+    owner_t *owner = launch_command(r, c, c->normal, "stop-native-child", marker, args);
+    close_native(&owner->input);
+    wait_owner(owner, 80000);
+    REQUIRE(owner->normal && owner->status == 0);
+    capture(owner);
+    const char expected[] = "42\n";
+    scenario_require_bytes(r,
+                           "required native child stop",
+                           expected,
+                           sizeof(expected) - 1,
+                           owner->bytes[0],
+                           owner->sizes[0],
+                           true);
+    REQUIRE(!owner->sizes[1]);
+}
+
 static void body(scenario_run_t *r, void *arg) {
     config_t *c = arg;
     const char *kind = c->kind;
     if (!strcmp(kind, "wait-descendants")) {
         wait_descendants(r, c);
+    } else if (!strcmp(kind, "stop-descendants")) {
+        stop_descendants(r, c);
+    } else if (!strcmp(kind, "stop-native-child")) {
+        stop_native_child(r, c);
     } else if (!strcmp(kind, "arbiter") || !strcmp(kind, "unprepared")
                || !strcmp(kind, "prepare-race") || !strcmp(kind, "failed-prepare")
                || !strcmp(kind, "delayed-prepare")) {
@@ -631,12 +733,31 @@ int main(int argc, char **argv) {
             clear_fs_error(&e);
             valid &= paths[i] != NULL;
         }
-        const char *names[] = {
-            "arbiter",    "unprepared",  "prepare-race",    "failed-prepare", "delayed-prepare",
-            "fast-three", "error",       "pipe-error",      "write-stdout",   "write-stderr",
-            "write-both", "lock-stdout", "lock-stderr",     "shared-budget",  "race-00",
-            "race-01",    "race-02",     "race-03",         "race-04",        "race-05",
-            "race-06",    "race-07",     "wait-descendants"};
+        const char *names[] = {"arbiter",
+                               "unprepared",
+                               "prepare-race",
+                               "failed-prepare",
+                               "delayed-prepare",
+                               "fast-three",
+                               "error",
+                               "pipe-error",
+                               "write-stdout",
+                               "write-stderr",
+                               "write-both",
+                               "lock-stdout",
+                               "lock-stderr",
+                               "shared-budget",
+                               "race-00",
+                               "race-01",
+                               "race-02",
+                               "race-03",
+                               "race-04",
+                               "race-05",
+                               "race-06",
+                               "race-07",
+                               "wait-descendants",
+                               "stop-descendants",
+                               "stop-native-child"};
 
         enum {
             COUNT = sizeof(names) / sizeof(names[0])
@@ -648,11 +769,13 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < COUNT; i++) {
             snprintf(ids[i], sizeof(ids[i]), "integration.process_exit.%s", names[i]);
             configs[i] = (config_t){paths[2], paths[3], paths[4], names[i], 0};
-            defs[i] = (scenario_definition_t){ids[i],
-                                              !strcmp(names[i], "fast-three") ? 90000 : 40000,
-                                              body,
-                                              configs + i,
-                                              NULL};
+            defs[i] = (scenario_definition_t){
+                ids[i],
+                (!strcmp(names[i], "fast-three") || !strcmp(names[i], "stop-native-child")) ? 90000
+                                                                                            : 40000,
+                body,
+                configs + i,
+                NULL};
         }
         scenario_options_t options = {.build_directory = paths[5], .data_directory = paths[6]};
         const char *selection[] = {argv[1], argc == 8 ? "--keep-work" : NULL};

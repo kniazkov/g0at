@@ -241,6 +241,29 @@ wait_child(object_t *receiver, object_t **args, uint16_t count, thread_t *thread
     return operation_success(get_exit_code_object(result.code));
 }
 
+static operation_result_t
+stop_child(object_t *receiver, object_t **args, uint16_t count, thread_t *thread) {
+    if (!receiver || receiver->vtbl != &created_vtbl || receiver->process != thread->process
+        || thread->initialization_depth)
+        return operation_exception(get_exception_invalid_operation());
+    process_control_t *control = created_process_control(receiver);
+    if (!control)
+        return operation_exception(get_exception_invalid_operation());
+    int64_t code = UINT8_MAX;
+    if (count > 1 || (count && !is_integer_object(args[0])))
+        return operation_exception(get_exception_invalid_argument());
+    if (count)
+        code = get_object_integer_value(args[0]).value;
+    if (code < 0 || code > UINT8_MAX)
+        return operation_exception(get_exception_invalid_argument());
+    /* Admission owns the only terminal ticket. Neither the caller's model
+       lock nor its lifetime is needed by the target's notification lane. */
+    if (request_controlled_process_stop(control, (uint8_t)code) == PROCESS_CONTROL_NOT_ADMITTED)
+        return operation_exception(get_exception_invalid_operation());
+    INCREF(receiver);
+    return operation_success(receiver);
+}
+
 static operation_result_t detached_create(object_t **args, uint16_t count, thread_t *thread) {
     return operation_exception(get_exception_invalid_operation());
 }
@@ -345,6 +368,17 @@ static object_t *get_wait_method(void) {
     return get_builtin_function_object(&storage, &method);
 }
 
+static object_t *get_stop_method(void) {
+    static builtin_function_object_t storage;
+    static const builtin_function_t method = {.name = U"Process.stop",
+                                              .effects = BUILTIN_EFFECT_BINDINGS,
+                                              .execute = detached_create,
+                                              .execute_method = stop_child,
+                                              .interpret = interpret_current,
+                                              .get_object = get_stop_method};
+    return get_builtin_function_object(&storage, &method);
+}
+
 static bool is_prototype(const object_t *obj) {
     return obj == &obj->process->process_proto.base;
 }
@@ -361,12 +395,12 @@ static object_array_t get_topology(const object_t *obj) {
     return (object_array_t){obj->process->process_topology, 2};
 }
 
-/** Only the prototype defines current/create/start/wait. A created handle owns
+/** Only the prototype defines current/create/start/wait/stop. A created handle owns
  * the read-only exitCode property, but no parent-managed argument array. */
 static object_array_t get_keys(const object_t *obj) {
     static object_static_string_t arguments_key, current_key, create_key, start_key, wait_key,
-        exit_code_key;
-    static object_t *keys[6];
+        stop_key, exit_code_key;
+    static object_t *keys[7];
     static static_publication_t ready;
     if (claim_static_publication(&ready)) {
         keys[0] = get_static_string_object(&arguments_key, U"arguments");
@@ -374,12 +408,13 @@ static object_array_t get_keys(const object_t *obj) {
         keys[2] = get_static_string_object(&create_key, U"create");
         keys[3] = get_static_string_object(&start_key, U"start");
         keys[4] = get_static_string_object(&wait_key, U"wait");
-        keys[5] = get_static_string_object(&exit_code_key, U"exitCode");
+        keys[5] = get_static_string_object(&stop_key, U"stop");
+        keys[6] = get_static_string_object(&exit_code_key, U"exitCode");
         finish_static_publication(&ready);
     }
     if (obj->vtbl == &created_vtbl)
-        return (object_array_t){keys + 5, 1};
-    return (object_array_t){keys, is_prototype(obj) ? 5 : 1};
+        return (object_array_t){keys + 6, 1};
+    return (object_array_t){keys, is_prototype(obj) ? 6 : 1};
 }
 
 static object_t *get_property(const object_t *obj, const object_t *key) {
@@ -402,7 +437,7 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
             target->arguments = create_read_only_array_object(owner, (object_array_t){0});
         return target->arguments;
     }
-    if (keys.size == 5) {
+    if (keys.size == 6) {
         if (!compare_objects_using_vtbl(key, keys.items[1]))
             return get_current_method();
         if (!compare_objects_using_vtbl(key, keys.items[2]))
@@ -411,6 +446,8 @@ static object_t *get_property(const object_t *obj, const object_t *key) {
             return get_start_method();
         if (!compare_objects_using_vtbl(key, keys.items[4]))
             return get_wait_method();
+        if (!compare_objects_using_vtbl(key, keys.items[5]))
+            return get_stop_method();
     }
     return NULL;
 }

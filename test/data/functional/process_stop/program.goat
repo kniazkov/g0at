@@ -1,0 +1,41 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const invalid = Exceptions.INVALID_ARGUMENT;
+const operation = Exceptions.INVALID_OPERATION;
+const check = func(action, error) {
+    try { action(); } catch(e) { if(e == error) return; throw e; }
+    throw "missing error";
+};
+const child = Process.create(func(){ while(true){} });
+check(func(){ child.stop(); }, operation);
+check(func(){ Process.current().stop(); }, operation);
+check(func(){ Process.stop(); }, operation);
+const derived = Process -> {};
+check(func(){ derived.stop(); }, operation);
+const detached = child.stop;
+check(func(){ detached(); }, operation);
+include "initialize.goat";
+child.start();
+check(func(){ child.stop(-1); }, invalid);
+check(func(){ child.stop(256); }, invalid);
+check(func(){ child.stop(1.0); }, invalid);
+check(func(){ child.stop("42"); }, invalid);
+check(func(){ child.stop(null); }, invalid);
+check(func(){ child.stop(0,42); }, invalid);
+if(child.stop(0)!=child) throw "not the same handle";
+if(child.stop(42)!=child) throw "repeat not the same handle";
+println(child.wait());
+println(child.exitCode);
+if(child.stop()!=child) throw "finished not the same handle";
+println(child.wait());
+println(Process.create(func(){ while(true){} }).start().stop().wait());
+println(Process.create(func(){ while(true){} }).start().stop(42).wait());
+println(Process.create(func(){ while(true){} }).start().stop(255).wait());
+const normal = Process.create(func(){ return 5; }).start();
+println(normal.wait());
+println(normal.stop(42).wait());
+const error = Process.create(func(){ throw "child failure"; }).start();
+println(error.wait());
+println(error.stop().wait());
+const explicit = Process.create(func(){ exit(7); }).start();
+println(explicit.wait());
+println(explicit.stop(0).wait());
