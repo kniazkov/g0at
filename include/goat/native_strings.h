@@ -148,6 +148,69 @@ uint32_t goat_native_string_format(const goat_native_context_v2_t *context,
                                    const goat_native_string_view_v2_t *arguments,
                                    size_t count,
                                    goat_native_string_buffer_v2_t *out);
+/** @brief Owner-aware producers for internal native calls.
+ * Inputs are borrowed. Materialized nonempty results use exactly one shared
+ * payload allocation, with a terminal zero; empty results have no owner.
+ * Outputs must be distinct unowned cells; errors leave inputs and outputs unchanged.
+ * The old buffer producers and external ABI views remain unchanged.
+ */
+uint32_t goat_native_owned_string_copy(const goat_native_context_v2_t *context,
+                                       goat_native_string_view_v2_t value,
+                                       native_string_t *out);
+uint32_t goat_native_owned_string_concat(const goat_native_context_v2_t *context,
+                                         goat_native_string_view_v2_t left,
+                                         goat_native_string_view_v2_t right,
+                                         native_string_t *out);
+uint32_t goat_native_owned_string_to_upper_case(const goat_native_context_v2_t *context,
+                                                goat_native_string_view_v2_t value,
+                                                native_string_t *out);
+uint32_t goat_native_owned_string_to_lower_case(const goat_native_context_v2_t *context,
+                                                goat_native_string_view_v2_t value,
+                                                native_string_t *out);
+uint32_t goat_native_owned_string_repeat(const goat_native_context_v2_t *context,
+                                         goat_native_string_view_v2_t value,
+                                         int64_t count,
+                                         native_string_t *out);
+uint32_t goat_native_owned_string_replace(const goat_native_context_v2_t *context,
+                                          goat_native_string_view_v2_t value,
+                                          goat_native_string_view_v2_t old_part,
+                                          goat_native_string_view_v2_t new_part,
+                                          native_string_t *out);
+uint32_t goat_native_owned_string_format(const goat_native_context_v2_t *context,
+                                         goat_native_string_view_v2_t format,
+                                         const goat_native_string_view_v2_t *arguments,
+                                         size_t count,
+                                         native_string_t *out);
+/** @brief Acquire a nonempty slice from the original owner, or copy ownerless
+ * storage unless static_storage is explicitly proved. A slice need not be
+ * NUL-terminated, and an empty slice has no owner.
+ */
+uint32_t goat_native_owned_string_substring(const goat_native_context_v2_t *context,
+                                            native_string_t value,
+                                            int64_t begin,
+                                            int64_t end,
+                                            bool static_storage,
+                                            native_string_t *out);
+
+/** @brief Trim Unicode whitespace using the same ownership rule as substring. */
+uint32_t goat_native_owned_string_trim(const goat_native_context_v2_t *context,
+                                       native_string_t value,
+                                       bool static_storage,
+                                       native_string_t *out);
+
+/** @brief Primitive string conversions with one owned materialization. */
+uint32_t goat_native_owned_str_i64(const goat_native_context_v2_t *context,
+                                   int64_t value,
+                                   native_string_t *out);
+uint32_t goat_native_owned_str_f64(const goat_native_context_v2_t *context,
+                                   double value,
+                                   native_string_t *out);
+uint32_t goat_native_owned_str_bool(const goat_native_context_v2_t *context,
+                                    bool value,
+                                    native_string_t *out);
+uint32_t goat_native_owned_str_char(const goat_native_context_v2_t *context,
+                                    uint32_t value,
+                                    native_string_t *out);
 #    ifdef __cplusplus
 }
 #    endif
