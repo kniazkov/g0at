@@ -91,9 +91,9 @@
         "__attribute__((noinline)) uint32_t g_f1_i_r_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, int64_t g_p0, double g_p1, double *g_out) {": 1,
         "__attribute__((noinline)) uint32_t g_f1_r_i_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, double g_p0, int64_t g_p1, double *g_out) {": 1,
         "__attribute__((noinline)) uint32_t g_f1_r_r_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, double g_p0, double g_p1, double *g_out) {": 1,
-        "__attribute__((noinline)) uint32_t g_f1_s_s_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, goat_native_string_view_v2_t g_p0, goat_native_string_view_v2_t g_p1, goat_native_string_view_v2_t *g_out) {": 1,
-        "__attribute__((noinline)) uint32_t g_f1_s_i_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, goat_native_string_view_v2_t g_p0, int64_t g_p1, goat_native_string_view_v2_t *g_out) {": 1,
-        "__attribute__((noinline)) uint32_t g_f1_s_r_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, goat_native_string_view_v2_t g_p0, double g_p1, goat_native_string_view_v2_t *g_out) {": 1,
+        "__attribute__((noinline)) uint32_t g_f1_s_s_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, native_string_t g_p0, native_string_t g_p1, native_string_t *g_out) {": 1,
+        "__attribute__((noinline)) uint32_t g_f1_s_i_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, native_string_t g_p0, int64_t g_p1, native_string_t *g_out) {": 1,
+        "__attribute__((noinline)) uint32_t g_f1_s_r_(const goat_native_context_v2_t *g_context, uint32_t g_argument_count, const goat_native_value_v2_t *g_arguments, native_string_t g_p0, double g_p1, native_string_t *g_out) {": 1,
         "GOAT_NATIVE_PURE": 7
       }
     }
@@ -118,18 +118,18 @@
         "goat_native_string_is_empty(": 1,
         "goat_native_string_is_blank(": 1,
         "goat_native_string_char_at(": 1,
-        "goat_native_string_substring(": 1,
+        "goat_native_owned_string_substring(": 1,
         "goat_native_string_contains(": 1,
         "goat_native_string_index_of(": 1,
         "goat_native_string_last_index_of(": 1,
         "goat_native_string_starts_with(": 1,
         "goat_native_string_ends_with(": 1,
-        "goat_native_string_trim(": 1,
-        "goat_native_string_to_upper_case(": 1,
-        "goat_native_string_to_lower_case(": 1,
-        "goat_native_string_repeat(": 1,
-        "goat_native_string_replace(": 1,
-        "goat_native_string_format(": 1
+        "goat_native_owned_string_trim(": 1,
+        "goat_native_owned_string_to_upper_case(": 1,
+        "goat_native_owned_string_to_lower_case(": 1,
+        "goat_native_owned_string_repeat(": 1,
+        "goat_native_owned_string_replace(": 1,
+        "goat_native_owned_string_format(": 1
       },
       "output_contains": [
         "BXDBXD:3\n",
@@ -225,7 +225,7 @@
       "calls": 1,
       "example": "example/native_string_concat.goat",
       "generated": {
-        "goat_native_string_concat(g_context,": 1,
+        "goat_native_owned_string_concat(g_context,": 1,
         "GOAT_NATIVE_PURE": 1
       },
       "bound": 1
@@ -263,8 +263,8 @@
       "calls": 3,
       "example": "example/native_quadratic.goat",
       "generated": {
-        "goat_native_str_f64(g_context,": 1,
-        "goat_native_string_concat(g_context,": 4,
+        "goat_native_owned_str_f64(g_context,": 1,
+        "goat_native_owned_string_concat(g_context,": 4,
         "GOAT_NATIVE_PURE": 1
       },
       "bound": 1

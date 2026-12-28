@@ -228,11 +228,24 @@ static inline bool g_numeric_truth(native_numeric_t value) {
                                                 : value.value.real != 0.0;
 }
 
+/** @brief External ABI views borrow data for the outer invocation, never fabricate an owner. */
+static inline native_string_t g_string_borrow(goat_native_string_view_v2_t view) {
+    return (native_string_t){.data = view.data, .length = view.length, .owner = NULL};
+}
+
+/** @brief Borrow code units without altering the internal descriptor or its owner. */
+static inline goat_native_string_view_v2_t g_string_view(native_string_t value) {
+    return (goat_native_string_view_v2_t){.data = value.data, .length = value.length};
+}
+
+/** @brief Preserve the existing owner when entering a present nullable slot. */
+static inline native_nullable_string_t g_nullable_owned_string(native_string_t value) {
+    return (native_nullable_string_t){.has_value = true, .value = value};
+}
+
 /** @brief A nullable string is a borrowed view, including the present empty string. */
 static inline native_nullable_string_t g_nullable_string(goat_native_string_view_v2_t view) {
-    return (native_nullable_string_t){
-        .has_value = true,
-        .value = {.data = view.data, .length = view.length, .owner = NULL}};
+    return g_nullable_owned_string(g_string_borrow(view));
 }
 
 /** @brief Carry the concrete kind in the existing ABI value slot. */

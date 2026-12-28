@@ -286,3 +286,66 @@ an inactive nullable payload. Release a result with
 This is a library change. External legacy/module ABIs, tags, public string
 views and ordinary C lowering remain unchanged; the migration of the
 generator itself belongs to #1300.
+
+## Внутреннее строковое представление / Internal string representation (#1300)
+
+Теперь типизированные C-функции, временные значения, локальные переменные,
+условные выражения и активное поле nullable используют `native_string_t`.
+Литералы имеют статическое хранилище без владельца; входные внешние view
+заимствуют данные до конца внешнего вызова. Материализующие операции вызывают
+owner-aware producers, подстрока сохраняет исходного владельца, а непустой
+ownerless срез копируется, если статический срок жизни не доказан непосредственно
+выбранным литералом. Наличие владельца не угадывается по значению или адресу.
+
+При вложенном вызове типизированный аргумент передаётся с исходным owner.
+Отдельный скрытый вектор ABI-значений содержит заимствованные view. Наружный
+адаптер проверяет статус до чтения результата и преобразует строку обратно
+в прежний ABI-view. Старый helper `g_nullable_string(view)` остаётся совместим,
+а `g_nullable_owned_string` сохраняет owner. Извлечение доказанного активного
+nullable-поля передаёт весь дескриптор, а не заново конструирует view.
+
+Это переход представления, а не внедрение локального refcount cleanup.
+Копии дескриптора пока являются псевдонимами внутри внешнего контекста;
+никакого раннего release нет. Все блоки удерживаются до единой очистки
+внешнего вызова после потребления результата хостом. Actual transfer и
+локальная очистка на обычном и исключительном выходах относятся к #1295.
+Внешний формат, теги, ABI и условия допуска в native не изменены.
+
+Typed C functions, temporaries, locals, conditionals and active nullable
+payloads now use `native_string_t`. Literals have static ownerless backing;
+external views borrow data until the outer invocation ends. Materialized
+results use the owner-aware producers. A slice preserves its original owner;
+a nonempty ownerless slice copies unless the selected literal emitter
+directly proves static storage. Ownership is never fabricated from a value
+or an address.
+
+A nested call passes the typed descriptor with its owner intact; its separate
+hidden ABI argument vector borrows views. The external adapter checks status
+before reading output and converts to the unchanged ABI view. The old
+`g_nullable_string(view)` helper remains compatible; the new
+`g_nullable_owned_string` preserves the owner. A proven active nullable
+read returns the entire descriptor rather than reconstructing a view.
+
+This is the representation migration, not local reference-count cleanup.
+Descriptor copies are still aliases within the outer native context. No
+early release is emitted; the outer invocation retains all blocks and
+reclaims them once the host consumes the result. Actual ownership transfer
+and local cleanup on success or failure are #1295. External wire formats,
+tags, ABI and native admission remain unchanged.
+
+Проверка этой границы использует реальный сгенерированный C и исходные адреса
+блоков в allocator host: один разделяемый блок для concat, общий владелец
+среза, без освобождения при передаче descriptor alias. Обычный ABI-тест
+проверяет всю внешнюю цепочку. Дополнительный Linux ASan/UBSan/LSan прогон
+проверяет типизированные тела без установки физического stack-distance
+guard: fake stack ASan разносит адреса кадров, что вызывает ложный
+RESOURCE_LIMIT уже на старом неизменённом адаптере. Полные обычные,
+UBSan и x87 проверки адаптеров остаются включены.
+
+The regression uses actual emitted C and original host allocation addresses:
+one shared concat allocation, the same owner for the slice, and no release
+while descriptor aliases are live. The regular ABI test covers the entire
+external adapter call. An additional Linux ASan/UBSan/LSan test covers typed
+bodies without installing the physical stack-distance guard: ASan's fake
+stack separates frame addresses, yielding a false RESOURCE_LIMIT even in the
+old unchanged adapter. Full regular, UBSan and x87 adapter gates remain active.

@@ -166,7 +166,8 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
             if (count) {
                 bool tagged = false;
                 for (size_t i = 0; i < count; i++)
-                    tagged |= actuals[i] == C_VALUE_NUMERIC || c_is_nullable(actuals[i]);
+                    tagged |= actuals[i] == C_VALUE_NUMERIC || c_is_nullable(actuals[i])
+                              || actuals[i] == C_VALUE_STRING;
                 if (tagged)
                     add_source(prelude,
                                0,
@@ -201,6 +202,26 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
                         }
                         continue;
                     }
+                    if (argument_type == C_VALUE_STRING) {
+                        /* Hidden ABI slots borrow a separate view; the typed argument
+                           below still carries the original internal owner. */
+                        string_value_t view =
+                            format_string(U"g_view%zu", context->temporary_count++);
+                        add_source(prelude,
+                                   0,
+                                   U"goat_native_string_view_v2_t %s = g_string_view(%s);",
+                                   view.data,
+                                   arguments[i].data);
+                        add_source(prelude,
+                                   0,
+                                   U"%s[%zu] = (goat_native_value_v2_t){.type = "
+                                   U"GOAT_NATIVE_STRING, .value.string = &%s};",
+                                   vector.data,
+                                   i,
+                                   view.data);
+                        FREE_STRING(view);
+                        continue;
+                    }
                     if (argument_type == C_VALUE_NUMERIC) {
                         add_source(prelude,
                                    0,
@@ -213,31 +234,27 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
                     const gchar_t *tag = argument_type == C_VALUE_INT64    ? U"GOAT_NATIVE_I64"
                                          : argument_type == C_VALUE_DOUBLE ? U"GOAT_NATIVE_F64"
                                          : argument_type == C_VALUE_BOOL   ? U"GOAT_NATIVE_BOOL"
-                                         : argument_type == C_VALUE_CHAR   ? U"GOAT_NATIVE_CHAR"
-                                                                           : U"GOAT_NATIVE_STRING";
+                                                                           : U"GOAT_NATIVE_CHAR";
                     const gchar_t *field = argument_type == C_VALUE_INT64    ? U"integer"
                                            : argument_type == C_VALUE_DOUBLE ? U"real"
                                            : argument_type == C_VALUE_BOOL   ? U"boolean"
-                                           : argument_type == C_VALUE_CHAR   ? U"character"
-                                                                             : U"string";
+                                                                             : U"character";
                     if (tagged)
                         add_source(
                             prelude,
                             0,
-                            U"%s[%zu] = (goat_native_value_v2_t){.type = %s, .value.%s = %s%s};",
+                            U"%s[%zu] = (goat_native_value_v2_t){.type = %s, .value.%s = %s};",
                             vector.data,
                             i,
                             tag,
                             field,
-                            argument_type == C_VALUE_STRING ? U"&" : U"",
                             arguments[i].data);
                     else
                         add_source(prelude,
                                    1,
-                                   U"{.type = %s, .value.%s = %s%s},",
+                                   U"{.type = %s, .value.%s = %s},",
                                    tag,
                                    field,
-                                   argument_type == C_VALUE_STRING ? U"&" : U"",
                                    arguments[i].data);
                 }
                 if (!tagged)

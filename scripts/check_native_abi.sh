@@ -457,7 +457,7 @@ cmp "$output_dir/string-ownership.analysis" "$output_dir/string-ownership-repeat
 # Runtime support alone must not introduce shared headers into existing lowering.
 "$interpreter" --print-c "$ownership" > "$output_dir/string-ownership.c.txt"
 if grep -Eq 'goat_native_shared_|native_shared_t' "$output_dir/string-ownership.c.txt"; then
-    echo 'Shared ownership was adopted before its codegen task' >&2
+    echo 'Generated code bypassed owner-aware producer APIs or released data early' >&2
     exit 1
 fi
 # Check precise points rather than just observing that each word appears somewhere.
@@ -694,6 +694,66 @@ tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'bound=1'
 tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'attempts=1'
 tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'succeeded=1'
 tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'retries=0'
+ok
+current='generated string owners survive nested calls and nullable narrowing until outer cleanup'
+owned_lowering="$output_dir/owned_string_lowering.goat"
+cp "$repo_root/test/data/functional/native_abi/owned_string_lowering.goat" "$owned_lowering"
+"$interpreter" --save-c "$owned_lowering"
+grep -q 'native_string_t g_p0' "${owned_lowering%.goat}.c"
+grep -q 'goat_native_owned_string_concat(' "${owned_lowering%.goat}.c"
+grep -q 'goat_native_owned_string_substring(' "${owned_lowering%.goat}.c"
+grep -q 'g_nullable_owned_string(' "${owned_lowering%.goat}.c"
+if grep -Eq 'goat_native_(string_drop|shared_release|deallocate)\(' "${owned_lowering%.goat}.c"; then
+    echo 'Generated string storage was released before the ownership cleanup stage' >&2
+    exit 1
+fi
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+    "${owned_lowering%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_lowering_driver.c" \
+    "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+    "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm -o "$output_dir/owned-lowering.exe"
+"$output_dir/owned-lowering.exe"
+# The physical stack-distance guard is incompatible with ASan's fake stack.
+# Keep the full adapter gate above; additionally instrument the complete typed
+# body/producer/host ownership path with ASan/UBSan/LSan on Linux.
+if [[ $(uname -s) == Linux && ${#compiler_flags[@]} -eq 0 ]]; then
+    compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+        "${owned_lowering%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_lowering_driver.c" \
+        "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+        "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm \
+        -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie -no-pie \
+        -o "$output_dir/owned-lowering-asan.exe"
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        "$output_dir/owned-lowering-asan.exe" --typed-only
+fi
+"$interpreter" --compile --native required --optimize all "$owned_lowering"
+mkdir -p "$output_dir/owned-lowering-module"
+cp "$owned_lowering" "$output_dir/owned-lowering-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"ownedstrings","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/owned-lowering-module/program.gmod"
+for mode in absent present; do
+    extra=()
+    if [[ "$mode" == present ]]; then extra=(present); fi
+    "$interpreter" --native off --optimize none "$owned_lowering" "${extra[@]}" > "$output_dir/owned-$mode.vm"
+    if [[ "$mode" == present ]]; then
+        printf 'bc\nword\nbc\n' > "$output_dir/owned-$mode.expected"
+    else
+        printf 'bc\nmissing\nother\n' > "$output_dir/owned-$mode.expected"
+    fi
+    diff -b --strip-trailing-cr "$output_dir/owned-$mode.expected" "$output_dir/owned-$mode.vm"
+    for kind in source gbin module; do
+        case "$kind" in
+            source) args=("$owned_lowering");;
+            gbin) args=("--run" "${owned_lowering%.goat}.gbin");;
+            module) args=("$output_dir/owned-lowering-module/program.gmod");;
+        esac
+        report="$output_dir/owned-$mode-$kind.report"
+        "$interpreter" --native required --save-native "$report" "${args[@]}" "${extra[@]}" > "$output_dir/owned-$mode-$kind.out"
+        diff -b --strip-trailing-cr "$output_dir/owned-$mode.vm" "$output_dir/owned-$mode-$kind.out"
+        tr -d '\r' < "$report" | grep -qx 'bound=5'
+        tr -d '\r' < "$report" | grep -qx 'attempts=3'
+        tr -d '\r' < "$report" | grep -qx 'succeeded=3'
+        tr -d '\r' < "$report" | grep -qx 'retries=0'
+    done
+done
 ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \

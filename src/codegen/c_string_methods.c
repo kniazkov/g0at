@@ -132,7 +132,13 @@ c_generated_expression_t c_string_method_call(const node_t *site,
     c_value_type_t *types = ALLOC(count * sizeof(*types));
     source_builder_t *prelude = create_source_builder();
     bool success = true;
-    /* Match CALLM: retain the receiver before evaluating explicit arguments. */
+    const node_t *receiver = argument(site, 0);
+    /* Prove static storage only from the exact literal emitter, not a constant
+       value observed for a variable or an arbitrary ownerless ABI view. */
+    bool static_receiver = receiver->vtbl->type == NODE_STATIC_STRING
+                           && c_generation_replacement(context, receiver) == receiver;
+    /* Match CALLM: capture the receiver before evaluating explicit arguments.
+       The outer context preserves all backing storage in this migration stage. */
     for (size_t i = 0; i < count; i++) {
         c_generated_expression_t expr = generate_c_code_from_node(argument(site, i), context);
         if (!expr.success) {
@@ -159,12 +165,21 @@ c_generated_expression_t c_string_method_call(const node_t *site,
         }
         string_builder_t call;
         init_string_builder(&call, 128);
-        string_value_t prefix = format_string(U"goat_native_string_%s(", method->name);
+        bool owned = method->kind == BUFFER || method->kind == FORMAT;
+        bool slice = builtin == &builtin_substring || builtin == &builtin_trim;
+        string_value_t prefix =
+            format_string(U"goat_native_%sstring_%s(", owned ? U"owned_" : U"", method->name);
         append_string_value(&call, prefix);
         FREE_STRING(prefix);
         if (method->kind != DIRECT && builtin != &builtin_char_at)
             append_string(&call, U"g_context, ");
-        append_string_value(&call, values[0]);
+        if (slice)
+            append_string_value(&call, values[0]);
+        else {
+            string_value_t view = format_string(U"g_string_view(%s)", values[0].data);
+            append_string_value(&call, view);
+            FREE_STRING(view);
+        }
         if (method->kind == FORMAT) {
             if (count > 1) {
                 string_value_t array = format_string(U"g_t%zu", context->temporary_count++);
@@ -174,7 +189,12 @@ c_generated_expression_t c_string_method_call(const node_t *site,
                            array.data,
                            count - 1);
                 for (size_t i = 1; i < count; i++)
-                    add_source(prelude, 0, U"%s[%zu] = %s;", array.data, i - 1, values[i].data);
+                    add_source(prelude,
+                               0,
+                               U"%s[%zu] = g_string_view(%s);",
+                               array.data,
+                               i - 1,
+                               values[i].data);
                 string_value_t text = format_string(U", %s, %zu", array.data, count - 1);
                 append_string_value(&call, text);
                 FREE_STRING(text);
@@ -184,17 +204,25 @@ c_generated_expression_t c_string_method_call(const node_t *site,
         } else {
             for (size_t i = 1; i < used; i++) {
                 append_string(&call, U", ");
-                append_string_value(&call, values[i]);
+                if (types[i] == C_VALUE_STRING
+                    || (method->characters && types[i] == C_VALUE_CHAR)) {
+                    string_value_t view = format_string(U"g_string_view(%s)", values[i].data);
+                    append_string_value(&call, view);
+                    FREE_STRING(view);
+                } else
+                    append_string_value(&call, values[i]);
             }
             if (builtin == &builtin_substring && used == 2) {
                 string_value_t end =
-                    format_string(U", goat_native_string_length(%s)", values[0].data);
+                    format_string(U", goat_native_string_length(g_string_view(%s))",
+                                  values[0].data);
                 append_string_value(&call, end);
                 FREE_STRING(end);
             }
         }
+        if (slice)
+            append_string(&call, static_receiver ? U", true" : U", false");
         string_value_t output = format_string(U"g_t%zu", context->temporary_count++);
-        bool buffer = method->kind == BUFFER || method->kind == FORMAT;
         if (method->kind == DIRECT) {
             string_value_t text = append_char(&call, U')');
             add_source(prelude,
@@ -205,11 +233,7 @@ c_generated_expression_t c_string_method_call(const node_t *site,
                        text.data);
             FREE_STRING(text);
         } else {
-            add_source(prelude,
-                       0,
-                       U"%s %s = {0};",
-                       buffer ? U"goat_native_string_buffer_v2_t" : c_type_name(method->result),
-                       output.data);
+            add_source(prelude, 0, U"%s %s = {0};", c_type_name(method->result), output.data);
             append_string(&call, U", &");
             append_string_value(&call, output);
             string_value_t text = append_char(&call, U')');
@@ -217,8 +241,7 @@ c_generated_expression_t c_string_method_call(const node_t *site,
             c_emit_string_status_check(prelude);
             FREE_STRING(text);
         }
-        result = buffer ? format_string(U"goat_native_string_view(%s)", output.data)
-                        : format_string(U"%s", output.data);
+        result = format_string(U"%s", output.data);
         FREE_STRING(output);
     }
     for (size_t i = 0; i < count; i++)
@@ -244,7 +267,8 @@ c_generated_expression_t c_string_length(const node_t *node, c_generation_contex
     }
     source_builder_t *prelude = create_source_builder();
     string_value_t value = c_capture_operand(prelude, context, &receiver, C_VALUE_STRING);
-    string_value_t result = format_string(U"goat_native_string_length(%s)", value.data);
+    string_value_t result =
+        format_string(U"goat_native_string_length(g_string_view(%s))", value.data);
     FREE_STRING(value);
     destroy_c_expression(&receiver);
     return (c_generated_expression_t){.success = true,

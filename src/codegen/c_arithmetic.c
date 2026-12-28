@@ -86,15 +86,16 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
         string_value_t b = c_string_from_value(prelude, context, right.type, captured.data);
         FREE_STRING(captured);
         string_value_t buffer = format_string(U"g_t%zu", context->temporary_count++);
-        add_source(prelude, 0, U"goat_native_string_buffer_v2_t %s = {0};", buffer.data);
+        add_source(prelude, 0, U"native_string_t %s = {0};", buffer.data);
         add_source(prelude,
                    0,
-                   U"g_status = goat_native_string_concat(g_context, %s, %s, &%s);",
+                   U"g_status = goat_native_owned_string_concat(g_context, g_string_view(%s), "
+                   U"g_string_view(%s), &%s);",
                    a.data,
                    b.data,
                    buffer.data);
         c_emit_string_status_check(prelude);
-        string_value_t value = format_string(U"goat_native_string_view(%s)", buffer.data);
+        string_value_t value = format_string(U"%s", buffer.data);
         FREE_STRING(a);
         FREE_STRING(b);
         FREE_STRING(buffer);

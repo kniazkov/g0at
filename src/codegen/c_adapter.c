@@ -158,10 +158,9 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
         string_value_t argument =
             c_is_nullable(param)
                 ? format_string(U"g_nullable_%s_unbox(args[%zu])", c_nullable_suffix(param), i)
-                : format_string(U"%sargs[%zu].value.%s",
-                                param == C_VALUE_STRING ? U"*" : U"",
-                                i,
-                                value_field(param));
+            : param == C_VALUE_STRING
+                ? format_string(U"g_string_borrow(*args[%zu].value.string)", i)
+                : format_string(U"args[%zu].value.%s", i, value_field(param));
         append_string_value(&call, argument);
         FREE_STRING(argument);
     }
@@ -195,7 +194,7 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
                           1,
                           U"goat_native_string_view_v2_t *string_result = "
                           U"goat_native_allocate(g_context, sizeof(*string_result));");
-        add_static_source(builder, 1, U"*string_result = output;");
+        add_static_source(builder, 1, U"*string_result = g_string_view(output);");
         add_static_source(builder, 1, U"value.value.string = string_result;");
     } else if (result_type == C_VALUE_NUMERIC) {
         add_static_source(builder, 1, U"value = g_numeric_box(output);");
