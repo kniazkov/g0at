@@ -85,6 +85,13 @@ typedef struct {
 bool goat_extension_image_read_statistics(goat_extension_image *image,
                                           goat_extension_image_statistics *out);
 
+/** Pure readiness snapshot with a separately owned copy of the original
+ * cached open failure. Never acquires a bundle, waits for OPENING or runs
+ * receiver code. Initialize error with {0}; clear/reuse as usual. */
+bool goat_extension_image_query(goat_extension_image *image,
+                                goat_extension_image_statistics *out,
+                                goat_extension_image_error *error);
+
 /** Create one owner for one explicit delivery/group, consuming *bundle only on
  * success. The caller separately owns/retains the verified immutable graph or
  * container until final destruction; the image is NOT stored in immutable

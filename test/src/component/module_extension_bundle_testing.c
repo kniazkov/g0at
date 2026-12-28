@@ -96,7 +96,9 @@ static goat_module_container *fixture(const char *root,
                                       const void *sdk,
                                       size_t sdk_size,
                                       const char *badge_bytes,
-                                      const char *ink_bytes) {
+                                      const char *ink_bytes,
+                                      module_graph_t **first,
+                                      module_graph_t **second) {
     // Independent frozen empty.bytecode.bin, Python hashlib over the same
     // common projection as the earlier container scenario; the variant map
     // and platform-specific file hashes are excluded by design.
@@ -185,6 +187,13 @@ static goat_module_container *fixture(const char *root,
                 error.json_error,
                 error.zip_error);
     assert(status == GOAT_CONTAINER_OK && container);
+    if (first && second) {
+        module_search_t *search = NULL;
+        assert(!prepare_module_search(source, NULL, NULL, &search, NULL));
+        assert(!validate_module_graph_memory(input, input_size, source, search, NULL, first));
+        assert(!validate_module_graph_memory(input, input_size, source, search, NULL, second));
+        free_module_search(search);
+    }
     memset(input, 0xcc, input_size);
     FREE(input);
     assert(remove_fs_entry(source, NULL));
@@ -369,6 +378,12 @@ static void *second_request(void *context) {
     c->second = acquire(c->bundle);
     return NULL;
 }
+
+void test_extension_delivery_lifetime(module_graph_t *a,
+                                      module_graph_t *same,
+                                      const char *parent,
+                                      const void *sdk,
+                                      size_t size);
 
 void test_extension_image_lifetime(const goat_module_container *a,
                                    const goat_module_container *b,
@@ -568,6 +583,7 @@ int main(int argc, char **argv) {
     size_t bytes = 0, sdk_size = 0;
     assert(read_fs_regular_file(argv[1], 1024 * 1024, &bytecode, &bytes, NULL));
     assert(read_fs_regular_file(argv[2], 64 * 1024 * 1024, &sdk, &sdk_size, NULL));
+    module_graph_t *first_graph = NULL, *same_graph = NULL;
     goat_module_container *a =
         fixture(root,
                 "empty",
@@ -577,7 +593,9 @@ int main(int argc, char **argv) {
                 sdk,
                 sdk_size,
                 "badge-A",
-                "ink-A");
+                "ink-A",
+                argc == 5 ? &first_graph : NULL,
+                argc == 5 ? &same_graph : NULL);
     goat_module_container *b =
         fixture(root,
                 "other",
@@ -587,10 +605,15 @@ int main(int argc, char **argv) {
                 sdk,
                 sdk_size,
                 "badge-B",
-                "ink-B");
+                "ink-B",
+                NULL,
+                NULL);
     FREE(bytecode);
     if (argc == 5) {
         test_extension_image_lifetime(a, b, parent, sdk, sdk_size);
+        test_extension_delivery_lifetime(first_graph, same_graph, parent, sdk, sdk_size);
+        free_module_graph(first_graph);
+        // The delivery lifetime test consumes same_graph to prove retained bytes.
         goto cleanup_fixture;
     }
     goat_extension_bundle *one = owner(a, parent), *two = owner(b, parent);

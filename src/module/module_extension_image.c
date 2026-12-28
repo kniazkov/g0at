@@ -95,6 +95,23 @@ bool goat_extension_image_read_statistics(goat_extension_image *image,
     return true;
 }
 
+bool goat_extension_image_query(goat_extension_image *image,
+                                goat_extension_image_statistics *out,
+                                goat_extension_image_error *error) {
+    goat_extension_image_clear_error(error);
+    if (out)
+        *out = (goat_extension_image_statistics){0};
+    if (!image || !out || lock_os_mutex(image->mutex) != OS_THREAD_OK)
+        return false;
+    *out = image->state;
+    // CLOSING can retain an earlier failed open; never replace its cause with
+    // a later cleanup/unload diagnostic.
+    if (image->failure.status)
+        copy_error(error, &image->failure);
+    unlock(image);
+    return true;
+}
+
 goat_extension_image_status
 goat_extension_image_create(goat_extension_bundle **bundle,
                             const goat_extension_image_receiver *receiver,
