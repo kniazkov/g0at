@@ -21,5 +21,16 @@
  * value if an error occurred (e.g., invalid input file or execution failure).
  */
 int go(options_t *opt);
-/** As go(), also report explicit termination (including code zero). */
-int go_with_exit(options_t *opt, bool *explicit_exit);
+
+/** Native host diagnostic state, independent of the initial VM's result. */
+typedef struct {
+    bool explicit_exit;    /**< The initial VM explicitly exited, including code zero. */
+    bool detached_cleanup; /**< A retired child left a dispatched native disposer alive. */
+} go_exit_diagnostics_t;
+
+/** As go(), also report the two independent shutdown diagnostic conditions. */
+int go_with_exit(options_t *opt, go_exit_diagnostics_t *diagnostics);
+
+/** Report tracked allocations only for an ordinary, fully settled host exit.
+ * Call after releasing CLI-owned options and arguments. Never wait for native cleanup. */
+void go_report_exit_memory(const go_exit_diagnostics_t *diagnostics);

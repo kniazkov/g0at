@@ -45,7 +45,7 @@ static void marker(const char *name, const char *value) {
     FREE(root);
 }
 
-static int fixture(int argc, char **argv, bool *explicit_exit) {
+static int fixture(int argc, char **argv, go_exit_diagnostics_t *diagnostics) {
     if (argc == 5 && !strcmp(argv[1], CLEANUP_SERVICE_ARGUMENT)) {
         marker("cleaner.pid", NULL);
         const char *fault = getenv("GOAT_NATIVE_TEST_CLEANER_FAULT");
@@ -120,7 +120,7 @@ static int fixture(int argc, char **argv, bool *explicit_exit) {
     options_t *options = parse_options(argc, argv);
     if (!options)
         return 2;
-    int status = go_with_exit(options, explicit_exit);
+    int status = go_with_exit(options, diagnostics);
     destroy_options(options);
     return status >= 0 && status <= 255 ? status : 1;
 }
@@ -130,13 +130,11 @@ int main(int argc, char **argv) {
     if (!fs_arguments(&argc, &argv, &error))
         return 96;
     SETVBUF(stdout, NULL, _IONBF, 0);
-    bool explicit_exit = false;
-    int status = fixture(argc, argv, &explicit_exit);
+    go_exit_diagnostics_t diagnostics = {0};
+    int status = fixture(argc, argv, &diagnostics);
     free_fs_arguments(argc, argv);
     clear_fs_error(&error);
-    // Match the real CLI: bounded exit may leave detached native operations,
-    // while every ordinary fixture run still reports allocator leaks.
-    if (!explicit_exit)
-        print_list_of_memory_blocks();
+    // Match the real CLI, including a retired child's detached disposition.
+    go_report_exit_memory(&diagnostics);
     return status;
 }
