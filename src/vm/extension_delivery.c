@@ -38,7 +38,182 @@ struct goat_extension_delivery {
     char *parent;
     goat_extension_api_v1 api;
     goat_extension_delivery_factory factory;
+    goat_extension_cleanup_owner *cleanup_owner; /**< Borrowed, registered host obligation. */
 };
+
+typedef struct residual_delivery {
+    goat_extension_delivery *delivery;
+    goat_extension_image_error first, latest;
+    struct residual_delivery *next;
+} residual_delivery;
+
+struct goat_extension_cleanup_owner {
+    os_mutex_t *mutex;
+    size_t deliveries, pending_count;
+    bool retrying;
+    residual_delivery *pending;
+};
+
+static void host_unlock(goat_extension_cleanup_owner *owner) {
+    if (unlock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        abort();
+}
+
+static void drop_host_obligation(goat_extension_cleanup_owner *owner) {
+    if (!owner)
+        return;
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK || !owner->deliveries)
+        abort();
+    --owner->deliveries;
+    host_unlock(owner);
+}
+
+bool goat_extension_cleanup_owner_create(goat_extension_cleanup_owner **out) {
+    if (!out)
+        return false;
+    *out = NULL;
+    goat_extension_cleanup_owner *owner = CALLOC(sizeof(*owner));
+    if (create_os_mutex(&owner->mutex) != OS_THREAD_OK) {
+        FREE(owner);
+        return false;
+    }
+    *out = owner;
+    return true;
+}
+
+goat_extension_image_status
+goat_extension_cleanup_owner_destroy(goat_extension_cleanup_owner **reference) {
+    if (!reference || !*reference)
+        return GOAT_IMAGE_OK;
+    goat_extension_cleanup_owner *owner = *reference;
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        return GOAT_IMAGE_SYNC;
+    bool busy = owner->deliveries || owner->pending || owner->retrying;
+    host_unlock(owner);
+    if (busy)
+        return GOAT_IMAGE_BUSY;
+    // Host lifetime operations are serialized by its explicit external owner.
+    destroy_os_mutex(owner->mutex);
+    FREE(owner);
+    *reference = NULL;
+    return GOAT_IMAGE_OK;
+}
+
+size_t goat_extension_cleanup_pending(goat_extension_cleanup_owner *owner) {
+    if (!owner)
+        return 0;
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        abort();
+    size_t count = owner->pending_count;
+    host_unlock(owner);
+    return count;
+}
+
+bool goat_extension_cleanup_read(goat_extension_cleanup_owner *owner,
+                                 size_t index,
+                                 const goat_extension_delivery **identity,
+                                 goat_extension_image_error *first,
+                                 goat_extension_image_error *latest) {
+    if (identity)
+        *identity = NULL;
+    goat_extension_image_clear_error(first);
+    goat_extension_image_clear_error(latest);
+    if (!owner || !identity || (first && first == latest)
+        || lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        return false;
+    residual_delivery *r = owner->pending;
+    for (; r && index; --index)
+        r = r->next;
+    if (r) {
+        *identity = r->delivery;
+        goat_extension_image_copy_error(first, &r->first);
+        goat_extension_image_copy_error(latest, &r->latest);
+    }
+    host_unlock(owner);
+    return r != NULL;
+}
+
+static void adopt_residual(goat_extension_cleanup_owner *owner,
+                           goat_extension_delivery **delivery,
+                           goat_extension_image_error *error) {
+    if (!owner || !delivery || !*delivery)
+        abort();
+    // The queue owns the final reference: no snapshot remains to authorize a
+    // new instance. Existing lower pins still unwind against the live image.
+    goat_extension_delivery *d = *delivery;
+    if (lock_os_mutex(d->mutex) != OS_THREAD_OK || d->references != 1 || d->cleanup_owner != owner)
+        abort();
+    d->closing = true;
+    if (unlock_os_mutex(d->mutex) != OS_THREAD_OK)
+        abort();
+    residual_delivery *r = CALLOC(sizeof(*r));
+    r->delivery = d;
+    *delivery = NULL;
+    r->first = *error;
+    *error = (goat_extension_image_error){0};
+    goat_extension_image_copy_error(&r->latest, &r->first);
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK || !owner->deliveries
+        || owner->pending_count == SIZE_MAX)
+        abort();
+    r->next = owner->pending;
+    owner->pending = r;
+    ++owner->pending_count;
+    host_unlock(owner);
+}
+
+goat_extension_image_status goat_extension_cleanup_retry(goat_extension_cleanup_owner *owner) {
+    if (!owner)
+        return GOAT_IMAGE_ARGUMENT;
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        return GOAT_IMAGE_SYNC;
+    if (owner->retrying) {
+        host_unlock(owner);
+        return GOAT_IMAGE_BUSY;
+    }
+    // The queue lock is never held across checked unload or filesystem cleanup.
+    residual_delivery *batch = owner->pending;
+    owner->pending = NULL;
+    owner->pending_count = 0;
+    owner->retrying = true;
+    host_unlock(owner);
+    goat_extension_image_status first_failure = GOAT_IMAGE_OK;
+    residual_delivery *remaining = NULL;
+    size_t count = 0;
+    while (batch) {
+        residual_delivery *r = batch;
+        batch = r->next;
+        goat_extension_image_error current = {0};
+        goat_extension_image_status status =
+            goat_extension_delivery_release(&r->delivery, &current);
+        if (status) {
+            if (!first_failure)
+                first_failure = status;
+            goat_extension_image_clear_error(&r->latest);
+            r->latest = current;
+            r->next = remaining;
+            remaining = r;
+            ++count;
+        } else {
+            goat_extension_image_clear_error(&current);
+            goat_extension_image_clear_error(&r->first);
+            goat_extension_image_clear_error(&r->latest);
+            FREE(r);
+        }
+    }
+    if (lock_os_mutex(owner->mutex) != OS_THREAD_OK || count > SIZE_MAX - owner->pending_count)
+        abort();
+    // New obligations transferred during this pass belong to a later explicit retry.
+    while (remaining) {
+        residual_delivery *r = remaining;
+        remaining = r->next;
+        r->next = owner->pending;
+        owner->pending = r;
+    }
+    owner->pending_count += count;
+    owner->retrying = false;
+    host_unlock(owner);
+    return first_failure;
+}
 
 static char *copy(const char *s) {
     if (!s)
@@ -134,6 +309,25 @@ bool goat_extension_delivery_retain(goat_extension_delivery *d) {
     return ok;
 }
 
+bool goat_extension_delivery_bind_cleanup_owner(goat_extension_delivery *d,
+                                                goat_extension_cleanup_owner *owner) {
+    if (!d || !owner || lock_os_mutex(d->mutex) != OS_THREAD_OK)
+        return false;
+    bool ok = !d->closing && d->cleanup_owner == owner;
+    if (!d->closing && !d->cleanup_owner && !d->configured) {
+        if (lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+            abort();
+        if (owner->deliveries != SIZE_MAX) {
+            ++owner->deliveries;
+            d->cleanup_owner = owner;
+            ok = true;
+        }
+        host_unlock(owner);
+    }
+    unlock(d);
+    return ok;
+}
+
 const module_graph_t *goat_extension_delivery_graph(const goat_extension_delivery *d) {
     return d ? d->graph : NULL;
 }
@@ -214,10 +408,10 @@ bool goat_extension_delivery_query(goat_extension_delivery *d,
         return false;
     delivery_group *g = find_group(d->nodes + index, name);
     bool ok = true;
-    if (d->closing)
-        out->phase = GOAT_IMAGE_CLOSING;
     if (g)
         ok = goat_extension_image_query(g->image, out, error);
+    if (d->closing)
+        out->phase = GOAT_IMAGE_CLOSING;
     unlock(d);
     return ok;
 }
@@ -362,8 +556,9 @@ static goat_extension_image_status retire(goat_extension_delivery *d,
     return finish(error, status);
 }
 
-goat_extension_image_status goat_extension_delivery_release(goat_extension_delivery **reference,
-                                                            goat_extension_image_error *error) {
+static goat_extension_image_status release_delivery(goat_extension_delivery **reference,
+                                                    bool allow_foreign,
+                                                    goat_extension_image_error *error) {
     goat_extension_image_clear_error(error);
     if (!reference || !*reference)
         return GOAT_IMAGE_OK;
@@ -376,6 +571,15 @@ goat_extension_image_status goat_extension_delivery_release(goat_extension_deliv
         unlock(d);
         return GOAT_IMAGE_OK;
     }
+    // Cold snapshot rollback may be under another VM's lock. A shared
+    // decrement above is atomic; a last owner with any group/context must
+    // never run foreign close or filesystem cleanup on this path.
+    if (!allow_foreign)
+        for (size_t i = 0; i < d->count; ++i)
+            if (d->nodes[i].groups || d->nodes[i].context) {
+                unlock(d);
+                return finish(error, GOAT_IMAGE_BUSY);
+            }
     // Last-reference release is externally serialized. Do not partially
     // retire a registry whose pins are still active, even on another group.
     for (size_t i = 0; i < d->count; ++i)
@@ -400,6 +604,29 @@ goat_extension_image_status goat_extension_delivery_release(goat_extension_deliv
     FREE(d->nodes);
     FREE(d->supported);
     FREE(d->parent);
+    drop_host_obligation(d->cleanup_owner);
     FREE(d);
     return GOAT_IMAGE_OK;
+}
+
+goat_extension_image_status goat_extension_delivery_release(goat_extension_delivery **reference,
+                                                            goat_extension_image_error *error) {
+    return release_delivery(reference, true, error);
+}
+
+goat_extension_image_status
+goat_extension_delivery_release_snapshot(goat_extension_delivery **reference, bool allow_foreign) {
+    if (!reference || !*reference)
+        return GOAT_IMAGE_OK;
+    goat_extension_delivery *d = *reference;
+    if (lock_os_mutex(d->mutex) != OS_THREAD_OK)
+        abort();
+    goat_extension_cleanup_owner *host = d->cleanup_owner;
+    unlock(d);
+    goat_extension_image_error error = {0};
+    goat_extension_image_status status = release_delivery(reference, allow_foreign, &error);
+    if (status)
+        adopt_residual(host, reference, &error);
+    goat_extension_image_clear_error(&error);
+    return status;
 }

@@ -98,7 +98,8 @@ static goat_module_container *fixture(const char *root,
                                       const char *badge_bytes,
                                       const char *ink_bytes,
                                       module_graph_t **first,
-                                      module_graph_t **second) {
+                                      module_graph_t **second,
+                                      module_snapshot_t **snapshots) {
     // Independent frozen empty.bytecode.bin, Python hashlib over the same
     // common projection as the earlier container scenario; the variant map
     // and platform-specific file hashes are excluded by design.
@@ -192,6 +193,16 @@ static goat_module_container *fixture(const char *root,
         assert(!prepare_module_search(source, NULL, NULL, &search, NULL));
         assert(!validate_module_graph_memory(input, input_size, source, search, NULL, first));
         assert(!validate_module_graph_memory(input, input_size, source, search, NULL, second));
+        if (snapshots)
+            for (size_t i = 0; i < 3; ++i)
+                assert(!load_module_snapshot_memory(input,
+                                                    input_size,
+                                                    source,
+                                                    search,
+                                                    NULL,
+                                                    snapshots + i,
+                                                    NULL));
+
         free_module_search(search);
     }
     memset(input, 0xcc, input_size);
@@ -378,6 +389,13 @@ static void *second_request(void *context) {
     c->second = acquire(c->bundle);
     return NULL;
 }
+
+void test_snapshot_extension_residual(module_snapshot_t *first,
+                                      module_snapshot_t *same,
+                                      module_snapshot_t *cold_attached,
+                                      const char *parent,
+                                      const void *sdk,
+                                      size_t size);
 
 void test_extension_delivery_lifetime(module_graph_t *a,
                                       module_graph_t *same,
@@ -584,6 +602,7 @@ int main(int argc, char **argv) {
     assert(read_fs_regular_file(argv[1], 1024 * 1024, &bytecode, &bytes, NULL));
     assert(read_fs_regular_file(argv[2], 64 * 1024 * 1024, &sdk, &sdk_size, NULL));
     module_graph_t *first_graph = NULL, *same_graph = NULL;
+    module_snapshot_t *snapshots[3] = {0};
     goat_module_container *a =
         fixture(root,
                 "empty",
@@ -595,7 +614,8 @@ int main(int argc, char **argv) {
                 "badge-A",
                 "ink-A",
                 argc == 5 ? &first_graph : NULL,
-                argc == 5 ? &same_graph : NULL);
+                argc == 5 ? &same_graph : NULL,
+                argc == 5 ? snapshots : NULL);
     goat_module_container *b =
         fixture(root,
                 "other",
@@ -607,6 +627,7 @@ int main(int argc, char **argv) {
                 "badge-B",
                 "ink-B",
                 NULL,
+                NULL,
                 NULL);
     FREE(bytecode);
     if (argc == 5) {
@@ -614,6 +635,12 @@ int main(int argc, char **argv) {
         test_extension_delivery_lifetime(first_graph, same_graph, parent, sdk, sdk_size);
         free_module_graph(first_graph);
         // The delivery lifetime test consumes same_graph to prove retained bytes.
+        test_snapshot_extension_residual(snapshots[0],
+                                         snapshots[1],
+                                         snapshots[2],
+                                         parent,
+                                         sdk,
+                                         sdk_size);
         goto cleanup_fixture;
     }
     goat_extension_bundle *one = owner(a, parent), *two = owner(b, parent);

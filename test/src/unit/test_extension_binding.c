@@ -126,6 +126,27 @@ bool test_extension_binding(void) {
            && property(process, property(process, scope, U"flat"), U"f") == bound);
     ASSERT(!is_callable_object(get_function_access(bound), bound)
            && is_callable_object(get_function_access(ordinary), ordinary));
+    goat_extension_delivery *delivery = module_snapshot_extension_delivery(snapshot);
+    goat_extension_image_statistics readiness;
+    ASSERT(delivery && goat_extension_delivery_graph(delivery) == module_snapshot_graph(snapshot));
+    size_t node = SIZE_MAX;
+    ASSERT(find_process_extension_delivery(process, get_object_module(bound), &node) == delivery
+           && node == 0);
+    ASSERT(find_process_extension_delivery(process,
+                                           get_object_module(property(process, scope, U"alias")),
+                                           &node)
+               == delivery
+           && node == 0);
+    ASSERT(!find_process_extension_delivery(process, process->module, &node) && node == SIZE_MAX);
+
+    ASSERT(goat_extension_delivery_query(delivery,
+                                         0,
+                                         binding->container,
+                                         binding->group,
+                                         &readiness,
+                                         NULL)
+           && readiness.phase == GOAT_IMAGE_COLD && !readiness.open_attempts);
+
     ASSERT(!get_extension_function_binding(ordinary)
            && object_function_has_parent_independence(ordinary));
     ASSERT(!object_function_has_parent_independence(bound) && !function_code_closure(bound));
@@ -155,6 +176,15 @@ bool test_extension_binding(void) {
                                NULL,
                                NULL,
                                &cold));
+    ASSERT(module_snapshot_extension_delivery(cold_child_snapshot(cold)) == delivery);
+    ASSERT(find_process_extension_delivery(cold_child_process(cold),
+                                           get_object_module(cold_child_entry(cold)),
+                                           &node)
+               == delivery
+           && node == 0);
+    ASSERT(
+        !find_process_extension_delivery(cold_child_process(cold), get_object_module(bound), &node)
+        && node == SIZE_MAX);
     object_t *array = create_array_object(process, (object_array_t){&bound, 1});
     size_t checkpoints = 0, roots = cold_child_process(cold)->gc_roots_size;
     ASSERT(capture_cold_child_arguments(cold,
@@ -558,6 +588,8 @@ bool test_extension_availability(void) {
             // table, and cannot use the parent's managed binding.
             module_snapshot_t *child = NULL;
             ASSERT(!clone_module_snapshot_cold(snapshot, module_search_root(search), &child));
+            ASSERT(module_snapshot_extension_delivery(child)
+                   == module_snapshot_extension_delivery(snapshot));
             process_t *child_vm = module_snapshot_process(child);
             ASSERT(query_extension_availability(child_vm, bound).status
                    == EXTENSION_INVALID_BINDING);

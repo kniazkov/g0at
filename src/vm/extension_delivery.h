@@ -7,6 +7,7 @@
 #include "module_graph.h"
 
 typedef struct goat_extension_delivery goat_extension_delivery;
+typedef struct goat_extension_cleanup_owner goat_extension_cleanup_owner;
 
 /** One checked platform context per exact container/node. Creation only
  * allocates/validates context; actual loading belongs to image.begin_call.
@@ -82,3 +83,50 @@ goat_extension_image_status goat_extension_delivery_instance(goat_extension_deli
  * Does not invoke init/dispose or enter a platform scope. */
 goat_extension_image_status goat_extension_delivery_release(goat_extension_delivery **delivery,
                                                             goat_extension_image_error *error);
+
+/** Explicit host-owned residual cleanup queue, not a global image cache.
+ * Allocation only. Host pointer must remain alive until destroy succeeds.
+ * A configured snapshot delivery registers exactly once, independent of VM
+ * clones; any outstanding delivery, queued cleanup or retry returns BUSY
+ * without consuming the host. No automatic cleanup on destruction.
+ */
+bool goat_extension_cleanup_owner_create(goat_extension_cleanup_owner **out);
+goat_extension_image_status
+goat_extension_cleanup_owner_destroy(goat_extension_cleanup_owner **owner);
+
+/** Install the exact host cleanup owner before controlled delivery configuration.
+ * Idempotent for the same owner; cannot replace or adopt a previously configured
+ * standalone delivery. Retains a host obligation until final delivery destruction.
+ */
+bool goat_extension_delivery_bind_cleanup_owner(goat_extension_delivery *delivery,
+                                                goat_extension_cleanup_owner *owner);
+
+/** Snapshot release may consume the last reference and perform checked teardown
+ * only if allow_foreign is true. Otherwise only a shared reference or fully
+ * cold allocation may be dropped. On failure, transfer the exact retained
+ * delivery plus owned first diagnostic into the explicitly bound host queue.
+ * Caller holds no model lock for allow_foreign=true. Without a bound host,
+ * failure is an internal invariant violation (unconfigured snapshot is cold).
+ * Always clears the caller's reference, including when adopted by host.
+ */
+goat_extension_image_status
+goat_extension_delivery_release_snapshot(goat_extension_delivery **delivery, bool allow_foreign);
+
+/** Query queued residual obligations only (in-progress retry is detached).
+ * No I/O/loader/cleanup. Identity borrowed until next retry; diagnostics
+ * are independently owned copies (initialize both error outputs with {0}).
+ * First cause is never overwritten by later cleanup failures.
+ */
+size_t goat_extension_cleanup_pending(goat_extension_cleanup_owner *owner);
+bool goat_extension_cleanup_read(goat_extension_cleanup_owner *owner,
+                                 size_t index,
+                                 const goat_extension_delivery **identity,
+                                 goat_extension_image_error *first,
+                                 goat_extension_image_error *latest);
+
+/** Retry one detached batch, outside host mutex and every model lock; new
+ * entries join the next batch. Persistent failure retains owner and both
+ * diagnostics; no polling or retry loop. Concurrent retry returns BUSY.
+ * Return first failure status encountered, or OK if this batch drained.
+ */
+goat_extension_image_status goat_extension_cleanup_retry(goat_extension_cleanup_owner *owner);

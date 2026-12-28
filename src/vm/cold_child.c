@@ -42,10 +42,16 @@ void destroy_cold_child(cold_child_t *child) {
     } else if (child->entry) {
         DECREF(child->entry);
     }
-    if (child->snapshot)
-        free_module_snapshot(child->snapshot);
-    else if (child->process)
+    if (child->snapshot) {
+        if (child->started)
+            free_module_snapshot(child->snapshot);
+        else
+            free_cold_module_snapshot(child->snapshot);
+    } else if (child->process) {
+        if (!child->started)
+            prepare_cold_module_graph_release(child->process);
         destroy_process(child->process);
+    }
     free_bytecode(child->standalone);
     discard_standalone_image(child->pending_image);
     free_module_graph(child->pending_graph);

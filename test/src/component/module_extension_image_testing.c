@@ -9,8 +9,10 @@
 #include "lib/memory/allocate.h"
 #include "lib/process/child_process.h"
 #include "lib/threads/os_thread.h"
+#include "model/process.h"
 #include "module_extension_image.h"
 #include "vm/extension_delivery.h"
+#include "vm/module_snapshot.h"
 
 #include <assert.h>
 #include <goat/extension.h>
@@ -881,25 +883,29 @@ static void *GOAT_MODULE_CALL never_state(goat_extension_call_v1 *call) {
     abort();
 }
 
+static goat_native_environment delivery_test_host(void) {
+    return (goat_native_environment){.os =
+#ifdef _WIN32
+                                         GOAT_OS_WINDOWS,
+                                     .runtime = GOAT_RUNTIME_MSVCRT,
+                                     .os_version = {.known = true, .components = {10}},
+#else
+                                         GOAT_OS_LINUX,
+                                     .runtime = GOAT_RUNTIME_GLIBC,
+                                     .os_version = {.known = true, .components = {4, 4}},
+                                     .runtime_version = {.known = true, .components = {2, 17}},
+#endif
+                                     .architecture = GOAT_ARCH_X86_64,
+                                     .bits = 64,
+                                     .little_endian = true,
+                                     .cpu_features = GOAT_CPU_SSE2};
+}
+
 static goat_extension_delivery *
 delivery_for(const module_graph_t *graph, const char *parent, fake_receiver *receiver) {
     goat_extension_delivery *d = NULL;
     assert(goat_extension_delivery_create(graph, &d) && d);
-    goat_native_environment host = {.os =
-#ifdef _WIN32
-                                        GOAT_OS_WINDOWS,
-                                    .runtime = GOAT_RUNTIME_MSVCRT,
-                                    .os_version = {.known = true, .components = {10}},
-#else
-                                        GOAT_OS_LINUX,
-                                    .runtime = GOAT_RUNTIME_GLIBC,
-                                    .os_version = {.known = true, .components = {4, 4}},
-                                    .runtime_version = {.known = true, .components = {2, 17}},
-#endif
-                                    .architecture = GOAT_ARCH_X86_64,
-                                    .bits = 64,
-                                    .little_endian = true,
-                                    .cpu_features = GOAT_CPU_SSE2};
+    goat_native_environment host = delivery_test_host();
     goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, 1};
     goat_extension_api_v1 api = {sizeof(api), 1, never_argc, never_state};
     goat_extension_delivery_factory factory = {delivery_fake_create,
@@ -1083,4 +1089,187 @@ void test_extension_delivery_lifetime(module_graph_t *graph,
     finish_receiver(&r);
     puts(
         "Exact extension delivery registry: one shared open, independent delivery, stop and retry");
+}
+
+static bool configure_snapshot_fixture(module_snapshot_t *snapshot,
+                                       goat_extension_cleanup_owner *owner,
+                                       const char *parent,
+                                       fake_receiver *receiver) {
+    goat_native_environment host = delivery_test_host();
+    goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, 1};
+    goat_extension_api_v1 api = {sizeof(api), 1, never_argc, never_state};
+    goat_extension_delivery_factory factory = {delivery_fake_create,
+                                               delivery_fake_destroy,
+                                               receiver};
+    return configure_module_snapshot_extension_delivery(snapshot,
+                                                        owner,
+                                                        &host,
+                                                        &support,
+                                                        1,
+                                                        parent,
+                                                        &api,
+                                                        &factory);
+}
+
+static void read_residual(goat_extension_cleanup_owner *owner,
+                          const goat_extension_delivery *delivery,
+                          goat_extension_image_error *first,
+                          goat_extension_image_error *latest) {
+    const goat_extension_delivery *identity = NULL;
+    assert(goat_extension_cleanup_pending(owner) == 1
+           && goat_extension_cleanup_read(owner, 0, &identity, first, latest)
+           && identity == delivery);
+}
+
+void test_snapshot_extension_residual(module_snapshot_t *snapshot,
+                                      module_snapshot_t *same,
+                                      module_snapshot_t *cold_attached,
+                                      const char *parent,
+                                      const void *sdk,
+                                      size_t size) {
+    assert(snapshot && same);
+    goat_extension_delivery *d = module_snapshot_extension_delivery(snapshot);
+    goat_extension_delivery *other = module_snapshot_extension_delivery(same);
+    assert(d && other && d != other
+           && goat_extension_delivery_graph(d) == module_snapshot_graph(snapshot)
+           && goat_extension_delivery_graph(other) == module_snapshot_graph(same));
+    const goat_module_container *container = delivery_container(module_snapshot_graph(snapshot));
+    const goat_module_container *independent = delivery_container(module_snapshot_graph(same));
+
+    // Clone before host configuration; later configuration belongs to the
+    // shared delivery, not to the parent VM nor any inherited fake callback.
+    char *canonical = join(parent, "snapshot.goat");
+    module_snapshot_t *clone = NULL;
+    assert(!clone_module_snapshot_cold(snapshot, canonical, &clone) && clone);
+    FREE(canonical);
+    assert(module_snapshot_extension_delivery(clone) == d && !module_snapshot_native_state(snapshot)
+           && !module_snapshot_native_state(clone));
+    assert(module_snapshot_process(snapshot) != module_snapshot_process(clone));
+    goat_extension_cleanup_owner *host = NULL, *wrong = NULL;
+    assert(goat_extension_cleanup_owner_create(&host)
+           && goat_extension_cleanup_owner_create(&wrong));
+    fake_receiver receiver;
+    setup(&receiver, sdk, size, "badge-A", "ink-A");
+    assert(configure_snapshot_fixture(snapshot, host, parent, &receiver));
+    assert(!configure_snapshot_fixture(clone, wrong, parent, &receiver));
+    assert(goat_extension_cleanup_owner_destroy(&wrong) == GOAT_IMAGE_OK && !wrong);
+    assert(goat_extension_cleanup_owner_destroy(&host) == GOAT_IMAGE_BUSY && host);
+    goat_extension_image_statistics stats;
+    assert(goat_extension_delivery_query(d, 0, container, "journal", &stats, NULL)
+           && stats.phase == GOAT_IMAGE_COLD && !entries(parent));
+    // The controlled fixture owns distinct lower instances. No VM/Goat native
+    // entry, activation, state initialization or actual loader is installed.
+    goat_extension_instance *a = delivery_instance(d, container);
+    goat_extension_instance *b = delivery_instance(d, container);
+    goat_extension_code_use *p1 = begin(a), *p2 = begin(b);
+    assert(handle(p1) == handle(p2) && receiver.opens == 1);
+    end(&p1, true);
+    assert(goat_extension_instance_release(&a) == GOAT_IMAGE_OK);
+    free_module_snapshot(snapshot);
+    assert(!goat_extension_cleanup_pending(host) && !receiver.closes && entries(parent) == 1);
+    assert(goat_extension_instance_release(&b) == GOAT_IMAGE_OK);
+    // Last VM storage releases while an independently owned pin is live.
+    // The host must retain the exact delivery without attempting unload.
+    free_cold_module_snapshot(clone);
+    goat_extension_image_error first = {0}, latest = {0};
+    read_residual(host, d, &first, &latest);
+    assert(first.status == GOAT_IMAGE_BUSY && latest.status == GOAT_IMAGE_BUSY
+           && !receiver.close_attempts && entries(parent) == 1);
+    assert(!goat_extension_delivery_retain(d)
+           && goat_extension_delivery_query(d, 0, container, "journal", &stats, NULL)
+           && stats.phase == GOAT_IMAGE_CLOSING);
+
+    assert(goat_extension_cleanup_owner_destroy(&host) == GOAT_IMAGE_BUSY && host);
+    assert(goat_extension_cleanup_retry(host) == GOAT_IMAGE_BUSY);
+    read_residual(host, d, &first, &latest);
+    assert(first.status == GOAT_IMAGE_BUSY && latest.status == GOAT_IMAGE_BUSY);
+    assert(delivery_container(goat_extension_delivery_graph(d)) == container);
+    end(&p2, false);
+    receiver.fail_close = true;
+    assert(goat_extension_cleanup_retry(host) == GOAT_IMAGE_UNLOAD_FAILED);
+    read_residual(host, d, &first, &latest);
+    assert(first.status == GOAT_IMAGE_BUSY && latest.status == GOAT_IMAGE_UNLOAD_FAILED
+           && latest.unload_diagnostic && !receiver.closes);
+    receiver.fail_close = false;
+    receiver.replace_on_close = true;
+    assert(goat_extension_cleanup_retry(host) == GOAT_IMAGE_CLEANUP_FAILED);
+    read_residual(host, d, &first, &latest);
+    assert(first.status == GOAT_IMAGE_BUSY && latest.status == GOAT_IMAGE_CLEANUP_FAILED
+           && latest.bundle.cleanup.status == FS_CHANGED && receiver.closes == 1);
+    contents(receiver.original, "unrelated-marker", "safe", 4);
+    verify_files(&receiver, receiver.moved);
+    char *marker = join(receiver.original, "unrelated-marker");
+    assert(remove_fs_entry(marker, NULL));
+    FREE(marker);
+    assert(remove_fs_entry(receiver.original, NULL)
+           && rename_fs_path(receiver.moved, receiver.original, NULL));
+    assert(goat_extension_cleanup_retry(host) == GOAT_IMAGE_OK
+           && !goat_extension_cleanup_pending(host) && !entries(parent)
+           && receiver.close_attempts == 2);
+    FREE(receiver.original);
+    FREE(receiver.moved);
+    receiver.original = receiver.moved = NULL;
+    goat_extension_image_clear_error(&first);
+    goat_extension_image_clear_error(&latest);
+    finish_receiver(&receiver);
+
+    // A separately validated delivery has independent ownership and its
+    // primary descriptor failure survives multiple later cleanup attempts.
+    setup(&receiver, sdk, size, "badge-A", "ink-A");
+    receiver.reject = receiver.reject_handle = receiver.fail_close = true;
+    assert(configure_snapshot_fixture(same, host, parent, &receiver));
+    a = delivery_instance(other, independent);
+    goat_extension_image_error open = {0};
+    assert(goat_extension_instance_begin_call(a, true, &p1, &open) == GOAT_IMAGE_OPEN_FAILED && !p1
+           && open.open_diagnostic && open.unload_diagnostic);
+    char *reason = copy(open.open_diagnostic);
+    goat_extension_image_clear_error(&open);
+    assert(goat_extension_instance_release(&a) == GOAT_IMAGE_OK);
+    free_module_snapshot(same);
+    read_residual(host, other, &first, &latest);
+    assert(first.status == GOAT_IMAGE_UNLOAD_FAILED && !strcmp(first.open_diagnostic, reason)
+           && first.unload_diagnostic);
+    assert(goat_extension_cleanup_retry(host) == GOAT_IMAGE_UNLOAD_FAILED);
+    read_residual(host, other, &first, &latest);
+    assert(!strcmp(first.open_diagnostic, reason) && !strcmp(latest.open_diagnostic, reason)
+           && first.open_diagnostic != latest.open_diagnostic);
+    receiver.fail_close = false;
+    assert(goat_extension_cleanup_retry(host) == GOAT_IMAGE_OK
+           && !goat_extension_cleanup_pending(host) && !entries(parent));
+    FREE(reason);
+    goat_extension_image_clear_error(&first);
+    goat_extension_image_clear_error(&latest);
+    finish_receiver(&receiver);
+    // Unstarted standalone attachment may be reclaimed under a different
+    // parent VM lock. Even with NO live pin a mapped group must not unload there.
+    setup(&receiver, sdk, size, "badge-A", "ink-A");
+    d = module_snapshot_extension_delivery(cold_attached);
+    container = delivery_container(module_snapshot_graph(cold_attached));
+    assert(configure_snapshot_fixture(cold_attached, host, parent, &receiver));
+    process_t *attached_vm = create_process(), *guard = create_process();
+    assert(attached_vm && guard);
+    module_snapshot_t *attached = NULL;
+    assert(!attach_module_snapshot_cold(attached_vm, cold_attached, &attached)
+           && module_snapshot_extension_delivery(attached) == d);
+    a = delivery_instance(d, container);
+    p1 = begin(a);
+    end(&p1, true);
+    assert(goat_extension_instance_release(&a) == GOAT_IMAGE_OK);
+    free_module_snapshot(cold_attached); // attached now holds the only reference
+    process_execution_enter(guard);
+    prepare_cold_module_graph_release(attached_vm);
+    destroy_process(attached_vm);
+    process_execution_leave(guard);
+    destroy_process(guard);
+    read_residual(host, d, &first, &latest);
+    assert(first.status == GOAT_IMAGE_BUSY && latest.status == GOAT_IMAGE_BUSY
+           && !receiver.close_attempts && entries(parent) == 1);
+    assert(goat_extension_cleanup_retry(host) == GOAT_IMAGE_OK
+           && !goat_extension_cleanup_pending(host) && receiver.closes == 1 && !entries(parent));
+    goat_extension_image_clear_error(&first);
+    goat_extension_image_clear_error(&latest);
+    finish_receiver(&receiver);
+    assert(goat_extension_cleanup_owner_destroy(&host) == GOAT_IMAGE_OK && !host);
+    puts("Snapshot delivery ownership: clone shared, late pin and residual host retry, exact "
+         "causes");
 }
