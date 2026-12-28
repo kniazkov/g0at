@@ -17,7 +17,7 @@ DIRECT(2, ni, native_nullable_integer_t, int64_t)
 DIRECT(3, nr, native_nullable_real_t, double)
 DIRECT(4, nb, native_nullable_bool_t, bool)
 DIRECT(5, nc, native_nullable_char_t, uint32_t)
-DIRECT(6, ns, native_nullable_string_t, goat_native_string_view_v2_t)
+DIRECT(6, ns, native_nullable_string_t, native_string_t)
 DIRECT(7, nn, native_nullable_numeric_t, native_numeric_t)
 DIRECT(11, ni, native_nullable_integer_t, int64_t)
 DIRECT(12, ni, native_nullable_integer_t, int64_t)
@@ -83,7 +83,7 @@ int main(void) {
     double real;
     bool boolean;
     uint32_t character;
-    goat_native_string_view_v2_t string;
+    native_string_t string;
     native_numeric_t numeric;
 
     /* Deliberately poison every inactive payload by leaving it uninitialized.
@@ -122,7 +122,7 @@ int main(void) {
     assert(g_f6_ns_(&context, 0, NULL, ns, &string) == GOAT_NATIVE_OK && !string.length);
     ns.value = (native_string_t){U"word", 4, NULL};
     assert(g_f6_ns_(&context, 0, NULL, ns, &string) == GOAT_NATIVE_OK && string.length == 4
-           && string.data == ns.value.data);
+           && string.data == ns.value.data && string.owner == ns.value.owner);
     assert(g_f7_nn_(&context, 0, NULL, nn, &numeric) == GOAT_NATIVE_OK
            && numeric.kind == NATIVE_NUMERIC_INTEGER && numeric.value.integer == 3);
     nn.value = (native_numeric_t){.kind = NATIVE_NUMERIC_REAL, .value.real = 2.5};

@@ -157,12 +157,12 @@ static c_generated_expression_t generate_c_code(const node_t *node,
                            : type == C_VALUE_BOOL   ? U"boolean"
                            : type == C_VALUE_CHAR   ? U"character"
                                                     : U"string";
-    return (c_generated_expression_t){.success = true,
-                                      .type = type,
-                                      .value = format_string(U"%sg_arguments[%zu].value.%s",
-                                                             type == C_VALUE_STRING ? U"*" : U"",
-                                                             slot,
-                                                             field)};
+    /* Argument slots contain external ABI views, not owners. */
+    string_value_t value =
+        type == C_VALUE_STRING
+            ? format_string(U"g_string_borrow(*g_arguments[%zu].value.string)", slot)
+            : format_string(U"g_arguments[%zu].value.%s", slot, field);
+    return (c_generated_expression_t){.success = true, .type = type, .value = value};
 }
 
 static void

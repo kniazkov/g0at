@@ -117,10 +117,11 @@ cat > "$output_dir/borrow_driver.c" <<'C'
 int main(void) {
     goat_native_context_v2_t allocator = test_context();
     const gchar_t text[] = {65, 0, 66};
-    goat_native_string_view_v2_t input = {text, 3}, output;
-    const goat_native_value_v2_t actual = {.type = GOAT_NATIVE_STRING, .value.string = &input};
+    goat_native_string_view_v2_t view = {text, 3};
+    native_string_t input = g_string_borrow(view), output;
+    const goat_native_value_v2_t actual = {.type = GOAT_NATIVE_STRING, .value.string = &view};
     return g_f2_s_(&allocator, 1, &actual, input, &output) != GOAT_NATIVE_OK ||
-           output.data != text || output.length != 3;
+           output.data != text || output.length != 3 || output.owner != NULL;
 }
 C
 compile "$output_dir/borrow_driver.c" -lm -o "$output_dir/borrow.exe"

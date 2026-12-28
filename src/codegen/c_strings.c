@@ -34,15 +34,15 @@ string_value_t c_string_from_value(source_builder_t *prelude,
     if (!suffix || !context->module_definition)
         return (string_value_t){0};
     string_value_t buffer = format_string(U"g_t%zu", context->temporary_count++);
-    add_source(prelude, 0, U"goat_native_string_buffer_v2_t %s = {0};", buffer.data);
+    add_source(prelude, 0, U"native_string_t %s = {0};", buffer.data);
     add_source(prelude,
                0,
-               U"g_status = goat_native_str_%s(g_context, %s, &%s);",
+               U"g_status = goat_native_owned_str_%s(g_context, %s, &%s);",
                suffix,
                value,
                buffer.data);
     c_emit_string_status_check(prelude);
-    string_value_t result = format_string(U"goat_native_string_view(%s)", buffer.data);
+    string_value_t result = format_string(U"%s", buffer.data);
     FREE_STRING(buffer);
     return result;
 }
@@ -106,7 +106,9 @@ c_string_literal(const node_t *node, c_generation_context_t *context, string_vie
     string_value_t contents = append_string(&units, U"0");
     add_source(prelude, 0, U"static const gchar_t %s[] = {%s};", name.data, contents.data);
     string_value_t result =
-        format_string(U"((goat_native_string_view_v2_t){%s, %zu})", name.data, value.length);
+        format_string(U"((native_string_t){.data = %s, .length = %zu, .owner = NULL})",
+                      name.data,
+                      value.length);
     FREE_STRING(contents);
     FREE_STRING(name);
     return (c_generated_expression_t){.success = true,

@@ -202,12 +202,7 @@ static c_generated_expression_t generate_c_code(const node_t *node,
                 if (current == C_VALUE_NULL)
                     return (c_generated_expression_t){.success = true, .type = C_VALUE_NULL};
                 string_value_t value;
-                if (current == C_VALUE_STRING)
-                    value = format_string(
-                        U"((goat_native_string_view_v2_t){%s.value.data, %s.value.length})",
-                        binding->name.data,
-                        binding->name.data);
-                else if (binding->type == C_VALUE_NULLABLE_NUMERIC && current == C_VALUE_INT64)
+                if (binding->type == C_VALUE_NULLABLE_NUMERIC && current == C_VALUE_INT64)
                     value = format_string(U"%s.value.value.integer", binding->name.data);
                 else if (binding->type == C_VALUE_NULLABLE_NUMERIC && current == C_VALUE_DOUBLE)
                     value = format_string(U"%s.value.value.real", binding->name.data);

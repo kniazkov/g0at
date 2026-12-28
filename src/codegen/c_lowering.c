@@ -23,7 +23,7 @@ const gchar_t *c_type_name(c_value_type_t type) {
            : type == C_VALUE_DOUBLE           ? U"double"
            : type == C_VALUE_BOOL             ? U"bool"
            : type == C_VALUE_CHAR             ? U"uint32_t"
-           : type == C_VALUE_STRING           ? U"goat_native_string_view_v2_t"
+           : type == C_VALUE_STRING           ? U"native_string_t"
            : type == C_VALUE_NUMERIC          ? U"native_numeric_t"
            : type == C_VALUE_NULLABLE_INT64   ? U"native_nullable_integer_t"
            : type == C_VALUE_NULLABLE_DOUBLE  ? U"native_nullable_real_t"
@@ -56,7 +56,7 @@ c_wrap_nullable(c_value_type_t result, c_value_type_t actual, const gchar_t *exp
     if (actual == C_VALUE_NULLABLE_DOUBLE)
         return format_string(U"g_nullable_numeric_from_real(%s)", expression);
     if (result == C_VALUE_NULLABLE_STRING)
-        return format_string(U"g_nullable_string(%s)", expression);
+        return format_string(U"g_nullable_owned_string(%s)", expression);
     string_value_t value = c_nullable_payload(result) == C_VALUE_NUMERIC
                                ? c_wrap_numeric(actual, expression)
                                : format_string(U"%s", expression);
