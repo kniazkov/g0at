@@ -169,6 +169,8 @@ struct process_t {
     /** Native admission owner, borrowed only until the executor joins its notifier. */
     struct process_control_t *terminal_control;
     struct extension_runtime_t *extension_runtime; /**< Owned immutable extension host config. */
+    /** Parent-owned handler roots; never referenced by a child executor. */
+    struct process_observer_registration_t *process_observers;
 };
 
 /** @brief Creates a new process. */

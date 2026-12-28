@@ -22,6 +22,7 @@ bool test_public_process_start();
 bool test_public_process_wait();
 bool test_public_process_stop();
 bool test_process_control_admission();
+bool test_process_observer_roots();
 bool test_public_process_retained_entry();
 bool test_cold_file_native_modes(const char *path);
 

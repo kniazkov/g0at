@@ -31,6 +31,7 @@
 #include "model/process.h"
 #include "model/process_entry.h"
 #include "model/process_object.h"
+#include "model/process_observer.h"
 #include "model/resource_release.h"
 #include "model/standard_stream.h"
 #include "model/string_builder.h"
@@ -2237,6 +2238,250 @@ bool test_process_control_admission() {
     FREE(worker);
     FREE(marker);
     FREE(dir);
+    return true;
+}
+
+typedef struct {
+    object_t *child, *key, *callback;
+    process_t *parent;
+    os_mutex_t *race;
+    model_status_t result;
+} observer_setter_t;
+
+static void *race_observer_setting(void *opaque) {
+    observer_setter_t *setter = opaque;
+    if (lock_os_mutex(setter->race) != OS_THREAD_OK
+        || unlock_os_mutex(setter->race) != OS_THREAD_OK)
+        abort();
+    process_execution_enter(setter->parent);
+    setter->result = set_object_property(setter->child, setter->key, setter->callback);
+    process_execution_leave(setter->parent);
+    return NULL;
+}
+
+static size_t all_created_handles(process_t *parent) {
+    size_t count = 0;
+    for (object_t *object = parent->objects.head; object; object = object->next)
+        count += created_process_completion(object) != NULL;
+    return count;
+}
+
+static bool check_process_observer_roots(bool drop_parent,
+                                         bool race,
+                                         bool drop_after_publication,
+                                         bool normal) {
+    /* The closure holds the actual child through a private activation,
+       even after all ordinary parent bindings are cleared. Also build an
+       unreachable cold cycle whose callback must be reclaimed by GC. */
+    bytecode_t *program = compile_source(
+        U"const make=func(c){return func(p){if(c!=p)throw \"wrong child\";};};"
+        U"var dead=Process.create(func(){});dead.onExit=make(dead);dead=null;"
+        U"var child=Process.create(func(x){if(x)exit(7);},Process.current().arguments[0]);"
+        U"var first=make(child);var last=make(child);"
+        U"child.onExit=first;child[\"onExit\"]=last;");
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(program && parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    object_t *mode = get_exit_code_object(normal ? 0 : 1);
+    parent->current_process.arguments =
+        create_read_only_array_object(parent, (object_array_t){&mode, 1});
+    process_execution_leave(parent);
+    ASSERT(!run(parent, program));
+
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *child = property(parent, scope, U"child");
+    object_t *first = property(parent, scope, U"first");
+    object_t *last = property(parent, scope, U"last");
+    ASSERT(child && first && last && first != last && created_process_callback(child) == last);
+    object_static_string_t on_exit_name = {0};
+    object_t *on_exit = get_static_string_object(&on_exit_name, U"onExit");
+    ASSERT(get_object_property(child, on_exit) == last);
+    ASSERT(set_object_property(child, on_exit, get_null_object()) == MSTAT_OK
+           && !created_process_callback(child)
+           && get_object_property(child, on_exit) == get_null_object());
+    ASSERT(set_object_property(child, on_exit, get_integer_zero()) == MSTAT_INVALID_ARGUMENT
+           && !created_process_callback(child));
+    ASSERT(set_object_property(child, on_exit, first) == MSTAT_OK
+           && set_object_property(child, on_exit, last) == MSTAT_OK);
+    collect_garbage(parent);
+    ASSERT(all_created_handles(parent) == 1);
+    size_t roots = parent->gc_roots_size;
+    process_completion_t *record = retain_process_completion(created_process_completion(child));
+    ASSERT(record && !parent->process_observers);
+    process_start_platform_t failures[] = {{.launch = fail_process_launch},
+                                           {.launch_notifier = fail_notifier_launch}};
+    for (size_t i = 0; i < 2; ++i) {
+        ASSERT(!start_created_process(child, parent->main_thread, &failures[i])
+               && created_process_callback(child) == last && !parent->process_observers
+               && parent->gc_roots_size == roots
+               && get_process_completion_state(record) == PROCESS_CREATED
+               && !take_process_observer(record));
+    }
+
+    ASSERT(create_os_mutex(&delayed_process_launch.gate) == OS_THREAD_OK
+           && lock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_start_platform_t platform = {.launch = launch_delayed_process};
+    object_t *expected = last;
+    if (race) {
+        os_mutex_t *barrier = NULL;
+        ASSERT(create_os_mutex(&barrier) == OS_THREAD_OK && lock_os_mutex(barrier) == OS_THREAD_OK);
+        start_racer_t launcher = {child, parent->main_thread, barrier, &platform, false};
+        observer_setter_t setter = {.child = child,
+                                    .key = on_exit,
+                                    .callback = first,
+                                    .parent = parent,
+                                    .race = barrier};
+        os_thread_t *threads[2] = {0};
+        process_execution_leave(parent);
+        ASSERT(create_os_thread(&threads[0], race_process_start, &launcher, 0) == OS_THREAD_OK
+               && create_os_thread(&threads[1], race_observer_setting, &setter, 0) == OS_THREAD_OK);
+        ASSERT(unlock_os_mutex(barrier) == OS_THREAD_OK);
+        for (size_t i = 0; i < 2; ++i)
+            ASSERT(join_os_thread(threads[i], NULL) == OS_THREAD_OK
+                   && destroy_os_thread(threads[i]) == OS_THREAD_OK);
+        ASSERT(destroy_os_mutex(barrier) == OS_THREAD_OK && launcher.started);
+        ASSERT(setter.result == MSTAT_OK || setter.result == MSTAT_PROPERTY_IS_CONSTANT);
+        expected = setter.result == MSTAT_OK ? first : last;
+        process_execution_enter(parent);
+    } else {
+        ASSERT(start_created_process(child, parent->main_thread, &platform));
+    }
+    ASSERT(created_process_callback(child) == expected && parent->process_observers
+           && parent->gc_roots_size == roots + 1);
+    ASSERT(set_object_property(child, on_exit, get_null_object()) == MSTAT_PROPERTY_IS_CONSTANT);
+    object_t *delivered = NULL, *callback = NULL;
+    ASSERT(!take_ready_process_observer(parent, &delivered, &callback) && !delivered && !callback);
+    const string_value_t bindings[] = {STATIC_STRING(U"child"),
+                                       STATIC_STRING(U"first"),
+                                       STATIC_STRING(U"last")};
+    for (size_t i = 0; i < 3; ++i) {
+        object_t *key = create_string_object(parent, bindings[i]);
+        ASSERT(set_object_property(scope, key, get_null_object()) == MSTAT_OK);
+        DECREF(key);
+    }
+    collect_garbage(parent);
+    ASSERT(all_created_handles(parent) == 1 && created_process_callback(child) == expected);
+    if (race) {
+        object_t *method = property(parent, &parent->process_proto.base, U"stop");
+        const builtin_function_t *stop = ((builtin_function_object_t *)method)->descriptor;
+        object_t *status = get_exit_code_object(42);
+        operation_result_t stopped = stop->execute_method(child, &status, 1, parent->main_thread);
+        ASSERT(!stopped.is_exception && stopped.value == child);
+        DECREF(stopped.value);
+    }
+    process_execution_leave(parent);
+
+    if (drop_parent && !drop_after_publication) {
+        destroy_process(parent);
+        parent = NULL;
+        free_bytecode(program);
+        program = NULL;
+        ASSERT(retire_process_registration(&initial, 0)
+               && !read_process_registry_code(registry, NULL));
+    }
+    ASSERT(unlock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_waiter_t waiter = register_process_waiter(record);
+    process_outcome_t result = wait_process_completion(&waiter);
+    ASSERT(result.kind
+               == (race     ? PROCESS_STOPPED
+                   : normal ? PROCESS_RETURNED
+                            : PROCESS_EXPLICIT_EXIT)
+           && result.code
+                  == (race     ? 42
+                      : normal ? 0
+                               : 7));
+    if (drop_parent) {
+        if (drop_after_publication) {
+            /* A genuine, already published delivery is discarded if the
+               parent terminates before its eventual dispatcher claims it. */
+            destroy_process(parent);
+            free_bytecode(program);
+            ASSERT(retire_process_registration(&initial, 0));
+        }
+        ASSERT(!take_process_observer(record));
+    } else {
+        process_execution_enter(parent);
+        process_observer_registration_t *event =
+            take_ready_process_observer(parent, &delivered, &callback);
+        ASSERT(event && delivered == child && callback == expected
+               && read_process_completion(record, NULL) && parent->gc_roots_size == roots + 1);
+        ASSERT(!take_ready_process_observer(parent, &delivered, &callback));
+        collect_garbage(parent);
+        ASSERT(all_created_handles(parent) == 1);
+        /* This is the internal consumer boundary only; never invoke user code
+           before the separate dispatch task. Release after the event ends. */
+        finish_process_observer(parent, event);
+        collect_garbage(parent);
+        ASSERT(!all_created_handles(parent) && !parent->process_observers
+               && parent->gc_roots_size == roots && !take_process_observer(record));
+        process_execution_leave(parent);
+        destroy_process(parent);
+        free_bytecode(program);
+        ASSERT(retire_process_registration(&initial, 0));
+    }
+    release_process_completion(record);
+    ASSERT(wait_process_registry(registry) == 0);
+    destroy_process_registry(registry);
+    ASSERT(destroy_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    delayed_process_launch = (delayed_process_launch_t){0};
+    return true;
+}
+
+static bool check_no_process_observer() {
+    bytecode_t *program = compile_source(U"var child=Process.create(func(){return 0;});");
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(program && parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    process_execution_leave(parent);
+    ASSERT(!run(parent, program));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *child = property(parent, scope, U"child");
+    ASSERT(child && !created_process_callback(child));
+    process_completion_t *record = retain_process_completion(created_process_completion(child));
+    size_t roots = parent->gc_roots_size;
+    ASSERT(create_os_mutex(&delayed_process_launch.gate) == OS_THREAD_OK
+           && lock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_start_platform_t platform = {.launch = launch_delayed_process};
+    ASSERT(start_created_process(child, parent->main_thread, &platform));
+    ASSERT(!parent->process_observers && parent->gc_roots_size == roots);
+    object_t *key = create_string_object(parent, STATIC_STRING(U"child"));
+    ASSERT(set_object_property(scope, key, get_null_object()) == MSTAT_OK);
+    DECREF(key);
+    collect_garbage(parent);
+    ASSERT(!all_created_handles(parent) && !parent->process_observers
+           && parent->gc_roots_size == roots
+           && get_process_completion_state(record) == PROCESS_RUNNING);
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(program);
+    ASSERT(retire_process_registration(&initial, 0));
+    ASSERT(unlock_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    process_waiter_t waiter = register_process_waiter(record);
+    process_outcome_t result = wait_process_completion(&waiter);
+    ASSERT(result.kind == PROCESS_RETURNED && result.code == 0 && !take_process_observer(record));
+    release_process_completion(record);
+    ASSERT(wait_process_registry(registry) == 0);
+    destroy_process_registry(registry);
+    ASSERT(destroy_os_mutex(delayed_process_launch.gate) == OS_THREAD_OK);
+    delayed_process_launch = (delayed_process_launch_t){0};
+    return true;
+}
+
+bool test_process_observer_roots() {
+    ASSERT(check_no_process_observer());
+    ASSERT(check_process_observer_roots(false, false, false, false)
+           && check_process_observer_roots(false, false, false, true));
+    ASSERT(check_process_observer_roots(true, false, false, false));
+    ASSERT(check_process_observer_roots(true, false, true, false));
+    ASSERT(check_process_observer_roots(false, true, false, false));
     return true;
 }
 

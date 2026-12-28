@@ -694,3 +694,4 @@ process_start
 process_start_labels
 process_wait
 process_stop
+process_observer

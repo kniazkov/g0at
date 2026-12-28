@@ -14,6 +14,8 @@ typedef struct cold_child_t cold_child_t;
 cold_child_t *created_process_child(object_t *object);
 process_completion_t *created_process_completion(object_t *object);
 process_control_t *created_process_control(object_t *object);
+/** Parent-managed handler edge, NULL when not configured. */
+object_t *created_process_callback(object_t *object);
 
 /** Native launch seam for deterministic admission failure/race tests. Launch
  * has the same contract as start_detached_os_thread: a successful call starts

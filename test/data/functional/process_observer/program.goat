@@ -1,0 +1,27 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const child=Process.create(func(){exit(7);});
+const parentLabel="parent";
+const one=func(p){return parentLabel;};
+const two=func(p){return p.exitCode;};
+const check=func(action,error){
+    try{action();}catch(e){if(e==error)return;throw e;}
+    throw "missing error";
+};
+println(child.onExit==null);
+child.onExit=one;
+println(child["onExit"]==one);
+child["onExit"]=two;
+println(child.onExit==two);
+child.onExit=null;
+println(child["onExit"]==null);
+check(func(){child.onExit=42;},Exceptions.INVALID_ARGUMENT);
+check(func(){child["onExit"]="wrong";},Exceptions.INVALID_ARGUMENT);
+check(func(){child.onExit=1.0;},Exceptions.INVALID_ARGUMENT);
+check(func(){child["onExit"]={};},Exceptions.INVALID_ARGUMENT);
+println(child.onExit==null);
+child.onExit=one;
+child.start();
+try{child.onExit=two;throw "accepted frozen callback";}catch(e){if(e=="accepted frozen callback")throw e;}
+try{child["onExit"]=null;throw "accepted frozen index";}catch(e){if(e=="accepted frozen index")throw e;}
+println(child.onExit==one);
+println(child.wait());
