@@ -15,6 +15,7 @@
 
 struct module_snapshot {
     module_graph_t *graph;
+    goat_extension_delivery *extension_delivery; /**< Separate shared code owner, no VM values. */
     struct module_snapshot *next;
     bool attached;
     process_t *process;
@@ -25,12 +26,15 @@ struct module_snapshot {
     void (*destroy_native)(void *);
 };
 
-static void free_snapshot_storage(module_snapshot_t *snapshot) {
+static void free_snapshot_storage(module_snapshot_t *snapshot, bool allow_foreign) {
     if (snapshot->destroy_native)
         snapshot->destroy_native(snapshot->native_state);
     free(snapshot->files);
     free(snapshot->offsets);
     free(snapshot->targets);
+    // A failed last unload is transferred to the explicit host cleanup owner.
+    // The sidecar itself retains the verified graph until checked release.
+    goat_extension_delivery_release_snapshot(&snapshot->extension_delivery, allow_foreign);
     free_module_graph(snapshot->graph);
     free(snapshot);
 }
@@ -42,25 +46,59 @@ void free_module_snapshot(module_snapshot_t *snapshot) {
         abort(); /* Attached graphs belong to the process. */
     if (snapshot->process)
         destroy_process(snapshot->process);
-    free_snapshot_storage(snapshot);
+    free_snapshot_storage(snapshot, true);
 }
 
-static void release_attached_graphs(process_t *process) {
+static void release_attached_graphs_impl(process_t *process, bool allow_foreign) {
     while (process->attached_module_graphs) {
         module_snapshot_t *snapshot = process->attached_module_graphs;
         process->attached_module_graphs = snapshot->next;
-        free_snapshot_storage(snapshot);
+        free_snapshot_storage(snapshot, allow_foreign);
     }
     process->release_attached_graphs = NULL;
+}
+
+static void release_attached_graphs(process_t *process) {
+    release_attached_graphs_impl(process, true);
+}
+
+static void release_cold_attached_graphs(process_t *process) {
+    release_attached_graphs_impl(process, false);
+}
+
+void prepare_cold_module_graph_release(process_t *process) {
+    if (process && process->attached_module_graphs) {
+        // A parent VM may be collecting an unstarted child at this point.
+        // The attached delivery owners may have been opened by another VM.
+        if (process->release_attached_graphs != release_attached_graphs
+            && process->release_attached_graphs != release_cold_attached_graphs)
+            abort();
+        process->release_attached_graphs = release_cold_attached_graphs;
+    }
+}
+
+void free_cold_module_snapshot(module_snapshot_t *snapshot) {
+    if (!snapshot)
+        return;
+    if (snapshot->attached)
+        abort();
+    if (snapshot->process) {
+        prepare_cold_module_graph_release(snapshot->process);
+        destroy_process(snapshot->process);
+    }
+    free_snapshot_storage(snapshot, false);
 }
 
 static void rollback_snapshot(module_snapshot_t *snapshot, module_files_t *before) {
     if (snapshot->attached) {
         if (snapshot->process->module_files != before)
             rollback_module_files_prefix(snapshot->process, before);
-        free_snapshot_storage(snapshot);
-    } else
-        free_module_snapshot(snapshot);
+        free_snapshot_storage(snapshot, false);
+    } else {
+        if (snapshot->process)
+            destroy_process(snapshot->process);
+        free_snapshot_storage(snapshot, false);
+    }
 }
 
 /* Consume a fully validated graph through the same all-or-nothing constructor
@@ -69,6 +107,7 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
                                              module_graph_status_t status,
                                              const char *canonical_path,
                                              process_t *attached,
+                                             goat_extension_delivery *shared_delivery,
                                              module_snapshot_t **out,
                                              module_graph_t **diagnostics) {
     if (status) {
@@ -93,6 +132,17 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
         return MODULE_GRAPH_MEMORY;
     }
     snapshot->graph = graph;
+    if (shared_delivery) {
+        if (goat_extension_delivery_graph(shared_delivery) != graph
+            || !goat_extension_delivery_retain(shared_delivery)) {
+            free_snapshot_storage(snapshot, false);
+            return MODULE_GRAPH_ARGUMENT;
+        }
+        snapshot->extension_delivery = shared_delivery;
+    } else if (!goat_extension_delivery_create(graph, &snapshot->extension_delivery)) {
+        free_snapshot_storage(snapshot, false);
+        return MODULE_GRAPH_MEMORY;
+    }
     snapshot->count = count;
     snapshot->files = calloc(count, sizeof(*snapshot->files));
     snapshot->offsets = calloc(count + 1, sizeof(*snapshot->offsets));
@@ -100,7 +150,7 @@ static module_graph_status_t create_snapshot(module_graph_t *graph,
     size_t *positions = calloc(count, sizeof(*positions));
     if (!snapshot->files || !snapshot->offsets || (edges && !snapshot->targets) || !positions) {
         free(positions);
-        free_module_snapshot(snapshot);
+        free_snapshot_storage(snapshot, false);
         return MODULE_GRAPH_MEMORY;
     }
     for (size_t i = 0; i < edges; ++i)
@@ -200,7 +250,7 @@ module_graph_status_t load_module_snapshot(const char *archive,
         return MODULE_GRAPH_ARGUMENT;
     module_graph_t *graph = NULL;
     module_graph_status_t status = validate_module_graph(archive, search, options, &graph);
-    return create_snapshot(graph, status, module_search_root(search), NULL, out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), NULL, NULL, out, diagnostics);
 }
 
 module_graph_status_t load_module_snapshot_memory(const void *data,
@@ -219,7 +269,7 @@ module_graph_status_t load_module_snapshot_memory(const void *data,
     module_graph_t *graph = NULL;
     module_graph_status_t status =
         validate_module_graph_memory(data, size, label, search, options, &graph);
-    return create_snapshot(graph, status, module_search_root(search), NULL, out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), NULL, NULL, out, diagnostics);
 }
 
 module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent,
@@ -235,6 +285,7 @@ module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent
                                                    MODULE_GRAPH_OK,
                                                    canonical_path,
                                                    NULL,
+                                                   parent->extension_delivery,
                                                    out,
                                                    NULL);
     if (!status)
@@ -242,8 +293,10 @@ module_graph_status_t clone_module_snapshot_cold(const module_snapshot_t *parent
     return status;
 }
 
-module_graph_status_t
-attach_module_graph_cold(process_t *process, const module_graph_t *graph, module_snapshot_t **out) {
+static module_graph_status_t attach_graph_cold(process_t *process,
+                                               const module_graph_t *graph,
+                                               goat_extension_delivery *shared_delivery,
+                                               module_snapshot_t **out) {
     if (out)
         *out = NULL;
     if (!process || !graph || !out || process->destroying || process->execution
@@ -264,7 +317,57 @@ attach_module_graph_cold(process_t *process, const module_graph_t *graph, module
                 bytecode_image_identity(validated_module_bytecode(module))))
             return MODULE_GRAPH_ARGUMENT;
     }
-    return create_snapshot(retain_module_graph(graph), MODULE_GRAPH_OK, NULL, process, out, NULL);
+    return create_snapshot(retain_module_graph(graph),
+                           MODULE_GRAPH_OK,
+                           NULL,
+                           process,
+                           shared_delivery,
+                           out,
+                           NULL);
+}
+
+module_graph_status_t
+attach_module_graph_cold(process_t *process, const module_graph_t *graph, module_snapshot_t **out) {
+    return attach_graph_cold(process, graph, NULL, out);
+}
+
+module_graph_status_t attach_module_snapshot_cold(process_t *process,
+                                                  const module_snapshot_t *source,
+                                                  module_snapshot_t **out) {
+    if (!source) {
+        if (out)
+            *out = NULL;
+        return MODULE_GRAPH_ARGUMENT;
+    }
+    return attach_graph_cold(process, source->graph, source->extension_delivery, out);
+}
+
+goat_extension_delivery *module_snapshot_extension_delivery(const module_snapshot_t *snapshot) {
+    return snapshot ? snapshot->extension_delivery : NULL;
+}
+
+bool configure_module_snapshot_extension_delivery(module_snapshot_t *snapshot,
+                                                  goat_extension_cleanup_owner *host,
+                                                  const goat_native_environment *environment,
+                                                  const goat_extension_abi_support *supported,
+                                                  size_t support_count,
+                                                  const char *parent,
+                                                  const goat_extension_api_v1 *api,
+                                                  const goat_extension_delivery_factory *factory) {
+    // Explicit controlled host ownership must precede any loader configuration.
+    // Clones share the sidecar, including host identity; no managed test context
+    // is inherited by the VM itself.
+    return snapshot && snapshot->process && !snapshot->process->execution
+           && !snapshot->process->active_threads && !snapshot->process->destroying
+           && !process_stop_requested(snapshot->process)
+           && goat_extension_delivery_bind_cleanup_owner(snapshot->extension_delivery, host)
+           && goat_extension_delivery_configure(snapshot->extension_delivery,
+                                                environment,
+                                                supported,
+                                                support_count,
+                                                parent,
+                                                api,
+                                                factory);
 }
 
 module_snapshot_t *find_attached_module_graph(process_t *process, const module_graph_t *graph) {
@@ -299,6 +402,22 @@ const module_graph_t *find_process_graph_for_module(process_t *process, const mo
     return NULL;
 }
 
+goat_extension_delivery *
+find_process_extension_delivery(process_t *process, const module_t *module, size_t *node) {
+    if (node)
+        *node = SIZE_MAX;
+    const module_graph_t *graph = find_process_graph_for_module(process, module);
+    module_snapshot_t *snapshot = find_process_module_graph(process, graph);
+    if (!snapshot || !node)
+        return NULL;
+    for (size_t i = 0; i < snapshot->count; ++i)
+        if (module_files_identity(snapshot->files[i]) == module) {
+            *node = i;
+            return snapshot->extension_delivery;
+        }
+    return NULL;
+}
+
 module_snapshot_t *next_attached_module_graph(const module_snapshot_t *snapshot) {
     return snapshot ? snapshot->next : NULL;
 }
@@ -314,7 +433,7 @@ void rollback_attached_graphs(process_t *process,
         if (!snapshot)
             abort();
         process->attached_module_graphs = snapshot->next;
-        free_snapshot_storage(snapshot);
+        free_snapshot_storage(snapshot, false);
     }
     if (!before)
         process->release_attached_graphs = NULL;
@@ -417,5 +536,5 @@ module_graph_status_t load_module_snapshot_parts(validated_module_t *root,
     }
     module_graph_t *graph = NULL;
     module_graph_status_t status = validate_module_graph_parts(root, search, &graph);
-    return create_snapshot(graph, status, module_search_root(search), NULL, out, diagnostics);
+    return create_snapshot(graph, status, module_search_root(search), NULL, NULL, out, diagnostics);
 }

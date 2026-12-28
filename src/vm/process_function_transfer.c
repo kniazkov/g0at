@@ -78,10 +78,20 @@ static void prepare_one_origin(void *context, void *key, value_t value) {
     uint64_t identity = bytecode_image_identity(origin->source_code);
     if (origin->source_graph || find_module_files(plan->parent, origin->source_module)) {
         module_files_t *target = find_module_files_by_image(plan->child, identity);
-        if (!target && origin->source_graph) {
+        if (origin->source_graph) {
+            module_snapshot_t *source =
+                find_process_module_graph(plan->parent, origin->source_graph);
             module_snapshot_t *snapshot =
                 find_process_module_graph(plan->child, origin->source_graph);
-            if (!snapshot && attach_module_graph_cold(plan->child, origin->source_graph, &snapshot))
+            if (!source)
+                return;
+            if (!snapshot && !target && attach_module_snapshot_cold(plan->child, source, &snapshot))
+                return;
+            // A pre-existing wrapper must hold the exact same delivery owner;
+            // bytecode identity alone is not a grant to borrow another loader.
+            if (!snapshot
+                || module_snapshot_extension_delivery(snapshot)
+                       != module_snapshot_extension_delivery(source))
                 return;
             target = find_module_files_by_image(plan->child, identity);
         }

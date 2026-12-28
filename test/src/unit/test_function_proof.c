@@ -508,6 +508,10 @@ bool test_cold_child_module() {
     ASSERT(!prepare_cold_child(parent, entry, NULL, snapshot, canonical, NULL, NULL, children + 1));
     ASSERT(module_snapshot_graph(cold_child_snapshot(children[0]))
            == module_snapshot_graph(snapshot));
+    ASSERT(module_snapshot_extension_delivery(cold_child_snapshot(children[0]))
+               == module_snapshot_extension_delivery(snapshot)
+           && module_snapshot_extension_delivery(cold_child_snapshot(children[1]))
+                  == module_snapshot_extension_delivery(snapshot));
     ASSERT(!process_extensions_allowed(cold_child_process(children[0]))
            && !process_extensions_allowed(cold_child_process(children[1])));
     ASSERT(module_files_identity(module_snapshot_files(cold_child_snapshot(children[0]), 0))
@@ -1219,6 +1223,14 @@ bool test_deferred_cold_file_entry() {
         collect_garbage(child);
     }
     DECREF(text);
+    cold_child_t *same_file = NULL;
+    cold_file_output_t same_output = {0}, same_error = {0};
+    object_t *same_name = create_string_object(parent, decode_utf8(paths[1]));
+    ASSERT(!prepare_cold_file_child(parent, same_name, NULL, NULL, &same_file));
+    DECREF(same_name);
+    process_t *same_vm = cold_child_process(same_file);
+    ASSERT(cold_output_attach(same_vm, STANDARD_OUTPUT, &same_output)
+           && cold_output_attach(same_vm, STANDARD_ERROR, &same_error));
     cold_child_t *managed_error = NULL;
     object_t *missing = create_string_object(parent, decode_utf8(paths[2]));
     ASSERT(!prepare_cold_file_child(parent, missing, NULL, NULL, &managed_error));
@@ -1258,6 +1270,22 @@ bool test_deferred_cold_file_entry() {
     cold_file_task_t running[] = {{.child = children[0]}, {.child = children[1]}};
     ASSERT(cold_file_run_pair(running));
     ASSERT(!running[0].status && !running[1].status);
+    module_loading_options_t same_loading = {.mode = NATIVE_OFF};
+    ASSERT(!run_cold_child(same_file, &same_loading, NULL, 0));
+    module_snapshot_t *first_file = cold_child_process(children[1])->attached_module_graphs;
+    module_snapshot_t *duplicate_file = same_vm->attached_module_graphs;
+    ASSERT(first_file && duplicate_file
+           && module_snapshot_graph(first_file) != module_snapshot_graph(duplicate_file)
+           && !strcmp(module_graph_node(module_snapshot_graph(first_file), 0)->hash,
+                      module_graph_node(module_snapshot_graph(duplicate_file), 0)->hash)
+           && module_snapshot_extension_delivery(first_file)
+                  != module_snapshot_extension_delivery(duplicate_file));
+    destroy_cold_child(same_file);
+    ASSERT(same_output.closes == 1 && same_output.disposals == 1 && same_error.closes == 1
+           && same_error.disposals == 1 && !same_error.buffer.length);
+    byte_buffer_destroy(&same_output.buffer);
+    byte_buffer_destroy(&same_error.buffer);
+
 #ifdef _WIN32
     const char expected[] = "42\r\n7\r\n", expected_empty[] = "99\r\n";
 #else
@@ -1275,6 +1303,8 @@ bool test_deferred_cold_file_entry() {
     cold_child_t *nested = created_process_child(nested_handle);
     ASSERT(nested && cold_child_snapshot(nested)
            && module_snapshot_graph(cold_child_snapshot(nested)) == module_snapshot_graph(graph));
+    ASSERT(module_snapshot_extension_delivery(cold_child_snapshot(nested))
+           == module_snapshot_extension_delivery(graph));
     process_t *nested_vm = cold_child_process(nested);
     ASSERT(nested_vm != child && !nested_vm->active_threads && !nested_vm->host_registration);
     ASSERT(cold_child_arguments(nested).size == 1
@@ -3319,8 +3349,13 @@ static bool prepare_attached_task(attached_graph_task_t *task,
                                      0,
                                      "/independent/entry.goat"));
     const module_graph_t *graphs[] = {module_snapshot_graph(first), module_snapshot_graph(second)};
+    module_snapshot_t *origins[] = {first, second};
+    ASSERT(module_snapshot_extension_delivery(first) != module_snapshot_extension_delivery(second));
+
     for (size_t i = 0; i < 2; ++i) {
-        ASSERT(!attach_module_graph_cold(task->process, graphs[i], task->graphs + i));
+        ASSERT(!attach_module_snapshot_cold(task->process, origins[i], task->graphs + i));
+        ASSERT(module_snapshot_extension_delivery(task->graphs[i])
+               == module_snapshot_extension_delivery(origins[i]));
         ASSERT(find_attached_module_graph(task->process, graphs[i]) == task->graphs[i]);
         module_snapshot_t *duplicate = NULL;
         ASSERT(attach_module_graph_cold(task->process, graphs[i], &duplicate)
@@ -3596,6 +3631,8 @@ bool test_cold_module_first_call(const char *root_path, const char *repository) 
     ASSERT(automatic_values.size == 2 && automatic_values.items[0] == automatic_values.items[1]);
     ASSERT(automatic->attached_module_graphs
            && !module_snapshot_native_state(automatic->attached_module_graphs));
+    ASSERT(module_snapshot_extension_delivery(automatic->attached_module_graphs)
+           == module_snapshot_extension_delivery(parent_snapshot));
     process_execution_leave(parent);
     ASSERT(remove_fs_entry(root_path, NULL) && remove_fs_entry(dependency, NULL));
     FREE(dependency);

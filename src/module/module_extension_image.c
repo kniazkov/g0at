@@ -65,6 +65,15 @@ static void copy_error(goat_extension_image_error *out, const goat_extension_ima
     out->bundle.cleanup.path = copy(source->bundle.cleanup.path);
 }
 
+void goat_extension_image_copy_error(goat_extension_image_error *out,
+                                     const goat_extension_image_error *source) {
+    if (!out || out == source)
+        return;
+    goat_extension_image_clear_error(out);
+    if (source)
+        copy_error(out, source);
+}
+
 static goat_extension_image_status finish(goat_extension_image_error *error,
                                           goat_extension_image_status status) {
     if (error)

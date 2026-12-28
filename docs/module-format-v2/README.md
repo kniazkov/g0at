@@ -712,3 +712,47 @@ archives and only observes pin/handle identity and descriptor-gate errors;
 the OS's ordinary mapping/constructor boundary is unchanged. It does not
 activate an entry scope or invoke an export, state initializer, or Goat
 callback. Public native() remains at its previous metadata-only stage.
+
+## Snapshot ownership and residual extension cleanup (#1309)
+
+Every primary or attached module snapshot retains a separate delivery
+sidecar. A newly validated cold file receives a new owner; a cold clone
+or a proven function origin transferred from an existing snapshot retains
+the exact same owner. Equal bytes, names or mainHash do not imply common
+ownership. The graph remains immutable and the existing per-VM
+specialization loader's native_state is unchanged. Creation/attach only
+allocates wrappers and retains references: no extraction or platform
+loader operation. The saved/reexported function's exact declaring module,
+not the consumer scope, resolves its sidecar and node. Managed extension
+functions still cannot cross VM boundaries as parent-owned values.
+
+The explicitly configured host must own a residual cleanup handle before
+a snapshot can use a controlled extension receiver. The host remains alive
+until every registered delivery and cleanup obligation is released. A
+clone made before configuration observes the same sidecar and therefore
+the same later host owner; it does not inherit a VM-local test callback.
+The public CLI still has no production receiver or actual SDK call frame.
+
+Snapshot teardown releases its graph/storage after all users. Unstarted
+child release and transactional rollback can run under a parent's model
+lock; they atomically drop shared references or last fully cold
+allocations, never unload a library or remove its files. A last live
+delivery or failed checked unload/cleanup is handed to the explicit host
+owner with its exact pointer and owned diagnostic. New admission is
+closed, but retained code pins remain valid for unwinding. The host
+holds the verified graph, contexts and leases even after the VM is gone.
+Its explicit retry detaches one batch, runs cleanup outside host and model
+locks, and preserves the first failure and latest cleanup diagnostic
+separately. Persistent failure is retained, not retried in a busy loop
+or silently abandoned; host destruction reports BUSY until drained.
+No global loader cache or forced deletion/unload is introduced.
+
+Tests use actual snapshot/clone/attached-function transfer and rollback,
+independent same-source cold file runs, and explicitly installed fake
+receivers that never map native code. They hold a code-use pin beyond the
+last VM, fail unload, substitute an owned cleanup root, restore it and
+retry; the primary descriptor refusal is retained through later
+cleanup failures. A cold last attachment with no pins is also reclaimed
+under another model lock, with zero unload attempts until the explicit
+host retry. Cancellable admission and actual public readiness remain
+separate later leaves.

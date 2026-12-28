@@ -73,6 +73,9 @@ typedef struct {
 } goat_extension_image_error;
 
 void goat_extension_image_clear_error(goat_extension_image_error *error);
+/** Deep-copy independently owned diagnostic text and filesystem paths. */
+void goat_extension_image_copy_error(goat_extension_image_error *out,
+                                     const goat_extension_image_error *source);
 const char *goat_extension_image_status_string(goat_extension_image_status status);
 
 /** Read-only instrumentation; no loader operation. Counts include in-progress
