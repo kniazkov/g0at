@@ -1484,3 +1484,25 @@ OS-тред владеет локом модели; завершается по�
 после уничтожения родителя. Проверены отказные пути и баланс памяти.
 Реальная диспетчеризация обработчика и регистрация его треда до публикации
 результата ребёнка остаются задаче #1303.
+
+
+### Final host allocator diagnostics
+
+The initial VM's explicit exit and a retired child's detached output disposer
+are independent facts. Both the host allocation comparison and the final
+debug allocation listing (after freeing CLI options and arguments) use the
+same disposition. While an admitted native disposer may still own storage,
+the host-wide counter cannot identify those live allocations as leaks. No
+additional waiting or resource release is introduced. In an ordinary fully
+settled termination the existing memory-leak error and detailed listing are
+unchanged.
+
+### Итоговая диагностика аллокатора хоста
+
+Явный exit исходной VM и отложенный нативный disposer ввода-вывода
+завершившейся дочерней VM — независимые признаки. Проверка счётчика
+аллокаций хоста и итоговый отладочный список после освобождения параметров
+CLI используют одно условие. Пока допущенный нативный disposer может
+владеть памятью, общий счётчик не позволяет считать её утечкой. Новых
+ожиданий и принудительного освобождения нет. При обычном завершении без
+отложенных операций сообщение об утечке и подробный список сохраняются.

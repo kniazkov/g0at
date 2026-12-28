@@ -357,11 +357,22 @@ static void *execute_initial_process(void *argument) {
     return NULL;
 }
 
-int go_with_exit(options_t *opt, bool *explicit_exit) {
+/* The aggregate allocator cannot distinguish a still-owned native receiver
+ * from abandoned storage until all dispatched disposers have finished. */
+static bool ordinary_memory_diagnostics(const go_exit_diagnostics_t *diagnostics) {
+    return !diagnostics->explicit_exit && !diagnostics->detached_cleanup;
+}
+
+void go_report_exit_memory(const go_exit_diagnostics_t *diagnostics) {
+    if (ordinary_memory_diagnostics(diagnostics))
+        print_list_of_memory_blocks();
+}
+
+int go_with_exit(options_t *opt, go_exit_diagnostics_t *diagnostics) {
     size_t previously_allocated = get_allocated_memory_size();
     initial_execution_t execution = {.options = opt};
     process_registry_t *registry = create_process_registry(&execution.registration);
-    *explicit_exit = false;
+    *diagnostics = (go_exit_diagnostics_t){0};
     if (!registry)
         return EXIT_FAILURE;
     os_thread_t *runner = NULL;
@@ -374,13 +385,13 @@ int go_with_exit(options_t *opt, bool *explicit_exit) {
         && (join_os_thread(runner, NULL) != OS_THREAD_OK
             || destroy_os_thread(runner) != OS_THREAD_OK))
         abort();
-    *explicit_exit = execution.explicit_exit;
-    bool detached_cleanup = process_registry_has_detached_cleanup(registry);
+    diagnostics->explicit_exit = execution.explicit_exit;
+    diagnostics->detached_cleanup = process_registry_has_detached_cleanup(registry);
     destroy_process_registry(registry);
     /* The allocation counter is host-wide, not VM-local. Children may still
        own heaps after the initial VM has returned. Check only after the last
        registered executor has released its storage, preserving CLI diagnostics. */
-    if (!*explicit_exit && !detached_cleanup
+    if (ordinary_memory_diagnostics(diagnostics)
         && get_allocated_memory_size() != previously_allocated) {
         FPRINTF(stderr,
                 opt->interactive ? "Memory leak after interactive execution.\n"
@@ -391,6 +402,6 @@ int go_with_exit(options_t *opt, bool *explicit_exit) {
 }
 
 int go(options_t *opt) {
-    bool explicit_exit;
-    return go_with_exit(opt, &explicit_exit);
+    go_exit_diagnostics_t diagnostics;
+    return go_with_exit(opt, &diagnostics);
 }

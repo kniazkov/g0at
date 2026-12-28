@@ -1,0 +1,15 @@
+# Copyright 2026 Ivan Kniazkov
+foreach(mode IN ITEMS detached explicit ordinary)
+  execute_process(COMMAND "${FIXTURE}" "${mode}" RESULT_VARIABLE result
+    OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10)
+  if(NOT result STREQUAL "0" OR NOT output STREQUAL "")
+    message(FATAL_ERROR "Host memory diagnostic ${mode}: ${result}\n${output}\n${error}")
+  endif()
+  if(mode STREQUAL "ordinary" AND MEMORY_DEBUG)
+    if(NOT error MATCHES "^[^\r\n]*host_memory_diagnostics_testing\\.c, [0-9]+: 17 bytes[\r\n]+$")
+      message(FATAL_ERROR "Ordinary memory allocation not reported: ${error}")
+    endif()
+  elseif(NOT error STREQUAL "")
+    message(FATAL_ERROR "Unexpected memory diagnostic for ${mode}: ${error}")
+  endif()
+endforeach()

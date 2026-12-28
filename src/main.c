@@ -7,7 +7,6 @@
 #include "cli/launcher.h"
 #include "lib/files/file_system.h"
 #include "lib/files/io.h"
-#include "lib/memory/allocate.h"
 #include "lib/process/cleanup_service.h"
 #include "lib/strings/string_ext.h"
 #include "resources/messages.h"
@@ -43,15 +42,13 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    bool explicit_exit;
-    int code = go_with_exit(opt, &explicit_exit);
+    go_exit_diagnostics_t diagnostics;
+    int code = go_with_exit(opt, &diagnostics);
 
     destroy_options(opt);
     free_fs_arguments(argc, argv);
-    // A bounded exit may intentionally leave a detached native operation alive.
-    // Its memory is not a VM leak and stderr may be the unavailable channel.
-    if (!explicit_exit)
-        print_list_of_memory_blocks();
+    // Use the same host disposition as the launcher's allocation check.
+    go_report_exit_memory(&diagnostics);
 
     return code;
 }

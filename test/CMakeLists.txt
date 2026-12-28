@@ -1378,6 +1378,14 @@ add_dependencies(process_isolation_testing exit_flush_testing)
 add_test(NAME core.exit_flush COMMAND exit_flush_testing)
 set_tests_properties(core.exit_flush PROPERTIES LABELS "integration;process-exit-migration" TIMEOUT 20)
 
+add_executable(host_memory_diagnostics_testing src/component/host_memory_diagnostics_testing.c)
+target_link_libraries(host_memory_diagnostics_testing PRIVATE core goat_validation m)
+add_dependencies(exit_flush_testing host_memory_diagnostics_testing)
+add_test(NAME core.host_memory_diagnostics
+  COMMAND ${CMAKE_COMMAND} -DFIXTURE=$<TARGET_FILE:host_memory_diagnostics_testing>
+    -DMEMORY_DEBUG=$<NOT:$<CONFIG:Release>> -P ${PROJECT_SOURCE_DIR}/test/check_host_memory_diagnostics.cmake)
+set_tests_properties(core.host_memory_diagnostics PROPERTIES LABELS "integration;process-exit-migration" TIMEOUT 40)
+
 add_executable(process_exit_output_testing src/component/process_exit_output_testing.c)
 target_link_libraries(process_exit_output_testing PRIVATE goat_validation m)
 add_dependencies(exit_flush_testing process_exit_output_testing)
