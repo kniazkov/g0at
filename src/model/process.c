@@ -18,6 +18,7 @@
 #include "object_list.h"
 #include "process_control.h"
 #include "process_observer.h"
+#include "process_observer_endpoint.h"
 #include "standard_stream.h"
 #include "thread.h"
 #include "vm/gc.h"
@@ -141,6 +142,7 @@ void destroy_process(process_t *process) {
         abort();
     assert(!process->destroying && !process->draining_releases && !process->pending_releases
            && !process->gc_collecting);
+    destroy_process_observer_endpoint(process);
     resource_cleanup_batch_t cleanup = {0};
     process->destruction_batch = &cleanup;
     process->destroying = true;

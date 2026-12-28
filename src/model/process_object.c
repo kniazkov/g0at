@@ -59,7 +59,8 @@ typedef struct {
     cold_child_t *child;
     process_completion_t *completion;
     process_control_t *control;
-    process_registration_t *registration; /**< Owned heap member, retired last. */
+    process_observer_endpoint_ref_t observer_endpoint; /**< Native capability only. */
+    process_registration_t *registration;              /**< Owned heap member, retired last. */
     os_mutex_t *gate;
     native_execution_mode_t mode;
 } process_executor_t;
@@ -110,6 +111,7 @@ static void *execute_child(void *argument) {
         abort();
     release_process_completion(executor->completion);
     release_process_control(executor->control);
+    release_process_observer_endpoint(&executor->observer_endpoint);
     process_registration_t *registration = executor->registration;
     FREE(executor);
     /* Nothing charged to the host allocation counter may be retained past
@@ -161,13 +163,19 @@ bool start_created_process(object_t *object,
     bool gate_ready = create_os_mutex(&executor->gate) == OS_THREAD_OK;
     bool reserved = false;
     process_observer_registration_t *observer = NULL;
+    bool had_endpoint = parent->observer_endpoint != NULL;
     if (gate_ready) {
         require_thread_ok(lock_os_mutex(executor->gate));
         reserved = reserve_process_registration(parent->host_registration, executor->registration);
     }
     if (reserved && created->on_exit)
         observer = prepare_process_observer(parent, object, created->completion);
-    if (reserved && (!created->on_exit || observer))
+    bool endpoint_ready =
+        !observer
+        || prepare_process_observer_endpoint(parent,
+                                             &executor->observer_endpoint,
+                                             platform ? platform->endpoint_platform : NULL);
+    if (reserved && (!created->on_exit || observer) && endpoint_ready)
         executor->control = prepare_process_control(created->completion,
                                                     platform ? platform->launch_notifier : NULL);
     if (reserved && executor->control) {
@@ -202,6 +210,9 @@ bool start_created_process(object_t *object,
         cancel_prepared_process_control(executor->control);
         release_process_control(executor->control);
     }
+    release_process_observer_endpoint(&executor->observer_endpoint);
+    if (!had_endpoint && parent->observer_endpoint)
+        discard_unshared_process_observer_endpoint(parent);
     cancel_process_observer(parent, observer);
     if (reserved && !rollback_process_registration(executor->registration))
         abort();
