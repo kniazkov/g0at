@@ -114,6 +114,16 @@ compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" "$
     "$repo_root/src/native/shared.c" "${thread_flags[@]}" -o "$output_dir/shared-source.exe"
 "$output_dir/shared-source.exe"
 ok
+current='owner-aware string producers preserve raw results and exact original allocations'
+owned_driver="$repo_root/test/src/functional/native_owned_strings/driver.c"
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" "$owned_driver" \
+    "$output_dir/libgoat_native.a" "${thread_flags[@]}" -lm -o "$output_dir/owned-strings-archive.exe"
+"$output_dir/owned-strings-archive.exe"
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" "$owned_driver" \
+    "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+    "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm -o "$output_dir/owned-strings-source.exe"
+"$output_dir/owned-strings-source.exe"
+ok
 current='nested calls share memory through success and stack-limit recovery'
 sed 's/(void)g_context;/goat_native_allocate(g_context, 17);/' "$output_dir/module.c" > "$output_dir/instrumented.c"
 compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" -I"$output_dir" "$repo_root/test/src/functional/native_allocator/context.c" -lm -o "$output_dir/context.exe"

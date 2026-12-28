@@ -238,3 +238,51 @@ callbacks remain simple one-to-one mappings. No casing/classification uses the
 host locale. Public headers now include `unicode.h`; saved native modules must
 be rebuilt (the transitional native API's numeric ABI version restarts at 1).
 The historical `_v2` C symbol names remain until the dedicated ABI work.
+
+## Материализация с владельцем / Owner-aware materialization (#1299)
+
+Старые функции `goat_native_string_*` и `goat_native_str_*`
+по-прежнему возвращают raw-буфер, используемый внешними клиентами SDK.
+Новые `goat_native_owned_string_*` и `goat_native_owned_str_*`
+возвращают внутренний `native_string_t`. Те же алгоритмы копирования,
+конкатенации, Unicode case mapping, repeat, replace, format и преобразования
+примитивов пишут непосредственно в выбранный вид памяти: у непустого
+материализованного результата ровно одно выделение, включая заголовок
+совместного блока и завершающий ноль. Промежуточного raw-буфера нет.
+При ошибке выходная ячейка не изменяется; входные данные заимствуются, а
+не освобождаются.
+
+Подстрока и trim могут возвращать срез. Непустой срез разделяемого
+блока приобретает одну ссылку на исходного владельца и не выделяет
+новую память. Его длина явная, завершающий ноль не гарантирован.
+Если владельца нет, данные копируются, кроме явно доказанного статического
+срока жизни. Пустой результат представлен строкой без владельца. Отсутствие
+строки (null) остаётся отдельным nullable значением; неактивное поле
+не передаётся producer. Результат освобождается через
+`goat_native_string_drop`; он не является raw-буфером.
+
+Это изменение библиотеки. Внешние legacy/module ABI, теги, public view и
+обычное генерирование C не меняются; переход самого генератора на
+owner-aware представление относится к #1300.
+
+The old `goat_native_string_*` and `goat_native_str_*` functions still
+produce raw buffers for existing SDK consumers. The additive
+`goat_native_owned_string_*` and `goat_native_owned_str_*` functions
+produce an internal `native_string_t`. The same copying, concatenation,
+Unicode case mapping, repeat, replace, format and primitive formatting
+algorithms write directly into the selected storage. A nonempty materialized
+result needs exactly one allocation, including the shared header and trailing
+zero; there is no intermediate raw buffer. On failure the output cell is
+unchanged and input values remain borrowed.
+
+Substring and trim can return slices. A nonempty slice of a shared payload
+acquires a reference to the original owner without allocation. Its explicit
+length matters: it need not be zero-terminated. Ownerless data is copied,
+unless its static lifetime is explicitly proved. Empty results have no owner.
+A null value remains separate from a present empty string; no producer reads
+an inactive nullable payload. Release a result with
+`goat_native_string_drop`, not raw-buffer release.
+
+This is a library change. External legacy/module ABIs, tags, public string
+views and ordinary C lowering remain unchanged; the migration of the
+generator itself belongs to #1300.

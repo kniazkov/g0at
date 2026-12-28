@@ -215,19 +215,25 @@ static const char *runtime(scenario_run_t *r, config_t *c) {
     regular(r, archive);
     if (!arguments_size(c->flags))
         return archive;
-    /* Preserve the original sanitizer path: instrument the algorithms as well
-     * as both drivers, with the exact original four sources and AR override. */
+    /* Instrument all runtime algorithms and both drivers. Raw string functions
+     * now share the materializer with owner-aware producers, so shared.c must
+     * be in this independently rebuilt archive too. */
     archive = work_path(r, "libgoat_native-instrumented.a");
     const char *sources[] = {"src/native/strings.c",
                              "src/native/str.c",
+                             "src/native/shared.c",
                              "lib/numbers/number_format.c",
                              "lib/strings/unicode.c"};
     const char *names[] = {"strings-runtime.o",
                            "str-runtime.o",
+                           "shared-runtime.o",
                            "number_format-runtime.o",
                            "unicode-runtime.o"};
-    const char *objects[5] = {0};
-    for (size_t i = 0; i < 4; i++) {
+    const size_t count = sizeof(sources) / sizeof(*sources);
+    _Static_assert(sizeof(sources) / sizeof(*sources) == sizeof(names) / sizeof(*names),
+                   "runtime source/object list mismatch");
+    const char *objects[sizeof(sources) / sizeof(*sources) + 1] = {0};
+    for (size_t i = 0; i < count; i++) {
         objects[i] = work_path(r, names[i]);
         compile(r,
                 c,
