@@ -197,6 +197,7 @@ static test_description_t test_list[] = {
     {"public process creation", test_public_process_creation},
     {"public process start", test_public_process_start},
     {"public process wait", test_public_process_wait},
+    {"public process stop", test_public_process_stop},
     {"native process control", test_process_control},
     {"native process control admission", test_process_control_admission},
     {"public process retained entry", test_public_process_retained_entry},
