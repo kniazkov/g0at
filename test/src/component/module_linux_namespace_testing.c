@@ -9,6 +9,7 @@
 #include "goat/extension.h"
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "module_extension_delivery_platform.h"
 #include "module_extension_state_harness.h"
 #include "module_linux_elf.h"
 #include "module_linux_namespace.h"
@@ -133,11 +134,12 @@ static void group(yyjson_mut_doc *d,
     entry(d, yyjson_mut_arr_add_obj(d, deps), name, profile, ink, entries + 2, paths[2]);
 }
 
-static goat_module_container *container(const char *module,
-                                        const kit *a,
-                                        const kit *second,
-                                        const char *bytecode_path,
-                                        const char *schema_path) {
+static goat_module_container *container_graph(const char *module,
+                                              const kit *a,
+                                              const kit *second,
+                                              const char *bytecode_path,
+                                              const char *schema_path,
+                                              module_graph_t **graph) {
     void *bytecode, *schema_data;
     size_t bytes, schema_size;
     assert(read_fs_regular_file(bytecode_path, 1024 * 1024, &bytecode, &bytes, NULL));
@@ -237,6 +239,8 @@ static goat_module_container *container(const char *module,
     assert(read == GOAT_CONTAINER_OK && result);
     FREE(bytecode);
     free(json);
+    if (graph)
+        *graph = test_extension_delivery_graph(zip, archive_size, bytecode_path);
     free(zip);
     yyjson_mut_doc_free(d);
     return result;
@@ -246,6 +250,14 @@ typedef struct {
     goat_extension_image *image;
     goat_extension_instance *instance;
 } opened;
+
+static goat_module_container *container(const char *module,
+                                        const kit *a,
+                                        const kit *second,
+                                        const char *bytecode_path,
+                                        const char *schema_path) {
+    return container_graph(module, a, second, bytecode_path, schema_path, NULL);
+}
 
 static const goat_extension_api_v1 api;
 
@@ -927,7 +939,8 @@ static void capacity(const kit *a, const char *parent, const char *bc, const cha
 
 int main(int argc, char **argv) {
 #if defined(__linux__) && defined(__GLIBC__)
-    assert(argc == 8);
+    bool delivery_only = argc == 9 && !strcmp(argv[8], "delivery-only");
+    assert(argc == 8 || delivery_only);
     kit a = read_kit(argv[1]), b = read_kit(argv[2]), system = read_kit(argv[3]);
     goat_module_container *A = container("alpha", &a, NULL, argv[5], argv[6]);
     goat_module_container *B = container("beta", &b, NULL, argv[5], argv[6]);
@@ -935,6 +948,29 @@ int main(int argc, char **argv) {
     goat_module_container *both = container("both", &a, &a, argv[5], argv[6]);
     goat_module_container *clash = container("clash", &a, &b, argv[5], argv[6]);
     goat_module_container *sys = container("system", &system, NULL, argv[5], argv[6]);
+    module_graph_t *delivery = NULL, *equal_delivery = NULL, *broken_delivery = NULL;
+    goat_module_container *tmp = container_graph("delivery", &a, &a, argv[5], argv[6], &delivery);
+    goat_module_container_free(tmp);
+    tmp = container_graph("delivery", &a, &a, argv[5], argv[6], &equal_delivery);
+    goat_module_container_free(tmp);
+    kit broken_group = a;
+    broken_group.second_export = true;
+    tmp = container_graph("broken-delivery", &broken_group, &a, argv[5], argv[6], &broken_delivery);
+    goat_module_container_free(tmp);
+    goat_native_environment facts = host();
+    test_extension_delivery_platform(delivery,
+                                     equal_delivery,
+                                     broken_delivery,
+                                     argv[4],
+                                     &facts,
+                                     &api);
+    test_extension_delivery_graph_free(delivery);
+    test_extension_delivery_graph_free(equal_delivery);
+    test_extension_delivery_graph_free(broken_delivery);
+
+    if (delivery_only)
+        goto cleanup_delivery_fixture;
+
     sequence(A, B, argv[4], 1111, 2221);
     sequence(B, A, argv[4], 2221, 1111);
     sequence(A, same, argv[4], 1111, 1111);
@@ -950,6 +986,7 @@ int main(int argc, char **argv) {
     malformed(&a, argv[7], argv[4], argv[5], argv[6]);
     actual_state(&a, argv[7], argv[4], argv[5], argv[6]);
     capacity(&a, argv[4], argv[5], argv[6]);
+cleanup_delivery_fixture:
     goat_module_container_free(A);
     goat_module_container_free(B);
     goat_module_container_free(same);

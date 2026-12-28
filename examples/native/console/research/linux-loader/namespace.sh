@@ -4,6 +4,8 @@ set -euo pipefail
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$src/../../../../.." && pwd)
 runner=$1
+delivery_args=()
+if [[ ${3:-} == delivery-only ]]; then delivery_args=(delivery-only); fi
 work=$(mktemp -d "$2/elf-namespace.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cc=${CC:-cc}
@@ -51,6 +53,10 @@ export GOAT_EXTENSION_SENTINEL="$work/loaded"
 # This ambient B search path would defeat ordinary RUNPATH-based dlopen of A.
 # The production loader must still bind A to exact preloaded private paths.
 LD_LIBRARY_PATH="$work/B" "$runner" "$work/A" "$work/B" "$work/system" "$work/extract" \
-    "$root/docs/module-format-v1/vectors/empty.bytecode.bin" "$root/docs/module-format-v1/schema-source.json" "$work"
-test -f "$GOAT_EXTENSION_SENTINEL"
+    "$root/docs/module-format-v1/vectors/empty.bytecode.bin" "$root/docs/module-format-v1/schema-source.json" "$work" "${delivery_args[@]}"
+if (( ${#delivery_args[@]} )); then
+    test ! -e "$GOAT_EXTENSION_SENTINEL"
+else
+    test -f "$GOAT_EXTENSION_SENTINEL"
+fi
 test -z "$(ls -A "$work/extract")"

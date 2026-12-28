@@ -10,6 +10,7 @@
 #include "lib/process/child_process.h"
 #include "lib/threads/os_thread.h"
 #include "module_extension_image.h"
+#include "vm/extension_delivery.h"
 
 #include <assert.h>
 #include <goat/extension.h>
@@ -845,4 +846,241 @@ void test_extension_image_lifetime(const goat_module_container *a,
     state_lifecycle(a, b, parent, sdk, size);
     puts("Fake extension image: shared static 1/2/3, VM-local 1/1/2, independent delivery 1; stop "
          "and one-time unload verified");
+}
+
+/* The test receiver factory is explicitly installed and borrowed by this
+ * sidecar. It does not map code; its signals exercise registry/image races. */
+static bool delivery_fake_create(void *context,
+                                 const goat_module_container *container,
+                                 const goat_extension_api_v1 *api,
+                                 void **owner,
+                                 goat_extension_image_receiver *receiver,
+                                 char **diagnostic) {
+    assert(container && api->argc && api->state && !*owner);
+    *diagnostic = NULL;
+    *owner = context;
+    *receiver =
+        (goat_extension_image_receiver){fake_open, fake_close, fake_wait, context, fake_contract};
+    return true;
+}
+
+static bool delivery_fake_destroy(void *context, void **owner, char **diagnostic) {
+    assert(*owner == context);
+    *owner = NULL;
+    *diagnostic = NULL;
+    return true;
+}
+
+static uint32_t GOAT_MODULE_CALL never_argc(goat_extension_call_v1 *call) {
+    (void)call;
+    abort();
+}
+
+static void *GOAT_MODULE_CALL never_state(goat_extension_call_v1 *call) {
+    (void)call;
+    abort();
+}
+
+static goat_extension_delivery *
+delivery_for(const module_graph_t *graph, const char *parent, fake_receiver *receiver) {
+    goat_extension_delivery *d = NULL;
+    assert(goat_extension_delivery_create(graph, &d) && d);
+    goat_native_environment host = {.os =
+#ifdef _WIN32
+                                        GOAT_OS_WINDOWS,
+                                    .runtime = GOAT_RUNTIME_MSVCRT,
+                                    .os_version = {.known = true, .components = {10}},
+#else
+                                        GOAT_OS_LINUX,
+                                    .runtime = GOAT_RUNTIME_GLIBC,
+                                    .os_version = {.known = true, .components = {4, 4}},
+                                    .runtime_version = {.known = true, .components = {2, 17}},
+#endif
+                                    .architecture = GOAT_ARCH_X86_64,
+                                    .bits = 64,
+                                    .little_endian = true,
+                                    .cpu_features = GOAT_CPU_SSE2};
+    goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, 1};
+    goat_extension_api_v1 api = {sizeof(api), 1, never_argc, never_state};
+    goat_extension_delivery_factory factory = {delivery_fake_create,
+                                               delivery_fake_destroy,
+                                               receiver};
+    goat_extension_api_v1 incomplete = api;
+    incomplete.state = NULL;
+    assert(
+        !goat_extension_delivery_configure(d, &host, &support, 1, parent, &incomplete, &factory));
+    assert(goat_extension_delivery_configure(d, &host, &support, 1, parent, &api, &factory));
+    assert(!goat_extension_delivery_configure(d, &host, &support, 1, parent, &api, &factory));
+    return d;
+}
+
+static const goat_module_container *delivery_container(const module_graph_t *graph) {
+    return validated_module_container(module_graph_node(graph, 0)->snapshot);
+}
+
+static goat_extension_instance *delivery_instance(goat_extension_delivery *d,
+                                                  const goat_module_container *container) {
+    goat_extension_instance *vm = NULL;
+    assert(goat_extension_delivery_instance(d, 0, container, "journal", true, &vm, NULL)
+               == GOAT_IMAGE_OK
+           && vm);
+    return vm;
+}
+
+void test_extension_delivery_lifetime(module_graph_t *graph,
+                                      module_graph_t *same,
+                                      const char *parent,
+                                      const void *sdk,
+                                      size_t size) {
+    assert(graph && same && graph != same);
+    fake_receiver r, isolated;
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    setup(&isolated, sdk, size, "badge-A", "ink-A");
+    goat_extension_delivery *d = delivery_for(graph, parent, &r);
+    goat_extension_delivery *other = delivery_for(same, parent, &isolated);
+    const goat_module_container *a = delivery_container(graph), *b = delivery_container(same);
+    assert(a != b && goat_extension_delivery_graph(d) == graph);
+    // The independent delivery now owns the only graph reference.
+    free_module_graph(same);
+    assert(goat_extension_delivery_retain(d));
+    goat_extension_delivery *alias = d;
+    goat_extension_image_statistics s;
+    goat_extension_image_error error = {0};
+    assert(goat_extension_delivery_query(d, 0, a, "journal", &s, &error)
+           && s.phase == GOAT_IMAGE_COLD && !s.open_attempts && !r.opens && !entries(parent));
+    assert(!goat_extension_delivery_query(d, 0, b, "journal", &s, &error));
+    assert(!goat_extension_delivery_query(d, 1, a, "journal", &s, &error));
+    assert(!goat_extension_delivery_query(d, 0, a, "foreign", &s, &error));
+    goat_extension_instance *denied = NULL;
+    assert(goat_extension_delivery_instance(d, 0, a, "journal", false, &denied, &error)
+               == GOAT_IMAGE_DENIED
+           && !denied && !entries(parent));
+
+    r.block_open = true;
+    pending_call opener = {.vm = delivery_instance(d, a), .receiver = &r},
+                 live = {.vm = delivery_instance(alias, a), .receiver = &r},
+                 stopped = {.vm = delivery_instance(d, a), .receiver = &r};
+    assert(!entries(parent) && !r.opens);
+    os_thread_t *t1 = start(&opener);
+    lock(&r);
+    wait_flag(&r, &r.entered);
+    unlock(&r);
+    os_thread_t *t2 = start(&live), *t3 = start(&stopped);
+    lock(&r);
+    wait_waiters(&r, 2);
+    unlock(&r);
+    assert(goat_extension_delivery_query(alias, 0, a, "journal", &s, &error)
+           && s.phase == GOAT_IMAGE_OPENING && s.open_attempts == 1 && s.waiters == 2);
+    assert(goat_extension_instance_stop(stopped.vm) == GOAT_IMAGE_OK);
+    lock(&r);
+    wait_flag(&r, &stopped.done);
+    unlock(&r);
+    join_thread(t3);
+    assert(stopped.result == GOAT_IMAGE_STOPPED);
+    assert(goat_extension_instance_stop(opener.vm) == GOAT_IMAGE_OK);
+    lock(&r);
+    r.release_open = true;
+    signal(&r);
+    unlock(&r);
+    join_thread(t1);
+    join_thread(t2);
+    assert(opener.result == GOAT_IMAGE_STOPPED && !opener.use && live.result == GOAT_IMAGE_OK
+           && live.use && r.opens == 1);
+    goat_extension_instance *independent = delivery_instance(other, b);
+    goat_extension_code_use *different = begin(independent);
+    assert(handle(live.use) != handle(different) && isolated.opens == 1);
+    end(&different, true);
+    assert(goat_extension_instance_release(&independent) == GOAT_IMAGE_OK);
+    assert(goat_extension_delivery_release(&other, &error) == GOAT_IMAGE_OK && !other);
+    assert(goat_extension_instance_release(&opener.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_instance_release(&stopped.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_instance_release(&live.vm) == GOAT_IMAGE_OK);
+    assert(goat_extension_delivery_release(&alias, &error) == GOAT_IMAGE_OK && !alias);
+    assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_BUSY && d
+           && entries(parent) == 1);
+    end(&live.use, false);
+    r.fail_close = true;
+    assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_UNLOAD_FAILED && d
+           && error.unload_diagnostic && entries(parent) == 1 && !r.closes);
+    assert(!goat_extension_delivery_retain(d));
+    r.fail_close = false;
+    assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_OK && !d && r.closes == 1
+           && !entries(parent));
+    goat_extension_image_clear_error(&opener.error);
+    goat_extension_image_clear_error(&live.error);
+    goat_extension_image_clear_error(&stopped.error);
+    finish_receiver(&r);
+    finish_receiver(&isolated);
+
+    // The copied primary diagnostic is not an operation status and stays
+    // stable through repeated admission, independent callers and retryable close.
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    r.block_open = r.reject = r.reject_handle = r.fail_close = true;
+    d = delivery_for(graph, parent, &r);
+    goat_extension_instance *one = delivery_instance(d, a), *two = delivery_instance(d, a);
+    goat_extension_code_use *use = NULL;
+    pending_call rejected = {.vm = one, .receiver = &r},
+                 rejected_waiter = {.vm = two, .receiver = &r};
+    t1 = start(&rejected);
+    lock(&r);
+    wait_flag(&r, &r.entered);
+    unlock(&r);
+    t2 = start(&rejected_waiter);
+    lock(&r);
+    wait_waiters(&r, 1);
+    r.release_open = true;
+    signal(&r);
+    unlock(&r);
+    join_thread(t1);
+    join_thread(t2);
+    assert(rejected.result == GOAT_IMAGE_OPEN_FAILED
+           && rejected_waiter.result == GOAT_IMAGE_OPEN_FAILED && !rejected.use
+           && !rejected_waiter.use && rejected.error.open_diagnostic
+           && rejected.error.unload_diagnostic && rejected_waiter.error.open_diagnostic
+           && !strcmp(rejected.error.open_diagnostic, rejected_waiter.error.open_diagnostic)
+           && r.opens == 1);
+    char *cause = copy(rejected.error.open_diagnostic);
+    goat_extension_image_clear_error(&rejected.error);
+    goat_extension_image_clear_error(&rejected_waiter.error);
+    assert(goat_extension_delivery_query(d, 0, a, "journal", &s, &error)
+           && s.phase == GOAT_IMAGE_FAILED && s.open_attempts == 1
+           && !strcmp(error.open_diagnostic, cause));
+    error.open_diagnostic[0] = 'X';
+    assert(goat_extension_instance_begin_call(two, true, &use, &error) == GOAT_IMAGE_OPEN_FAILED
+           && !strcmp(error.open_diagnostic, cause) && r.opens == 1);
+    assert(goat_extension_instance_release(&one) == GOAT_IMAGE_OK
+           && goat_extension_instance_release(&two) == GOAT_IMAGE_OK);
+    assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_UNLOAD_FAILED && d
+           && !strcmp(error.open_diagnostic, cause));
+    r.fail_close = false;
+    assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_OK && !d && !entries(parent));
+    FREE(cause);
+    goat_extension_image_clear_error(&error);
+    finish_receiver(&r);
+    // Replacing an owned root after successful unload is not permission to
+    // delete the replacement. The sidecar retains the remaining obligation.
+    setup(&r, sdk, size, "badge-A", "ink-A");
+    r.replace_on_close = true;
+    d = delivery_for(graph, parent, &r);
+    one = delivery_instance(d, a);
+    use = begin(one);
+    end(&use, true);
+    assert(goat_extension_instance_release(&one) == GOAT_IMAGE_OK);
+    assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_CLEANUP_FAILED && d
+           && r.closes == 1 && error.bundle.cleanup.status == FS_CHANGED);
+    contents(r.original, "unrelated-marker", "safe", 4);
+    verify_files(&r, r.moved);
+    char *marker = join(r.original, "unrelated-marker");
+    assert(remove_fs_entry(marker, NULL));
+    FREE(marker);
+    assert(remove_fs_entry(r.original, NULL) && rename_fs_path(r.moved, r.original, NULL));
+    assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_OK && !d
+           && r.close_attempts == 1 && !entries(parent));
+    FREE(r.original);
+    FREE(r.moved);
+    r.original = r.moved = NULL;
+    goat_extension_image_clear_error(&error);
+    finish_receiver(&r);
+    puts(
+        "Exact extension delivery registry: one shared open, independent delivery, stop and retry");
 }

@@ -668,3 +668,47 @@ The support table and host facts are copied; a cold VM inherits policy
 and host facts, not the receiver, its context or its supported API table.
 This is a test seam only, not a native call frame or loader. Production
 integration and actual extension execution remain separate steps.
+
+## Exact extension delivery sidecar (#1304)
+
+A validated graph owns immutable archive bytes and identity. Its separate
+shared extension delivery owner retains that graph; it is not a mutable
+field of the graph or a global hash cache. The owner resolves an exact
+graph node, its exact container, and the group's canonical metadata name.
+Two handles to this same owner share one code image per group. Independently
+validated graphs, even byte-for-byte identical, must receive separate
+owners. Each VM/group must own a distinct instance handle; aliases reuse
+that instance. VM attachment and cold transfer of this owner are wired in
+#1305, not here.
+
+Creation and read-only query perform no extraction, mapping, initializer,
+or variant selection. An absent group image is COLD. The query may return
+OPENING while another caller is in the loader, READY after descriptor and
+export checks, or FAILED with an independently owned copy of the primary
+cause. No retry happens on querying a failure. A host explicitly configures
+the owner with copied known platform facts, the real v1 table for the
+controlled test, and a stable trusted extraction parent. Instance admission
+requires an explicit allowed flag; the first call pin, rather than import
+or query, opens code. A platform context is shared by all group images of
+one exact container. No default production API or public callable readiness
+is installed in this step, and no extension entry or initializer is invoked.
+
+For teardown, each instance and each outstanding call pin must retain the
+owner's lifetime. A last release while any instance or pin exists returns
+BUSY without dropping ownership. After draining, unload precedes lease
+release and context destruction. Other group images may be closed first
+when a shared dependency defers a close; each retry round requires actual
+progress. Failed unloading or directory cleanup returns its diagnostic,
+retains the exact owner, and requires an explicit retry. Never remove the
+files of live code, force unload a handle, or replace a primary open error
+by a secondary unload/cleanup error. The later VM integration owns the
+remaining cleanup obligation if a VM itself has already stopped.
+
+The signal-controlled fixture uses non-executable fake bytes to check
+OPENING, stopped waiter, late opener, one shared successful code handle,
+independent delivery, copied failure, live-pin BUSY, and unload retry.
+The controlled Linux/Windows checked-receiver fixture uses verified SDK
+archives and only observes pin/handle identity and descriptor-gate errors;
+the OS's ordinary mapping/constructor boundary is unchanged. It does not
+activate an entry scope or invoke an export, state initializer, or Goat
+callback. Public native() remains at its previous metadata-only stage.
