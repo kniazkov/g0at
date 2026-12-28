@@ -304,10 +304,13 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
         destroy_source_builder(prelude);
         return (c_generated_expression_t){0};
     }
-    return (c_generated_expression_t){.success = true,
-                                      .type = type,
-                                      .value = value,
-                                      .prelude = prelude};
+    return (c_generated_expression_t){
+        .success = true,
+        .type = type,
+        .owns_string_reference = context->module_definition
+                                 && (type == C_VALUE_STRING || type == C_VALUE_NULLABLE_STRING),
+        .value = value,
+        .prelude = prelude};
 }
 
 void c_emit_prototype(const function_summary_t *summary,

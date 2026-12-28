@@ -10,6 +10,16 @@
 /** @brief Propagate failure before reading output. Zero denotes an operation in the current frame.
  */
 void c_emit_status_check(source_builder_t *prelude, size_t callee_id);
+/** @brief Publish one owned string result, moving a producer/call temporary or acquiring an alias.
+ * Target is a pointer to an unowned, distinct output cell. The expression prelude must already
+ * have run; failure is terminal and leaves the target untouched.
+ */
+bool c_emit_string_transfer(source_builder_t *builder,
+                            size_t indent,
+                            c_value_type_t result,
+                            const c_generated_expression_t *expression,
+                            const gchar_t *target);
+
 const gchar_t *c_type_name(c_value_type_t type);
 /** @brief Wraps an expression in its exact tag; numeric expressions are already tagged. */
 string_value_t c_wrap_numeric(c_value_type_t type, const gchar_t *expression);

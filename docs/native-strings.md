@@ -349,3 +349,55 @@ external adapter call. An additional Linux ASan/UBSan/LSan test covers typed
 bodies without installing the physical stack-distance guard: ASan's fake
 stack separates frame addresses, yielding a false RESOURCE_LIMIT even in the
 old unchanged adapter. Full regular, UBSan and x87 adapter gates remain active.
+
+## Владение результатом внутреннего вызова / Owned internal call result (#1311)
+
+Успешный результат типизированной функции с контекстом содержит ровно одну
+переданную ссылку при `owner != NULL`. Генератор различает временные
+владельческие результаты producers/внутренних вызовов и заимствованные
+псевдонимы. Новый результат перемещается в незанятую выходную ячейку без
+повторного retain, исходный временный дескриптор очищается. Возврат
+заимствованного shared значения приобретает ссылку до публикации результата;
+условное выражение выполняет это только для выбранной ветви. Nullable
+передаёт активное поле только при присутствии; на ошибке не читает и не
+публикует выходную ячейку.
+
+Ownerless непустая строка внутри сгенерированного вызова имеет доказанный
+срок жизни до конца внешнего вызова: литерал либо view входных данных хоста,
+которые хост удерживает до потребления результата. Все динамические
+материализации используют shared storage. Это не объявление чужого view
+статическим. Для произвольного внешнего ownerless дескриптора без такого
+доказательства используется библиотечный acquire с копированием.
+
+Ошибка acquire/move не передаёт владение; retain overflow на границе
+возврата является терминальным BAD_REQUEST, а не поводом повторно запустить
+функцию через VM. Внешний адаптер по-прежнему проверяет status и передаёт
+старый view, сохраняя backing owner во внешнем контексте до потребления
+хостом. Пока оставшиеся ссылки локальных псевдонимов и временных
+результатов освобождаются единой outer arena cleanup, а не по выходу
+из внутренней функции. Frame cleanup (#1312) и лексические пути (#1313)
+будут реализованы отдельно; правила допуска C и внешние ABI не меняются.
+
+A successful context-bearing typed function transfers exactly one owned
+reference when `owner != NULL`. The emitter distinguishes owning
+producer/internal-call temporaries from borrowed aliases. It moves a fresh
+result into a distinct unowned output without retaining it again and clears
+the source temporary. Returning a borrowed shared value acquires one
+reference before publication. A conditional performs this only in its
+selected branch; a nullable transfers only the present arm. Failure never
+publishes or reads an output cell.
+
+A nonempty ownerless value in generated calls has a proved outer-invocation
+lifetime: a static literal or an input view whose host keeps it alive
+until the result is consumed. Dynamic materialization uses shared memory.
+This is not a claim that a foreign view is static. Arbitrary ownerless
+storage without that proof uses the library's copying acquire.
+
+Failed acquire/move does not transfer ownership. Retain overflow at this
+boundary becomes terminal BAD_REQUEST, not a VM replay request. The
+external adapter still checks status, publishes the old view and leaves
+the backing owner to the outer context until the host has consumed it.
+Remaining local aliases and temporary references are still reclaimed
+by the single outer arena cleanup, not yet by inner exits. Frame cleanup
+(#1312) and lexical/control-flow release (#1313) follow separately. Native
+admission and external ABIs are unchanged.

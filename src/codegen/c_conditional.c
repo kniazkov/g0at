@@ -52,16 +52,34 @@ c_generated_expression_t c_conditional(const node_t *node, c_generation_context_
                : parts[0].type == C_VALUE_NUMERIC ? U"if (g_numeric_truth(%s)) {"
                                                   : U"if ((%s) != 0) {",
                parts[0].value.data);
-    c_emit_prelude(parts[1].prelude, prelude, 1);
-    add_source(prelude, 1, U"%s = %s;", value.data, parts[1].value.data);
-    add_static_source(prelude, 0, U"} else {");
-    c_emit_prelude(parts[2].prelude, prelude, 1);
-    add_source(prelude, 1, U"%s = %s;", value.data, parts[2].value.data);
+    bool owning =
+        context->module_definition && (type == C_VALUE_STRING || type == C_VALUE_NULLABLE_STRING);
+    bool valid = true;
+    string_value_t target = owning ? format_string(U"&%s", value.data) : (string_value_t){0};
+    for (size_t i = 1; i < 3; ++i) {
+        if (i == 2)
+            add_static_source(prelude, 0, U"} else {");
+        c_emit_prelude(parts[i].prelude, prelude, 1);
+        if (owning) {
+            /* This migration keeps the previously representable conditional shapes. */
+            valid &= parts[i].type == type
+                     && c_emit_string_transfer(prelude, 1, type, &parts[i], target.data);
+        } else
+            add_source(prelude, 1, U"%s = %s;", value.data, parts[i].value.data);
+    }
+    FREE_STRING(target);
     add_static_source(prelude, 0, U"}");
     for (size_t i = 0; i < 3; i++)
         destroy_c_expression(&parts[i]);
+    if (!valid) {
+        FREE_STRING(value);
+        destroy_source_builder(prelude);
+        fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+        return (c_generated_expression_t){0};
+    }
     return (c_generated_expression_t){.success = true,
                                       .type = type,
+                                      .owns_string_reference = owning,
                                       .value = value,
                                       .prelude = prelude};
 }

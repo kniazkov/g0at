@@ -5,6 +5,7 @@
 #include "c_strings.h"
 
 #include "c_arithmetic.h"
+#include "c_control.h"
 #include "c_lowering.h"
 #include "graph/node.h"
 #include "lib/memory/allocate.h"
@@ -56,6 +57,7 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
     source_builder_t *prelude = create_source_builder();
     string_value_t first = {0};
     c_value_type_t type = C_VALUE_UNKNOWN;
+    bool first_owns = false;
     for (size_t i = 1; i < get_node_child_count(node); i++) {
         c_generated_expression_t arg = generate_c_code_from_node(get_node_child(node, i), context);
         if (!arg.success || !c_type_name(arg.type) || c_is_nullable(arg.type)) {
@@ -65,7 +67,27 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
             fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
             return (c_generated_expression_t){0};
         }
-        string_value_t captured = c_capture_operand(prelude, context, &arg, arg.type);
+        string_value_t captured;
+        if (i == 1 && arg.type == C_VALUE_STRING && arg.owns_string_reference) {
+            /* str(string) is identity; the captured temporary takes the
+               existing reference rather than creating a borrowed alias. */
+            c_emit_prelude(arg.prelude, prelude, 0);
+            captured = format_string(U"g_t%zu", context->temporary_count++);
+            add_source(prelude, 0, U"native_string_t %s;", captured.data);
+            string_value_t target = format_string(U"&%s", captured.data);
+            bool valid = c_emit_string_transfer(prelude, 0, C_VALUE_STRING, &arg, target.data);
+            FREE_STRING(target);
+            if (!valid) {
+                FREE_STRING(captured);
+                destroy_c_expression(&arg);
+                destroy_source_builder(prelude);
+                fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+                return (c_generated_expression_t){0};
+            }
+            first_owns = true;
+        } else {
+            captured = c_capture_operand(prelude, context, &arg, arg.type);
+        }
         if (i == 1) {
             first = captured;
             type = arg.type;
@@ -84,6 +106,7 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
     }
     return (c_generated_expression_t){.success = true,
                                       .type = C_VALUE_STRING,
+                                      .owns_string_reference = first_owns || type != C_VALUE_STRING,
                                       .value = value,
                                       .prelude = prelude};
 }

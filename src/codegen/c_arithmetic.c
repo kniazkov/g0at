@@ -103,6 +103,7 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
         destroy_c_expression(&right);
         return (c_generated_expression_t){.success = true,
                                           .type = C_VALUE_STRING,
+                                          .owns_string_reference = true,
                                           .value = value,
                                           .prelude = prelude};
     }

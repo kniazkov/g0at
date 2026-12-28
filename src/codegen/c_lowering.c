@@ -145,13 +145,80 @@ c_real_literal(const node_t *node, c_generation_context_t *context, double value
     return literal(node, context, C_VALUE_DOUBLE, format_string(U"(%a)", text), value != 0.0);
 }
 
-void c_emit_status_check(source_builder_t *prelude, size_t callee_id) {
-    add_static_source(prelude, 0, U"if (g_status != GOAT_NATIVE_OK) {");
+static void emit_status_check_at(source_builder_t *builder, size_t indent, size_t callee_id) {
+    add_static_source(builder, indent, U"if (g_status != GOAT_NATIVE_OK) {");
     if (callee_id)
-        add_source(prelude, 1, U"goat_native_report_frame(g_context, UINT32_C(%zu));", callee_id);
-    add_static_source(prelude, 1, U"g_guard_leave();");
-    add_static_source(prelude, 1, U"return g_status;");
-    add_static_source(prelude, 0, U"}");
+        add_source(builder,
+                   indent + 1,
+                   U"goat_native_report_frame(g_context, UINT32_C(%zu));",
+                   callee_id);
+    add_static_source(builder, indent + 1, U"g_guard_leave();");
+    add_static_source(builder, indent + 1, U"return g_status;");
+    add_static_source(builder, indent, U"}");
+}
+
+void c_emit_status_check(source_builder_t *prelude, size_t callee_id) {
+    emit_status_check_at(prelude, 0, callee_id);
+}
+
+bool c_emit_string_transfer(source_builder_t *builder,
+                            size_t indent,
+                            c_value_type_t result,
+                            const c_generated_expression_t *expression,
+                            const gchar_t *target) {
+    c_value_type_t actual = expression->type;
+    if (result == C_VALUE_NULLABLE_STRING && actual == C_VALUE_NULL) {
+        add_source(builder,
+                   indent,
+                   U"*(%s) = (native_nullable_string_t){.has_value = false};",
+                   target);
+        return true;
+    }
+    const gchar_t *prefix = result == C_VALUE_STRING && actual == C_VALUE_STRING ? U"g_string_"
+                            : result == C_VALUE_NULLABLE_STRING && actual == C_VALUE_STRING
+                                ? U"g_nullable_string_"
+                            : result == C_VALUE_NULLABLE_STRING && actual == C_VALUE_NULLABLE_STRING
+                                ? U"g_nullable_string_"
+                                : NULL;
+    if (!prefix || !expression->value.data)
+        return false;
+    const gchar_t *suffix =
+        result == C_VALUE_NULLABLE_STRING && actual == C_VALUE_STRING ? U"_from_outer" : U"_outer";
+    if (expression->owns_string_reference) {
+        add_source(builder,
+                   indent,
+                   U"g_status = %smove%s(&%s, %s);",
+                   prefix,
+                   suffix,
+                   expression->value.data,
+                   target);
+    } else if (actual == C_VALUE_NULLABLE_STRING) {
+        /* A nullable alias may be a wrapper expression, not an addressable slot.
+           Capture it once and pass a pointer without inspecting its inactive arm. */
+        add_source(builder,
+                   indent,
+                   U"g_status = %sacquire%s(g_context, &(native_nullable_string_t[]){%s}[0], %s);",
+                   prefix,
+                   suffix,
+                   expression->value.data,
+                   target);
+    } else {
+        add_source(builder,
+                   indent,
+                   U"g_status = %sacquire%s(g_context, %s, %s);",
+                   prefix,
+                   suffix,
+                   expression->value.data,
+                   target);
+    }
+    /* An ownership invariant or retain overflow is not a recoverable execution
+       refusal: never turn a failed transfer into a pure VM replay. */
+    add_static_source(
+        builder,
+        indent,
+        U"if (g_status == GOAT_NATIVE_RESOURCE_LIMIT) g_status = GOAT_NATIVE_BAD_REQUEST;");
+    emit_status_check_at(builder, indent, 0);
+    return true;
 }
 
 static void
@@ -186,6 +253,18 @@ bool c_emit_return(const node_t *node,
     if (!expression.success)
         return false;
     c_value_type_t result_type = c_generation_return_type(context);
+    if (context->module_definition
+        && (result_type == C_VALUE_STRING || result_type == C_VALUE_NULLABLE_STRING)) {
+        c_emit_prelude(expression.prelude, builder, indent);
+        bool valid = c_emit_string_transfer(builder, indent, result_type, &expression, U"g_out");
+        if (valid) {
+            add_static_source(builder, indent, U"g_guard_leave();");
+            add_static_source(builder, indent, U"return GOAT_NATIVE_OK;");
+        }
+        context->terminates = valid;
+        destroy_c_expression(&expression);
+        return valid || fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+    }
     if (result_type == C_VALUE_NUMERIC && expression.type != result_type) {
         string_value_t tagged = c_wrap_numeric(expression.type, expression.value.data);
         if (tagged.data) {

@@ -124,7 +124,7 @@ int main(void) {
            output.data != text || output.length != 3 || output.owner != NULL;
 }
 C
-compile "$output_dir/borrow_driver.c" -lm -o "$output_dir/borrow.exe"
+compile "$output_dir/borrow_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/borrow.exe"
 "$output_dir/borrow.exe"
 ok
 current='save-only mode and analysis sidecar'
