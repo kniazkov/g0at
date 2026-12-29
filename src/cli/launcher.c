@@ -43,7 +43,7 @@
 static void print_compilation_errors(compilation_error_t *error, unsigned int line_offset) {
     error = reverse_compilation_errors(error);
     while (error != NULL) {
-        const gchar_t const *error_msg_format = NULL;
+        const gchar_t *error_msg_format = NULL;
         switch (error->severity) {
             case WARNING:
                 error_msg_format = get_messages()->compilation_warning;
