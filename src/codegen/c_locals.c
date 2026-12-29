@@ -64,12 +64,15 @@ static bool prepare(const node_t *node,
                                             .name = {name.data, name.length},
                                             .type = type};
         context->bindings = binding;
-        add_source(builder,
-                   indent,
-                   U"%s%s %s;",
-                   type == C_VALUE_DOUBLE ? U"volatile " : U"",
-                   c_type_name(type),
-                   name.data);
+        if (context->managed_frame && c_is_owned_string(type))
+            c_emit_owned_slot(context, builder, indent, type, name.data);
+        else
+            add_source(builder,
+                       indent,
+                       U"%s%s %s;",
+                       type == C_VALUE_DOUBLE ? U"volatile " : U"",
+                       c_type_name(type),
+                       name.data);
         /* Suppress unused-storage warnings without reading an uninitialized value. */
         add_source(builder, indent, U"(void)&%s;", name.data);
         return true;
@@ -129,7 +132,16 @@ bool c_emit_declarator(const node_t *node,
         valid = c_argument_accepts(binding->type, value.type);
     if (valid) {
         c_emit_prelude(value.prelude, builder, indent);
-        if (c_is_nullable(binding->type)) {
+        if (context->managed_frame && c_is_owned_string(binding->type)) {
+            string_value_t target = format_string(U"&%s", binding->name.data);
+            valid = c_emit_string_transfer(builder,
+                                           context,
+                                           indent,
+                                           binding->type,
+                                           &value,
+                                           target.data);
+            FREE_STRING(target);
+        } else if (c_is_nullable(binding->type)) {
             string_value_t wrapped = c_wrap_nullable(binding->type, value.type, value.value.data);
             add_source(builder, indent, U"%s = %s;", binding->name.data, wrapped.data);
             FREE_STRING(wrapped);
@@ -176,10 +188,30 @@ c_generated_expression_t c_store_local(const node_t *node,
     }
     source_builder_t *prelude = create_source_builder();
     string_value_t value = c_capture_operand(prelude, context, &right, binding->type);
-    add_source(prelude, 0, U"%s = %s;", binding->name.data, value.data);
+    if (context->managed_frame && c_is_owned_string(binding->type)) {
+        const gchar_t *owned =
+            binding->owned_formal.data ? binding->owned_formal.data : binding->name.data;
+        /* The capture survives replacing the target, even for a self-assignment. */
+        add_source(prelude,
+                   0,
+                   U"g_status = g_%sstring_replace_outer(g_context, %s, &%s);",
+                   binding->type == C_VALUE_NULLABLE_STRING ? U"nullable_" : U"",
+                   value.data,
+                   owned);
+        add_static_source(
+            prelude,
+            0,
+            U"if (g_status == GOAT_NATIVE_RESOURCE_LIMIT) g_status = GOAT_NATIVE_BAD_REQUEST;");
+        c_emit_status_check(prelude, context, 0);
+        if (binding->owned_formal.data)
+            add_source(prelude, 0, U"%s = %s;", binding->name.data, owned);
+    } else
+        add_source(prelude, 0, U"%s = %s;", binding->name.data, value.data);
     destroy_c_expression(&right);
     return (c_generated_expression_t){.success = true,
                                       .type = binding->type,
+                                      .owns_string_reference = context->managed_frame
+                                                               && c_is_owned_string(binding->type),
                                       .value = value,
                                       .prelude = prelude};
 }
@@ -230,6 +262,8 @@ c_generated_expression_t c_update(const node_t *node, c_generation_context_t *co
     }
     return (c_generated_expression_t){.success = true,
                                       .type = binding->type,
+                                      .owns_string_reference = context->managed_frame
+                                                               && c_is_owned_string(binding->type),
                                       .value = value,
                                       .prelude = prelude};
 }

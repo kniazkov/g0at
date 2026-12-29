@@ -279,10 +279,14 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
         }
         string_value_t expression = append_char(&call, U')');
         if (context->module_definition) {
-            if (type != C_VALUE_NULL)
-                add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
+            if (type != C_VALUE_NULL) {
+                if (context->managed_frame && c_is_owned_string(type))
+                    c_emit_owned_slot(context, prelude, 0, type, value.data);
+                else
+                    add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
+            }
             add_source(prelude, 0, U"g_status = %s;", expression.data);
-            c_emit_status_check(prelude, callee->function_id);
+            c_emit_status_check(prelude, context, callee->function_id);
         } else if (type == C_VALUE_NULL) {
             add_source(prelude, 0, U"%s;", expression.data);
         } else {

@@ -82,7 +82,7 @@
       "GOAT_NATIVE_STRING": 1,
       "GOAT_NATIVE_PURE": 1,
       "uint32_t g_f1_s_": 1,
-      "g_string_acquire_outer(g_context, g_p0, g_out);": 1
+      "g_string_acquire_outer(g_context, g_p0, &g_result);": 1
     },
     "bound": 1
   },

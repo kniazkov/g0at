@@ -101,7 +101,8 @@ int main(void) {
            CALL_I(g_f1_i_, 4) != 5 || CALL_I(g_f2_i_, 4) != 11;
 }
 C
-compile "$output_dir/arguments_driver.c" -lm -o "$output_dir/arguments.exe"
+# The ignored string actual now owns a frame capture, even with a numeric result.
+compile "$output_dir/arguments_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/arguments.exe"
 "$output_dir/arguments.exe"
 ok
 current='typed string calls borrow the original code units'

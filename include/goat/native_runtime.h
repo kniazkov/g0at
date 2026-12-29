@@ -333,6 +333,47 @@ static inline uint32_t g_nullable_string_move_outer(native_nullable_string_t *so
     return status;
 }
 
+/** @brief Cleanup failure is terminal; preserve an existing terminal language error. */
+static inline uint32_t g_cleanup_status(uint32_t status, uint32_t cleanup) {
+    if (cleanup == GOAT_NATIVE_OK)
+        return status;
+    return status == GOAT_NATIVE_OK || status == GOAT_NATIVE_RESOURCE_LIMIT
+               ? GOAT_NATIVE_BAD_REQUEST
+               : status;
+}
+
+/** @brief Retain/copy first, so replacing an alias never drops its last reference. */
+static inline uint32_t g_string_replace_outer(const goat_native_context_v2_t *context,
+                                              native_string_t source,
+                                              native_string_t *target) {
+    native_string_t replacement = {0};
+    uint32_t status = g_string_acquire_outer(context, source, &replacement);
+    if (status != GOAT_NATIVE_OK)
+        return status;
+    status = goat_native_string_drop(context, target);
+    if (status == GOAT_NATIVE_OK)
+        *target = replacement;
+    else
+        (void)goat_native_string_drop(context, &replacement);
+    return status;
+}
+
+/** @brief The absent arm is never inspected when assigning or replacing a nullable. */
+static inline uint32_t g_nullable_string_replace_outer(const goat_native_context_v2_t *context,
+                                                       native_nullable_string_t source,
+                                                       native_nullable_string_t *target) {
+    native_nullable_string_t replacement = {0};
+    uint32_t status = g_nullable_string_acquire_outer(context, &source, &replacement);
+    if (status != GOAT_NATIVE_OK)
+        return status;
+    status = goat_native_nullable_string_drop(context, target);
+    if (status == GOAT_NATIVE_OK)
+        *target = replacement;
+    else
+        (void)goat_native_nullable_string_drop(context, &replacement);
+    return status;
+}
+
 /** @brief Carry the concrete kind in the existing ABI value slot. */
 static inline goat_native_value_v2_t g_numeric_box(native_numeric_t value) {
     if (value.kind == NATIVE_NUMERIC_INTEGER)
