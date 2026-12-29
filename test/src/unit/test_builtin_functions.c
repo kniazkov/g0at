@@ -80,6 +80,19 @@ bool test_builtin_registry() {
     operation_result_t spawn_result = builtin_spawn.execute(&callable, 1, inactive->main_thread);
     ASSERT(spawn_result.is_exception && spawn_result.value == get_exception_invalid_operation());
     DECREF(spawn_result.value);
+    /* An inactive raw call must neither schedule a worker nor inspect execution
+       state. The invalid-operation preflight also precedes callable validation. */
+    object_t *not_callable = get_static_integer_object(1);
+    spawn_result = builtin_spawn.execute(&not_callable, 1, inactive->main_thread);
+    ASSERT(spawn_result.is_exception && spawn_result.value == get_exception_invalid_operation());
+    DECREF(spawn_result.value);
+    process_execution_enter(inactive);
+    spawn_result = builtin_spawn.execute(&callable, 1, inactive->main_thread);
+    ASSERT(spawn_result.is_exception && spawn_result.value == get_exception_invalid_operation());
+    DECREF(spawn_result.value);
+    ASSERT(!inactive->execution && !inactive->active_threads
+           && inactive->main_thread->next == inactive->main_thread);
+    process_execution_leave(inactive);
     object_t *id = create_integer_object(inactive, 1);
     operation_result_t join_result = builtin_join.execute(&id, 1, inactive->main_thread);
     ASSERT(join_result.is_exception && join_result.value == get_exception_invalid_operation());

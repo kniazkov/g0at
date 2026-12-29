@@ -43,6 +43,8 @@ thread_t *create_thread(process_t *process, context_t *context) {
 }
 
 void destroy_thread(thread_t *thread) {
+    if (thread->exit_observer)
+        abort(); /* The actual worker or launch rollback must release its event first. */
     gc_session_retire_thread(thread);
     if (thread->previous == thread) {
         thread->process->main_thread = NULL;

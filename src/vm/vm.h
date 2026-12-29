@@ -59,6 +59,13 @@ operation_result_t spawn_program_thread(thread_t *caller,
                                         object_t *callable,
                                         object_t *const *arguments,
                                         uint16_t count);
+/** Register the actual onExit worker while holding the live parent's model lock.
+ * The callback cannot begin until the caller publishes the child outcome and
+ * releases that lock. On failure the caller still owns the registration. */
+bool spawn_process_observer_worker(process_t *parent,
+                                   struct process_observer_registration_t *registration,
+                                   object_t *callback,
+                                   object_t *child);
 /** @brief Waits for a program thread; returns its result or its original exception.
  * Self/cyclic waits and waits during dynamic initialization are rejected.
  */

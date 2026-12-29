@@ -3760,5 +3760,69 @@
         "stderr_policy": "empty"
       }
     ]
+  },
+  {
+    "id": "integration.module_exit.process-observer-native",
+    "name": "process-observer-native",
+    "steps": [
+      {
+        "kind": "write",
+        "path": "observer-native/main.goat",
+        "text": "external worker=func(x){return x+1;};worker(1);const child=Process.create(worker,41);child.onExit=func(p){println(worker(41));println(p==child);println(p.wait());};child.start().wait();"
+      },
+      {
+        "kind": "write",
+        "path": "observer-native/module.gmod",
+        "text": "{\"formatVersion\":1,\"name\":\"observernative\",\"version\":\"1\",\"main\":\"main.goat\",\"native\":{\"mode\":\"required\"}}"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "build",
+          "$ROOT/observer-native/module.gmod",
+          "--module-dir",
+          "$ROOT/observer-native/modules",
+          "--native",
+          "required"
+        ],
+        "expected": "",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--lang",
+          "en",
+          "--native",
+          "required",
+          "$ROOT/observer-native/modules/observernative/1.gbin",
+          "--module-dir",
+          "$ROOT/observer-native/modules"
+        ],
+        "expected": "42\ntrue\n0\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      },
+      {
+        "kind": "invoke",
+        "argv": [
+          "$GOAT",
+          "--lang",
+          "en",
+          "--native",
+          "required",
+          "$ROOT/observer-native/main.goat"
+        ],
+        "expected": "42\ntrue\n0\n",
+        "status": 0,
+        "diagnostic": null,
+        "stderr_policy": "empty"
+      }
+    ]
   }
 ]

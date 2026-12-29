@@ -248,6 +248,29 @@ static void check_concurrent_claims(void) {
     assert(destroy_os_mutex(f.mutex) == OS_THREAD_OK);
 }
 
+static void check_prepublication_observer(void) {
+    process_completion_t *record = create_process_completion();
+    assert(record && register_process_observer(record, 13));
+    assert(!claim_pending_process_observer(record));
+    start(record);
+    assert(!claim_pending_process_observer(record));
+    process_finisher_t finish = {0};
+    process_outcome_t expected = {PROCESS_STOPPED, 42};
+    assert(claim_process_completion(record, expected, &finish));
+    process_waiter_t waiter = register_process_waiter(record);
+    assert(claim_pending_process_observer(record) == 13);
+    /* Taking the event reserves ownership, not publication. No second owner
+       or new token can be inserted while the parent registers its worker. */
+    assert(!claim_pending_process_observer(record) && !register_process_observer(record, 99)
+           && !withdraw_process_observer(record, 13) && !take_process_observer(record)
+           && !read_process_completion(record, NULL)
+           && get_process_completion_state(record) == PROCESS_FINISHING);
+    assert(publish_process_completion(&finish));
+    check_outcome(wait_process_completion(&waiter), expected);
+    assert(!take_process_observer(record) && !claim_pending_process_observer(record));
+    release_process_completion(record);
+}
+
 int main(void) {
     size_t before = get_allocated_memory_size();
     unsigned order[4];
@@ -255,6 +278,7 @@ int main(void) {
     check_orders(order, 0, 0);
     check_waiters();
     check_concurrent_claims();
+    check_prepublication_observer();
     assert(get_allocated_memory_size() == before);
     return 0;
 }

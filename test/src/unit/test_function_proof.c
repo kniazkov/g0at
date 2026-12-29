@@ -2756,7 +2756,8 @@ bool test_process_observer_endpoint() {
     process_observer_borrow_t stopped_pin = {0};
     ASSERT(begin_process_observer_borrow(&other_ref, &stopped_pin));
     ASSERT(request_process_stop(other_parent, 25)
-           && !begin_process_observer_borrow(&other_ref, &live));
+           && !begin_process_observer_borrow(&other_ref, &live)
+           && !other_parent->process_observers);
     process_execution_leave(other_parent);
     /* A pin obtained before stop is not permission to enter a stopped VM. */
     ASSERT(!lock_process_observer_parent(&stopped_pin));
@@ -2806,6 +2807,250 @@ bool test_process_observer_endpoint() {
     for (size_t i = 0; i < 6; ++i)
         FREE(paths[i]);
     FREE(dir);
+    return true;
+}
+
+static atomic_uint observer_launch_attempts;
+
+static os_thread_status_t fail_observer_worker(os_thread_t **out,
+                                               os_thread_function_t callback,
+                                               void *argument,
+                                               size_t stack_size) {
+    *out = NULL;
+    atomic_fetch_add(&observer_launch_attempts, 1);
+    return OS_THREAD_ERROR;
+}
+
+static bool check_observer_dispatch(const gchar_t *source,
+                                    process_outcome_t expected,
+                                    int parent_status,
+                                    bool fail_launch) {
+    bytecode_t *program = compile_source(source);
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(program && parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    exit_flush_platform_t no_lanes = {.launch = fail_process_launch};
+    ASSERT(configure_native_vm_exit_platform(parent, &no_lanes));
+    size_t roots = parent->gc_roots_size;
+    if (fail_launch)
+        parent->observer_worker_launch = fail_observer_worker;
+    atomic_store(&observer_launch_attempts, 0);
+    process_execution_leave(parent);
+    ASSERT(run(parent, program) == parent_status);
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    object_t *child = property(parent, scope, U"child");
+    object_t *calls = property(parent, scope, U"calls");
+    ASSERT(child && calls && is_integer_object(calls)
+           && get_object_integer_value(calls).value == (fail_launch ? 0 : 1));
+    ASSERT(atomic_load(&observer_launch_attempts) == (fail_launch ? 1 : 0));
+    process_outcome_t outcome = {0};
+    process_completion_t *record = created_process_completion(child);
+    ASSERT(record && read_process_completion(record, &outcome) && outcome.kind == expected.kind
+           && outcome.code == expected.code && !take_process_observer(record)
+           && !parent->process_observers && parent->gc_roots_size == roots
+           && !parent->active_threads);
+    /* This is a real ordinary worker, but its return value is not an
+       unobservable extra join root. Failure never creates a fake worker. */
+    size_t workers = 0;
+    for (thread_t *thread = parent->main_thread->next; thread != parent->main_thread;
+         thread = thread->next) {
+        if (thread->program_worker) {
+            ++workers;
+            ASSERT(thread->finished && !thread->exit_observer && !thread->completion_value);
+        }
+    }
+    ASSERT(workers == (fail_launch ? 0u : 1u));
+    process_execution_leave(parent);
+    destroy_process(parent);
+    free_bytecode(program);
+    ASSERT(retire_process_registration(&initial, (uint8_t)parent_status)
+           && wait_process_registry(registry) == parent_status);
+    destroy_process_registry(registry);
+    return true;
+}
+
+static bool check_observer_stopped_worker() {
+    char *tmp = temporary_fs_directory(NULL);
+    char *prefix = join_fs_path(tmp, "goat-observer-worker-stop", NULL);
+    char *dir = create_fs_temporary(prefix, true, NULL, NULL);
+    FREE(prefix);
+    FREE(tmp);
+    ASSERT(dir);
+    char *worker = join_fs_path(dir, "sibling.goat", NULL);
+    char *gate = join_fs_path(dir, "gate", NULL);
+    ASSERT(worker && gate
+           && cold_file_write(worker,
+                              "const "
+                              "gate=Process.current().arguments[0];while(true){try{open(gate)."
+                              "close();break;}catch(e){}}"));
+    bytecode_t *program = compile_source(
+        U"const args=Process.current().arguments;"
+        U"const sibling=Process.create(args[0],args[1]).start();"
+        U"const child=Process.create(func(){exit(7);});"
+        U"child.onExit=func(p){if(p!=child || p.wait()!=7)throw \"bad delivery\";sibling.wait();};"
+        U"child.start().wait();");
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(program && parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    const char *paths[] = {worker, gate};
+    configure_endpoint_arguments(parent, paths, 2);
+    process_execution_leave(parent);
+    endpoint_run_t run_task = {.parent = parent, .program = program};
+    os_thread_t *runner = NULL;
+    ASSERT(create_os_thread(&runner, run_endpoint_parent, &run_task, 0) == OS_THREAD_OK);
+    process_execution_enter(parent);
+    while (
+        !run_task.returned
+        && (!parent->main_thread->finished || !parent->stop_waits || parent->active_threads != 1))
+        ASSERT(wait_os_condition(parent->threads_changed, parent->execution_mutex) == OS_THREAD_OK);
+    ASSERT(!run_task.returned && parent->main_thread->finished && parent->active_threads == 1
+           && parent->process_observers && parent->stop_waits);
+    thread_t *callback = parent->main_thread->next;
+    ASSERT(callback != parent->main_thread && callback->exit_observer && callback->program_worker);
+    object_t *scope = parent->main_thread->context->data;
+    process_completion_t *child =
+        retain_process_completion(created_process_completion(property(parent, scope, U"child")));
+    process_completion_t *sibling =
+        retain_process_completion(created_process_completion(property(parent, scope, U"sibling")));
+    process_outcome_t result = {0};
+    ASSERT(child && sibling && read_process_completion(child, &result) && result.code == 7);
+    /* Registration won, the last ordinary user thread already returned,
+       and callback is now blocked on an independent child. Parent stop
+       cancels that ordinary worker, not the unfinished sibling VM. */
+    ASSERT(request_process_stop(parent, 25));
+    process_execution_leave(parent);
+    ASSERT(join_os_thread(runner, NULL) == OS_THREAD_OK && destroy_os_thread(runner) == OS_THREAD_OK
+           && run_task.status == 25);
+    ASSERT(!parent->process_observers && !parent->active_threads && !take_process_observer(child)
+           && !read_process_completion(sibling, NULL));
+    destroy_process(parent);
+    free_bytecode(program);
+    ASSERT(retire_process_registration(&initial, 25));
+    ASSERT(cold_file_write(gate, "ready") && complete_endpoint_child(sibling)
+           && wait_process_registry(registry) == 25);
+    release_process_completion(child);
+    destroy_process_registry(registry);
+    ASSERT(remove_fs_tree(dir, NULL));
+    FREE(worker);
+    FREE(gate);
+    FREE(dir);
+    return true;
+}
+
+/** A late result from an earlier REPL execution must never be delivered
+ * into a later, genuinely active execution of the same parent VM. */
+static bool check_old_epoch_dispatch() {
+    char *tmp = temporary_fs_directory(NULL);
+    char *prefix = join_fs_path(tmp, "goat-observer-old-epoch", NULL);
+    char *dir = create_fs_temporary(prefix, true, NULL, NULL);
+    FREE(prefix);
+    FREE(tmp);
+    ASSERT(dir);
+    char *worker = join_fs_path(dir, "worker.goat", NULL);
+    char *old_gate = join_fs_path(dir, "old", NULL);
+    char *new_gate = join_fs_path(dir, "new", NULL);
+    ASSERT(worker && old_gate && new_gate
+           && cold_file_write(worker,
+                              "const "
+                              "gate=Process.current().arguments[0];while(true){try{open(gate)."
+                              "close();break;}catch(e){}}"));
+    bytecode_t *old_program =
+        compile_source(U"const args=Process.current().arguments;var oldCalls=0;"
+                       U"const "
+                       U"oldChild=Process.create(args[0],args[1]);oldChild.onExit=func(p){oldCalls+"
+                       U"+;};oldChild.start();");
+    bytecode_t *new_program = compile_source(
+        U"const args2=Process.current().arguments;var newCalls=0;"
+        U"const newChild=Process.create(args2[0],args2[2]);"
+        U"newChild.onExit=func(p){if(p!=newChild || p.wait()!=0)throw \"bad event\";newCalls++;};"
+        U"newChild.start().wait();");
+    process_t *parent = create_process();
+    process_registration_t initial = {0};
+    process_registry_t *registry = create_process_registry(&initial);
+    ASSERT(old_program && new_program && parent && registry);
+    process_execution_enter(parent);
+    ASSERT(configure_process_host_registration(parent, &initial));
+    const char *paths[] = {worker, old_gate, new_gate};
+    configure_endpoint_arguments(parent, paths, 3);
+    process_execution_leave(parent);
+    ASSERT(!run(parent, old_program));
+    process_execution_enter(parent);
+    object_t *scope = parent->main_thread->context->data;
+    process_completion_t *old_record =
+        retain_process_completion(created_process_completion(property(parent, scope, U"oldChild")));
+    ASSERT(old_record && !read_process_completion(old_record, NULL) && !parent->process_observers
+           && !parent->active_threads);
+    parent->main_thread->instr_id = 0;
+    process_execution_leave(parent);
+    endpoint_run_t next = {.parent = parent, .program = new_program};
+    os_thread_t *runner = NULL;
+    ASSERT(wait_endpoint_parent(&next, &runner));
+    ASSERT(parent->process_observers && parent->active_threads == 1);
+    process_execution_leave(parent);
+    ASSERT(cold_file_write(old_gate, "ready") && complete_endpoint_child(old_record));
+    process_execution_enter(parent);
+    ASSERT(parent->active_threads == 1 && !next.returned
+           && get_object_integer_value(property(parent, scope, U"oldCalls")).value == 0);
+    process_execution_leave(parent);
+    ASSERT(cold_file_write(new_gate, "ready") && join_os_thread(runner, NULL) == OS_THREAD_OK
+           && destroy_os_thread(runner) == OS_THREAD_OK && !next.status);
+    ASSERT(!parent->process_observers
+           && get_object_integer_value(property(parent, scope, U"oldCalls")).value == 0
+           && get_object_integer_value(property(parent, scope, U"newCalls")).value == 1);
+    destroy_process(parent);
+    free_bytecode(old_program);
+    free_bytecode(new_program);
+    ASSERT(retire_process_registration(&initial, 0) && wait_process_registry(registry) == 0);
+    destroy_process_registry(registry);
+    ASSERT(remove_fs_tree(dir, NULL));
+    FREE(worker);
+    FREE(old_gate);
+    FREE(new_gate);
+    FREE(dir);
+    return true;
+}
+
+bool test_process_observer_dispatch() {
+    ASSERT(check_observer_dispatch(U"var calls=0;const child=Process.create(func(){return 0;});"
+                                   U"child.onExit=func(p){if(p!=child || p.wait()!=0)throw \"bad "
+                                   U"callback\";calls++;return p;};"
+                                   U"child.start().wait();child.stop(42).wait();",
+                                   (process_outcome_t){PROCESS_RETURNED, 0},
+                                   0,
+                                   false));
+    ASSERT(check_observer_dispatch(U"var calls=0;const child=Process.create(func(){while(true){}});"
+                                   U"child.onExit=func(p){if(p!=child || p.exitCode!=42 || "
+                                   U"p.wait()!=42)throw \"bad callback\";calls++;};"
+                                   U"child.start().stop(42).stop(0).wait();",
+                                   (process_outcome_t){PROCESS_STOPPED, 42},
+                                   0,
+                                   false));
+    ASSERT(check_observer_dispatch(
+        U"var calls=0;const child=Process.create(func(){exit(7);});"
+        U"child.onExit=func(p){calls++;throw \"handler failed\";};child.start().wait();",
+        (process_outcome_t){PROCESS_EXPLICIT_EXIT, 7},
+        1,
+        false));
+    ASSERT(check_observer_dispatch(U"var calls=0;const child=Process.create(func(){exit(7);});"
+                                   U"child.onExit=func(p){calls++;exit(25);};child.start().wait();",
+                                   (process_outcome_t){PROCESS_EXPLICIT_EXIT, 7},
+                                   25,
+                                   false));
+    ASSERT(check_observer_dispatch(
+        U"var calls=0;const child=Process.create(func(){exit(7);});"
+        U"child.onExit=func(p){calls++;};child.start().wait();child.stop().wait();",
+        (process_outcome_t){PROCESS_EXPLICIT_EXIT, 7},
+        0,
+        true));
+    ASSERT(check_observer_stopped_worker());
+    ASSERT(check_old_epoch_dispatch());
     return true;
 }
 

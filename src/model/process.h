@@ -173,6 +173,11 @@ struct process_t {
     struct process_observer_registration_t *process_observers;
     /** Native parent endpoint; retained by subscribed child executors only. */
     struct process_observer_endpoint_t *observer_endpoint;
+    /** Optional internal callback worker launch fault seam, never exposed to Goat. */
+    os_thread_status_t (*observer_worker_launch)(os_thread_t **,
+                                                 os_thread_function_t,
+                                                 void *,
+                                                 size_t);
 };
 
 /** @brief Creates a new process. */
