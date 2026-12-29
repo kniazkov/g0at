@@ -472,7 +472,10 @@ static void basic(suite_t *s) {
     REQUIRE(yyjson_arr_size(producers) == 1);
     yyjson_val *producer = yyjson_arr_get(producers, 0);
     REQUIRE(!strcmp(field(r, producer, "name"), "Goat"));
-    REQUIRE(!strcmp(field(r, producer, "version"), EXPECTED_GOAT_VERSION));
+    const char *version = field(r, producer, "version");
+    REQUIRE(*version);
+    const char *expected = string(r, "goat %s\n", version);
+    REQUIRE(invoke(s, ARGS("--version"), expected, false, NULL, NULL).err_size == 0);
     REQUIRE(*field(r, producer, "buildId"));
     size_t i, max;
     yyjson_val *key, *value;

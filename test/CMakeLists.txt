@@ -563,7 +563,6 @@ else()
   set(extension_fixture_profile "linux-${extension_fixture_arch}-${extension_fixture_runtime}")
 endif()
 target_compile_definitions(module_cli_scenarios PRIVATE
-  EXPECTED_GOAT_VERSION="${PROJECT_VERSION}"
   GOAT_TEST_EXTENSION_PROFILE="${extension_fixture_profile}")
 
 
