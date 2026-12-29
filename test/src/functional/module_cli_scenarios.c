@@ -471,8 +471,12 @@ static void basic(suite_t *s) {
     yyjson_val *producers = yyjson_obj_get(a.metadata, "producers");
     REQUIRE(yyjson_arr_size(producers) == 1);
     yyjson_val *producer = yyjson_arr_get(producers, 0);
-    REQUIRE(*field(r, producer, "name") && *field(r, producer, "version")
-            && *field(r, producer, "buildId"));
+    REQUIRE(!strcmp(field(r, producer, "name"), "Goat"));
+    const char *version = field(r, producer, "version");
+    REQUIRE(*version);
+    const char *expected = string(r, "goat %s\n", version);
+    REQUIRE(invoke(s, ARGS("--version"), expected, false, NULL, NULL).err_size == 0);
+    REQUIRE(*field(r, producer, "buildId"));
     size_t i, max;
     yyjson_val *key, *value;
     yyjson_obj_foreach(producer, i, max, key, value) {

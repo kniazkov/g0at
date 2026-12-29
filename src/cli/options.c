@@ -87,6 +87,12 @@ options_t *parse_options(int argc, char **argv) {
                 goto help;
             }
 
+            // main handles the standalone query before parsing program options.
+            if (!strcmp(arg, "--version")) {
+                fprintf_utf8(stderr, get_messages()->version_conflict);
+                goto error;
+            }
+
             if (strcmp(arg, "-w") == 0 || strcmp(arg, "--enable-warnings") == 0) {
                 opt->enable_warnings = true;
                 continue;

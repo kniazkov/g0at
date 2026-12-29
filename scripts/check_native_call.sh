@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copyright 2026 Ivan Kniazkov
 set -Eeuo pipefail
+trap 'printf "[fail] native CALL line %d (exit %d)\n%s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 interpreter="$(realpath "${1:?goat executable required}")"
 tests="$(realpath "${2:?unit test executable required}")"
 mkdir -p "${3:?output directory required}"

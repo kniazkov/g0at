@@ -89,7 +89,9 @@ execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SO
 if(NOT goat_build_id MATCHES "^[0-9a-f]+$")
   set(goat_build_id "source-v1")
 endif()
-target_compile_definitions(core PRIVATE GOAT_BUILD_ID="${goat_build_id}")
+# The interpreter and the GC tests that compile the module launcher share this version.
+target_compile_definitions(core PUBLIC GOAT_VERSION="${PROJECT_VERSION}"
+  PRIVATE GOAT_BUILD_ID="${goat_build_id}")
 
 if(CMAKE_DL_LIBS)
   target_link_libraries(core PUBLIC ${CMAKE_DL_LIBS})
