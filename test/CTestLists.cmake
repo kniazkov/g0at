@@ -162,6 +162,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND goat_load
     "${PROJECT_SOURCE_DIR}/examples/native/console/research/linux-loader/qualification.sh"
     $<TARGET_FILE:module_linux_elf_testing> "${CMAKE_BINARY_DIR}")
 endif()
+goat_scenario(core.extension_call "core;extension-call" TIMEOUT 30 COMMAND
+  $<TARGET_FILE:module_extension_call_testing>)
 goat_suite(core.extension_selection "core;extension-selection" $<TARGET_FILE:module_extension_testing>
   "${PROJECT_SOURCE_DIR}/docs/module-format-v1/vectors/empty.bytecode.bin"
   "$<TARGET_FILE:extension_journal_fixture>" "${CMAKE_BINARY_DIR}")
