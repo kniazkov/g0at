@@ -44,6 +44,9 @@ struct fake_receiver {
     size_t sdk_size;
     const char *badge_bytes, *ink_bytes;
     size_t opens, close_attempts, closes, waiters, disposers;
+    size_t setup_attempts;
+    bool block_setup, setup_entered, release_setup, reject_setup, retain_setup_context,
+        fail_setup_destroy;
     bool block_open, entered, release_open, reject, reject_handle, fail_close, replace_on_close;
     char *original, *moved;
     fs_info_t moved_identity;
@@ -859,15 +862,29 @@ static bool delivery_fake_create(void *context,
                                  goat_extension_image_receiver *receiver,
                                  char **diagnostic) {
     assert(container && api->argc && api->state && !*owner);
-    *diagnostic = NULL;
-    *owner = context;
+    fake_receiver *r = context;
+    lock(r);
+    ++r->setup_attempts;
+    r->setup_entered = true;
+    signal(r);
+    if (r->block_setup)
+        wait_flag(r, &r->release_setup);
+    bool refused = r->reject_setup;
+    *diagnostic = refused ? copy("checked setup refusal") : NULL;
+    *owner = !refused || r->retain_setup_context ? context : NULL;
     *receiver =
         (goat_extension_image_receiver){fake_open, fake_close, fake_wait, context, fake_contract};
-    return true;
+    unlock(r);
+    return !refused;
 }
 
 static bool delivery_fake_destroy(void *context, void **owner, char **diagnostic) {
     assert(*owner == context);
+    fake_receiver *r = context;
+    if (r->fail_setup_destroy) {
+        *diagnostic = copy("checked setup context cleanup refused");
+        return false;
+    }
     *owner = NULL;
     *diagnostic = NULL;
     return true;
@@ -1089,6 +1106,286 @@ void test_extension_delivery_lifetime(module_graph_t *graph,
     finish_receiver(&r);
     puts(
         "Exact extension delivery registry: one shared open, independent delivery, stop and retry");
+}
+
+typedef struct {
+    goat_extension_setup_ticket *ticket;
+    const goat_module_container *container;
+    goat_extension_instance *instance;
+    goat_extension_image_error error;
+    goat_extension_image_status result;
+} setup_request;
+
+static void *setup_worker(void *opaque) {
+    setup_request *r = opaque;
+    r->result =
+        goat_extension_delivery_instance_with_ticket(r->ticket, true, &r->instance, &r->error);
+    return NULL;
+}
+
+static os_thread_t *start_setup(setup_request *request,
+                                goat_extension_delivery *delivery,
+                                const goat_module_container *container) {
+    request->container = container;
+    assert(goat_extension_setup_ticket_create(delivery, 0, container, "journal", &request->ticket));
+    os_thread_t *thread = NULL;
+    assert(create_os_thread(&thread, setup_worker, request, 0) == OS_THREAD_OK);
+    return thread;
+}
+
+static void finish_setup(setup_request *r) {
+    goat_extension_setup_ticket_destroy(&r->ticket);
+    goat_extension_image_clear_error(&r->error);
+    assert(goat_extension_instance_release(&r->instance) == GOAT_IMAGE_OK);
+}
+
+void test_extension_setup_tickets(module_graph_t *graph,
+                                  const char *parent,
+                                  const void *sdk,
+                                  size_t size) {
+    const goat_module_container *container = delivery_container(graph);
+    for (size_t fail = 0; fail < 3; ++fail) {
+        fake_receiver r;
+        setup(&r, sdk, size, "badge-A", "ink-A");
+        r.block_setup = true;
+        r.reject_setup = fail != 0;
+        r.retain_setup_context = fail == 2;
+        goat_extension_delivery *d = delivery_for(graph, parent, &r);
+        goat_native_environment host = delivery_test_host();
+        goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, 1};
+        goat_extension_api_v1 api = {sizeof(api), 1, never_argc, never_state};
+        goat_extension_delivery_factory factory = {delivery_fake_create, delivery_fake_destroy, &r};
+        assert(goat_extension_delivery_ensure_configured(d,
+                                                         NULL,
+                                                         &host,
+                                                         &support,
+                                                         1,
+                                                         parent,
+                                                         &api,
+                                                         &factory));
+        goat_extension_cleanup_owner *wrong_owner = NULL;
+        assert(goat_extension_cleanup_owner_create(&wrong_owner));
+        assert(!goat_extension_delivery_ensure_configured(d,
+                                                          wrong_owner,
+                                                          &host,
+                                                          &support,
+                                                          1,
+                                                          parent,
+                                                          &api,
+                                                          &factory));
+        assert(goat_extension_cleanup_owner_destroy(&wrong_owner) == GOAT_IMAGE_OK);
+        goat_extension_setup_ticket *invalid = NULL;
+        assert(!goat_extension_setup_ticket_create(d, 1, container, "journal", &invalid)
+               && !invalid);
+        assert(!goat_extension_setup_ticket_create(d, 0, container, "foreign", &invalid)
+               && !invalid);
+        host.cpu_features ^= GOAT_CPU_AVX2;
+        assert(!goat_extension_delivery_ensure_configured(d,
+                                                          NULL,
+                                                          &host,
+                                                          &support,
+                                                          1,
+                                                          parent,
+                                                          &api,
+                                                          &factory));
+        host = delivery_test_host();
+        factory.context = graph;
+        assert(!goat_extension_delivery_ensure_configured(d,
+                                                          NULL,
+                                                          &host,
+                                                          &support,
+                                                          1,
+                                                          parent,
+                                                          &api,
+                                                          &factory));
+        // A group-local selection refusal is cached before any factory call,
+        // and must not poison the compatible journal group in the same node.
+        goat_extension_instance *incompatible = NULL;
+        goat_extension_image_error mismatch = {0};
+        assert(goat_extension_delivery_instance(d,
+                                                0,
+                                                container,
+                                                "unavailable",
+                                                true,
+                                                &incompatible,
+                                                &mismatch)
+                   == GOAT_IMAGE_BUNDLE_FAILED
+               && !incompatible && mismatch.bundle.status == GOAT_BUNDLE_SELECTION
+               && !r.setup_attempts);
+        goat_extension_image_error second_mismatch = {0};
+        assert(goat_extension_delivery_instance(d,
+                                                0,
+                                                container,
+                                                "unavailable",
+                                                true,
+                                                &incompatible,
+                                                &second_mismatch)
+                   == GOAT_IMAGE_BUNDLE_FAILED
+               && !incompatible && second_mismatch.bundle.status == mismatch.bundle.status
+               && second_mismatch.bundle.selection == mismatch.bundle.selection
+               && !r.setup_attempts);
+        goat_extension_image_clear_error(&mismatch);
+        goat_extension_image_clear_error(&second_mismatch);
+        goat_extension_setup_ticket *denied = NULL;
+        goat_extension_instance *denied_instance = NULL;
+        assert(goat_extension_setup_ticket_create(d, 0, container, "journal", &denied));
+        assert(goat_extension_delivery_instance_with_ticket(denied, false, &denied_instance, NULL)
+               == GOAT_IMAGE_DENIED);
+        assert(goat_extension_delivery_instance_with_ticket(denied, true, &denied_instance, NULL)
+                   == GOAT_IMAGE_ARGUMENT
+               && !denied_instance && !r.setup_attempts);
+        goat_extension_setup_ticket_destroy(&denied);
+        setup_request before = {.container = container};
+        assert(goat_extension_setup_ticket_create(d, 0, container, "journal", &before.ticket));
+        goat_extension_setup_ticket_cancel(before.ticket);
+        setup_worker(&before);
+        assert(before.result == GOAT_IMAGE_STOPPED && !before.instance && !r.setup_attempts);
+        finish_setup(&before);
+        setup_request opener = {0}, waiter = {0}, live = {0};
+        os_thread_t *t1 = start_setup(&opener, d, container);
+        lock(&r);
+        wait_flag(&r, &r.setup_entered);
+        unlock(&r);
+        os_thread_t *t2 = start_setup(&waiter, d, container),
+                    *t3 = start_setup(&live, d, container);
+        assert(
+            goat_extension_setup_ticket_wait_observed(waiter.ticket, child_monotonic_ms() + 10000));
+        assert(
+            goat_extension_setup_ticket_wait_observed(live.ticket, child_monotonic_ms() + 10000));
+        goat_extension_image_statistics info;
+        goat_extension_image_error query = {0};
+        assert(goat_extension_delivery_query(d, 0, container, "journal", &info, &query)
+               && info.phase == GOAT_IMAGE_COLD && !info.open_attempts && !entries(parent));
+        // Stop and join the actual registered waiter before releasing the foreign factory.
+        goat_extension_setup_ticket_cancel(waiter.ticket);
+        join_thread(t2);
+        assert(waiter.result == GOAT_IMAGE_STOPPED && !waiter.instance);
+        goat_extension_setup_ticket_cancel(opener.ticket);
+        lock(&r);
+        r.release_setup = true;
+        signal(&r);
+        unlock(&r);
+        join_thread(t1);
+        join_thread(t3);
+        assert(opener.result == GOAT_IMAGE_STOPPED && !opener.instance && r.setup_attempts == 1);
+        if (fail) {
+            assert(live.result == GOAT_IMAGE_UNAVAILABLE && !live.instance
+                   && !strcmp(live.error.open_diagnostic, "checked setup refusal"));
+            assert(goat_extension_delivery_query(d, 0, container, "journal", &info, &query)
+                   && info.phase == GOAT_IMAGE_FAILED && !info.open_attempts
+                   && !strcmp(query.open_diagnostic, "checked setup refusal"));
+            query.open_diagnostic[0] = 'X';
+            goat_extension_instance *again = NULL;
+            assert(
+                goat_extension_delivery_instance(d, 0, container, "journal", true, &again, &query)
+                    == GOAT_IMAGE_UNAVAILABLE
+                && !again && r.setup_attempts == 1
+                && !strcmp(query.open_diagnostic, "checked setup refusal"));
+        } else {
+            assert(live.result == GOAT_IMAGE_OK && live.instance);
+            goat_extension_instance *again = delivery_instance(d, container);
+            assert(again != live.instance && r.setup_attempts == 1);
+            assert(goat_extension_instance_release(&again) == GOAT_IMAGE_OK);
+        }
+        finish_setup(&opener);
+        finish_setup(&waiter);
+        finish_setup(&live);
+        assert(!r.opens && !r.close_attempts && !entries(parent));
+        if (fail == 2) {
+            r.fail_setup_destroy = true;
+            assert(goat_extension_delivery_release(&d, &query) == GOAT_IMAGE_CLEANUP_FAILED && d
+                   && !strcmp(query.open_diagnostic, "checked setup refusal")
+                   && !strcmp(query.unload_diagnostic, "checked setup context cleanup refused"));
+            r.fail_setup_destroy = false;
+        }
+        assert(goat_extension_delivery_release(&d, &query) == GOAT_IMAGE_OK && !d);
+        goat_extension_image_clear_error(&query);
+        finish_receiver(&r);
+    }
+    goat_extension_delivery *registered = NULL;
+    goat_extension_cleanup_owner *owner = NULL, *foreign_owner = NULL;
+    assert(goat_extension_delivery_create(graph, &registered));
+    assert(goat_extension_cleanup_owner_create(&owner));
+    assert(goat_extension_cleanup_owner_create(&foreign_owner));
+    assert(goat_extension_delivery_bind_cleanup_owner(registered, owner));
+    goat_native_environment registered_host = delivery_test_host();
+    goat_extension_abi_support registered_support = {GOAT_EXTENSION_ABI_V1, 1};
+    goat_extension_api_v1 registered_api = {sizeof(registered_api), 1, never_argc, never_state};
+    goat_extension_delivery_factory registered_factory = goat_extension_delivery_platform_factory();
+    assert(!goat_extension_delivery_ensure_configured(registered,
+                                                      foreign_owner,
+                                                      &registered_host,
+                                                      &registered_support,
+                                                      1,
+                                                      parent,
+                                                      &registered_api,
+                                                      &registered_factory));
+    assert(goat_extension_delivery_ensure_configured(registered,
+                                                     owner,
+                                                     &registered_host,
+                                                     &registered_support,
+                                                     1,
+                                                     parent,
+                                                     &registered_api,
+                                                     &registered_factory));
+    assert(goat_extension_delivery_ensure_configured(registered,
+                                                     owner,
+                                                     &registered_host,
+                                                     &registered_support,
+                                                     1,
+                                                     parent,
+                                                     &registered_api,
+                                                     &registered_factory));
+    assert(!goat_extension_delivery_ensure_configured(registered,
+                                                      NULL,
+                                                      &registered_host,
+                                                      &registered_support,
+                                                      1,
+                                                      parent,
+                                                      &registered_api,
+                                                      &registered_factory));
+    assert(goat_extension_cleanup_owner_destroy(&owner) == GOAT_IMAGE_BUSY);
+    assert(goat_extension_delivery_release(&registered, NULL) == GOAT_IMAGE_OK);
+    assert(goat_extension_cleanup_owner_destroy(&owner) == GOAT_IMAGE_OK);
+    assert(goat_extension_cleanup_owner_destroy(&foreign_owner) == GOAT_IMAGE_OK);
+    // Exercise the actual checked OS context constructor, not the open receiver.
+    // The archive's bytes are never mapped; the outer harness's constructor
+    // marker must remain absent, even on the real platform path.
+    goat_native_environment detected = {0};
+    if (goat_native_environment_detect(&detected)
+        && (detected.os == GOAT_OS_WINDOWS || detected.runtime == GOAT_RUNTIME_GLIBC)) {
+        goat_extension_delivery *d = NULL;
+        assert(goat_extension_delivery_create(graph, &d));
+        goat_native_environment host = delivery_test_host();
+        goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, 1};
+        goat_extension_api_v1 api = {sizeof(api), 1, never_argc, never_state};
+        goat_extension_delivery_factory factory = goat_extension_delivery_platform_factory();
+        assert(goat_extension_delivery_ensure_configured(d,
+                                                         NULL,
+                                                         &host,
+                                                         &support,
+                                                         1,
+                                                         parent,
+                                                         &api,
+                                                         &factory));
+        goat_extension_setup_ticket *ticket = NULL;
+        goat_extension_instance *cold = NULL;
+        goat_extension_image_error error = {0};
+        assert(goat_extension_setup_ticket_create(d, 0, container, "journal", &ticket));
+        assert(goat_extension_delivery_instance_with_ticket(ticket, true, &cold, &error)
+                   == GOAT_IMAGE_OK
+               && cold);
+        goat_extension_image_statistics info;
+        assert(goat_extension_delivery_query(d, 0, container, "journal", &info, &error)
+               && info.phase == GOAT_IMAGE_COLD && !info.open_attempts && !entries(parent));
+        goat_extension_setup_ticket_destroy(&ticket);
+        assert(goat_extension_instance_release(&cold) == GOAT_IMAGE_OK);
+        assert(goat_extension_delivery_release(&d, &error) == GOAT_IMAGE_OK && !d
+               && !entries(parent));
+        goat_extension_image_clear_error(&error);
+        puts("Actual checked platform setup: cold instance, zero opens or extraction");
+    }
+    puts("Cancellable shared setup: stopped waiter/opener, live alias, cached refusal, no load");
 }
 
 static bool configure_snapshot_fixture(module_snapshot_t *snapshot,

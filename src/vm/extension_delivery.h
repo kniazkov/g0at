@@ -8,6 +8,7 @@
 
 typedef struct goat_extension_delivery goat_extension_delivery;
 typedef struct goat_extension_cleanup_owner goat_extension_cleanup_owner;
+typedef struct goat_extension_setup_ticket goat_extension_setup_ticket;
 
 /** One checked platform context per exact container/node. Creation only
  * allocates/validates context; actual loading belongs to image.begin_call.
@@ -48,9 +49,25 @@ bool goat_extension_delivery_configure(goat_extension_delivery *delivery,
                                        const goat_extension_api_v1 *api,
                                        const goat_extension_delivery_factory *factory);
 
+/** Configure once or accept exactly matching immutable host facts, API and
+ * factory and already bound cleanup-owner identities. Differences reject without
+ * changing the shared owner; explicitly bind a snapshot host before this call.
+ * NULL owner is accepted only for an unbound standalone delivery.
+ * Unknown version components are not facts. Existing strict configure() keeps
+ * its one-shot behavior; this form supports explicitly configured VM aliases. */
+bool goat_extension_delivery_ensure_configured(goat_extension_delivery *delivery,
+                                               goat_extension_cleanup_owner *owner,
+                                               const goat_native_environment *environment,
+                                               const goat_extension_abi_support *supported,
+                                               size_t support_count,
+                                               const char *parent,
+                                               const goat_extension_api_v1 *api,
+                                               const goat_extension_delivery_factory *factory);
+
 /** Read-only exact node/container/group lookup. Absent owner => COLD, never
  * implicitly allocate, extract, create platform context or wait on an opener.
- * Cached failure is an owned copy. Invalid identity returns false. */
+ * Setup in progress remains COLD; a cached setup failure is FAILED with zero
+ * actual opens. Cached failure is an owned copy. Invalid identity returns false. */
 bool goat_extension_delivery_query(goat_extension_delivery *delivery,
                                    size_t node,
                                    const goat_module_container *container,
@@ -73,6 +90,38 @@ goat_extension_image_status goat_extension_delivery_instance(goat_extension_deli
                                                              bool allowed,
                                                              goat_extension_instance **out,
                                                              goat_extension_image_error *error);
+
+/** Single-use cancellable setup ticket. Caller retains this exact delivery
+ * until the setup thread and every cancelling/observing thread have returned
+ * and the ticket is destroyed. Exact node/container/canonical group are
+ * bound at creation, not supplied again when entering. Caller checks policy
+ * before creation. Creation and cancellation have no foreign
+ * callbacks, filesystem access, loader operations or extraction. */
+bool goat_extension_setup_ticket_create(goat_extension_delivery *delivery,
+                                        size_t node,
+                                        const goat_module_container *container,
+                                        const char *group,
+                                        goat_extension_setup_ticket **out);
+void goat_extension_setup_ticket_cancel(goat_extension_setup_ticket *ticket);
+void goat_extension_setup_ticket_destroy(goat_extension_setup_ticket **ticket);
+
+/** Signal-driven test/diagnostic observation of an actual registered waiter.
+ * No polling; absolute monotonic deadline is only a watchdog. Returns false
+ * if setup completed, was cancelled before waiting, or timeout elapsed. */
+bool goat_extension_setup_ticket_wait_observed(goat_extension_setup_ticket *ticket,
+                                               uint64_t deadline_ms);
+
+/** Cancellable setup outside model lock. Exactly one node context and each
+ * group's bundle/image are prepared; cached failure is copied per caller.
+ * Cancelled waiter promptly returns STOPPED, a cancelled opener safely
+ * publishes the shared result but does not receive an instance. Cancellation
+ * does not interrupt a foreign factory or deny another VM. No code opens
+ * until an admitted instance separately calls begin_call(). */
+goat_extension_image_status
+goat_extension_delivery_instance_with_ticket(goat_extension_setup_ticket *ticket,
+                                             bool allowed,
+                                             goat_extension_instance **out,
+                                             goat_extension_image_error *error);
 
 /** Release one retained reference. The last release must be serialized;
  * BUSY, unload/cleanup or context failure preserve the reference and exact
