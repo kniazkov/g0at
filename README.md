@@ -100,6 +100,9 @@ From another working directory, pass an absolute repository path to `-S` and an 
 
 The scripts create `target/` automatically and refresh its tools after a successful build. Copy failures are fatal. `--test-only` uses the build directory without republishing; `--full-check` publishes Release tools only after all checks succeed. Paths are relative to the repository, including when a script is called from another directory. Keep custom `BUILD_DIR` and `FULL_CHECK_DIR` paths under `build/` or outside the checkout so generated files stay out of Git. On Windows, Debug executables still use the active MinGW runtime from PATH; Release packages remain relocatable.
 
+Run `./target/goat --version` (Windows `.\target\goat.exe --version`) to check
+the interpreter without loading a program. See the [output format and version source](docs/book/en/appendix-e-launch-interfaces.md#section-e-1).
+
 ### Linux
 
 Install GCC or Clang, GNU Make, Bash, CMake 3.13 or newer, and the standard C development libraries, including pthread and libm. Linux native backends support glibc and musl on x86-64 and AArch64; build Goat and its native modules for the same runtime family. Installing a second libc does not change the runtime of an already-built Goat process. On Alpine, install `build-base`, `cmake`, `bash` and `linux-headers` before using the same build commands. Ordinary glibc users do not need musl installed.

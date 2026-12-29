@@ -563,6 +563,7 @@ else()
   set(extension_fixture_profile "linux-${extension_fixture_arch}-${extension_fixture_runtime}")
 endif()
 target_compile_definitions(module_cli_scenarios PRIVATE
+  EXPECTED_GOAT_VERSION="${PROJECT_VERSION}"
   GOAT_TEST_EXTENSION_PROFILE="${extension_fixture_profile}")
 
 
@@ -590,6 +591,7 @@ target_link_libraries(module_book_scenarios PRIVATE goat_language_execution_supp
 add_dependencies(module_book_scenarios goat goat-inspect goat-merge)
 
 add_executable(package_scenarios src/functional/package_scenarios.c)
+target_compile_definitions(package_scenarios PRIVATE EXPECTED_GOAT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(package_scenarios PRIVATE goat_language_execution_support)
 add_dependencies(package_scenarios module_delivery_scenarios)
 
@@ -1284,6 +1286,11 @@ add_test(NAME integration.qrcode COMMAND "${CMAKE_COMMAND}"
   -DGOAT=$<TARGET_FILE:goat> -DEXAMPLE=${PROJECT_SOURCE_DIR}/example/qrcode
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/qrcode -P "${CMAKE_CURRENT_SOURCE_DIR}/qrcode.cmake")
 set_tests_properties(integration.qrcode PROPERTIES LABELS "integration;cli" TIMEOUT 240)
+
+add_test(NAME integration.interpreter_version COMMAND "${CMAKE_COMMAND}"
+  -DGOAT=$<TARGET_FILE:goat> -DEXPECTED=${PROJECT_VERSION}
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/interpreter-version -P "${CMAKE_CURRENT_SOURCE_DIR}/interpreter_version.cmake")
+set_tests_properties(integration.interpreter_version PROPERTIES LABELS "integration;cli" TIMEOUT 60)
 
 add_test(NAME integration.script_arguments COMMAND "${CMAKE_COMMAND}"
   -DGOAT=$<TARGET_FILE:goat> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/data/script_arguments/main.goat

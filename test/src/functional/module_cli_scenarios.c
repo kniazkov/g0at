@@ -471,8 +471,9 @@ static void basic(suite_t *s) {
     yyjson_val *producers = yyjson_obj_get(a.metadata, "producers");
     REQUIRE(yyjson_arr_size(producers) == 1);
     yyjson_val *producer = yyjson_arr_get(producers, 0);
-    REQUIRE(*field(r, producer, "name") && *field(r, producer, "version")
-            && *field(r, producer, "buildId"));
+    REQUIRE(!strcmp(field(r, producer, "name"), "Goat"));
+    REQUIRE(!strcmp(field(r, producer, "version"), EXPECTED_GOAT_VERSION));
+    REQUIRE(*field(r, producer, "buildId"));
     size_t i, max;
     yyjson_val *key, *value;
     yyjson_obj_foreach(producer, i, max, key, value) {

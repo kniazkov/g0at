@@ -9,9 +9,26 @@ Updated for the implemented module system (#220); source baseline: [5b98271](htt
 ## E.1. General form
 
 ```text
+goat --version
 goat [options] <input_file> [script arguments...]
 goat [options] --interactive
 ```
+
+Use `goat --version` alone. It writes one ASCII line `goat MAJOR.MINOR.PATCH`
+to stdout, leaves stderr empty and exits with status 0. The components are
+unsigned decimal numbers without leading zeros except for zero itself. The line
+is at most 128 bytes including LF or CRLF. The result is independent of
+`GOAT_LANGUAGE`. The interpreter reads no stdin, opens no project and starts
+neither the VM nor a compiler. Combining the option with an input file fails
+before execution. In `goat demo.goat -- --version`, the script receives the
+literal argument `--version`.
+
+The `VERSION` in the root [CMake project](../../../CMakeLists.txt) sets the
+interpreter version for Debug and Release, including builds without `.git`.
+The same value goes into CPack, the `Version` line in `build-info.txt` and
+the Goat producer record of newly built modules. A producer record identifies
+the tool that built the archive. Query the executable you intend to run.
+Git revisions, module versions, ABI numbers and utility versions are independent.
 
 Options are also recognized after the input filename. Option values are separate arguments; `--native=auto` is not supported. The first non-option word becomes the input path; subsequent words are retained as script arguments. Parsing is implemented in [options.c](https://github.com/kniazkov/g0at/blob/5b98271e26cb17bdc5589aaf827316016ba2e00a/src/cli/options.c).
 
@@ -40,6 +57,7 @@ its own arguments, even when loading a saved `.gbin` archive. Inside a function,
 
 | Option | Action |
 | --- | --- |
+| `--version` | Print the interpreter version. Use as the only argument. |
 | `--compile` | Save `.gbin`; do not execute the program body. |
 | `--run` | Load and execute `.gbin` without source analysis or a compiler. |
 | `--optimize none\|all` | Default `all`; `none` disables optimizing analysis, not required name binding. |

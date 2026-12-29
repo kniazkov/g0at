@@ -8,11 +8,14 @@
 `lib/libgoat_native.a` — статическая библиотека нативных строковых операций и общего владения.
 В `examples` лежат примеры, в `docs` — описание ABI, в `build-info.txt` — ревизия
 и сведения о сборке. Можно добавить `bin` в PATH.
+Команда `bin/goat --version` выводит строку `goat MAJOR.MINOR.PATCH`.
+Сверь номер со строкой `Version` в `build-info.txt`.
 
 Команды ниже выполняются из корня распакованного пакета (Windows: замени
 `bin/goat` на `bin\goat.exe`):
 
 ```sh
+bin/goat --version
 bin/goat --native off examples/hello_world.goat
 bin/goat --compile --optimize none examples/numeric.goat
 bin/goat --run --native off examples/numeric.gbin
@@ -51,6 +54,8 @@ the Release interpreter, `include/goat` the public headers, `lib/libgoat_native.
 the static string and shared-ownership support library, `examples`
 sample programs, `docs` ABI documentation, and `build-info.txt` build identity.
 The commands above work from the package root; use `bin\goat.exe` on Windows.
+Run `bin/goat --version` and compare the number in `goat MAJOR.MINOR.PATCH`
+with the `Version` line in `build-info.txt`.
 
 VM execution needs no C compiler. Creating native modules requires C11 GCC
 or Clang (MinGW GCC on Windows) matching the interpreter architecture. `CC`

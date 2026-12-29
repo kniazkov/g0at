@@ -11,7 +11,9 @@
 #include "lib/strings/string_ext.h"
 #include "resources/messages.h"
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /**
  * @brief Main entry point of the program.
@@ -23,7 +25,6 @@ int main(int argc, char **argv) {
     if (cleanup_service_main(argc, argv, &cleanup_code))
         return cleanup_code;
     init_unicode_locale();
-    init_messages();
 
     fs_error_t input_error = {0};
     if (!fs_arguments(&argc, &argv, &input_error)) {
@@ -31,6 +32,14 @@ int main(int argc, char **argv) {
         clear_fs_error(&input_error);
         return EXIT_FAILURE;
     }
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        free_fs_arguments(argc, argv);
+        if (puts("goat " GOAT_VERSION) == EOF || fflush(stdout) == EOF)
+            return EXIT_FAILURE;
+        return EXIT_SUCCESS;
+    }
+
+    init_messages();
     options_t *opt = parse_options(argc, argv);
     if (opt == NULL) {
         free_fs_arguments(argc, argv);

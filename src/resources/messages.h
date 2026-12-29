@@ -18,6 +18,7 @@ typedef struct {
     const gchar_t const *memory_leak;
     const gchar_t const *no_input_file;
     const gchar_t const *unknown_option;
+    const gchar_t *version_conflict;
     const gchar_t const *missing_specification;
     const gchar_t const *interactive_conflict;
     const gchar_t const *interactive_prompt;

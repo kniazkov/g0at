@@ -122,7 +122,8 @@ static bool env_key(const char *v, const char *key) {
 #endif
 }
 
-static const char *const *environment(scenario_run_t *r, bool isolated, const char *compiler) {
+static const char *const *
+environment(scenario_run_t *r, bool isolated, const char *compiler, const char *language) {
     const char *const *base = language_environment_override(
         r,
         "CC",
@@ -131,15 +132,18 @@ static const char *const *environment(scenario_run_t *r, bool isolated, const ch
     size_t n = 0;
     while (base[n])
         n++;
-    const char **out = language_owned(r, CALLOC((n + 2) * sizeof(*out)));
+    const char **out = language_owned(r, CALLOC((n + 3) * sizeof(*out)));
     size_t k = 0;
     for (size_t i = 0; i < n; i++) {
         const char *v = base[i];
         if (env_key(v, "CPATH=") || env_key(v, "C_INCLUDE_PATH=") || env_key(v, "LIBRARY_PATH=")
-            || env_key(v, "LD_LIBRARY_PATH=") || (isolated && env_key(v, "PATH=")))
+            || env_key(v, "LD_LIBRARY_PATH=") || (isolated && env_key(v, "PATH="))
+            || (language && env_key(v, "GOAT_LANGUAGE=")))
             continue;
         out[k++] = v;
     }
+    if (language)
+        out[k++] = language;
     if (isolated) {
 #ifdef _WIN32
         const char *root = getenv("SystemRoot");
@@ -286,8 +290,18 @@ static void archive(scenario_run_t *r, config_t *c, const char *path, unsigned i
     REQUIRE(kind(r, merge) == FS_FILE);
     const char *work = join(r, root, "user programs");
     language_directory(r, work);
-    const char *const *env = environment(r, false, c->cc), *const *isolated =
-                                                               environment(r, true, c->cc);
+    size_t size;
+    const char *info = language_read(r, join(r, package, "build-info.txt"), &size);
+    REQUIRE(field(info, "Version: " EXPECTED_GOAT_VERSION));
+    const char version[] = "goat " EXPECTED_GOAT_VERSION "\n";
+    const char *languages[] = {"GOAT_LANGUAGE=en", "GOAT_LANGUAGE=ru"};
+    for (size_t i = 0; i < 2; i++) {
+        const char *const *env = environment(r, true, c->cc, languages[i]);
+        scenario_command_result_t result = command(r, goat, ARGS("--version"), work, env, 5);
+        language_check(r, result, 0, version, sizeof(version) - 1, "", 0);
+    }
+    const char *const *env = environment(r, false, c->cc, NULL);
+    const char *const *isolated = environment(r, true, c->cc, NULL);
     scenario_command_result_t help = command(r, inspect, ARGS("--help"), work, env, 15);
     REQUIRE(strstr(help.out, "goat-inspect"));
 #define RUN(ENV, ...) command(r, goat, ARGS("--lang", "en", __VA_ARGS__), work, ENV, 90)

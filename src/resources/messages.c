@@ -45,10 +45,12 @@ static messages_t english = {
             U"  -l, --lang, --language <lang> Select message language\n"
             U"  -w, --enable-warnings         Enable compiler warnings\n"
             U"  -i, --interactive             Execute commands line by line from the console\n"
+            U"  --version                    Show the interpreter version (use alone)\n"
             U"  -h, --help, /?                Show this help message\n",
     .memory_leak = U"Memory leak of %zu bytes detected",
     .no_input_file = U"Input file not specified",
     .unknown_option = U"Unknown option: '%a'",
+    .version_conflict = U"Use --version as the only argument",
     .missing_specification = U"Missing value for parameter '%a'",
     .interactive_conflict = U"The --interactive mode cannot be combined with compilation, binary, "
                             U"C/library export, source or analysis output, graph or native "
@@ -185,6 +187,7 @@ static messages_t russian = {
         U"  -l, --lang, --language <lang> Выбрать язык сообщений\n"
         U"  -w, --enable-warnings         Включить предупреждения компилятора\n"
         U"  -i, --interactive             Выполнять команды построчно из консоли\n"
+        U"  --version                    Показать версию интерпретатора (отдельный вызов)\n"
         U"  -h, --help, /?                Показать эту справку\n",
     .native_compile_failed = U"Ошибка нативной компиляции (%s): компилятор '%a', файл '%a', "
                              U"код %ld, сигнал %d, системная ошибка %a, ошибка очистки %a, ошибка "
@@ -206,6 +209,7 @@ static messages_t russian = {
     .memory_leak = U"Обнаружена утечка памяти в %zu байт",
     .no_input_file = U"Не указан входной файл",
     .unknown_option = U"Неизвестный параметр командной строки: '%a'",
+    .version_conflict = U"Укажите --version как единственный аргумент",
     .missing_specification = U"Отсутствует значение для параметра '%a'",
     .interactive_conflict = U"Режим --interactive несовместим с параметрами компиляции, бинарных "
                             U"файлов, экспорта C/библиотеки, вывода исходного кода или отчёта "

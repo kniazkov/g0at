@@ -90,6 +90,8 @@ if(NOT goat_build_id MATCHES "^[0-9a-f]+$")
   set(goat_build_id "source-v1")
 endif()
 target_compile_definitions(core PRIVATE GOAT_BUILD_ID="${goat_build_id}")
+set_property(SOURCE main.c cli/module_program.c APPEND PROPERTY
+  COMPILE_DEFINITIONS GOAT_VERSION="${PROJECT_VERSION}")
 
 if(CMAKE_DL_LIBS)
   target_link_libraries(core PUBLIC ${CMAKE_DL_LIBS})

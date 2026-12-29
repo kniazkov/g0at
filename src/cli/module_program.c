@@ -48,7 +48,7 @@ static bool producer(module_compilation_t *compilation) {
     yyjson_mut_val *root = yyjson_mut_doc_get_root(doc), *array = yyjson_mut_arr(doc);
     yyjson_mut_val *record = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_str(doc, record, "name", "Goat");
-    yyjson_mut_obj_add_str(doc, record, "version", "0.0.0");
+    yyjson_mut_obj_add_str(doc, record, "version", GOAT_VERSION);
     yyjson_mut_obj_add_str(doc, record, "buildId", GOAT_BUILD_ID);
     yyjson_mut_arr_append(array, record);
     yyjson_mut_obj_put(root, yyjson_mut_str(doc, "producers"), array);
