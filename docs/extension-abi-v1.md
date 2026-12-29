@@ -31,6 +31,44 @@ drain, then frees the block. With no block, the callbacks receive `NULL`, and
 mutations shared by several threads. `call` is opaque and borrowed for the
 current entry only; neither it nor internal VM pointers may be saved or shared.
 
+## Mandatory v1 call services (#1306)
+
+The host now implements the actual immutable revision 1 service table. The
+first two slots return the number of supplied arguments (`uint32_t`) and the
+borrowed instance state pointer, respectively. A valid zero-argument call
+returns 0 from `argc`; a valid call without state returns `NULL` from `state`.
+There is no separate status slot in this prefix: an invalid context also
+returns 0 / `NULL`. A caller must not infer validity from either value alone.
+
+The host owns the frame until it exits the entry on the same OS thread. The
+SDK's opaque `call` is a nonzero, non-repeating process-local identity, not a
+pointer to an object the extension can read. Only the exact current thread's
+top frame is accepted, before reading any trusted frame data. A nested entry
+suspends the outer services until it exits; then the outer context is restored.
+Wrong-thread, absent, retired and out-of-order contexts cannot read data or
+revive a frame, even when the host reuses its frame storage. The state is
+borrowed, never retained or freed by these services; the owner must keep it
+live for the frame's duration. The existing prohibition on saving or sharing
+`call` remains.
+
+On qualified Linux/Windows x86 and ARM targets the opaque pointer ABI
+transports a `uintptr_t` identity losslessly (round-trip checked at entry).
+Unsupported representations, oversized argument counts or exhausted identities
+fail before frame activation. No identity is recycled. This is a lifetime
+check, not a sandbox or a cryptographic authorization mechanism: native code
+that supplies the identical active token cannot be distinguished from its
+legitimate owner, and malicious C code in the OS process is not isolated by it.
+
+For example, an internal host frame with 3 arguments and a live state block
+reports `api->argc(call) == 3` and `api->state(call) == state`; after leaving,
+the same opaque token reports 0 / `NULL`, including during later frames.
+`core.extension_call` tests the real functions using the current and frozen
+v1 layouts, nested/retired handles and signal-ordered cross-thread calls.
+This is not yet a public `native()` operation: the default receiver and the
+checked public gate are #1307, binding state ownership is #1280, managed values
+and results are #1308, and actual native entry is #1149. No extension entry,
+initializer or disposer is invoked by this step.
+
 ## Compatibility
 
 A descriptor carries its byte size, ABI, minimum service revision and minimum
