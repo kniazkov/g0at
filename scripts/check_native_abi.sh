@@ -251,7 +251,7 @@ done
 for wrapper in integer real numeric bool char string; do
     grep -q "native_nullable_${wrapper}_t" "${nullable%.goat}.c"
 done
-compile "${nullable%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_results_driver.c" -lm -o "$output_dir/nullable-results.exe"
+compile "${nullable%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_results_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/nullable-results.exe"
 "$output_dir/nullable-results.exe"
 "$interpreter" --compile --native required "$nullable"
 mkdir -p "$output_dir/nullable-results-module"
@@ -296,7 +296,7 @@ done
 cp "${params%.goat}.c" "$output_dir/nullable-params-first.c"
 "$interpreter" --save-c "$params"
 cmp "$output_dir/nullable-params-first.c" "${params%.goat}.c"
-compile "${params%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_parameters_driver.c" -lm -o "$output_dir/nullable-params.exe"
+compile "${params%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_parameters_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/nullable-params.exe"
 "$output_dir/nullable-params.exe"
 "$interpreter" --compile --native required "$params"
 mkdir -p "$output_dir/nullable-params-module"
@@ -342,7 +342,7 @@ for suffix in integer real numeric bool char string; do
 done
 # This leaf copies the complete wrapper. Raw extraction from local storage belongs to narrowing.
 if grep -Eq 'g_l[0-9]+\.(value|has_value)' "${storage%.goat}.c"; then false; fi
-compile "${storage%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_storage_driver.c" -lm -o "$output_dir/nullable-storage.exe"
+compile "${storage%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_storage_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/nullable-storage.exe"
 "$output_dir/nullable-storage.exe"
 "$interpreter" --compile --native required "$storage"
 mkdir -p "$output_dir/nullable-storage-module"
@@ -396,7 +396,7 @@ for suffix in integer real numeric bool char string; do
 done
 grep -Eq 'g_l[0-9]+\.value\.value\.integer' "${narrowing%.goat}.c"
 grep -Eq 'g_l[0-9]+\.value\.value\.real' "${narrowing%.goat}.c"
-compile "${narrowing%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_narrowing_driver.c" -lm -o "$output_dir/nullable-narrowing.exe"
+compile "${narrowing%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_narrowing_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/nullable-narrowing.exe"
 "$output_dir/nullable-narrowing.exe"
 "$interpreter" --compile --native required "$narrowing"
 mkdir -p "$output_dir/nullable-narrowing-module"
@@ -703,6 +703,10 @@ grep -q 'native_string_t g_p0' "${owned_lowering%.goat}.c"
 grep -q 'goat_native_owned_string_concat(' "${owned_lowering%.goat}.c"
 grep -q 'goat_native_owned_string_substring(' "${owned_lowering%.goat}.c"
 grep -q 'g_nullable_owned_string(' "${owned_lowering%.goat}.c"
+grep -q 'g_string_move_outer(' "${owned_lowering%.goat}.c"
+grep -q 'g_string_acquire_outer(' "${owned_lowering%.goat}.c"
+grep -q 'g_nullable_string_move_from_outer(' "${owned_lowering%.goat}.c"
+grep -q 'g_nullable_string_acquire_from_outer(' "${owned_lowering%.goat}.c"
 if grep -Eq 'goat_native_(string_drop|shared_release|deallocate)\(' "${owned_lowering%.goat}.c"; then
     echo 'Generated string storage was released before the ownership cleanup stage' >&2
     exit 1
@@ -734,9 +738,9 @@ for mode in absent present; do
     if [[ "$mode" == present ]]; then extra=(present); fi
     "$interpreter" --native off --optimize none "$owned_lowering" "${extra[@]}" > "$output_dir/owned-$mode.vm"
     if [[ "$mode" == present ]]; then
-        printf 'bc\nword\nbc\n' > "$output_dir/owned-$mode.expected"
+        printf 'bc\nword\nbc\nleftright\nborrowed\nword\nxy\nab\nhello:new\nmn\n' > "$output_dir/owned-$mode.expected"
     else
-        printf 'bc\nmissing\nother\n' > "$output_dir/owned-$mode.expected"
+        printf 'bc\nmissing\nother\nleftright\nborrowed\nnull\nnull\na\nhello:new\nmn\n' > "$output_dir/owned-$mode.expected"
     fi
     diff -b --strip-trailing-cr "$output_dir/owned-$mode.expected" "$output_dir/owned-$mode.vm"
     for kind in source gbin module; do
@@ -748,9 +752,9 @@ for mode in absent present; do
         report="$output_dir/owned-$mode-$kind.report"
         "$interpreter" --native required --save-native "$report" "${args[@]}" "${extra[@]}" > "$output_dir/owned-$mode-$kind.out"
         diff -b --strip-trailing-cr "$output_dir/owned-$mode.vm" "$output_dir/owned-$mode-$kind.out"
-        tr -d '\r' < "$report" | grep -qx 'bound=5'
-        tr -d '\r' < "$report" | grep -qx 'attempts=3'
-        tr -d '\r' < "$report" | grep -qx 'succeeded=3'
+        tr -d '\r' < "$report" | grep -qx 'bound=12'
+        tr -d '\r' < "$report" | grep -qx 'attempts=10'
+        tr -d '\r' < "$report" | grep -qx 'succeeded=10'
         tr -d '\r' < "$report" | grep -qx 'retries=0'
     done
 done

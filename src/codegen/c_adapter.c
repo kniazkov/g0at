@@ -177,6 +177,10 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
     if (c_is_nullable(result_type)) {
         /* Status has been checked above before reading even the discriminant. */
         if (result_type == C_VALUE_NULLABLE_STRING) {
+            add_static_source(
+                builder,
+                1,
+                U"/* An owned result stays live in the outer context until host consumption. */");
             add_static_source(builder,
                               1,
                               U"goat_native_string_view_v2_t *string_result = "
@@ -190,6 +194,10 @@ void c_emit_adapter(source_builder_t *builder, const c_module_function_t *entry)
                        c_nullable_suffix(result_type));
         }
     } else if (result_type == C_VALUE_STRING) {
+        add_static_source(
+            builder,
+            1,
+            U"/* An owned result stays live in the outer context until host consumption. */");
         add_static_source(builder,
                           1,
                           U"goat_native_string_view_v2_t *string_result = "

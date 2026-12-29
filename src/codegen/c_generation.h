@@ -70,6 +70,8 @@ typedef struct c_generated_expression_t {
     bool success;
     c_value_type_t type;
     abstract_truth_t literal_truth; /**< Optional literal truth; zero means not supplied. */
+    bool owns_string_reference; /**< Value names an owning string/nullable temporary, not an alias.
+                                 */
     string_value_t value;
     source_builder_t *prelude; /**< Ordered statements, relative indentation; NULL if empty. */
 } c_generated_expression_t;

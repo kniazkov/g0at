@@ -254,6 +254,7 @@ c_generated_expression_t c_string_method_call(const node_t *site,
     }
     return (c_generated_expression_t){.success = true,
                                       .type = method->result,
+                                      .owns_string_reference = method->result == C_VALUE_STRING,
                                       .value = result,
                                       .prelude = prelude};
 }

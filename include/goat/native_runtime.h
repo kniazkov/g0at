@@ -248,6 +248,91 @@ static inline native_nullable_string_t g_nullable_string(goat_native_string_view
     return g_nullable_owned_string(g_string_borrow(view));
 }
 
+/**
+ * @brief Acquire a generated string for return beyond the callee's borrowed scope.
+ *
+ * All ownerless nonempty generated values are either static literals or views of
+ * the outer host arguments, which remain live until the host consumes the result.
+ * This is an outer-invocation lifetime proof, not a claim of static storage.
+ * Arbitrary foreign ownerless storage still needs goat_native_string_acquire.
+ */
+static inline uint32_t g_string_acquire_outer(const goat_native_context_v2_t *context,
+                                              native_string_t value,
+                                              native_string_t *out) {
+    if (!out || value.length > GOAT_NATIVE_STRING_MAX || (value.length && !value.data))
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (value.owner)
+        return goat_native_string_acquire(context, &value, false, out);
+    *out = value;
+    return GOAT_NATIVE_OK;
+}
+
+/** @brief Move one owning generated temporary, or its proved outer-lifetime borrow. */
+static inline uint32_t g_string_move_outer(native_string_t *source, native_string_t *out) {
+    if (!source || !out || source == out || source->length > GOAT_NATIVE_STRING_MAX
+        || (source->length && !source->data))
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (source->owner)
+        return goat_native_string_move(source, false, out);
+    *out = *source;
+    *source = (native_string_t){0};
+    return GOAT_NATIVE_OK;
+}
+
+/** @brief Acquire a concrete string into a present nullable destination. */
+static inline uint32_t g_nullable_string_acquire_from_outer(const goat_native_context_v2_t *context,
+                                                            native_string_t value,
+                                                            native_nullable_string_t *out) {
+    if (!out)
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_string_t result = {.has_value = true};
+    uint32_t status = g_string_acquire_outer(context, value, &result.value);
+    if (status == GOAT_NATIVE_OK)
+        *out = result;
+    return status;
+}
+
+/** @brief Move a concrete owning string into a present nullable destination. */
+static inline uint32_t g_nullable_string_move_from_outer(native_string_t *source,
+                                                         native_nullable_string_t *out) {
+    if (!out)
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_string_t result = {.has_value = true};
+    uint32_t status = g_string_move_outer(source, &result.value);
+    if (status == GOAT_NATIVE_OK)
+        *out = result;
+    return status;
+}
+
+/** @brief Acquire only the active arm; the inactive payload is never read. */
+static inline uint32_t g_nullable_string_acquire_outer(const goat_native_context_v2_t *context,
+                                                       const native_nullable_string_t *value,
+                                                       native_nullable_string_t *out) {
+    if (!value || !out || value == out)
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (!value->has_value) {
+        *out = (native_nullable_string_t){0};
+        return GOAT_NATIVE_OK;
+    }
+    return g_nullable_string_acquire_from_outer(context, value->value, out);
+}
+
+/** @brief Move an owning nullable result and reset its original slot to null. */
+static inline uint32_t g_nullable_string_move_outer(native_nullable_string_t *source,
+                                                    native_nullable_string_t *out) {
+    if (!source || !out || source == out)
+        return GOAT_NATIVE_BAD_REQUEST;
+    if (!source->has_value) {
+        *out = (native_nullable_string_t){0};
+        *source = (native_nullable_string_t){0};
+        return GOAT_NATIVE_OK;
+    }
+    uint32_t status = g_nullable_string_move_from_outer(&source->value, out);
+    if (status == GOAT_NATIVE_OK)
+        *source = (native_nullable_string_t){0};
+    return status;
+}
+
 /** @brief Carry the concrete kind in the existing ABI value slot. */
 static inline goat_native_value_v2_t g_numeric_box(native_numeric_t value) {
     if (value.kind == NATIVE_NUMERIC_INTEGER)
