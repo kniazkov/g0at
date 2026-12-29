@@ -79,9 +79,11 @@ static string_value_t equality(c_generation_context_t *context,
                                string_value_t right) {
     if (a != b && !(number(a) && number(b)))
         return STATIC_STRING(U"false");
+    // The caller supplies the condition parentheses; another pair around an
+    // equality is diagnosed by strict Clang. Keep only the grouping within it.
     if (a == C_VALUE_STRING)
-        return format_string(U"(%s.length == %s.length && (!%s.length || MEMCMP(%s.data, %s.data, "
-                             U"%s.length) == 0))",
+        return format_string(U"%s.length == %s.length && (!%s.length || MEMCMP(%s.data, %s.data, "
+                             U"%s.length) == 0)",
                              left.data,
                              right.data,
                              left.data,
@@ -89,9 +91,9 @@ static string_value_t equality(c_generation_context_t *context,
                              right.data,
                              left.data);
     if (a == b)
-        return format_string(U"(%s == %s)", left.data, right.data);
+        return format_string(U"%s == %s", left.data, right.data);
     context->helper_flags |= C_HELPER_COMPARISON;
-    return format_string(U"((g_compare_i64_double(%s, %s) & 2) != 0)",
+    return format_string(U"(g_compare_i64_double(%s, %s) & 2) != 0",
                          a == C_VALUE_INT64 ? left.data : right.data,
                          a == C_VALUE_INT64 ? right.data : left.data);
 }

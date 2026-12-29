@@ -139,7 +139,8 @@ bool c_emit_declarator(const node_t *node,
                                            indent,
                                            binding->type,
                                            &value,
-                                           target.data);
+                                           target.data,
+                                           context->in_loop);
             FREE_STRING(target);
         } else if (c_is_nullable(binding->type)) {
             string_value_t wrapped = c_wrap_nullable(binding->type, value.type, value.value.data);

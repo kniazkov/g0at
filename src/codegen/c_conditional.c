@@ -66,7 +66,13 @@ c_generated_expression_t c_conditional(const node_t *node, c_generation_context_
         if (owning) {
             /* This migration keeps the previously representable conditional shapes. */
             valid &= parts[i].type == type
-                     && c_emit_string_transfer(prelude, context, 1, type, &parts[i], target.data);
+                     && c_emit_string_transfer(prelude,
+                                               context,
+                                               1,
+                                               type,
+                                               &parts[i],
+                                               target.data,
+                                               context->managed_frame && context->in_loop);
         } else
             add_source(prelude, 1, U"%s = %s;", value.data, parts[i].value.data);
     }

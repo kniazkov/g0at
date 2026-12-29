@@ -35,7 +35,7 @@ string_value_t c_string_from_value(source_builder_t *prelude,
     if (!suffix || !context->module_definition)
         return (string_value_t){0};
     string_value_t buffer = format_string(U"g_t%zu", context->temporary_count++);
-    c_emit_owned_slot(context, prelude, 0, C_VALUE_STRING, buffer.data);
+    c_emit_output_slot(context, prelude, 0, C_VALUE_STRING, buffer.data);
     add_source(prelude,
                0,
                U"g_status = goat_native_owned_str_%s(g_context, %s, &%s);",
@@ -78,8 +78,13 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
             else
                 add_source(prelude, 0, U"native_string_t %s;", captured.data);
             string_value_t target = format_string(U"&%s", captured.data);
-            bool valid =
-                c_emit_string_transfer(prelude, context, 0, C_VALUE_STRING, &arg, target.data);
+            bool valid = c_emit_string_transfer(prelude,
+                                                context,
+                                                0,
+                                                C_VALUE_STRING,
+                                                &arg,
+                                                target.data,
+                                                context->managed_frame && context->in_loop);
             FREE_STRING(target);
             if (!valid) {
                 FREE_STRING(captured);

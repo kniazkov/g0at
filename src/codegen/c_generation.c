@@ -122,14 +122,15 @@ static void collect_required_bindings(const node_t *node, c_generation_context_t
         collect_required_bindings(get_node_child(node, i), context);
 }
 
-/** @brief Repeated syntax sites still use the established arena until loop reuse is proved. */
+/** @brief Recognize only the structured four-child loop shapes supported by the emitter. */
 static bool
 scan_managed_frame(const node_t *node, const c_generation_context_t *context, bool *strings) {
     if (!node)
         return true;
     const node_t *original = replacement_original(node);
-    if (original->vtbl->type == NODE_FOR || original->vtbl->type == NODE_WHILE
-        || original->vtbl->type == NODE_DO_WHILE)
+    if ((original->vtbl->type == NODE_FOR || original->vtbl->type == NODE_WHILE
+         || original->vtbl->type == NODE_DO_WHILE)
+        && get_node_child_count(original) != 4)
         return false;
     if (original->vtbl->type == NODE_FUNCTION_OBJECT)
         return true;
