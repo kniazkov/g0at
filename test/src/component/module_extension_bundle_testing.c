@@ -120,7 +120,7 @@ static goat_module_container *fixture(const char *root,
     const void *payloads[] = {sdk, badge_bytes, ink_bytes};
     size_t sizes[] = {sdk_size, strlen(badge_bytes), strlen(ink_bytes)};
     char archive_paths[2][3][160], records[2][2048];
-    format_zip_entry_t entries[8];
+    format_zip_entry_t entries[9];
     for (size_t i = 0; i < 2; ++i) {
         for (size_t j = 0; j < 3; ++j) {
             int n = snprintf(archive_paths[i][j],
@@ -150,6 +150,33 @@ static goat_module_container *fixture(const char *root,
                          ink_hash);
         assert(n > 0 && (size_t)n < sizeof(records[i]));
     }
+    // Extra group for setup-only tests: its API minimum is not implemented by
+    // the explicit revision-1 host. It must fail independently of journal.
+    char unavailable_path[160], extra[1024] = {0};
+    size_t entry_count = 8;
+    if (snapshots) {
+        assert(snprintf(unavailable_path,
+                        sizeof(unavailable_path),
+                        "extensions/unavailable/%s/%s",
+                        profiles[0],
+                        names[0][0])
+               > 0);
+        int count = snprintf(extra,
+                             sizeof(extra),
+                             ",\"unavailable\":{\"abi\":\"goat.extension.v1\",\"functions\":{"
+                             "\"missing\":\"goat_unavailable_v1\"},"
+                             "\"variants\":{\"%s\":{\"target\":%s,\"minApiRevision\":2,\"library\":"
+                             "{\"name\":\"%s\",\"hash\":\"%s\"},\"bundledLibraries\":[]}}}",
+                             profiles[0],
+                             targets[0],
+                             unavailable_path,
+                             sdk_hash);
+        assert(count > 0 && (size_t)count < sizeof(extra));
+        format_zip_entry_init(entries + 8, unavailable_path, sdk, sdk_size, true);
+        entry_count++;
+        // Independent Python hashlib with the documented common projection.
+        main_hash = "cc56a2ccc137d62ce483732c55b1a41f8abc5f94d836b69ba5f3ce90b7b9e398";
+    }
     int n = snprintf(
         metadata,
         sizeof(metadata),
@@ -158,18 +185,25 @@ static goat_module_container *fixture(const char *root,
         "\"formatVersion\":2,\"main\":0,\"mainHash\":\"%s\",\"name\":\"%s\",\"version\":\"1.0\","
         "\"extensions\":{\"journal\":{\"abi\":\"goat.extension.v1\",\"functions\":{\"line\":\"goat_"
         "journal_line_v1\"},"
-        "\"variants\":{%s,%s}}}}",
+        "\"variants\":{%s,%s}}%s}}",
         main_hash,
         module,
         records[0],
-        records[1]);
+        records[1],
+        extra);
     assert(n > 0 && (size_t)n < sizeof(metadata));
     format_zip_entry_init(entries, "module.json", metadata, (size_t)n, true);
     format_zip_entry_init(entries + 1, "bytecode.bin", bytecode, bytes, true);
     size_t archive_size;
     char diagnostic[256] = {0};
-    unsigned char *zip =
-        format_zip_build(entries, 8, NULL, 0, false, &archive_size, diagnostic, sizeof(diagnostic));
+    unsigned char *zip = format_zip_build(entries,
+                                          entry_count,
+                                          NULL,
+                                          0,
+                                          false,
+                                          &archive_size,
+                                          diagnostic,
+                                          sizeof(diagnostic));
     assert(zip);
     char *source = path(root, module);
     put(source, zip, archive_size);
@@ -403,6 +437,11 @@ void test_extension_delivery_lifetime(module_graph_t *a,
                                       const void *sdk,
                                       size_t size);
 
+void test_extension_setup_tickets(module_graph_t *graph,
+                                  const char *parent,
+                                  const void *sdk,
+                                  size_t size);
+
 void test_extension_image_lifetime(const goat_module_container *a,
                                    const goat_module_container *b,
                                    const char *parent,
@@ -633,6 +672,7 @@ int main(int argc, char **argv) {
     if (argc == 5) {
         test_extension_image_lifetime(a, b, parent, sdk, sdk_size);
         test_extension_delivery_lifetime(first_graph, same_graph, parent, sdk, sdk_size);
+        test_extension_setup_tickets(first_graph, parent, sdk, sdk_size);
         free_module_graph(first_graph);
         // The delivery lifetime test consumes same_graph to prove retained bytes.
         test_snapshot_extension_residual(snapshots[0],

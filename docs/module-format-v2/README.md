@@ -756,3 +756,37 @@ cleanup failures. A cold last attachment with no pins is also reclaimed
 under another model lock, with zero unload attempts until the explicit
 host retry. Cancellable admission and actual public readiness remain
 separate later leaves.
+
+## Cancellable shared delivery setup (#1314)
+
+The first admission of a group prepares its cold bundle and checked platform
+context outside both the VM and delivery metadata mutexes. One node opener
+publishes the context and one exact group image; other tickets wait on the
+metadata condition, never on a held factory lock. No extraction or SDK service,
+initialization or entry has happened at this boundary. A query during setup
+remains COLD and reports zero code opens. Setup rejection is cached as FAILED
+with zero code opens; the first diagnostic is owned and copied for each caller.
+A group-local variant mismatch does not poison another group. A failed shared
+context is a permanent refusal for that node; a retained partial context is
+still owned until checked final teardown.
+
+A setup ticket binds the exact delivery, node, container and canonical group
+key; it is single-use and borrows a retained delivery held by the caller.
+Cancellation signals the metadata condition even while a factory is blocked.
+A stopped waiter returns STOPPED; a stopped opener still safely publishes the
+shared result but receives no instance. Other VMs may use that result and their
+separate instances. Ticket destruction follows all caller/cancel/observation
+joins. Cancellation does not forcibly interrupt foreign setup. A VM must still
+restore its model lock and recheck stop before publishing any result; that
+boundary and the per-VM instance slot remain #1315, not implemented here.
+An alias may accept exactly the installed immutable host facts, API, factory
+and bound cleanup-owner identity, but cannot replace them. No default CLI
+receiver, actual service table, state init, or native call is introduced.
+
+The signal-driven tests stop a registered setup waiter before unblocking the
+opener, stop the opener, and prove a live alias receives the shared result or
+cached first refusal, with no extraction. They exercise group-local unavailable
+API, retained and non-retained factory failure, explicit cleanup retry preserving
+the original setup cause, mismatch configuration, and the
+actual checked platform context constructor where supported (still no code
+open). The outer fixture verifies that the constructor sentinel is not written.

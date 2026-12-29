@@ -15,12 +15,13 @@
 typedef struct delivery_group {
     const char *name; /**< Borrowed from exact immutable container. */
     goat_extension_image *image;
+    goat_extension_image_error setup_error; /**< Immutable failure before image creation. */
     struct delivery_group *next;
 } delivery_group;
 
 typedef struct {
     void *context;
-    bool context_ready;
+    bool context_ready, preparing;
     char *context_failure;
     goat_extension_image_receiver receiver;
     delivery_group *groups;
@@ -31,6 +32,7 @@ struct goat_extension_delivery {
     delivery_node *nodes;
     size_t count, references;
     os_mutex_t *mutex;
+    os_condition_t *changed;
     bool configured, closing;
     goat_native_environment environment;
     goat_extension_abi_support *supported;
@@ -39,6 +41,14 @@ struct goat_extension_delivery {
     goat_extension_api_v1 api;
     goat_extension_delivery_factory factory;
     goat_extension_cleanup_owner *cleanup_owner; /**< Borrowed, registered host obligation. */
+};
+
+struct goat_extension_setup_ticket {
+    goat_extension_delivery *delivery; /**< Borrowed retained by caller across all uses. */
+    size_t node;
+    const goat_module_container *container;
+    const char *group; /**< Exact canonical metadata key, not caller-owned text. */
+    bool cancelled, started, waiting, finished; /* Protected by delivery mutex. */
 };
 
 typedef struct residual_delivery {
@@ -291,6 +301,11 @@ bool goat_extension_delivery_create(const module_graph_t *graph, goat_extension_
         FREE(d);
         return false;
     }
+    if (create_os_condition(&d->changed) != OS_THREAD_OK) {
+        destroy_os_mutex(d->mutex);
+        FREE(d);
+        return false;
+    }
     d->graph = retain_module_graph(graph);
     d->nodes = CALLOC(count * sizeof(*d->nodes));
     d->count = count;
@@ -332,13 +347,15 @@ const module_graph_t *goat_extension_delivery_graph(const goat_extension_deliver
     return d ? d->graph : NULL;
 }
 
-bool goat_extension_delivery_configure(goat_extension_delivery *d,
-                                       const goat_native_environment *environment,
-                                       const goat_extension_abi_support *supported,
-                                       size_t count,
-                                       const char *parent,
-                                       const goat_extension_api_v1 *api,
-                                       const goat_extension_delivery_factory *factory) {
+static bool configure_delivery(goat_extension_delivery *d,
+                               const goat_native_environment *environment,
+                               const goat_extension_abi_support *supported,
+                               size_t count,
+                               const char *parent,
+                               const goat_extension_api_v1 *api,
+                               const goat_extension_delivery_factory *factory,
+                               bool allow_matching,
+                               goat_extension_cleanup_owner *expected_owner) {
     if (!d || !environment || !supported || !count || count > SIZE_MAX / sizeof(*supported)
         || !parent || !*parent || !factory || !factory->create || !factory->destroy || !api
         || api->api_revision != GOAT_EXTENSION_API_REVISION_V1 || api->struct_size != sizeof(*api)
@@ -351,7 +368,8 @@ bool goat_extension_delivery_configure(goat_extension_delivery *d,
         return false;
     if (lock_os_mutex(d->mutex) != OS_THREAD_OK)
         return false;
-    bool ok = !d->configured && !d->closing;
+    bool owns = !allow_matching || d->cleanup_owner == expected_owner;
+    bool ok = owns && !d->configured && !d->closing;
     if (ok) {
         d->environment = *environment;
         d->supported = ALLOC(count * sizeof(*supported));
@@ -361,9 +379,54 @@ bool goat_extension_delivery_configure(goat_extension_delivery *d,
         d->api = *api;
         d->factory = *factory;
         d->configured = true;
+    } else if (allow_matching && owns && d->configured && !d->closing) {
+        const goat_native_environment *old = &d->environment;
+        // Compare semantic fields only: padding, and unknown version components,
+        // are not host facts. No source may silently replace an installed table.
+        ok = old->os == environment->os && old->architecture == environment->architecture
+             && old->bits == environment->bits && old->little_endian == environment->little_endian
+             && old->runtime == environment->runtime
+             && old->cpu_features == environment->cpu_features
+             && old->os_version.known == environment->os_version.known
+             && (!old->os_version.known
+                 || !memcmp(old->os_version.components,
+                            environment->os_version.components,
+                            sizeof(old->os_version.components)))
+             && old->runtime_version.known == environment->runtime_version.known
+             && (!old->runtime_version.known
+                 || !memcmp(old->runtime_version.components,
+                            environment->runtime_version.components,
+                            sizeof(old->runtime_version.components)))
+             && d->support_count == count && d->supported[0].abi_version == supported[0].abi_version
+             && d->supported[0].api_revision == supported[0].api_revision
+             && !strcmp(d->parent, parent) && d->api.struct_size == api->struct_size
+             && d->api.api_revision == api->api_revision && d->api.argc == api->argc
+             && d->api.state == api->state && d->factory.create == factory->create
+             && d->factory.destroy == factory->destroy && d->factory.context == factory->context;
     }
     unlock(d);
     return ok;
+}
+
+bool goat_extension_delivery_configure(goat_extension_delivery *d,
+                                       const goat_native_environment *environment,
+                                       const goat_extension_abi_support *supported,
+                                       size_t count,
+                                       const char *parent,
+                                       const goat_extension_api_v1 *api,
+                                       const goat_extension_delivery_factory *factory) {
+    return configure_delivery(d, environment, supported, count, parent, api, factory, false, NULL);
+}
+
+bool goat_extension_delivery_ensure_configured(goat_extension_delivery *d,
+                                               goat_extension_cleanup_owner *owner,
+                                               const goat_native_environment *environment,
+                                               const goat_extension_abi_support *supported,
+                                               size_t count,
+                                               const char *parent,
+                                               const goat_extension_api_v1 *api,
+                                               const goat_extension_delivery_factory *factory) {
+    return configure_delivery(d, environment, supported, count, parent, api, factory, true, owner);
 }
 
 static const char *group_name(goat_extension_delivery *d,
@@ -408,12 +471,241 @@ bool goat_extension_delivery_query(goat_extension_delivery *d,
         return false;
     delivery_group *g = find_group(d->nodes + index, name);
     bool ok = true;
-    if (g)
+    if (g && g->image)
         ok = goat_extension_image_query(g->image, out, error);
+    else if (g && g->setup_error.status) {
+        out->phase = GOAT_IMAGE_FAILED;
+        goat_extension_image_copy_error(error, &g->setup_error);
+    }
     if (d->closing)
         out->phase = GOAT_IMAGE_CLOSING;
     unlock(d);
     return ok;
+}
+
+static void notify_setup(goat_extension_delivery *d) {
+    if (broadcast_os_condition(d->changed) != OS_THREAD_OK)
+        abort();
+}
+
+bool goat_extension_setup_ticket_create(goat_extension_delivery *d,
+                                        size_t index,
+                                        const goat_module_container *container,
+                                        const char *group,
+                                        goat_extension_setup_ticket **out) {
+    if (out)
+        *out = NULL;
+    const char *name = group_name(d, index, container, group);
+    if (!name || !out)
+        return false;
+    goat_extension_setup_ticket *ticket = CALLOC(sizeof(*ticket));
+    ticket->delivery = d;
+    ticket->node = index;
+    ticket->container = container;
+    ticket->group = name;
+    *out = ticket;
+    return true;
+}
+
+void goat_extension_setup_ticket_cancel(goat_extension_setup_ticket *ticket) {
+    if (!ticket)
+        return;
+    goat_extension_delivery *d = ticket->delivery;
+    // This mutex protects only metadata. No factory or filesystem callback
+    // may run under it; a stop request need not wait for the opener.
+    if (lock_os_mutex(d->mutex) != OS_THREAD_OK)
+        abort();
+    ticket->cancelled = true;
+    notify_setup(d);
+    unlock(d);
+}
+
+void goat_extension_setup_ticket_destroy(goat_extension_setup_ticket **reference) {
+    if (!reference || !*reference)
+        return;
+    goat_extension_setup_ticket *ticket = *reference;
+    // The owner must join the setup caller and all stop notifiers first.
+    if (ticket->started && !ticket->finished)
+        abort();
+    FREE(ticket);
+    *reference = NULL;
+}
+
+bool goat_extension_setup_ticket_wait_observed(goat_extension_setup_ticket *ticket,
+                                               uint64_t deadline) {
+    if (!ticket)
+        return false;
+    goat_extension_delivery *d = ticket->delivery;
+    if (lock_os_mutex(d->mutex) != OS_THREAD_OK)
+        return false;
+    while (!ticket->waiting && !ticket->finished && !ticket->cancelled)
+        if (wait_os_condition_until(d->changed, d->mutex, deadline) != OS_THREAD_OK)
+            break;
+    bool waiting = ticket->waiting;
+    unlock(d);
+    return waiting;
+}
+
+/* Only the chosen node opener may construct its context and group image.
+ * The context/group publishing fields stay untouched until it reacquires the
+ * delivery mutex. Stop can signal tickets throughout setup. */
+static goat_extension_image_status prepare_group(goat_extension_delivery *d,
+                                                 const goat_module_container *container,
+                                                 const char *name,
+                                                 bool need_context,
+                                                 void **context,
+                                                 goat_extension_image_receiver *receiver,
+                                                 char **context_failure,
+                                                 goat_extension_image **image,
+                                                 goat_extension_image_error *error) {
+    goat_extension_bundle *bundle = NULL;
+    if (goat_extension_bundle_create(container,
+                                     name,
+                                     &d->environment,
+                                     d->supported,
+                                     d->support_count,
+                                     d->parent,
+                                     &bundle,
+                                     &error->bundle)
+        != GOAT_BUNDLE_OK)
+        return finish(error, GOAT_IMAGE_BUNDLE_FAILED);
+    goat_extension_image_status status = GOAT_IMAGE_UNAVAILABLE;
+    if (need_context) {
+        char *diagnostic = NULL;
+        bool created = d->factory.create(d->factory.context,
+                                         container,
+                                         &d->api,
+                                         context,
+                                         receiver,
+                                         &diagnostic);
+        if (!created || !*context || !receiver->open || !receiver->close) {
+            // A failed factory without a partial context is still a stable
+            // refusal. A retained partial context belongs to final teardown.
+            *context_failure = diagnostic ? diagnostic : copy("extension context setup failed");
+            error->open_diagnostic = copy(*context_failure);
+            goto done;
+        }
+        FREE(diagnostic);
+    }
+    status = goat_extension_image_create(&bundle, receiver, image);
+done:
+    if (bundle && goat_extension_bundle_destroy(&bundle, NULL) != GOAT_BUNDLE_OK)
+        abort(); // Setup has never acquired an extraction lease.
+    return finish(error, status);
+}
+
+goat_extension_image_status
+goat_extension_delivery_instance_with_ticket(goat_extension_setup_ticket *ticket,
+                                             bool allowed,
+                                             goat_extension_instance **out,
+                                             goat_extension_image_error *error) {
+    goat_extension_image_clear_error(error);
+    if (out)
+        *out = NULL;
+    goat_extension_delivery *d = ticket ? ticket->delivery : NULL;
+    if (!d)
+        return finish(error, allowed ? GOAT_IMAGE_ARGUMENT : GOAT_IMAGE_DENIED);
+    if (lock_os_mutex(d->mutex) != OS_THREAD_OK)
+        return finish(error, GOAT_IMAGE_SYNC);
+    goat_extension_image_status status = GOAT_IMAGE_UNAVAILABLE;
+    if (ticket->started) {
+        unlock(d);
+        return finish(error, GOAT_IMAGE_ARGUMENT);
+    }
+    ticket->started = true;
+    if (!allowed) {
+        status = GOAT_IMAGE_DENIED;
+        goto done; // Never inspect metadata for a denied request.
+    }
+    const char *name = ticket->group;
+    const goat_module_container *container = ticket->container;
+    if (!name || !out) {
+        status = GOAT_IMAGE_ARGUMENT;
+        goto done;
+    }
+    delivery_node *node = d->nodes + ticket->node;
+    delivery_group *g = NULL;
+    for (;;) {
+        if (ticket->cancelled) {
+            status = GOAT_IMAGE_STOPPED;
+            goto done;
+        }
+        if (d->closing || !d->configured)
+            goto done;
+        g = find_group(node, name);
+        if (g)
+            break;
+        if (!node->preparing) {
+            ticket->waiting = false;
+            node->preparing = true;
+            bool need_context = !node->context_ready && !node->context_failure;
+            void *context = node->context;
+            goat_extension_image_receiver receiver = node->receiver;
+            char *context_failure = NULL;
+            goat_extension_image *image = NULL;
+            goat_extension_image_error local = {0};
+            if (node->context_failure) {
+                local.open_diagnostic = copy(node->context_failure);
+                status = finish(&local, GOAT_IMAGE_UNAVAILABLE);
+            } else {
+                unlock(d);
+                status = prepare_group(d,
+                                       container,
+                                       name,
+                                       need_context,
+                                       &context,
+                                       &receiver,
+                                       &context_failure,
+                                       &image,
+                                       &local);
+                if (lock_os_mutex(d->mutex) != OS_THREAD_OK)
+                    abort();
+                // Only the node opener touched the private provisional receiver.
+                node->context = context;
+                node->receiver = receiver;
+                if (context_failure)
+                    node->context_failure = context_failure;
+                else if (context)
+                    node->context_ready = true;
+            }
+            g = CALLOC(sizeof(*g));
+            g->name = name;
+            g->image = image;
+            g->setup_error = local;
+            g->next = node->groups;
+            node->groups = g;
+            node->preparing = false;
+            notify_setup(d);
+            // A stopped opener publishes shared preparation but never receives
+            // an instance. Other VMs can use the result or exact first cause.
+            if (ticket->cancelled) {
+                status = GOAT_IMAGE_STOPPED;
+                goto done;
+            }
+            break;
+        }
+        if (!ticket->waiting) {
+            ticket->waiting = true;
+            notify_setup(d); // Once per actual wait episode, not on spurious wakeups.
+        }
+        os_thread_status_t waited = wait_os_condition(d->changed, d->mutex);
+        if (waited != OS_THREAD_OK) {
+            status = GOAT_IMAGE_SYNC;
+            goto done;
+        }
+    }
+    if (g->image)
+        status = goat_extension_instance_create(g->image, out);
+    else {
+        status = g->setup_error.status;
+        goat_extension_image_copy_error(error, &g->setup_error);
+    }
+done:
+    ticket->waiting = false;
+    ticket->finished = true;
+    notify_setup(d);
+    unlock(d);
+    return finish(error, status);
 }
 
 goat_extension_image_status goat_extension_delivery_instance(goat_extension_delivery *d,
@@ -423,83 +715,11 @@ goat_extension_image_status goat_extension_delivery_instance(goat_extension_deli
                                                              bool allowed,
                                                              goat_extension_instance **out,
                                                              goat_extension_image_error *error) {
-    goat_extension_image_clear_error(error);
-    if (out)
-        *out = NULL;
-    if (!allowed)
-        return finish(error, GOAT_IMAGE_DENIED);
-    const char *name = group_name(d, index, container, group);
-    if (!name || !out)
-        return finish(error, GOAT_IMAGE_ARGUMENT);
-    if (lock_os_mutex(d->mutex) != OS_THREAD_OK)
-        return finish(error, GOAT_IMAGE_SYNC);
-    goat_extension_image_status status = GOAT_IMAGE_UNAVAILABLE;
-    if (d->closing || !d->configured)
-        goto done;
-    delivery_node *node = d->nodes + index;
-    delivery_group *g = find_group(node, name);
-    if (!g) {
-        goat_extension_bundle *bundle = NULL;
-        if (goat_extension_bundle_create(container,
-                                         name,
-                                         &d->environment,
-                                         d->supported,
-                                         d->support_count,
-                                         d->parent,
-                                         &bundle,
-                                         error ? &error->bundle : NULL)
-            != GOAT_BUNDLE_OK) {
-            status = GOAT_IMAGE_BUNDLE_FAILED;
-            goto done;
-        }
-        if (!node->context_ready) {
-            char *diagnostic = NULL;
-            // A retained failed setup context cannot be used as a receiver.
-            // Retry only context destruction at final retirement.
-            if (!node->context && !node->context_failure) {
-                bool created = d->factory.create(d->factory.context,
-                                                 container,
-                                                 &d->api,
-                                                 &node->context,
-                                                 &node->receiver,
-                                                 &diagnostic);
-                node->context_ready =
-                    created && node->context && node->receiver.open && node->receiver.close;
-                if (!node->context_ready && node->context) {
-                    node->context_failure =
-                        diagnostic ? diagnostic : copy("extension context setup failed");
-                    diagnostic = NULL;
-                }
-            }
-            if (!node->context_ready) {
-                if (error)
-                    error->open_diagnostic =
-                        node->context_failure ? copy(node->context_failure) : diagnostic;
-                if (node->context_failure || !error)
-                    FREE(diagnostic);
-                if (goat_extension_bundle_destroy(&bundle, NULL) != GOAT_BUNDLE_OK)
-                    abort(); // No extraction has occurred.
-                goto done;
-            }
-            FREE(diagnostic);
-        }
-        goat_extension_image *image = NULL;
-        status = goat_extension_image_create(&bundle, &node->receiver, &image);
-        if (status) {
-            if (goat_extension_bundle_destroy(&bundle, NULL) != GOAT_BUNDLE_OK)
-                abort(); // No extraction has occurred.
-            goto done;
-        }
-        g = CALLOC(sizeof(*g));
-        g->name = name;
-        g->image = image;
-        g->next = node->groups;
-        node->groups = g;
-    }
-    status = goat_extension_instance_create(g->image, out);
-done:
-    unlock(d);
-    return finish(error, status);
+    goat_extension_setup_ticket local = {.delivery = d, .node = index, .container = container};
+    // Preserve the old denied path: no lookup at all for forbidden admission.
+    if (allowed)
+        local.group = group_name(d, index, container, group);
+    return goat_extension_delivery_instance_with_ticket(&local, allowed, out, error);
 }
 
 /* Last reference remains owned on any failure. Iterate only while groups
@@ -520,9 +740,10 @@ static goat_extension_image_status retire(goat_extension_delivery *d,
                 delivery_group *g = *cursor;
                 goat_extension_image_error local = {0};
                 goat_extension_image_status result =
-                    goat_extension_image_destroy(&g->image, &local);
+                    g->image ? goat_extension_image_destroy(&g->image, &local) : GOAT_IMAGE_OK;
                 if (!result) {
                     *cursor = g->next;
+                    goat_extension_image_clear_error(&g->setup_error);
                     FREE(g);
                     progress = true;
                 } else {
@@ -545,6 +766,7 @@ static goat_extension_image_status retire(goat_extension_delivery *d,
                 } else if (!status) {
                     status = GOAT_IMAGE_CLEANUP_FAILED;
                     if (error) {
+                        error->open_diagnostic = copy(n->context_failure);
                         error->unload_diagnostic = diagnostic;
                         diagnostic = NULL;
                     }
@@ -582,8 +804,14 @@ static goat_extension_image_status release_delivery(goat_extension_delivery **re
             }
     // Last-reference release is externally serialized. Do not partially
     // retire a registry whose pins are still active, even on another group.
-    for (size_t i = 0; i < d->count; ++i)
+    for (size_t i = 0; i < d->count; ++i) {
+        if (d->nodes[i].preparing) {
+            unlock(d);
+            return finish(error, GOAT_IMAGE_BUSY);
+        }
         for (delivery_group *g = d->nodes[i].groups; g; g = g->next) {
+            if (!g->image)
+                continue;
             goat_extension_image_statistics stats;
             if (!goat_extension_image_read_statistics(g->image, &stats) || stats.instances
                 || stats.active_pins || stats.phase == GOAT_IMAGE_OPENING) {
@@ -591,12 +819,14 @@ static goat_extension_image_status release_delivery(goat_extension_delivery **re
                 return finish(error, GOAT_IMAGE_BUSY);
             }
         }
+    }
     d->closing = true;
     unlock(d);
     goat_extension_image_status status = retire(d, error);
     if (status)
         return status;
     *reference = NULL;
+    destroy_os_condition(d->changed);
     destroy_os_mutex(d->mutex);
     free_module_graph(d->graph);
     for (size_t i = 0; i < d->count; ++i)
