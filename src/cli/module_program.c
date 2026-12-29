@@ -227,6 +227,7 @@ static int execute_snapshot(const options_t *options,
                             native_build_context_t *context,
                             bool native_disabled,
                             process_registration_t *registration,
+                            extension_host_t *extension_host,
                             bool *explicit_exit) {
     process_t *process = module_snapshot_process(snapshot);
     if (options->extensions_disabled)
@@ -250,7 +251,11 @@ static int execute_snapshot(const options_t *options,
         print_utf8(text.data);
         FREE_STRING(text);
     }
-    if (!configure_cli_execution(process, options->script_args, registration, loading.mode)) {
+    if (!configure_cli_execution(process,
+                                 options->script_args,
+                                 registration,
+                                 loading.mode,
+                                 extension_host)) {
         FPRINTF(stderr, "Could not initialize program execution.\n");
         return 1;
     }
@@ -366,6 +371,7 @@ static bool print_source_syntax(const char *path) {
 int try_module_program(const options_t *options,
                        bool *handled,
                        process_registration_t *registration,
+                       extension_host_t *extension_host,
                        bool *explicit_exit) {
     *handled = false;
     bool descriptor = extension(options, "gmod");
@@ -626,6 +632,7 @@ int try_module_program(const options_t *options,
                               context,
                               native_disabled,
                               registration,
+                              extension_host,
                               explicit_exit);
 done:
     FREE(compiler_environment);

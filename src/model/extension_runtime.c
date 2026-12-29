@@ -20,6 +20,7 @@ struct extension_runtime_t {
     size_t support_count;
     extension_test_receiver_t receiver;
     void *context;
+    extension_host_t *host; /**< Retained real CLI host, never a test receiver. */
     struct process_extension_admission_t *admission; /**< Separate explicit VM-local owner. */
 };
 
@@ -52,27 +53,55 @@ bool configure_process_extension_runtime(process_t *process,
     return true;
 }
 
-void prepare_process_extension_host(process_t *process) {
-    if (!process_extensions_allowed(process) || process->extension_runtime)
-        return;
+bool prepare_process_extension_host(process_t *process, extension_host_t *host) {
+    if (!process)
+        return false;
+    if (!process_extensions_allowed(process))
+        return true;
+    if (process->extension_runtime)
+        return !host || process->extension_runtime->host == host;
     goat_native_environment environment = {0};
-    // This records only running-process platform facts, not producer minima or
-    // an extension probe. Unknown host facts remain unknown and fail closed.
-    (void)goat_native_environment_detect(&environment);
-    (void)configure_process_extension_runtime(process, &environment, NULL, 0, NULL, NULL);
+    if (!host) {
+        // Direct non-CLI users retain metadata-only facts, no default receiver.
+        (void)goat_native_environment_detect(&environment);
+        return configure_process_extension_runtime(process, &environment, NULL, 0, NULL, NULL);
+    }
+    if (!retain_extension_host_vm(host))
+        return false;
+    const goat_extension_api_v1 *api = extension_host_api(host);
+    goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, GOAT_EXTENSION_API_REVISION_V1};
+    if (!configure_process_extension_runtime(process,
+                                             extension_host_environment(host),
+                                             api ? &support : NULL,
+                                             api ? 1 : 0,
+                                             NULL,
+                                             NULL)) {
+        release_extension_host_vm(host);
+        return false;
+    }
+    process->extension_runtime->host = host;
+    return true;
 }
 
-void inherit_process_extension_runtime(process_t *child, const process_t *parent) {
+extension_host_t *get_process_extension_host(const process_t *process) {
+    return process && process->extension_runtime ? process->extension_runtime->host : NULL;
+}
+
+bool inherit_process_extension_runtime(process_t *child, const process_t *parent) {
     if (!process_extensions_allowed(parent))
         restrict_process_extensions(child);
+    extension_host_t *host = get_process_extension_host(parent);
+    if (host)
+        return prepare_process_extension_host(child, host);
     if (parent->extension_runtime && !child->extension_runtime)
         // Receiver capability and context belong only to the owning VM.
-        (void)configure_process_extension_runtime(child,
-                                                  &parent->extension_runtime->environment,
-                                                  NULL,
-                                                  0,
-                                                  NULL,
-                                                  NULL);
+        return configure_process_extension_runtime(child,
+                                                   &parent->extension_runtime->environment,
+                                                   NULL,
+                                                   0,
+                                                   NULL,
+                                                   NULL);
+    return true;
 }
 
 struct process_extension_admission_t *get_process_extension_admission(const process_t *process) {
@@ -104,6 +133,8 @@ void release_process_extension_runtime(process_t *process) {
         return;
     if (runtime->admission)
         abort(); // Admission slots must be released before metadata.
+    if (runtime->host)
+        release_extension_host_vm(runtime->host);
     FREE(runtime->supported);
     FREE(runtime);
     process->extension_runtime = NULL;
@@ -126,8 +157,9 @@ static void observe_candidate(const goat_extension_candidate *candidate, void *o
     }
 }
 
-extension_availability_t query_extension_availability(process_t *process,
-                                                      const extension_function_binding_t *binding) {
+static extension_availability_t query_availability(process_t *process,
+                                                   const extension_function_binding_t *binding,
+                                                   bool actual_host) {
     extension_availability_t out = {.status = EXTENSION_DENIED};
     // A denial is checked before any variant selection and never written to a
     // delivery's shared state. Other allowed VMs remain independent.
@@ -141,6 +173,12 @@ extension_availability_t query_extension_availability(process_t *process,
     out.status = EXTENSION_NO_PLATFORM;
     if (!runtime)
         return out;
+    if (actual_host && !extension_host_api(runtime->host)) {
+        out.status = EXTENSION_NO_RECEIVER;
+        return out;
+    }
+    bool receiver =
+        actual_host ? extension_host_api(runtime->host) != NULL : runtime->receiver != NULL;
     selection_diagnostics_t diagnostics = {0};
     goat_extension_selection_status status = goat_module_extension_select(binding->container,
                                                                           binding->group,
@@ -155,21 +193,95 @@ extension_availability_t query_extension_availability(process_t *process,
     out.available_revision = diagnostics.available_revision;
     switch (status) {
         case GOAT_EXTENSION_SELECTED:
-            out.status = runtime->receiver ? EXTENSION_AVAILABLE : EXTENSION_NO_RECEIVER;
+            out.status = receiver ? EXTENSION_AVAILABLE : EXTENSION_NO_RECEIVER;
             break;
         case GOAT_EXTENSION_AMBIGUOUS:
             out.status = EXTENSION_AMBIGUOUS;
             break;
         case GOAT_EXTENSION_NO_MATCH:
             if (diagnostics.platform_matches)
-                out.status = runtime->receiver || runtime->support_count ? EXTENSION_API_MISMATCH
-                                                                         : EXTENSION_NO_RECEIVER;
+                out.status = receiver || runtime->support_count ? EXTENSION_API_MISMATCH
+                                                                : EXTENSION_NO_RECEIVER;
             break;
         default:
             out.status = EXTENSION_INVALID_BINDING;
             break;
     }
     return out;
+}
+
+extension_availability_t query_extension_availability(process_t *process,
+                                                      const extension_function_binding_t *binding) {
+    return query_availability(process, binding, false);
+}
+
+extension_availability_t
+query_extension_host_availability(process_t *process, const extension_function_binding_t *binding) {
+    return query_availability(process, binding, true);
+}
+
+typedef struct {
+    extension_host_ticket_t *ticket;
+    const char *root;
+    goat_extension_image_error error;
+    goat_extension_image_status status;
+} host_root_work_t;
+
+static void cancel_host_root(void *opaque) {
+    cancel_extension_host_ticket(((host_root_work_t *)opaque)->ticket);
+}
+
+static bool work_host_root(void *opaque, void *ignored) {
+    (void)ignored;
+    host_root_work_t *work = opaque;
+    work->status = prepare_extension_host_root(work->ticket, true, &work->root, &work->error);
+    return true;
+}
+
+goat_extension_image_status
+prepare_process_extension_host_root(thread_t *thread,
+                                    const extension_function_binding_t *binding,
+                                    const char **root,
+                                    goat_extension_image_error *error) {
+    goat_extension_image_clear_error(error);
+    if (root)
+        *root = NULL;
+    process_t *process = thread ? thread->process : NULL;
+    goat_extension_image_status status = GOAT_IMAGE_ARGUMENT;
+    if (!process || !root || !os_mutex_depth(process->execution_mutex))
+        goto done;
+    extension_availability_t available = query_extension_host_availability(process, binding);
+    if (available.status != EXTENSION_AVAILABLE) {
+        status = available.status == EXTENSION_DENIED ? GOAT_IMAGE_DENIED : GOAT_IMAGE_UNAVAILABLE;
+        goto done;
+    }
+    if (process_stop_requested(process)) {
+        status = GOAT_IMAGE_STOPPED;
+        goto done;
+    }
+    host_root_work_t work = {0};
+    if (!create_extension_host_ticket(get_process_extension_host(process), &work.ticket)) {
+        status = GOAT_IMAGE_UNAVAILABLE;
+        goto done;
+    }
+    bool completed =
+        wait_for_process_extension(thread, cancel_host_root, work_host_root, &work, NULL, true);
+    destroy_extension_host_ticket(&work.ticket);
+    if (process_stop_requested(process))
+        status = GOAT_IMAGE_STOPPED;
+    else if (!completed)
+        status = GOAT_IMAGE_UNAVAILABLE;
+    else {
+        status = work.status;
+        if (!status)
+            *root = work.root;
+        goat_extension_image_copy_error(error, &work.error);
+    }
+    goat_extension_image_clear_error(&work.error);
+done:
+    if (error)
+        error->status = status;
+    return status;
 }
 
 static operation_result_t unavailable(process_t *process,

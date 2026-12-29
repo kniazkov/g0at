@@ -1745,6 +1745,15 @@ static void extension_binding_cases(suite_t *s,
         "Unknown local extension key\nUnknown local extension key\nUnknown local extension key\n"
         "Unknown local extension key\nargument rejected\nentry rejected\ngraph rejected\ntrue\n7\n";
     bytes_t before = read_bytes(r, binary);
+    // The default host has no extraction root on metadata-only and denied
+    // execution. Use an isolated actual child temp directory to check it.
+    const char *temp = path(s, "binding-host-temp");
+    directory(r, temp);
+    const char *root_env[] = {env[0],
+                              string(r, "TMPDIR=%s", temp),
+                              string(r, "TEMP=%s", temp),
+                              string(r, "TMP=%s", temp),
+                              NULL};
     for (size_t i = 0; i < 2; ++i) {
         const char *policy = i ? "off" : "on";
         // Generated requirements omit unknown minima; on cannot assume them.
@@ -1764,9 +1773,10 @@ static void extension_binding_cases(suite_t *s,
             ARGS("run", binary, "--module-dir", modules, "--native", "off", "--extensions", policy),
             expected,
             false,
-            env,
+            root_env,
             NULL);
         REQUIRE(!exists(r, sentinel));
+        REQUIRE(!entries(r, temp)->count);
     }
     equal(r, "binding checks do not rewrite archive", before, read_bytes(r, binary));
 

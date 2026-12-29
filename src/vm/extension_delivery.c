@@ -296,6 +296,42 @@ static bool platform_destroy(void *context, void **owner, char **diagnostic) {
     return ok;
 }
 
+bool goat_extension_delivery_platform_available(const goat_native_environment *host) {
+    if (!host || !host->little_endian || host->bits != sizeof(void *) * 8)
+        return false;
+        // Mirror the exact qualified loader architectures and CRT checks, not
+        // merely the existence of an SDK header (especially musl and Windows ARM).
+#ifdef _WIN32
+    if (host->os != GOAT_OS_WINDOWS)
+        return false;
+#    if defined(__i386__) && !defined(_UCRT)
+    return host->architecture == GOAT_ARCH_X86 && host->runtime == GOAT_RUNTIME_MSVCRT;
+#    elif defined(__x86_64__)
+#        if defined(_UCRT)
+    return host->architecture == GOAT_ARCH_X86_64 && host->runtime == GOAT_RUNTIME_UCRT;
+#        else
+    return host->architecture == GOAT_ARCH_X86_64 && host->runtime == GOAT_RUNTIME_MSVCRT;
+#        endif
+#    else
+    return false;
+#    endif
+#elif defined(__linux__) && defined(__GLIBC__)
+    if (host->os != GOAT_OS_LINUX || host->runtime != GOAT_RUNTIME_GLIBC)
+        return false;
+#    if defined(__x86_64__)
+    return host->architecture == GOAT_ARCH_X86_64;
+#    elif defined(__i386__)
+    return host->architecture == GOAT_ARCH_X86;
+#    elif defined(__aarch64__)
+    return host->architecture == GOAT_ARCH_AARCH64;
+#    else
+    return false;
+#    endif
+#else
+    return false;
+#endif
+}
+
 goat_extension_delivery_factory goat_extension_delivery_platform_factory(void) {
     return (goat_extension_delivery_factory){platform_create, platform_destroy, NULL};
 }

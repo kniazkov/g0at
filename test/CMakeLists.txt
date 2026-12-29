@@ -530,6 +530,8 @@ add_executable(module_linux_namespace_testing src/component/module_linux_namespa
 target_link_libraries(module_linux_namespace_testing PRIVATE core goat_validation goat_module goat_format_oracle ${CMAKE_DL_LIBS})
 add_executable(module_linux_elf_testing src/component/module_linux_elf_testing.c)
 target_link_libraries(module_linux_elf_testing PRIVATE goat_module goat_format_oracle)
+add_executable(module_extension_host_testing src/component/module_extension_host_testing.c)
+target_link_libraries(module_extension_host_testing PRIVATE goat_validation m)
 add_executable(module_extension_call_testing src/component/module_extension_call_testing.c
   src/component/module_extension_call_frozen.c)
 target_link_libraries(module_extension_call_testing PRIVATE core)

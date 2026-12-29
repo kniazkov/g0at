@@ -37,7 +37,8 @@ static bool copy_script_arguments(process_t *process, const vector_t *arguments)
 bool configure_cli_execution(process_t *process,
                              const vector_t *arguments,
                              process_registration_t *registration,
-                             native_execution_mode_t child_native_mode) {
+                             native_execution_mode_t child_native_mode,
+                             extension_host_t *extension_host) {
     process_execution_enter(process);
     bool ready = configure_gc_policy(process, GC_POLICY_DEFAULT_MIN_BYTES, true)
                  && configure_resource_cleanup(process, true, true)
@@ -45,7 +46,7 @@ bool configure_cli_execution(process_t *process,
                  && (!registration || configure_process_host_registration(process, registration));
     if (ready) {
         process->child_native_mode = child_native_mode;
-        prepare_process_extension_host(process);
+        ready = prepare_process_extension_host(process, extension_host);
     }
     process_execution_leave(process);
     return ready;

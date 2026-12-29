@@ -90,8 +90,10 @@ static string_value_t read_command(thread_t *thread) {
  * between lines. Compilation or execution errors in one line are reported without resetting the
  * session context.
  */
-static int
-run_interactive(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
+static int run_interactive(options_t *opt,
+                           process_registration_t *registration,
+                           extension_host_t *extension_host,
+                           bool *explicit_exit) {
     process_t *process = create_process();
     if (process && opt->extensions_disabled)
         restrict_process_extensions(process);
@@ -99,7 +101,8 @@ run_interactive(options_t *opt, process_registration_t *registration, bool *expl
         || !configure_cli_execution(process,
                                     opt->script_args,
                                     registration,
-                                    opt->native_execution)) {
+                                    opt->native_execution,
+                                    extension_host)) {
         FPRINTF(stderr, "Could not initialize the interactive session.\n");
         if (process)
             destroy_process(process);
@@ -310,23 +313,29 @@ run_interactive(options_t *opt, process_registration_t *registration, bool *expl
 }
 
 /** @brief Compile/execute with an already fixed canonical launch path. */
-static int go_prepared(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
+static int go_prepared(options_t *opt,
+                       process_registration_t *registration,
+                       extension_host_t *extension_host,
+                       bool *explicit_exit) {
     if (opt->language)
         set_language(opt->language);
     if (opt->interactive)
-        return run_interactive(opt, registration, explicit_exit);
+        return run_interactive(opt, registration, extension_host, explicit_exit);
     bool handled = false;
-    return try_module_program(opt, &handled, registration, explicit_exit);
+    return try_module_program(opt, &handled, registration, extension_host, explicit_exit);
 }
 
-static int execute_cli(options_t *opt, process_registration_t *registration, bool *explicit_exit) {
+static int execute_cli(options_t *opt,
+                       process_registration_t *registration,
+                       extension_host_t *extension_host,
+                       bool *explicit_exit) {
     if (opt->list_native_targets) {
         if (opt->language)
             set_language(opt->language);
         return list_native_targets(opt);
     }
     if (opt->interactive)
-        return go_prepared(opt, registration, explicit_exit);
+        return go_prepared(opt, registration, extension_host, explicit_exit);
     char *canonical = canonical_fs_path(opt->input_file->full_path, NULL);
     if (!canonical) {
         FPRINTF(stderr, "Could not resolve program launch path.\n");
@@ -334,7 +343,7 @@ static int execute_cli(options_t *opt, process_registration_t *registration, boo
     }
     options_t prepared = *opt;
     prepared.launch_path = canonical;
-    int result = go_prepared(&prepared, registration, explicit_exit);
+    int result = go_prepared(&prepared, registration, extension_host, explicit_exit);
     FREE(canonical);
     return result;
 }
@@ -342,6 +351,7 @@ static int execute_cli(options_t *opt, process_registration_t *registration, boo
 typedef struct {
     options_t *options;
     process_registration_t registration;
+    extension_host_t *extension_host; /**< Owned by the CLI supervisor. */
     bool explicit_exit;
 } initial_execution_t;
 
@@ -349,8 +359,10 @@ typedef struct {
  * outside the registry and can observe the last stopped/pinned boundary. */
 static void *execute_initial_process(void *argument) {
     initial_execution_t *execution = argument;
-    int status =
-        execute_cli(execution->options, &execution->registration, &execution->explicit_exit);
+    int status = execute_cli(execution->options,
+                             &execution->registration,
+                             execution->extension_host,
+                             &execution->explicit_exit);
     uint8_t code = status >= 0 && status <= 255 ? (uint8_t)status : EXIT_FAILURE;
     if (!retire_process_registration(&execution->registration, code))
         abort();
@@ -375,6 +387,11 @@ int go_with_exit(options_t *opt, go_exit_diagnostics_t *diagnostics) {
     *diagnostics = (go_exit_diagnostics_t){0};
     if (!registry)
         return EXIT_FAILURE;
+    // Actual capability is immutable for this CLI registry. No loader or
+    // extraction I/O occurs here, and build-only/denied paths need no host.
+    if (!opt->extensions_disabled && !opt->build_module && !opt->compile_only
+        && !opt->list_native_targets && !opt->save_library && !opt->save_c)
+        (void)create_extension_host(&execution.extension_host);
     os_thread_t *runner = NULL;
     if (create_os_thread(&runner, execute_initial_process, &execution, 0) != OS_THREAD_OK) {
         if (!retire_process_registration(&execution.registration, EXIT_FAILURE))
@@ -388,6 +405,42 @@ int go_with_exit(options_t *opt, go_exit_diagnostics_t *diagnostics) {
     diagnostics->explicit_exit = execution.explicit_exit;
     diagnostics->detached_cleanup = process_registry_has_detached_cleanup(registry);
     destroy_process_registry(registry);
+    // finish_process_registry_host returns only after actual teardown; at a
+    // terminal quarantined boundary it exits the OS process without unwinding.
+    // Failed cleanup retains obligations and the root, never force-unloads.
+    goat_extension_image_error extension_error = {0};
+    goat_extension_image_status extension_cleanup =
+        destroy_extension_host(&execution.extension_host, &extension_error);
+    if (extension_cleanup) {
+        if (!diagnostics->explicit_exit) {
+            FPRINTF(stderr,
+                    "Extension host cleanup: %s\n",
+                    goat_extension_image_status_string(extension_cleanup));
+            if (extension_error.open_diagnostic)
+                FPRINTF(stderr, "%s\n", extension_error.open_diagnostic);
+            if (extension_error.unload_diagnostic)
+                FPRINTF(stderr, "%s\n", extension_error.unload_diagnostic);
+            const fs_error_t *setup = &extension_error.bundle.filesystem;
+            if (setup->status)
+                FPRINTF(stderr,
+                        "%s: %s (%lu)\n",
+                        setup->operation ? setup->operation : "setup",
+                        setup->path ? setup->path : "(root)",
+                        setup->native_code);
+            const fs_error_t *failure = &extension_error.bundle.cleanup;
+            if (failure->status)
+                FPRINTF(stderr,
+                        "%s: %s (%lu)\n",
+                        failure->operation ? failure->operation : "cleanup",
+                        failure->path ? failure->path : "(root)",
+                        failure->native_code);
+            code = EXIT_FAILURE;
+        }
+        // At the terminal CLI boundary the OS reclaims retained native memory;
+        // the host must not be freed and the unresolved directory stays intact.
+        diagnostics->detached_cleanup = true;
+    }
+    goat_extension_image_clear_error(&extension_error);
     /* The allocation counter is host-wide, not VM-local. Children may still
        own heaps after the initial VM has returned. Check only after the last
        registered executor has released its storage, preserving CLI diagnostics. */

@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "extension_function.h"
+#include "extension_host.h"
 #include "module/module_extension.h"
 
 /** Synchronous trusted test receiver; values and binding are borrowed only
@@ -47,17 +48,34 @@ bool configure_process_extension_runtime(process_t *process,
                                          extension_test_receiver_t receiver,
                                          void *context);
 
-/** Capture actual host facts for a new CLI VM, not extension libraries.
- * With no receiver the production support table is empty. A denied VM makes
- * no extension host query. Existing facts are not overwritten.
- */
-void prepare_process_extension_host(process_t *process);
+/** Attach the actual CLI-owned host and immutable capability before execution.
+ * A NULL host retains the previous metadata-only behavior for direct users.
+ * No public receiver is installed, and no extraction root is prepared. */
+bool prepare_process_extension_host(process_t *process, extension_host_t *host);
 
-/** Inherit only immutable host facts and prohibition, never another VM's
- * test receiver, context or implemented API table. Both VMs are exclusively
- * accessible or the parent is protected by its execution lock.
- */
-void inherit_process_extension_runtime(process_t *child, const process_t *parent);
+/** Inherit the independent production capability/owner only, never another
+ * VM's controlled test receiver or admission. Both VMs are exclusively
+ * accessible or the parent is protected by its execution lock. */
+bool inherit_process_extension_runtime(process_t *child, const process_t *parent);
+
+/** Borrow the real shared host while this VM owns its runtime attachment. */
+extension_host_t *get_process_extension_host(const process_t *process);
+
+/** Pure internal readiness candidate, using actual host capability and known
+ * producer requirements. Unlike public callable, it does not imply a checked
+ * gate is already installed. Controlled test receivers cannot make it true. */
+extension_availability_t
+query_extension_host_availability(process_t *process, const extension_function_binding_t *binding);
+
+/** Reviewed internal first allowed root request. Rechecks actual binding,
+ * policy, host and variant, publishes the CALL roots and suspends the model
+ * lock while creating/waiting on the root. No group setup, loading or entry.
+ * The caller must retain the VM and its managed roots until return. */
+goat_extension_image_status
+prepare_process_extension_host_root(thread_t *thread,
+                                    const extension_function_binding_t *binding,
+                                    const char **root,
+                                    goat_extension_image_error *error);
 
 /** Internal separate admission-owner storage. No controlled receiver or slot
  * is inherited or installed by ordinary metadata preparation. */
