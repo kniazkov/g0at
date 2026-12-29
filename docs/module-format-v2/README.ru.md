@@ -777,3 +777,47 @@ API отдельной группы, отказ фабрики с сохранё
 конфигурация и реальный checked context ОС (там, где поддерживается,
 по-прежнему без открытия кода). Внешний тест проверяет отсутствие constructor
 sentinel.
+
+## Контролируемый VM admission (#1315)
+
+Хост admission явно настраивается до исполнения: копируются факты, префикс API
+ревизии 1, factory и доверенный parent path; cleanup owner удерживается даже
+до использования первого delivery. Не устанавливается и не наследуется
+публичный receiver. Обычные метаданные CLI и `callable` не меняются, прежний
+metadata-only fake receiver остаётся исключительно тестовым.
+
+Каждая VM владеет независимым slot по точным delivery, node, container и
+канонической группе объявляющего модуля. Alias и reexport делят этот slot;
+другие VM могут разделять неизменяемый delivery/image кода, но не instance VM.
+Подготовка публикуется один раз. Отказ неподтверждённой model boundary откатывает
+временный slot без кэширования ложного общего отказа. Отказ setup сохраняет
+точную принадлежащую ему диагностику; последующие ошибки image используют
+кэш #1314. Другие факты хоста, таблица, parent, factory или cleanup owner не
+могут заменить уже установленную конфигурацию.
+
+Проверяемая admission boundary удерживает roots callable, receiver и аргументов,
+публикует GC participant, устанавливает stop hook, учитывает foreign activation,
+освобождает и восстанавливает точную глубину execution lock. Setup и checked
+mapping идут вне model и delivery mutex. Удерживаемый initializer gate или
+неподтверждённый дополнительный host frame отклоняется без I/O в этой
+контролируемой задаче; реальная политика initializer остаётся в #1149. Stop
+сначала публикует состояние, затем отмечает все VM slots, отменяет ожидающие
+tickets и останавливает готовый instance под короткими мьютексами; не ждёт
+foreign setup/mapping. Поздний успешный setup может остаться общим, но
+остановленная VM не получит instance или code-use pin. Результат повторно
+проверяется после восстановления lock и при освобождении pin; pin другой VM
+или треда нельзя потребить. При teardown VM освобождает slots до module files
+и snapshot delivery, а остаточные обязательства финальной очистки передаются
+через host owner #1309. Нет platform activation scope, SDK entry, init/dispose
+состояния в этой задаче.
+
+Сигнальный тест actual scheduler использует два worker CALL/operator alias,
+реэкспортированные из отдельного source file, явно подключенный тестовый
+receiver, GC при публикации обоих worker, точную глубину lock, отказ с
+initializer gate и unreviewed depth, отмену setup и позднего opener, отмену
+ожидания image open, кэшированные ошибки setup/open и отсутствие возрождения
+результата. Реальный checked fixture Linux/Windows использует VM snapshots,
+один mapping при разных instances VM, отдельную группу, несовместимые факты
+и отказ чужого pin. Код только отображается и проверяется существующим
+checked receiver, состояние остаётся COLD, SDK callbacks не выполняются.
+Публичная readiness и вызовы остаются в #1306, #1307, #1280 и #1149.

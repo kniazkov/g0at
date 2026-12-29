@@ -8,6 +8,7 @@
 
 #include "access.h"
 #include "context.h"
+#include "extension_admission.h"
 #include "extension_runtime.h"
 #include "lib/memory/allocate.h"
 #include "lib/process/child_process.h"
@@ -161,6 +162,7 @@ void destroy_process(process_t *process) {
     clear_gc_roots(process);
     destroy_all_objects_in_the_list(&process->objects);
     trim_process_object_pools(process);
+    release_process_extension_admission(process);
     release_process_extension_runtime(process);
     destroy_module_files(process);
     if (process->release_attached_graphs)
@@ -278,7 +280,8 @@ static bool wait_at_stop_boundary(thread_t *thread,
                                   void *result,
                                   bool (*prepare)(void *),
                                   bool direct_input,
-                                  const module_initializer_pause_t *input_pause) {
+                                  const module_initializer_pause_t *input_pause,
+                                  bool foreign) {
     process_t *process = thread->process;
     size_t depth = os_mutex_depth(process->execution_mutex);
     if (!depth || process_stop_requested(process))
@@ -309,15 +312,30 @@ static bool wait_at_stop_boundary(thread_t *thread,
         abort();
     /* Stop takes VM then native ticket mutex; wait returns without that mutex
        before reacquiring VM. The caller retains its ticket until after unlink. */
+    if (foreign)
+        enter_process_foreign_activation(process);
     process_execution_suspend(process);
     bool completed = wait(data, result);
     process_execution_resume(process, depth);
+    if (foreign)
+        leave_process_foreign_activation(process);
     process_stop_wait_t **link = &process->stop_waits;
     while (*link != &hook)
         link = &(*link)->next;
     *link = hook.next;
     gc_call_wait_end(publication);
     return completed;
+}
+
+bool wait_for_process_extension(thread_t *thread,
+                                void (*cancel)(void *),
+                                bool (*work)(void *, void *),
+                                void *data,
+                                void *result,
+                                bool foreign) {
+    if (!thread || !cancel || !work || os_mutex_depth(thread->process->initialization_mutex))
+        return false; // No initializer gate may remain locked across controlled foreign setup.
+    return wait_at_stop_boundary(thread, cancel, work, data, result, NULL, false, NULL, foreign);
 }
 
 static bool wait_completion(void *ticket, void *outcome) {
@@ -337,7 +355,8 @@ bool wait_for_other_process(thread_t *thread,
                                            outcome,
                                            NULL,
                                            false,
-                                           NULL);
+                                           NULL,
+                                           false);
     unregister_process_waiter(&ticket);
     return completed;
 }
@@ -359,7 +378,8 @@ bool wait_for_process_io(thread_t *thread, io_ticket_t *ticket, int *status) {
                                     status,
                                     NULL,
                                     false,
-                                    NULL);
+                                    NULL,
+                                    false);
 }
 
 typedef struct {
@@ -399,7 +419,8 @@ bool submit_process_io(thread_t *thread,
                                            status,
                                            prepare_io_submission,
                                            direct_input,
-                                           input_pause);
+                                           input_pause,
+                                           false);
     *ticket = submission.ticket;
     return completed;
 }
@@ -564,6 +585,7 @@ bool claim_process_stop_status(process_t *process, uint8_t code) {
 
 void notify_process_stop(process_t *process) {
     assert(os_mutex_depth(process->execution_mutex));
+    stop_process_extension_admissions(process);
     for (process_stop_wait_t *wait = process->stop_waits; wait; wait = wait->next)
         wait->cancel(wait->data);
     refresh_process_native_quarantine(process);

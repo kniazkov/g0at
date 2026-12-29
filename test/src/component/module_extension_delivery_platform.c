@@ -8,7 +8,12 @@
 #include "module_extension_delivery_platform.h"
 
 #include "lib/memory/allocate.h"
+#include "model/extension_admission.h"
+#include "model/extension_function.h"
+#include "model/process.h"
+#include "model/thread.h"
 #include "vm/extension_delivery.h"
+#include "vm/module_snapshot.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -69,6 +74,114 @@ static void end(goat_extension_code_use **pin) {
     assert(goat_extension_code_use_end(pin, &accepted) == GOAT_IMAGE_OK && accepted);
 }
 
+static object_t *bound_function(process_t *process, module_snapshot_t *snapshot, const char *key) {
+    module_files_t *files = module_snapshot_files(snapshot, 0);
+    object_t *fn = create_extension_function_object(process,
+                                                    module_files_identity(files),
+                                                    module_file_id(module_files_main(files)),
+                                                    key,
+                                                    strlen(key));
+    assert(fn && get_extension_function_binding(fn));
+    return fn;
+}
+
+/* Actual checked loader through the controlled VM slots. The SDK is mapped
+ * only by the existing checked receiver and no platform scope, entry, service,
+ * init or dispose is invoked. The surrounding fixture owns the no-load-of-
+ * unrelated-code sentinel and verifies extraction cleanup. */
+static void test_vm_delivery_admission(module_graph_t *graph,
+                                       const char *parent,
+                                       const goat_native_environment *host,
+                                       const goat_extension_api_v1 *api) {
+    process_t *vms[] = {create_process(), create_process(), create_process()};
+    module_snapshot_t *graphs[3] = {0};
+    goat_extension_cleanup_owner *owner = NULL;
+    assert(vms[0] && vms[1] && vms[2] && goat_extension_cleanup_owner_create(&owner));
+    assert(!attach_module_graph_cold(vms[0], graph, &graphs[0]));
+    for (size_t i = 1; i < 3; ++i)
+        assert(!attach_module_snapshot_cold(vms[i], graphs[0], &graphs[i]));
+    goat_extension_delivery *delivery = module_snapshot_extension_delivery(graphs[0]);
+    goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, GOAT_EXTENSION_API_REVISION_V1};
+    goat_extension_delivery_factory factory = goat_extension_delivery_platform_factory();
+    for (size_t i = 0; i < 3; ++i) {
+        assert(module_snapshot_extension_delivery(graphs[i]) == delivery);
+        goat_native_environment facts = *host;
+        if (i == 2)
+            facts.cpu_features ^= GOAT_CPU_AVX2;
+        assert(configure_process_extension_admission(vms[i],
+                                                     owner,
+                                                     &facts,
+                                                     &support,
+                                                     1,
+                                                     parent,
+                                                     api,
+                                                     &factory));
+    }
+    assert(goat_extension_cleanup_owner_destroy(&owner) == GOAT_IMAGE_BUSY);
+    goat_extension_code_use *pins[3] = {0};
+    object_t *functions[3] = {0};
+    process_extension_admission_statistics slots[3];
+    for (size_t i = 0; i < 3; ++i) {
+        process_execution_enter(vms[i]);
+        functions[i] = bound_function(vms[i], graphs[i], "journal");
+        const extension_function_binding_t *binding = get_extension_function_binding(functions[i]);
+        assert(!is_callable_object(get_function_access(functions[i]), functions[i]));
+        goat_extension_image_status status =
+            admit_process_extension(vms[i]->main_thread, binding, pins + i, NULL);
+        assert(status == (i == 2 ? GOAT_IMAGE_UNAVAILABLE : GOAT_IMAGE_OK));
+        assert(read_process_extension_admission(vms[i], binding, slots + i));
+        assert(i == 2 ? !pins[i] && !slots[i].instance
+                      : pins[i] && slots[i].ready && slots[i].instance);
+        process_execution_leave(vms[i]);
+    }
+    assert(slots[0].instance != slots[1].instance
+           && goat_extension_code_use_handle(pins[0]) == goat_extension_code_use_handle(pins[1]));
+    for (size_t i = 0; i < 2; ++i) {
+        goat_extension_state_statistics state;
+        assert(
+            goat_extension_instance_state_statistics((goat_extension_instance *)slots[i].instance,
+                                                     &state)
+            && state.phase == GOAT_INSTANCE_STATE_COLD);
+    }
+    goat_extension_image_statistics image;
+    assert(goat_extension_delivery_query(delivery, 0, container(graph), "journal", &image, NULL)
+           && image.open_attempts == 1 && image.instances == 2 && image.active_pins == 2);
+    process_execution_enter(vms[1]);
+    bool accepted = false;
+    assert(end_process_extension_admission(vms[1]->main_thread, pins, &accepted)
+               == GOAT_IMAGE_ARGUMENT
+           && pins[0] && !accepted);
+    object_t *extra = bound_function(vms[1], graphs[1], "extra");
+    goat_extension_code_use *extra_pin = NULL;
+    assert(admit_process_extension(vms[1]->main_thread,
+                                   get_extension_function_binding(extra),
+                                   &extra_pin,
+                                   NULL)
+               == GOAT_IMAGE_OK
+           && extra_pin);
+    assert(goat_extension_code_use_handle(extra_pin) != goat_extension_code_use_handle(pins[1]));
+    assert(end_process_extension_admission(vms[1]->main_thread, &extra_pin, &accepted)
+               == GOAT_IMAGE_OK
+           && accepted);
+    DECREF(extra);
+    process_execution_leave(vms[1]);
+    assert(request_process_stop(vms[0], 42));
+    for (size_t i = 0; i < 3; ++i) {
+        process_execution_enter(vms[i]);
+        if (i < 2) {
+            assert(end_process_extension_admission(vms[i]->main_thread, pins + i, &accepted)
+                       == GOAT_IMAGE_OK
+                   && accepted == (i == 1) && !pins[i]);
+        }
+        DECREF(functions[i]);
+        process_execution_leave(vms[i]);
+        destroy_process(vms[i]);
+    }
+    assert(goat_extension_cleanup_owner_destroy(&owner) == GOAT_IMAGE_OK);
+    puts("Actual checked VM admission: one mapping, separate instances, independent group, stop "
+         "and no entry");
+}
+
 void test_extension_delivery_platform(module_graph_t *first,
                                       module_graph_t *same,
                                       module_graph_t *broken,
@@ -76,6 +189,7 @@ void test_extension_delivery_platform(module_graph_t *first,
                                       const goat_native_environment *host,
                                       const goat_extension_api_v1 *api) {
     assert(first && same && broken && first != same);
+    test_vm_delivery_admission(first, parent, host, api);
     const goat_module_container *a = container(first), *b = container(same);
     goat_extension_delivery *one = owner(first, parent, host, api);
     goat_extension_delivery *two = owner(same, parent, host, api);

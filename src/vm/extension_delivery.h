@@ -143,6 +143,12 @@ bool goat_extension_cleanup_owner_create(goat_extension_cleanup_owner **out);
 goat_extension_image_status
 goat_extension_cleanup_owner_destroy(goat_extension_cleanup_owner **owner);
 
+/** Explicit owner obligation for a configured VM even before its first
+ * delivery. Destroy remains BUSY until this VM configuration is released.
+ * Host lifetime operations are externally serialized; no foreign work. */
+bool goat_extension_cleanup_owner_hold_config(goat_extension_cleanup_owner *owner);
+void goat_extension_cleanup_owner_release_config(goat_extension_cleanup_owner *owner);
+
 /** Install the exact host cleanup owner before controlled delivery configuration.
  * Idempotent for the same owner; cannot replace or adopt a previously configured
  * standalone delivery. Retains a host obligation until final delivery destruction.

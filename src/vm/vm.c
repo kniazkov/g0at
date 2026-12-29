@@ -858,6 +858,11 @@ static bool finish_call(runtime_t *runtime, thread_t *thread, bool result) {
         thread->exception = (exception_t){0};
         return dispatch_exception(runtime, thread, exception);
     }
+    /* A controlled extension's cancelled admission likewise has no result or
+       exception. Its reviewed boundary already discarded the late pin. */
+    if (!result && process_has_extension_admission(thread->process)
+        && process_stop_requested(thread->process))
+        return false;
     /* An accepted native VM exit has no result and no language exception.
        Let the execution loop observe stop without recording a failed call. */
     if (!result && !thread->process->native_terminal_stop)

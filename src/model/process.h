@@ -182,6 +182,8 @@ process_t *create_process();
  * Requires the execution lock or exclusive access; NULL fails closed.
  */
 bool process_extensions_allowed(const process_t *process);
+/** Explicit controlled admission is private, never inferred from host facts. */
+bool process_has_extension_admission(const process_t *process);
 
 /** @brief Permanently deny extension extraction/loading for this VM.
  * Exclusive host preparation before executing any Goat code. Never changes
@@ -263,6 +265,17 @@ bool claim_process_stop_status(process_t *process, uint8_t code);
 void notify_process_stop(process_t *process);
 bool process_stop_requested(const process_t *process);
 int process_stop_code(const process_t *process);
+
+/** Controlled extension admission boundary. Caller owns its ticket and all
+ * managed roots; callbacks only touch non-VM state. Restore exact model-lock
+ * depth and unwind GC publication/foreign activation on every return.
+ * Existing initializer gate ownership is not released by this operation. */
+bool wait_for_process_extension(thread_t *thread,
+                                void (*cancel)(void *),
+                                bool (*work)(void *, void *),
+                                void *data,
+                                void *result,
+                                bool foreign);
 
 /** Reviewed call boundary only, with the waiting VM execution lock held. */
 bool wait_for_other_process(thread_t *thread,
