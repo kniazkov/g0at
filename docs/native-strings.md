@@ -449,3 +449,52 @@ Extra slots count toward the existing bound of 128. When that bound
 cannot be met, or when a function contains a loop, the previous
 outer-arena lowering is retained without a new admission rejection.
 Repeated-site reuse follows in #1317, and earlier lexical release in #1313.
+
+
+## Повторное использование слотов в циклах / Reused loop slots (#1317)
+
+Поддерживаемые структурные циклы while/do/for используют те же
+нулевые слоты кадра, а не отдельную арену на итерацию. Каждый слот
+выделяется один раз на синтаксическое место. Повторный capture,
+декларация или передача результата условной ветви сначала получает
+или перемещает входную ссылку в отдельный временный дескриптор;
+затем освобождает прежнюю ссылку слота и публикует новую. При ошибке
+освобождения перемещаемый владелец возвращается в исходный слот.
+Nullable проверяет только присутствие; отсутствующее поле не читается.
+
+Для повторного результата producer или внутреннего вызова сначала
+захватываются все аргументы и receiver. Затем старый выход
+освобождается перед записью нового; при ошибке он остаётся пустым.
+Локальные и формальные присваивания уже используют транзакционную
+замену. При continue, break и вложенных циклах действуют обычные
+структурные переходы, а опрос stop на обратном ребре направляет
+терминальный статус в единый cleanup. Нормальный и ошибочный выход
+не оставляют ссылок кадра, кроме успешно переданного результата.
+
+Ограничение 128 слотов и прежний arena fallback остаются; новые
+формы графа C не допускаются. Число живых аллокаций ограничено
+статическими слотами и вложенными вызовами, а не числом итераций;
+размер самих значений всё ещё определяется программой. Лексическое
+и full-expression освобождение до повторного использования
+остаётся #1313.
+
+Supported structured while/do/for loops reuse the same zero-initialized
+frame slots, one per syntax site, rather than one arena per iteration.
+A repeated capture, declaration or conditional result acquires or moves
+the incoming reference into a separate staged descriptor before dropping
+the previous slot and publishing the replacement. If retirement fails,
+a moved owner is restored to its source. Nullable reads only the present arm.
+
+A repeated producer or internal-call output retires its previous owner
+only after pinning every argument and receiver. Failure leaves that output
+empty. Local and formal assignments use the existing transactional
+replacement. Continue, break and nested loops keep their structured
+edges; a stop checkpoint on the backward edge forwards the terminal
+status to the same epilogue. All exits release the frame's remaining
+owners except the successfully transferred result.
+
+The 128-slot limit and previous arena fallback remain, with no newly
+admitted C graph shapes. Live allocation count is bounded by static
+sites and nested calls rather than iteration count; value sizes still
+depend on the program. Earlier lexical/full-expression release beyond
+site reuse remains #1313.

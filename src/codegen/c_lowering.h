@@ -19,18 +19,31 @@ void c_emit_owned_slot(c_generation_context_t *context,
                        size_t indent,
                        c_value_type_t type,
                        const gchar_t *name);
+/** @brief Declare an output slot and clear its old result immediately before a repeated producer.
+ */
+void c_emit_output_slot(c_generation_context_t *context,
+                        source_builder_t *builder,
+                        size_t indent,
+                        c_value_type_t type,
+                        const gchar_t *name);
+/** @brief Propagate status at the given statement indentation. */
+void c_emit_status_check_at(source_builder_t *builder,
+                            const c_generation_context_t *context,
+                            size_t indent,
+                            size_t callee_id);
 /** @brief Whether a typed slot can carry an owned string reference. */
 bool c_is_owned_string(c_value_type_t type);
 /** @brief Publish one owned string result, moving a producer/call temporary or acquiring an alias.
- * Target is a pointer to an unowned, distinct output cell. The expression prelude must already
- * have run; failure is terminal and leaves the target untouched.
+ * Target is a distinct, zero or owned output cell when reuse is set. The expression prelude must
+ * already have run; failure is terminal and leaves the target untouched.
  */
 bool c_emit_string_transfer(source_builder_t *builder,
                             const c_generation_context_t *context,
                             size_t indent,
                             c_value_type_t result,
                             const c_generated_expression_t *expression,
-                            const gchar_t *target);
+                            const gchar_t *target,
+                            bool reuse);
 
 const gchar_t *c_type_name(c_value_type_t type);
 /** @brief Wraps an expression in its exact tag; numeric expressions are already tagged. */

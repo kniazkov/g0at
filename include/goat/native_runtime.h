@@ -342,6 +342,30 @@ static inline uint32_t g_cleanup_status(uint32_t status, uint32_t cleanup) {
                : status;
 }
 
+/** @brief Commit a staged reference, retiring exactly the previous owned cell. */
+static inline uint32_t g_string_commit_replacement(const goat_native_context_v2_t *context,
+                                                   native_string_t replacement,
+                                                   native_string_t *target) {
+    uint32_t status = goat_native_string_drop(context, target);
+    if (status == GOAT_NATIVE_OK)
+        *target = replacement;
+    else
+        (void)goat_native_string_drop(context, &replacement);
+    return status;
+}
+
+/** @brief Commit the active nullable arm without inspecting an absent payload. */
+static inline uint32_t g_nullable_string_commit_replacement(const goat_native_context_v2_t *context,
+                                                            native_nullable_string_t replacement,
+                                                            native_nullable_string_t *target) {
+    uint32_t status = goat_native_nullable_string_drop(context, target);
+    if (status == GOAT_NATIVE_OK)
+        *target = replacement;
+    else
+        (void)goat_native_nullable_string_drop(context, &replacement);
+    return status;
+}
+
 /** @brief Retain/copy first, so replacing an alias never drops its last reference. */
 static inline uint32_t g_string_replace_outer(const goat_native_context_v2_t *context,
                                               native_string_t source,
@@ -350,12 +374,7 @@ static inline uint32_t g_string_replace_outer(const goat_native_context_v2_t *co
     uint32_t status = g_string_acquire_outer(context, source, &replacement);
     if (status != GOAT_NATIVE_OK)
         return status;
-    status = goat_native_string_drop(context, target);
-    if (status == GOAT_NATIVE_OK)
-        *target = replacement;
-    else
-        (void)goat_native_string_drop(context, &replacement);
-    return status;
+    return g_string_commit_replacement(context, replacement, target);
 }
 
 /** @brief The absent arm is never inspected when assigning or replacing a nullable. */
@@ -366,11 +385,92 @@ static inline uint32_t g_nullable_string_replace_outer(const goat_native_context
     uint32_t status = g_nullable_string_acquire_outer(context, &source, &replacement);
     if (status != GOAT_NATIVE_OK)
         return status;
+    return g_nullable_string_commit_replacement(context, replacement, target);
+}
+
+/** @brief Acquire before retiring a reused concrete slot. */
+static inline uint32_t g_string_acquire_replace_outer(const goat_native_context_v2_t *context,
+                                                      native_string_t value,
+                                                      native_string_t *target) {
+    return g_string_replace_outer(context, value, target);
+}
+
+/** @brief Stage the moved reference before dropping the previous slot. */
+static inline uint32_t g_string_move_replace_outer(const goat_native_context_v2_t *context,
+                                                   native_string_t *source,
+                                                   native_string_t *target) {
+    if (!target || source == target)
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_string_t replacement = {0};
+    uint32_t status = g_string_move_outer(source, &replacement);
+    if (status != GOAT_NATIVE_OK)
+        return status;
+    status = goat_native_string_drop(context, target);
+    if (status == GOAT_NATIVE_OK)
+        *target = replacement;
+    else
+        *source = replacement; /* Restore the original owner on a failed retirement. */
+    return status;
+}
+
+/** @brief Stage a concrete borrowed value for a reused nullable slot. */
+static inline uint32_t
+g_nullable_string_acquire_replace_from_outer(const goat_native_context_v2_t *context,
+                                             native_string_t value,
+                                             native_nullable_string_t *target) {
+    native_nullable_string_t replacement = {0};
+    uint32_t status = g_nullable_string_acquire_from_outer(context, value, &replacement);
+    return status == GOAT_NATIVE_OK
+               ? g_nullable_string_commit_replacement(context, replacement, target)
+               : status;
+}
+
+/** @brief Move a concrete owner into a reused nullable slot. */
+static inline uint32_t
+g_nullable_string_move_replace_from_outer(const goat_native_context_v2_t *context,
+                                          native_string_t *source,
+                                          native_nullable_string_t *target) {
+    if (!target || source == &target->value)
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_string_t replacement = {0};
+    uint32_t status = g_nullable_string_move_from_outer(source, &replacement);
+    if (status != GOAT_NATIVE_OK)
+        return status;
     status = goat_native_nullable_string_drop(context, target);
     if (status == GOAT_NATIVE_OK)
         *target = replacement;
     else
-        (void)goat_native_nullable_string_drop(context, &replacement);
+        *source = replacement.value;
+    return status;
+}
+
+/** @brief Acquire only the active arm before retiring a reused nullable. */
+static inline uint32_t
+g_nullable_string_acquire_replace_outer(const goat_native_context_v2_t *context,
+                                        const native_nullable_string_t *source,
+                                        native_nullable_string_t *target) {
+    native_nullable_string_t replacement = {0};
+    uint32_t status = g_nullable_string_acquire_outer(context, source, &replacement);
+    return status == GOAT_NATIVE_OK
+               ? g_nullable_string_commit_replacement(context, replacement, target)
+               : status;
+}
+
+/** @brief Move the active arm and reset its previous owner before committing. */
+static inline uint32_t g_nullable_string_move_replace_outer(const goat_native_context_v2_t *context,
+                                                            native_nullable_string_t *source,
+                                                            native_nullable_string_t *target) {
+    if (!target || source == target)
+        return GOAT_NATIVE_BAD_REQUEST;
+    native_nullable_string_t replacement = {0};
+    uint32_t status = g_nullable_string_move_outer(source, &replacement);
+    if (status != GOAT_NATIVE_OK)
+        return status;
+    status = goat_native_nullable_string_drop(context, target);
+    if (status == GOAT_NATIVE_OK)
+        *target = replacement;
+    else
+        *source = replacement;
     return status;
 }
 

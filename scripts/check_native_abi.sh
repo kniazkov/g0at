@@ -337,9 +337,12 @@ for domain in int64 double numeric bool char string; do
     grep -q "c-storage=.*nullable:${domain}" "$output_dir/nullable-storage.analysis"
 done
 "$interpreter" --save-c "$storage"
-for suffix in integer real numeric bool char string; do
+for suffix in integer real numeric bool char; do
     grep -Eq "native_nullable_${suffix}_t g_l[0-9]+;" "${storage%.goat}.c"
 done
+# The repeated nullable string slot is now owned and hoisted at frame entry.
+grep -Eq 'native_nullable_string_t g_l[0-9]+ = \{0\};' "${storage%.goat}.c"
+grep -Eq 'goat_native_nullable_string_drop\(g_context, &g_l[0-9]+\)' "${storage%.goat}.c"
 # This leaf copies the complete wrapper. Raw extraction from local storage belongs to narrowing.
 if grep -Eq 'g_l[0-9]+\.(value|has_value)' "${storage%.goat}.c"; then false; fi
 compile "${storage%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_storage_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/nullable-storage.exe"
@@ -759,6 +762,75 @@ for mode in absent present; do
         tr -d '\r' < "$report" | grep -qx 'bound=17'
         tr -d '\r' < "$report" | grep -qx 'attempts=16'
         tr -d '\r' < "$report" | grep -qx 'succeeded=15'
+        tr -d '\r' < "$report" | grep -qx 'retries=0'
+    done
+done
+ok
+current='generated loop slots reuse pinned references and clean up on stop or failure'
+owned_loops="$output_dir/owned_string_loops.goat"
+cp "$repo_root/test/data/functional/native_abi/owned_string_loops.goat" "$owned_loops"
+"$interpreter" --save-c "$owned_loops"
+test "$(grep -c 'Goat function:' "${owned_loops%.goat}.c")" = 7
+test "$(grep -c 'g_cleanup:;' "${owned_loops%.goat}.c")" = 7
+# The two real switch labels must form ordinary C conditions. In particular,
+# Clang -Werror rejects a second pair of parentheses around equality.
+test "$(grep -Ec 'if \(g_t[0-9]+ == g_t[0-9]+\) goto g_switch_[0-9]+_case_[0-9]+;' "${owned_loops%.goat}.c")" = 2
+if [[ $(uname -s) == Linux ]] && command -v clang >/dev/null 2>&1; then
+    clang -std=c11 -Wall -Wextra -Werror -pedantic-errors -I"$runtime_include" \
+        -I"$repo_root/include" -fsyntax-only "${owned_loops%.goat}.c"
+fi
+for function in g_f3_s_i_ g_f4_s_i_ g_f5_s_i_b_ g_f6_s_i_i_ g_f7_s_i_i_; do
+    # Verify the proven loop body itself, not an unrelated acyclic callee.
+    sed -n "/^__attribute__((noinline)).* $function(/,/^}/p" "${owned_loops%.goat}.c" > "$output_dir/loop-body.c"
+    grep -q 'g_cleanup:;' "$output_dir/loop-body.c"
+    grep -q 'g_status = goat_native_poll_stop(g_context);' "$output_dir/loop-body.c"
+    grep -q 'g_string_move_replace_outer(' "$output_dir/loop-body.c" ||
+        grep -q 'g_nullable_string_move_replace_outer(' "$output_dir/loop-body.c"
+done
+grep -q 'g_string_acquire_replace_outer(' "${owned_loops%.goat}.c"
+grep -q 'g_nullable_string_acquire_replace_outer(' "${owned_loops%.goat}.c"
+grep -q 'g_nullable_string_move_replace_from_outer(' "${owned_loops%.goat}.c"
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+    "${owned_loops%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_loops_driver.c" \
+    "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+    "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm -o "$output_dir/owned-loops.exe"
+"$output_dir/owned-loops.exe"
+if [[ $(uname -s) == Linux && ${#compiler_flags[@]} -eq 0 ]]; then
+    compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+        "${owned_loops%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_loops_driver.c" \
+        "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+        "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm \
+        -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie -no-pie \
+        -o "$output_dir/owned-loops-asan.exe"
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        "$output_dir/owned-loops-asan.exe" --typed-only
+fi
+"$interpreter" --compile --native required --optimize all "$owned_loops"
+mkdir -p "$output_dir/owned-loops-module"
+cp "$owned_loops" "$output_dir/owned-loops-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"ownedloops","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/owned-loops-module/program.gmod"
+for mode in absent present; do
+    extra=()
+    if [[ "$mode" == present ]]; then extra=(present); fi
+    "$interpreter" --native off --optimize none "$owned_loops" "${extra[@]}" > "$output_dir/loops-$mode.vm"
+    if [[ "$mode" == present ]]; then
+        printf 'ax\nax\nax\nax\nax\nax\na\n1\ntrue\n' > "$output_dir/loops-$mode.expected"
+    else
+        printf 'ax\nax\nax\nax\nnull\nnull\na\n1\ntrue\n' > "$output_dir/loops-$mode.expected"
+    fi
+    diff -b --strip-trailing-cr "$output_dir/loops-$mode.expected" "$output_dir/loops-$mode.vm"
+    for kind in source gbin module; do
+        case "$kind" in
+            source) args=("$owned_loops");;
+            gbin) args=(--run --cc goat-missing-compiler-for-test "${owned_loops%.goat}.gbin");;
+            module) args=("$output_dir/owned-loops-module/program.gmod");;
+        esac
+        report="$output_dir/loops-$mode-$kind.report"
+        "$interpreter" --native required --save-native "$report" "${args[@]}" "${extra[@]}" > "$output_dir/loops-$mode-$kind.out"
+        diff -b --strip-trailing-cr "$output_dir/loops-$mode.vm" "$output_dir/loops-$mode-$kind.out"
+        tr -d '\r' < "$report" | grep -qx 'bound=7'
+        tr -d '\r' < "$report" | grep -qx 'attempts=9'
+        tr -d '\r' < "$report" | grep -qx 'succeeded=8'
         tr -d '\r' < "$report" | grep -qx 'retries=0'
     done
 done

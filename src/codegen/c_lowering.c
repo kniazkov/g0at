@@ -145,10 +145,10 @@ c_real_literal(const node_t *node, c_generation_context_t *context, double value
     return literal(node, context, C_VALUE_DOUBLE, format_string(U"(%a)", text), value != 0.0);
 }
 
-static void emit_status_check_at(source_builder_t *builder,
-                                 const c_generation_context_t *context,
-                                 size_t indent,
-                                 size_t callee_id) {
+void c_emit_status_check_at(source_builder_t *builder,
+                            const c_generation_context_t *context,
+                            size_t indent,
+                            size_t callee_id) {
     add_static_source(builder, indent, U"if (g_status != GOAT_NATIVE_OK) {");
     if (callee_id)
         add_source(builder,
@@ -167,7 +167,7 @@ static void emit_status_check_at(source_builder_t *builder,
 void c_emit_status_check(source_builder_t *prelude,
                          const c_generation_context_t *context,
                          size_t callee_id) {
-    emit_status_check_at(prelude, context, 0, callee_id);
+    c_emit_status_check_at(prelude, context, 0, callee_id);
 }
 
 bool c_is_owned_string(c_value_type_t type) {
@@ -192,18 +192,46 @@ void c_emit_owned_slot(c_generation_context_t *context,
                name);
 }
 
+void c_emit_output_slot(c_generation_context_t *context,
+                        source_builder_t *builder,
+                        size_t indent,
+                        c_value_type_t type,
+                        const gchar_t *name) {
+    c_emit_owned_slot(context, builder, indent, type, name);
+    if (context->managed_frame && context->in_loop && c_is_owned_string(type)) {
+        /* All actuals/receivers are pinned before an old producer result is
+           retired. A failed producer still leaves the hoisted slot empty. */
+        add_source(builder,
+                   indent,
+                   U"g_status = g_cleanup_status(GOAT_NATIVE_OK, "
+                   U"goat_native_%sstring_drop(g_context, &%s));",
+                   type == C_VALUE_NULLABLE_STRING ? U"nullable_" : U"",
+                   name);
+        c_emit_status_check_at(builder, context, indent, 0);
+    }
+}
+
 bool c_emit_string_transfer(source_builder_t *builder,
                             const c_generation_context_t *context,
                             size_t indent,
                             c_value_type_t result,
                             const c_generated_expression_t *expression,
-                            const gchar_t *target) {
+                            const gchar_t *target,
+                            bool reuse) {
     c_value_type_t actual = expression->type;
     if (result == C_VALUE_NULLABLE_STRING && actual == C_VALUE_NULL) {
-        add_source(builder,
-                   indent,
-                   U"*(%s) = (native_nullable_string_t){.has_value = false};",
-                   target);
+        if (reuse) {
+            add_source(builder,
+                       indent,
+                       U"g_status = g_cleanup_status(GOAT_NATIVE_OK, "
+                       U"goat_native_nullable_string_drop(g_context, %s));",
+                       target);
+            c_emit_status_check_at(builder, context, indent, 0);
+        } else
+            add_source(builder,
+                       indent,
+                       U"*(%s) = (native_nullable_string_t){.has_value = false};",
+                       target);
         return true;
     }
     const gchar_t *prefix = result == C_VALUE_STRING && actual == C_VALUE_STRING ? U"g_string_"
@@ -219,26 +247,31 @@ bool c_emit_string_transfer(source_builder_t *builder,
     if (expression->owns_string_reference) {
         add_source(builder,
                    indent,
-                   U"g_status = %smove%s(&%s, %s);",
+                   U"g_status = %smove%s%s(%s&%s, %s);",
                    prefix,
+                   reuse ? U"_replace" : U"",
                    suffix,
+                   reuse ? U"g_context, " : U"",
                    expression->value.data,
                    target);
     } else if (actual == C_VALUE_NULLABLE_STRING) {
         /* A nullable alias may be a wrapper expression, not an addressable slot.
            Capture it once and pass a pointer without inspecting its inactive arm. */
-        add_source(builder,
-                   indent,
-                   U"g_status = %sacquire%s(g_context, &(native_nullable_string_t[]){%s}[0], %s);",
-                   prefix,
-                   suffix,
-                   expression->value.data,
-                   target);
+        add_source(
+            builder,
+            indent,
+            U"g_status = %sacquire%s%s(g_context, &(native_nullable_string_t[]){%s}[0], %s);",
+            prefix,
+            reuse ? U"_replace" : U"",
+            suffix,
+            expression->value.data,
+            target);
     } else {
         add_source(builder,
                    indent,
-                   U"g_status = %sacquire%s(g_context, %s, %s);",
+                   U"g_status = %sacquire%s%s(g_context, %s, %s);",
                    prefix,
+                   reuse ? U"_replace" : U"",
                    suffix,
                    expression->value.data,
                    target);
@@ -249,7 +282,7 @@ bool c_emit_string_transfer(source_builder_t *builder,
         builder,
         indent,
         U"if (g_status == GOAT_NATIVE_RESOURCE_LIMIT) g_status = GOAT_NATIVE_BAD_REQUEST;");
-    emit_status_check_at(builder, context, indent, 0);
+    c_emit_status_check_at(builder, context, indent, 0);
     return true;
 }
 
@@ -301,7 +334,8 @@ bool c_emit_return(const node_t *node,
                                             indent,
                                             result_type,
                                             &expression,
-                                            context->managed_frame ? U"&g_result" : U"g_out");
+                                            context->managed_frame ? U"&g_result" : U"g_out",
+                                            false);
         if (valid && context->managed_frame) {
             add_static_source(builder, indent, U"g_status = GOAT_NATIVE_OK;");
             add_static_source(builder, indent, U"goto g_cleanup;");

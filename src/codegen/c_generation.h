@@ -57,7 +57,7 @@ typedef struct c_generation_context_t {
     const c_generation_callee_t *callees;
     unsigned helper_flags;  /**< Helpers referenced by successfully lowered operations. */
     bool module_definition; /**< Headers and prototypes are supplied by the module. */
-    bool managed_frame;     /**< Acyclic typed string frame; old loop arena remains independent. */
+    bool managed_frame;     /**< Typed string frame with proof of distinct bounded syntax slots. */
     source_builder_t *frame_declarations;
     source_builder_t *frame_cleanup;
     bool terminates;        /**< Whether the last emitted statement returns on every path. */

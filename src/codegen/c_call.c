@@ -281,7 +281,7 @@ c_generated_expression_t c_call(const node_t *node, c_generation_context_t *cont
         if (context->module_definition) {
             if (type != C_VALUE_NULL) {
                 if (context->managed_frame && c_is_owned_string(type))
-                    c_emit_owned_slot(context, prelude, 0, type, value.data);
+                    c_emit_output_slot(context, prelude, 0, type, value.data);
                 else
                     add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
             }

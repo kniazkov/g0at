@@ -233,7 +233,7 @@ c_generated_expression_t c_string_method_call(const node_t *site,
                        text.data);
             FREE_STRING(text);
         } else {
-            c_emit_owned_slot(context, prelude, 0, method->result, output.data);
+            c_emit_output_slot(context, prelude, 0, method->result, output.data);
             append_string(&call, U", &");
             append_string_value(&call, output);
             string_value_t text = append_char(&call, U')');

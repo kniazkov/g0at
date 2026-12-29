@@ -1,0 +1,56 @@
+// All strings stay two code units long; growing iteration counts cannot justify arena growth.
+const step = func(s) { return s.substring(0,1) + "x"; };
+const optional = func(s,flag) { if (flag) return s; return null; };
+const churnWhile = func(s,n) {
+    var x = s + "x";
+    var i = 0;
+    while (i < n) {
+        i++;
+        var previous = x;
+        x = x;
+        x = i == 1 ? step(previous) : i == 2 ? previous : previous.substring(0,1) + "x";
+        if (i == 2) continue;
+        x = x.trim(x = "z");
+        if (i == n) break;
+    }
+    return x;
+};
+const churnFor = func(s,n) {
+    for (var i=0; i<n; i++) {
+        s = step(s);
+        s = s;
+        for (var j=0; j<3; j++) { if (j==1) continue; s = step(s); if (j==2) break; }
+        switch(i) {
+            case 1: continue;
+            case 2: s = step(s);
+            default: s = s.substring(0,1) + "x";
+        }
+    }
+    return s;
+};
+const churnDo = func(s,n,flag) {
+    var v = null;
+    var i = 0;
+    do {
+        if (i==1) v = step(s); else v = optional(step(s),flag);
+        v = v;
+        i++;
+        if (i < 2) continue;
+    } while(i < n);
+    return v;
+};
+const failLoop = func(s,n,index) {
+    while(n > 0) { s = step(s); n--; }
+    return s.substring(index,index+1);
+};
+const divideLoop = func(s,n,d) {
+    while(n > 0) { s = step(s); n--; }
+    return s.length / d;
+};
+println(churnWhile("a",4)); println(churnWhile("a",400));
+println(churnFor("a",4)); println(churnFor("a",400));
+println(churnDo("a",4,Process.current().arguments.length>0));
+println(churnDo("a",400,Process.current().arguments.length>0));
+println(failLoop("a",4,0));
+println(divideLoop("a",4,2));
+try { println(divideLoop("a",4,0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); }

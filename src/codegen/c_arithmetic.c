@@ -27,7 +27,13 @@ string_value_t c_capture_operand(source_builder_t *prelude,
     if (context->managed_frame && c_is_owned_string(type)) {
         c_emit_owned_slot(context, prelude, 0, type, name.data);
         string_value_t target = format_string(U"&%s", name.data);
-        bool valid = c_emit_string_transfer(prelude, context, 0, type, operand, target.data);
+        bool valid = c_emit_string_transfer(prelude,
+                                            context,
+                                            0,
+                                            type,
+                                            operand,
+                                            target.data,
+                                            context->in_loop);
         FREE_STRING(target);
         if (!valid)
             fail_c_generation(context, NULL, C_GENERATION_NOT_PROVEN);
@@ -95,7 +101,7 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
         string_value_t b = c_string_from_value(prelude, context, right.type, captured.data);
         FREE_STRING(captured);
         string_value_t buffer = format_string(U"g_t%zu", context->temporary_count++);
-        c_emit_owned_slot(context, prelude, 0, C_VALUE_STRING, buffer.data);
+        c_emit_output_slot(context, prelude, 0, C_VALUE_STRING, buffer.data);
         add_source(prelude,
                    0,
                    U"g_status = goat_native_owned_string_concat(g_context, g_string_view(%s), "
