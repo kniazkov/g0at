@@ -420,7 +420,7 @@ static c_generated_expression_t native_println(const node_t *node,
         return (c_generated_expression_t){0};
     }
     add_source(prelude, 0, U"g_status = goat_native_println_int(g_context, %s);", value.data);
-    c_emit_status_check(prelude, 0);
+    c_emit_status_check(prelude, context, 0);
     FREE_STRING(value);
     return (c_generated_expression_t){.success = true, .type = C_VALUE_NULL, .prelude = prelude};
 }

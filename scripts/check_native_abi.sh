@@ -391,9 +391,12 @@ for function in g_f2_ni_ g_f4_nb_ g_f5_nc_; do
 done
 count=$(awk '/^__attribute__/ && /g_f13_ni_b_\(/ { body=1 } body && /g_p0.has_value/ { count++ } body && /^}/ { body=0 } END { print count+0 }' "${narrowing%.goat}.c")
 test "$count" = 2
-for suffix in integer real numeric bool char string; do
+for suffix in integer real numeric bool char; do
     grep -Eq "native_nullable_${suffix}_t g_l[0-9]+;" "${narrowing%.goat}.c"
 done
+# The owning nullable slot must be safe before any conditional assignment.
+grep -Eq 'native_nullable_string_t g_l[0-9]+ = \{0\};' "${narrowing%.goat}.c"
+grep -Eq 'goat_native_nullable_string_drop\(g_context, &g_l[0-9]+\)' "${narrowing%.goat}.c"
 grep -Eq 'g_l[0-9]+\.value\.value\.integer' "${narrowing%.goat}.c"
 grep -Eq 'g_l[0-9]+\.value\.value\.real' "${narrowing%.goat}.c"
 compile "${narrowing%.goat}.c" "$repo_root/test/src/functional/native_abi/nullable_narrowing_driver.c" "$output_dir/libgoat_native.a" -lm -o "$output_dir/nullable-narrowing.exe"
@@ -454,10 +457,10 @@ cp "$repo_root/test/data/functional/native_abi/string_ownership.goat" "$ownershi
 diff -b --strip-trailing-cr "$output_dir/string-ownership.vm" "$output_dir/string-ownership.analysis.out"
 "$interpreter" --native off --save-analysis "$output_dir/string-ownership-repeat.analysis" "$ownership" > "$output_dir/string-ownership-repeat.out"
 cmp "$output_dir/string-ownership.analysis" "$output_dir/string-ownership-repeat.analysis"
-# Runtime support alone must not introduce shared headers into existing lowering.
+# Generated bodies use the owned string APIs, not direct shared-header operations.
 "$interpreter" --print-c "$ownership" > "$output_dir/string-ownership.c.txt"
 if grep -Eq 'goat_native_shared_|native_shared_t' "$output_dir/string-ownership.c.txt"; then
-    echo 'Generated code bypassed owner-aware producer APIs or released data early' >&2
+    echo 'Generated code bypassed owner-aware string APIs' >&2
     exit 1
 fi
 # Check precise points rather than just observing that each word appears somewhere.
@@ -695,22 +698,23 @@ tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'attempts=1'
 tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'succeeded=1'
 tr -d '\r' < "$output_dir/symbolic.report" | grep -qx 'retries=0'
 ok
-current='generated string owners survive nested calls and nullable narrowing until outer cleanup'
+current='generated acyclic string frames clean up private owners before publishing results'
 owned_lowering="$output_dir/owned_string_lowering.goat"
 cp "$repo_root/test/data/functional/native_abi/owned_string_lowering.goat" "$owned_lowering"
 "$interpreter" --save-c "$owned_lowering"
 grep -q 'native_string_t g_p0' "${owned_lowering%.goat}.c"
 grep -q 'goat_native_owned_string_concat(' "${owned_lowering%.goat}.c"
 grep -q 'goat_native_owned_string_substring(' "${owned_lowering%.goat}.c"
-grep -q 'g_nullable_owned_string(' "${owned_lowering%.goat}.c"
+grep -q 'g_nullable_string_replace_outer(' "${owned_lowering%.goat}.c"
 grep -q 'g_string_move_outer(' "${owned_lowering%.goat}.c"
 grep -q 'g_string_acquire_outer(' "${owned_lowering%.goat}.c"
 grep -q 'g_nullable_string_move_from_outer(' "${owned_lowering%.goat}.c"
 grep -q 'g_nullable_string_acquire_from_outer(' "${owned_lowering%.goat}.c"
-if grep -Eq 'goat_native_(string_drop|shared_release|deallocate)\(' "${owned_lowering%.goat}.c"; then
-    echo 'Generated string storage was released before the ownership cleanup stage' >&2
-    exit 1
-fi
+grep -q 'g_cleanup:;' "${owned_lowering%.goat}.c"
+grep -q 'goat_native_string_drop(' "${owned_lowering%.goat}.c"
+grep -q 'goat_native_nullable_string_drop(' "${owned_lowering%.goat}.c"
+grep -q 'g_string_replace_outer(' "${owned_lowering%.goat}.c"
+grep -q 'if (g_status == GOAT_NATIVE_OK) \*g_out = g_result;' "${owned_lowering%.goat}.c"
 compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
     "${owned_lowering%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_lowering_driver.c" \
     "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
@@ -738,9 +742,9 @@ for mode in absent present; do
     if [[ "$mode" == present ]]; then extra=(present); fi
     "$interpreter" --native off --optimize none "$owned_lowering" "${extra[@]}" > "$output_dir/owned-$mode.vm"
     if [[ "$mode" == present ]]; then
-        printf 'bc\nword\nbc\nleftright\nborrowed\nword\nxy\nab\nhello:new\nmn\n' > "$output_dir/owned-$mode.expected"
+        printf 'bc\nword\nbc\nleftright\nborrowed\nword\nxy\nab\nhello:new\nmn\nform!\nb\n2\nb\n5\ntrue\n' > "$output_dir/owned-$mode.expected"
     else
-        printf 'bc\nmissing\nother\nleftright\nborrowed\nnull\nnull\na\nhello:new\nmn\n' > "$output_dir/owned-$mode.expected"
+        printf 'bc\nmissing\nother\nleftright\nborrowed\nnull\nnull\na\nhello:new\nmn\nform\nb\n2\nax\n5\ntrue\n' > "$output_dir/owned-$mode.expected"
     fi
     diff -b --strip-trailing-cr "$output_dir/owned-$mode.expected" "$output_dir/owned-$mode.vm"
     for kind in source gbin module; do
@@ -752,12 +756,42 @@ for mode in absent present; do
         report="$output_dir/owned-$mode-$kind.report"
         "$interpreter" --native required --save-native "$report" "${args[@]}" "${extra[@]}" > "$output_dir/owned-$mode-$kind.out"
         diff -b --strip-trailing-cr "$output_dir/owned-$mode.vm" "$output_dir/owned-$mode-$kind.out"
-        tr -d '\r' < "$report" | grep -qx 'bound=12'
-        tr -d '\r' < "$report" | grep -qx 'attempts=10'
-        tr -d '\r' < "$report" | grep -qx 'succeeded=10'
+        tr -d '\r' < "$report" | grep -qx 'bound=17'
+        tr -d '\r' < "$report" | grep -qx 'attempts=16'
+        tr -d '\r' < "$report" | grep -qx 'succeeded=15'
         tr -d '\r' < "$report" | grep -qx 'retries=0'
     done
 done
+ok
+current='owning frame slot bound preserves previous native eligibility'
+large_frame="$output_dir/large_frame.goat"
+{
+    printf 'const large = func('
+    for ((i=0; i<65; ++i)); do
+        if ((i)); then printf ','; fi
+        printf 'p%d' "$i"
+    done
+    printf ') { return p0; };\nprintln(large('
+    for ((i=0; i<65; ++i)); do
+        if ((i)); then printf ','; fi
+        printf '"x"'
+    done
+    printf '));\n'
+} > "$large_frame"
+"$interpreter" --save-c "$large_frame"
+test "$(grep -c 'Goat function:' "${large_frame%.goat}.c")" = 1
+grep -q 'g_string_acquire_outer(g_context, g_p0, g_out);' "${large_frame%.goat}.c"
+if grep -q 'g_cleanup:;' "${large_frame%.goat}.c"; then
+    echo 'Frame above the existing slot bound must preserve the old arena lowering' >&2
+    exit 1
+fi
+"$interpreter" --native off --optimize none "$large_frame" > "$output_dir/large-frame.vm"
+"$interpreter" --native required --save-native "$output_dir/large-frame.report" "$large_frame" > "$output_dir/large-frame.native"
+diff -b --strip-trailing-cr "$output_dir/large-frame.vm" "$output_dir/large-frame.native"
+tr -d '\r' < "$output_dir/large-frame.report" | grep -qx 'bound=1'
+tr -d '\r' < "$output_dir/large-frame.report" | grep -qx 'attempts=1'
+tr -d '\r' < "$output_dir/large-frame.report" | grep -qx 'succeeded=1'
+tr -d '\r' < "$output_dir/large-frame.report" | grep -qx 'retries=0'
 ok
 current='six nullable wrappers leave absent fields unread'
 compile -DGOAT_NATIVE_BUILD "$repo_root/test/src/functional/native_call/provider.c" \

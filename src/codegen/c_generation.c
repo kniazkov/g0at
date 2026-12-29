@@ -122,11 +122,30 @@ static void collect_required_bindings(const node_t *node, c_generation_context_t
         collect_required_bindings(get_node_child(node, i), context);
 }
 
+/** @brief Repeated syntax sites still use the established arena until loop reuse is proved. */
+static bool
+scan_managed_frame(const node_t *node, const c_generation_context_t *context, bool *strings) {
+    if (!node)
+        return true;
+    const node_t *original = replacement_original(node);
+    if (original->vtbl->type == NODE_FOR || original->vtbl->type == NODE_WHILE
+        || original->vtbl->type == NODE_DO_WHILE)
+        return false;
+    if (original->vtbl->type == NODE_FUNCTION_OBJECT)
+        return true;
+    *strings |= c_is_owned_string(c_generation_expression_type(context, node));
+    for (size_t i = 0; i < get_node_child_count(original); ++i)
+        if (!scan_managed_frame(get_node_child(original, i), context, strings))
+            return false;
+    return true;
+}
+
 static c_generation_result_t generate_function(const function_summary_t *summary,
                                                string_view_t name,
                                                const c_generation_binding_t *bindings,
                                                const c_generation_callee_t *callees,
-                                               bool definition) {
+                                               bool definition,
+                                               bool allow_managed) {
     const node_t *function = summary ? summary->function : NULL;
     if (!function || function->vtbl->type != NODE_FUNCTION_OBJECT
         || !c_function_name_is_valid(name))
@@ -144,6 +163,12 @@ static c_generation_result_t generate_function(const function_summary_t *summary
                                       .module_definition = definition};
     if (!c_generation_signature_supported(&context))
         return (c_generation_result_t){.status = C_GENERATION_NOT_PROVEN, .failed_node = function};
+    bool strings = c_is_owned_string(c_generation_return_type(&context));
+    for (size_t i = 0; i < summary->parameter_count; ++i)
+        strings |= c_is_owned_string(c_generation_parameter_type(&context, i));
+    context.managed_frame = allow_managed && definition
+                            && scan_managed_frame(get_node_child(function, 1), &context, &strings)
+                            && strings;
     context.required_bindings = create_vector();
     size_t previous;
     do {
@@ -153,8 +178,17 @@ static c_generation_result_t generate_function(const function_summary_t *summary
     source_builder_t *builder = create_source_builder();
     bool success = generate_indented_c_code_from_node(function, &context, builder, 0);
     /* Bound the frame allocated before its entry guard. */
-    if (definition
-        && summary->parameter_count + context.local_count + context.temporary_count > 128)
+    bool over_frame =
+        definition
+        && summary->parameter_count + context.local_count + context.temporary_count > 128;
+    if (success && context.managed_frame && over_frame) {
+        /* Do not reduce prior native eligibility merely because an owning
+           frame needs more slots. The old arena has no extra frame slots. */
+        destroy_source_builder(builder);
+        destroy_vector(context.required_bindings);
+        return generate_function(summary, name, bindings, callees, definition, false);
+    }
+    if (over_frame)
         success = false;
     if (!success || !builder->count)
         fail_c_generation(&context, function, C_GENERATION_UNSUPPORTED);
@@ -181,13 +215,13 @@ c_generation_result_t generate_c_function(const function_summary_t *summary,
                                           string_view_t name,
                                           const c_generation_binding_t *bindings,
                                           const c_generation_callee_t *callees) {
-    return generate_function(summary, name, bindings, callees, false);
+    return generate_function(summary, name, bindings, callees, false, false);
 }
 
 c_generation_result_t c_generate_definition(const function_summary_t *summary,
                                             string_view_t name,
                                             const c_generation_callee_t *callees) {
-    return generate_function(summary, name, NULL, callees, true);
+    return generate_function(summary, name, NULL, callees, true, true);
 }
 
 static const lattice_element_t *constant(const c_generation_context_t *context,

@@ -24,6 +24,15 @@ string_value_t c_capture_operand(source_builder_t *prelude,
         add_source(prelude, line->indent, U"%s", line->text.data);
     }
     string_value_t name = format_string(U"g_t%zu", context->temporary_count++);
+    if (context->managed_frame && c_is_owned_string(type)) {
+        c_emit_owned_slot(context, prelude, 0, type, name.data);
+        string_value_t target = format_string(U"&%s", name.data);
+        bool valid = c_emit_string_transfer(prelude, context, 0, type, operand, target.data);
+        FREE_STRING(target);
+        if (!valid)
+            fail_c_generation(context, NULL, C_GENERATION_NOT_PROVEN);
+        return name;
+    }
     if (c_is_nullable(type)) {
         string_value_t wrapped = c_wrap_nullable(type, operand->type, operand->value.data);
         add_source(prelude, 0, U"%s %s = %s;", c_type_name(type), name.data, wrapped.data);
@@ -86,7 +95,7 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
         string_value_t b = c_string_from_value(prelude, context, right.type, captured.data);
         FREE_STRING(captured);
         string_value_t buffer = format_string(U"g_t%zu", context->temporary_count++);
-        add_source(prelude, 0, U"native_string_t %s = {0};", buffer.data);
+        c_emit_owned_slot(context, prelude, 0, C_VALUE_STRING, buffer.data);
         add_source(prelude,
                    0,
                    U"g_status = goat_native_owned_string_concat(g_context, g_string_view(%s), "
@@ -94,7 +103,7 @@ c_binary_arithmetic(const node_t *node, c_generation_context_t *context, gchar_t
                    a.data,
                    b.data,
                    buffer.data);
-        c_emit_string_status_check(prelude);
+        c_emit_string_status_check(prelude, context);
         string_value_t value = format_string(U"%s", buffer.data);
         FREE_STRING(a);
         FREE_STRING(b);
@@ -191,7 +200,7 @@ c_generated_expression_t c_binary_division(const node_t *node, c_generation_cont
     string_value_t result = format_string(U"g_t%zu", context->temporary_count++);
     add_source(prelude, 0, U"native_numeric_t %s = {0};", result.data);
     add_source(prelude, 0, U"g_status = g_numeric_div(%s, %s, &%s);", a.data, b.data, result.data);
-    c_emit_status_check(prelude, 0);
+    c_emit_status_check(prelude, context, 0);
     /* The result proof can be narrower than the helper's tagged normal-result domain. */
     string_value_t value = type == C_VALUE_INT64 ? format_string(U"%s.value.integer", result.data)
                            : type == C_VALUE_DOUBLE ? format_string(U"%s.value.real", result.data)

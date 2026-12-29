@@ -45,7 +45,10 @@ c_generated_expression_t c_conditional(const node_t *node, c_generation_context_
     }
     c_emit_prelude(parts[0].prelude, prelude, 0);
     string_value_t value = format_string(U"g_t%zu", context->temporary_count++);
-    add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
+    if (context->managed_frame && c_is_owned_string(type))
+        c_emit_owned_slot(context, prelude, 0, type, value.data);
+    else
+        add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
     add_source(prelude,
                0,
                parts[0].type == C_VALUE_STRING    ? U"if ((%s).length != 0) {"
@@ -63,7 +66,7 @@ c_generated_expression_t c_conditional(const node_t *node, c_generation_context_
         if (owning) {
             /* This migration keeps the previously representable conditional shapes. */
             valid &= parts[i].type == type
-                     && c_emit_string_transfer(prelude, 1, type, &parts[i], target.data);
+                     && c_emit_string_transfer(prelude, context, 1, type, &parts[i], target.data);
         } else
             add_source(prelude, 1, U"%s = %s;", value.data, parts[i].value.data);
     }

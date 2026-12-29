@@ -11,14 +11,14 @@
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 
-void c_emit_string_status_check(source_builder_t *prelude) {
+void c_emit_string_status_check(source_builder_t *prelude, const c_generation_context_t *context) {
     /* Pure string operations report invalid ranges as BAD_REQUEST. Keep the existing
        VM retry for language diagnostics without masking ABI or host failures. */
     add_static_source(
         prelude,
         0,
         U"if (g_status == GOAT_NATIVE_BAD_REQUEST) g_status = GOAT_NATIVE_RESOURCE_LIMIT;");
-    c_emit_status_check(prelude, 0);
+    c_emit_status_check(prelude, context, 0);
 }
 
 string_value_t c_string_from_value(source_builder_t *prelude,
@@ -35,14 +35,14 @@ string_value_t c_string_from_value(source_builder_t *prelude,
     if (!suffix || !context->module_definition)
         return (string_value_t){0};
     string_value_t buffer = format_string(U"g_t%zu", context->temporary_count++);
-    add_source(prelude, 0, U"native_string_t %s = {0};", buffer.data);
+    c_emit_owned_slot(context, prelude, 0, C_VALUE_STRING, buffer.data);
     add_source(prelude,
                0,
                U"g_status = goat_native_owned_str_%s(g_context, %s, &%s);",
                suffix,
                value,
                buffer.data);
-    c_emit_string_status_check(prelude);
+    c_emit_string_status_check(prelude, context);
     string_value_t result = format_string(U"%s", buffer.data);
     FREE_STRING(buffer);
     return result;
@@ -73,9 +73,13 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
                existing reference rather than creating a borrowed alias. */
             c_emit_prelude(arg.prelude, prelude, 0);
             captured = format_string(U"g_t%zu", context->temporary_count++);
-            add_source(prelude, 0, U"native_string_t %s;", captured.data);
+            if (context->managed_frame)
+                c_emit_owned_slot(context, prelude, 0, C_VALUE_STRING, captured.data);
+            else
+                add_source(prelude, 0, U"native_string_t %s;", captured.data);
             string_value_t target = format_string(U"&%s", captured.data);
-            bool valid = c_emit_string_transfer(prelude, 0, C_VALUE_STRING, &arg, target.data);
+            bool valid =
+                c_emit_string_transfer(prelude, context, 0, C_VALUE_STRING, &arg, target.data);
             FREE_STRING(target);
             if (!valid) {
                 FREE_STRING(captured);
@@ -87,6 +91,8 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
             first_owns = true;
         } else {
             captured = c_capture_operand(prelude, context, &arg, arg.type);
+            if (i == 1 && context->managed_frame && arg.type == C_VALUE_STRING)
+                first_owns = true;
         }
         if (i == 1) {
             first = captured;

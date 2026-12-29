@@ -145,23 +145,55 @@ c_real_literal(const node_t *node, c_generation_context_t *context, double value
     return literal(node, context, C_VALUE_DOUBLE, format_string(U"(%a)", text), value != 0.0);
 }
 
-static void emit_status_check_at(source_builder_t *builder, size_t indent, size_t callee_id) {
+static void emit_status_check_at(source_builder_t *builder,
+                                 const c_generation_context_t *context,
+                                 size_t indent,
+                                 size_t callee_id) {
     add_static_source(builder, indent, U"if (g_status != GOAT_NATIVE_OK) {");
     if (callee_id)
         add_source(builder,
                    indent + 1,
                    U"goat_native_report_frame(g_context, UINT32_C(%zu));",
                    callee_id);
-    add_static_source(builder, indent + 1, U"g_guard_leave();");
-    add_static_source(builder, indent + 1, U"return g_status;");
+    if (context->managed_frame)
+        add_static_source(builder, indent + 1, U"goto g_cleanup;");
+    else {
+        add_static_source(builder, indent + 1, U"g_guard_leave();");
+        add_static_source(builder, indent + 1, U"return g_status;");
+    }
     add_static_source(builder, indent, U"}");
 }
 
-void c_emit_status_check(source_builder_t *prelude, size_t callee_id) {
-    emit_status_check_at(prelude, 0, callee_id);
+void c_emit_status_check(source_builder_t *prelude,
+                         const c_generation_context_t *context,
+                         size_t callee_id) {
+    emit_status_check_at(prelude, context, 0, callee_id);
+}
+
+bool c_is_owned_string(c_value_type_t type) {
+    return type == C_VALUE_STRING || type == C_VALUE_NULLABLE_STRING;
+}
+
+void c_emit_owned_slot(c_generation_context_t *context,
+                       source_builder_t *builder,
+                       size_t indent,
+                       c_value_type_t type,
+                       const gchar_t *name) {
+    if (!context->managed_frame || !c_is_owned_string(type)) {
+        add_source(builder, indent, U"%s %s = {0};", c_type_name(type), name);
+        return;
+    }
+    /* Every branch can jump to the epilogue, including before a site executes. */
+    add_source(context->frame_declarations, 0, U"%s %s = {0};", c_type_name(type), name);
+    add_source(context->frame_cleanup,
+               0,
+               U"g_status = g_cleanup_status(g_status, goat_native_%sstring_drop(g_context, &%s));",
+               type == C_VALUE_NULLABLE_STRING ? U"nullable_" : U"",
+               name);
 }
 
 bool c_emit_string_transfer(source_builder_t *builder,
+                            const c_generation_context_t *context,
                             size_t indent,
                             c_value_type_t result,
                             const c_generated_expression_t *expression,
@@ -217,7 +249,7 @@ bool c_emit_string_transfer(source_builder_t *builder,
         builder,
         indent,
         U"if (g_status == GOAT_NATIVE_RESOURCE_LIMIT) g_status = GOAT_NATIVE_BAD_REQUEST;");
-    emit_status_check_at(builder, indent, 0);
+    emit_status_check_at(builder, context, indent, 0);
     return true;
 }
 
@@ -225,7 +257,15 @@ static void
 emit_null_return(c_generation_context_t *context, source_builder_t *builder, size_t indent) {
     c_value_type_t result = c_generation_return_type(context);
     bool wrapper = c_is_nullable(result);
-    if (context->module_definition) {
+    if (context->managed_frame) {
+        if (wrapper)
+            add_source(builder,
+                       indent,
+                       U"g_result = (%s){.has_value = false};",
+                       c_type_name(result));
+        add_static_source(builder, indent, U"g_status = GOAT_NATIVE_OK;");
+        add_static_source(builder, indent, U"goto g_cleanup;");
+    } else if (context->module_definition) {
         if (wrapper)
             add_source(builder, indent, U"*g_out = (%s){.has_value = false};", c_type_name(result));
         add_static_source(builder, indent, U"g_guard_leave();");
@@ -256,8 +296,16 @@ bool c_emit_return(const node_t *node,
     if (context->module_definition
         && (result_type == C_VALUE_STRING || result_type == C_VALUE_NULLABLE_STRING)) {
         c_emit_prelude(expression.prelude, builder, indent);
-        bool valid = c_emit_string_transfer(builder, indent, result_type, &expression, U"g_out");
-        if (valid) {
+        bool valid = c_emit_string_transfer(builder,
+                                            context,
+                                            indent,
+                                            result_type,
+                                            &expression,
+                                            context->managed_frame ? U"&g_result" : U"g_out");
+        if (valid && context->managed_frame) {
+            add_static_source(builder, indent, U"g_status = GOAT_NATIVE_OK;");
+            add_static_source(builder, indent, U"goto g_cleanup;");
+        } else if (valid) {
             add_static_source(builder, indent, U"g_guard_leave();");
             add_static_source(builder, indent, U"return GOAT_NATIVE_OK;");
         }
@@ -287,6 +335,10 @@ bool c_emit_return(const node_t *node,
         c_emit_prelude(expression.prelude, builder, indent);
         if (expression.type == C_VALUE_NULL) {
             emit_null_return(context, builder, indent);
+        } else if (context->managed_frame) {
+            add_source(builder, indent, U"g_result = %s;", expression.value.data);
+            add_static_source(builder, indent, U"g_status = GOAT_NATIVE_OK;");
+            add_static_source(builder, indent, U"goto g_cleanup;");
         } else if (context->module_definition) {
             add_source(builder, indent, U"*g_out = %s;", expression.value.data);
             add_static_source(builder, indent, U"g_guard_leave();");
@@ -413,21 +465,65 @@ bool c_emit_function(const node_t *node,
     }
     for (size_t i = 0; i < count; i++)
         add_source(builder, indent + 1, U"(void)%s;", bindings[i].name.data);
-    bool success = prototypes
-                   && generate_indented_c_code_from_node(get_node_child(node, 1),
-                                                         context,
-                                                         builder,
-                                                         indent + 1);
+    source_builder_t *body = context->managed_frame ? create_source_builder() : builder;
+    if (context->managed_frame) {
+        context->frame_declarations = create_source_builder();
+        context->frame_cleanup = create_source_builder();
+        for (size_t i = 0; i < count; ++i) {
+            if (c_is_owned_string(bindings[i].type)) {
+                string_value_t owned = format_string(U"g_o%zu", i);
+                bindings[i].owned_formal = (string_view_t){owned.data, owned.length};
+                ++context->temporary_count;
+                c_emit_owned_slot(context, body, 0, bindings[i].type, owned.data);
+            }
+        }
+        if (c_generation_return_type(context) != C_VALUE_NULL) {
+            ++context->temporary_count;
+            add_source(context->frame_declarations,
+                       0,
+                       U"%s g_result = {0};",
+                       c_type_name(c_generation_return_type(context)));
+        }
+    }
+    bool success =
+        prototypes
+        && generate_indented_c_code_from_node(get_node_child(node, 1), context, body, indent + 1);
     if (success && !context->terminates
         && c_result_accepts(c_generation_return_type(context), C_VALUE_NULL))
-        emit_null_return(context, builder, indent + 1);
+        emit_null_return(context, body, indent + 1);
     if (success && !context->terminates)
         success = fail_c_generation(context, node, C_GENERATION_UNSUPPORTED);
+    if (context->managed_frame) {
+        if (success) {
+            c_emit_prelude(context->frame_declarations, builder, indent + 1);
+            c_emit_prelude(body, builder, 0);
+            add_static_source(builder, indent + 1, U"g_cleanup:;");
+            c_emit_prelude(context->frame_cleanup, builder, indent + 1);
+            c_value_type_t result = c_generation_return_type(context);
+            if (result != C_VALUE_NULL) {
+                add_static_source(builder,
+                                  indent + 1,
+                                  U"if (g_status == GOAT_NATIVE_OK) *g_out = g_result;");
+                if (c_is_owned_string(result))
+                    add_source(builder,
+                               indent + 1,
+                               U"else (void)goat_native_%sstring_drop(g_context, &g_result);",
+                               result == C_VALUE_NULLABLE_STRING ? U"nullable_" : U"");
+            }
+            add_static_source(builder, indent + 1, U"g_guard_leave();");
+            add_static_source(builder, indent + 1, U"return g_status;");
+        }
+        destroy_source_builder(body);
+        destroy_source_builder(context->frame_declarations);
+        destroy_source_builder(context->frame_cleanup);
+    }
     if (success)
         add_static_source(builder, indent, U"}");
     context->bindings = saved;
-    for (size_t i = 0; i < count; i++)
+    for (size_t i = 0; i < count; i++) {
         FREE((void *)bindings[i].name.data);
+        FREE((void *)bindings[i].owned_formal.data);
+    }
     FREE(bindings);
     return success;
 }

@@ -138,7 +138,7 @@ c_generated_expression_t c_string_method_call(const node_t *site,
     bool static_receiver = receiver->vtbl->type == NODE_STATIC_STRING
                            && c_generation_replacement(context, receiver) == receiver;
     /* Match CALLM: capture the receiver before evaluating explicit arguments.
-       The outer context preserves all backing storage in this migration stage. */
+       Owning frames pin each captured value; loop-arena fallback preserves backing storage. */
     for (size_t i = 0; i < count; i++) {
         c_generated_expression_t expr = generate_c_code_from_node(argument(site, i), context);
         if (!expr.success) {
@@ -233,12 +233,12 @@ c_generated_expression_t c_string_method_call(const node_t *site,
                        text.data);
             FREE_STRING(text);
         } else {
-            add_source(prelude, 0, U"%s %s = {0};", c_type_name(method->result), output.data);
+            c_emit_owned_slot(context, prelude, 0, method->result, output.data);
             append_string(&call, U", &");
             append_string_value(&call, output);
             string_value_t text = append_char(&call, U')');
             add_source(prelude, 0, U"g_status = %s;", text.data);
-            c_emit_string_status_check(prelude);
+            c_emit_string_status_check(prelude, context);
             FREE_STRING(text);
         }
         result = format_string(U"%s", output.data);

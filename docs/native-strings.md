@@ -401,3 +401,51 @@ Remaining local aliases and temporary references are still reclaimed
 by the single outer arena cleanup, not yet by inner exits. Frame cleanup
 (#1312) and lexical/control-flow release (#1313) follow separately. Native
 admission and external ABIs are unchanged.
+
+
+## Владение ациклическим кадром / Acyclic owned frame (#1316)
+
+В типизированных C функциях без повторно исполняемых участков все
+владельческие слоты строк и nullable-строк объявляются в начале кадра и
+инициализируются нулём. Слот локальной переменной получает acquired или
+moved ссылку. Захват операнда до вычисления следующего аргумента удерживает
+собственную ссылку, поэтому изменение псевдонима не инвалидирует ранее
+захваченный receiver. Формальный параметр изначально заимствован, без
+retain; только присваивания получают отдельный собственный слот. Замена
+приобретает новую ссылку до освобождения старой, включая self-assignment.
+
+Все результаты producers, выбранные ветви условного выражения и результаты
+внутренних вызовов принадлежат кадру, пока не переданы. Нормальный возврат,
+null и ошибки сходятся в единый cleanup: каждый ещё занятый слот
+освобождается ровно один раз, входной guard балансируется, результат
+публикуется только после успешной очистки. Ошибка сохраняет исходный
+терминальный статус, исключение и стек вызовов; ошибка инварианта очистки
+не превращается в VM replay. Выходной дескриптор внешнего адаптера и срок
+жизни его owner до потребления хостом прежние.
+
+Дополнительные слоты входят в существующую границу 128. Если её не удаётся
+соблюсти, сохраняется прежняя генерация с outer arena, как и для функций
+с циклами; это не новый отказ допуска. Переиспользование слотов на обратных
+рёбрах реализуется в #1317, а более раннее лексическое освобождение в #1313.
+
+In typed C functions without repeated sites, every owning string and
+nullable-string slot is hoisted to the function entry and zero-initialized.
+Local storage acquires or moves one reference. Capturing an operand pins
+it before evaluating later arguments, so assignment through an alias
+cannot invalidate the captured receiver. A formal starts borrowed, with
+no retain; only assignments use a separate owning cell. Replacement
+acquires the new reference before dropping the old, even in self-assignment.
+
+Producer, selected conditional and nested call results remain owned by
+the frame until transferred. Normal, null and failed returns converge
+on one epilogue: every remaining owned slot is released exactly once,
+the entry guard is balanced, and the result is published only after
+successful cleanup. A failure preserves terminal status, exception
+and call frames. A cleanup invariant failure cannot request a VM replay.
+The external adapter's view and owner lifetime through host consumption
+are unchanged.
+
+Extra slots count toward the existing bound of 128. When that bound
+cannot be met, or when a function contains a loop, the previous
+outer-arena lowering is retained without a new admission rejection.
+Repeated-site reuse follows in #1317, and earlier lexical release in #1313.
