@@ -27,6 +27,7 @@
 #include "model/module_file_declarations.h"
 #include "model/module_files.h"
 #include "model/operator.h"
+#include "model/process_observer.h"
 #include "model/process_observer_endpoint.h"
 #include "model/string_builder.h"
 #include "model/thread.h"
@@ -2558,7 +2559,7 @@ static void complete_program_thread(thread_t *thread, int status) {
     if (thread->program_worker) {
         /* Only the successful top result belongs to the retained completion record.
            Transfer this owned edge before dropping the working stack and contexts. */
-        if (!status && !thread->native_status && !thread->exception.value
+        if (!thread->exit_observer && !status && !thread->native_status && !thread->exception.value
             && !process_stop_requested(thread->process) && !thread->process->native_failed
             && thread->data_stack->size)
             thread->completion_value = pop_object_from_stack(thread->data_stack);
@@ -2586,10 +2587,18 @@ static void complete_program_thread(thread_t *thread, int status) {
     assert(!thread->waiting_for && !thread->waiting_lazy);
     thread->execution_status = status;
     thread->finished = true;
+    if (thread->exit_observer) {
+        /* The callback's return value is not a join result; the original
+           child remains rooted through the entire real worker lifetime. */
+        finish_process_observer(thread->process, thread->exit_observer);
+        thread->exit_observer = NULL;
+    }
     assert(thread->process->active_threads);
     --thread->process->active_threads;
-    if (!thread->process->active_threads)
+    if (!thread->process->active_threads) {
         seal_process_observer_epoch(thread->process);
+        cancel_pending_process_observers(thread->process);
+    }
     refresh_process_native_quarantine(thread->process);
     broadcast_os_condition(thread->process->threads_changed);
 }
@@ -2674,17 +2683,23 @@ static void *program_thread_entry(void *data) {
     return NULL;
 }
 
-operation_result_t spawn_program_thread(thread_t *caller,
-                                        object_t *callable,
-                                        object_t *const *arguments,
-                                        uint16_t count) {
-    process_t *process = caller->process;
-    if (caller->initialization_depth || !process->execution || process_stop_requested(process)
+/** Shared admission for ordinary spawn and onExit; the caller holds the
+ * model lock throughout. A real worker is counted before its OS lane starts.
+ * Return a static exception object on refusal, or NULL on success. */
+static object_t *admit_program_worker(process_t *process,
+                                      object_t *callable,
+                                      object_t *const *arguments,
+                                      uint16_t count,
+                                      process_observer_registration_t *observer,
+                                      thread_t **admitted) {
+    assert(process && admitted && os_mutex_depth(process->execution_mutex));
+    *admitted = NULL;
+    if (!process->execution || !process->active_threads || process_stop_requested(process)
         || process->native_failed)
-        return operation_exception(get_exception_invalid_operation());
+        return get_exception_invalid_operation();
     if (!object_belongs_to_process(process, callable) || callable->vtbl->call == stub_call
         || !objects_belong_to_process(process, (object_array_t){arguments, count}))
-        return operation_exception(get_exception_invalid_argument());
+        return get_exception_invalid_argument();
     struct vm_execution_t *execution = process->execution;
     if (execution->entry_scope && !execution->reservations_done) {
         /* No competing program thread exists before this publication point.
@@ -2693,16 +2708,17 @@ operation_result_t spawn_program_thread(thread_t *caller,
         if (!prepare_remaining_file_scope_declarations(execution->entry_code,
                                                        execution->entry_file,
                                                        execution->entry_scope))
-            return operation_exception(get_exception_invalid_operation());
+            return get_exception_invalid_operation();
         execution->reservations_done = true;
     }
-    /* This stop check is spawn's admission point. From here until the worker is
-       counted or launch is rolled back, the caller holds the execution mutex.
-       A concurrently accepted stop cannot reap an unregistered worker. */
+    /* This stop check is worker admission's linearization point. From here
+       until counted or rolled back the model lock remains held. A concurrent
+       stop cannot reap an unregistered worker or start stopped user code. */
     if (process_stop_requested(process))
-        return operation_exception(get_exception_invalid_operation());
+        return get_exception_invalid_operation();
     thread_t *thread = create_thread(process, create_context(process, get_root_context(), NULL));
     thread->program_worker = true;
+    thread->exit_observer = observer;
     thread->start_function = callable;
     INCREF(callable);
     thread->start_argument_count = count;
@@ -2711,14 +2727,47 @@ operation_result_t spawn_program_thread(thread_t *caller,
         push_object_onto_stack(thread->data_stack, arguments[i]);
     }
     ++process->active_threads;
-    if (create_os_thread(&thread->worker, program_thread_entry, thread, 0) != OS_THREAD_OK) {
+    os_thread_status_t (*launch)(os_thread_t **, os_thread_function_t, void *, size_t) =
+        observer && process->observer_worker_launch ? process->observer_worker_launch
+                                                    : create_os_thread;
+    if (launch(&thread->worker, program_thread_entry, thread, 0) != OS_THREAD_OK) {
         --process->active_threads;
+        /* The publisher retains the event on refusal, not a fictitious
+           thread. The actual child terminal code still gets published. */
+        thread->exit_observer = NULL;
         destroy_thread(thread);
-        return operation_exception(get_exception_invalid_operation());
+        return get_exception_invalid_operation();
     }
     if (!execution->first_worker)
         execution->first_worker = thread;
-    return operation_success(create_integer_object(process, (int64_t)thread->id));
+    *admitted = thread;
+    return NULL;
+}
+
+operation_result_t spawn_program_thread(thread_t *caller,
+                                        object_t *callable,
+                                        object_t *const *arguments,
+                                        uint16_t count) {
+    /* Raw model calls still fail normally outside an actual VM run. Do not
+       enter the scheduler (or inspect mutable execution state) without the
+       model lock. The internal observer admission keeps its stronger assert. */
+    if (!os_mutex_depth(caller->process->execution_mutex) || caller->initialization_depth)
+        return operation_exception(get_exception_invalid_operation());
+    thread_t *admitted = NULL;
+    object_t *error =
+        admit_program_worker(caller->process, callable, arguments, count, NULL, &admitted);
+    if (error)
+        return operation_exception(error);
+    return operation_success(create_integer_object(caller->process, (int64_t)admitted->id));
+}
+
+bool spawn_process_observer_worker(process_t *parent,
+                                   process_observer_registration_t *registration,
+                                   object_t *callback,
+                                   object_t *child) {
+    assert(registration);
+    thread_t *admitted = NULL;
+    return !admit_program_worker(parent, callback, &child, 1, registration, &admitted);
 }
 
 operation_result_t join_program_thread(thread_t *caller, uint64_t id) {

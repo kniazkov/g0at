@@ -1,0 +1,17 @@
+// Copyright 2026 Ivan Kniazkov. Distributed under the MIT license.
+const child=Process.create(func(){exit(7);});
+const label="done";
+child.onExit=func(p) {
+    println(label);
+    println(p==child);
+    println(p.exitCode);
+    println(p.wait());
+};
+child.start();
+var invalid=false;
+try { spawn(1); } catch(e) { invalid=e==Exceptions.INVALID_ARGUMENT; }
+if(!invalid)throw "wrong spawn error";
+const a=spawn(func(){return child.wait();});
+const b=spawn(func(){return child.wait();});
+if(child.wait()!=7 || join(a)!=7 || join(b)!=7)throw "wrong result";
+if(child.stop(0)!=child || child.wait()!=7)throw "changed result";

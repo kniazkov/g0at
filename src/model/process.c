@@ -591,6 +591,7 @@ void notify_process_stop(process_t *process) {
     refresh_process_native_quarantine(process);
     if (broadcast_os_condition(process->threads_changed) != OS_THREAD_OK)
         abort();
+    cancel_pending_process_observers(process);
 }
 
 void commit_native_vm_exit(process_t *process, uint8_t code) {

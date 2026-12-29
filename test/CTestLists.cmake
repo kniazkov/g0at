@@ -1058,6 +1058,13 @@ goat_scenario(integration.process_exit.stop-native-child "integration;process-ex
   "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat>"
   "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
 set_tests_properties(integration.process_exit.stop-native-child PROPERTIES RUN_SERIAL TRUE)
+foreach(observer_case IN ITEMS observer-wait-handoff observer-without-wait)
+  goat_scenario(integration.process_exit.${observer_case} "integration;process-exit-migration" TIMEOUT 120 COMMAND
+    "$<TARGET_FILE:process_exit_scenarios>" integration.process_exit.${observer_case}
+    "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat>" "$<TARGET_FILE:goat>"
+    "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/test/data")
+  set_tests_properties(integration.process_exit.${observer_case} PROPERTIES RUN_SERIAL TRUE)
+endforeach()
 set(module_exit_path "${PROJECT_SOURCE_DIR}/test/data/module-exit/scenarios.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${module_exit_path}")
 file(STRINGS "${module_exit_path}" module_exit_lines REGEX "^[ ]+\"id\":")
@@ -1608,7 +1615,7 @@ foreach(suite IN LISTS goat_registered_suites)
     math(EXPR goat_integration_count "${goat_integration_count} + 1")
   endif()
 endforeach()
-math(EXPR goat_expected_integration_count "1972 + ${native_runner_count}")
+math(EXPR goat_expected_integration_count "1975 + ${native_runner_count}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   math(EXPR goat_expected_integration_count "${goat_expected_integration_count} + 28")
 endif()

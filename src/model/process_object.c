@@ -70,6 +70,33 @@ static void require_thread_ok(os_thread_status_t status) {
         abort();
 }
 
+/** Publish only after a live parent's actual observer worker is admitted.
+ * The child VM is already destroyed. Never hold a child model lock while
+ * acquiring a parent endpoint or model lock. */
+static void publish_child_completion(process_executor_t *executor, process_finisher_t *finisher) {
+    process_observer_borrow_t borrow = {0};
+    process_t *parent = NULL;
+    if (begin_process_observer_borrow(&executor->observer_endpoint, &borrow))
+        parent = lock_process_observer_parent(&borrow);
+    if (parent) {
+        object_t *child = NULL, *callback = NULL;
+        process_observer_registration_t *registration =
+            claim_process_observer_for_publication(parent,
+                                                   executor->completion,
+                                                   executor->observer_endpoint.epoch,
+                                                   &child,
+                                                   &callback);
+        if (registration && !spawn_process_observer_worker(parent, registration, callback, child))
+            finish_process_observer(parent, registration);
+    }
+    /* The native result and wake are independent of handler startup success.
+       If a worker was counted, both it and awakened waiters must reacquire
+       the model only after this real publication. No callback runs here. */
+    if (!publish_process_completion(finisher))
+        abort();
+    release_process_observer_borrow(&borrow);
+}
+
 static void *execute_child(void *argument) {
     process_executor_t *executor = argument;
     /* The creator holds this gate until both native reservations are committed
@@ -107,8 +134,7 @@ static void *execute_child(void *argument) {
     detached_cleanup |= release_exit_flush(child->exit_flush);
     child->exit_flush = NULL;
     destroy_cold_child(executor->child);
-    if (!publish_process_completion(&finisher))
-        abort();
+    publish_child_completion(executor, &finisher);
     release_process_completion(executor->completion);
     release_process_control(executor->control);
     release_process_observer_endpoint(&executor->observer_endpoint);
@@ -175,6 +201,8 @@ bool start_created_process(object_t *object,
         || prepare_process_observer_endpoint(parent,
                                              &executor->observer_endpoint,
                                              platform ? platform->endpoint_platform : NULL);
+    if (observer && endpoint_ready)
+        bind_process_observer_epoch(observer, executor->observer_endpoint.epoch);
     if (reserved && (!created->on_exit || observer) && endpoint_ready)
         executor->control = prepare_process_control(created->completion,
                                                     platform ? platform->launch_notifier : NULL);

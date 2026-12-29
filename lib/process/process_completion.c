@@ -21,6 +21,7 @@ struct process_completion_t {
     process_outcome_t outcome;
     uint64_t observer;
     uint64_t delivery;
+    bool observer_claimed; /**< Prepublication handoff may consume the token only once. */
 };
 
 static void require_ok(os_thread_status_t status) {
@@ -125,11 +126,24 @@ bool publish_process_completion(process_finisher_t *finisher) {
 
 bool register_process_observer(process_completion_t *record, uint64_t observer) {
     require_ok(lock_os_mutex(record->mutex));
-    bool valid = observer && !record->observer && record->state != PROCESS_FINISHED;
+    bool valid = observer && !record->observer && !record->observer_claimed
+                 && record->state != PROCESS_FINISHED;
     if (valid)
         record->observer = observer;
     require_ok(unlock_os_mutex(record->mutex));
     return valid;
+}
+
+uint64_t claim_pending_process_observer(process_completion_t *record) {
+    require_ok(lock_os_mutex(record->mutex));
+    uint64_t observer = 0;
+    if (record->state == PROCESS_FINISHING && !record->observer_claimed && record->observer) {
+        observer = record->observer;
+        record->observer = 0;
+        record->observer_claimed = true;
+    }
+    require_ok(unlock_os_mutex(record->mutex));
+    return observer;
 }
 
 bool withdraw_process_observer(process_completion_t *record, uint64_t observer) {

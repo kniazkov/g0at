@@ -90,6 +90,8 @@ struct thread_t {
 
     /** @brief The number of arguments currently stored in the `args` array. */
     int args_count;
+    /** Parent-local root registration owned by an admitted onExit worker. */
+    struct process_observer_registration_t *exit_observer;
 };
 
 /** @brief Creates a new thread within the given process with an initial context. */

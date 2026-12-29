@@ -1506,3 +1506,131 @@ CLI используют одно условие. Пока допущенный 
 владеть памятью, общий счётчик не позволяет считать её утечкой. Новых
 ожиданий и принудительного освобождения нет. При обычном завершении без
 отложенных операций сообщение об утечке и подробный список сохраняются.
+
+## Prepublication onExit dispatch (`#1303`)
+
+### English
+
+After the winning child outcome is fixed and the child's VM has been
+destroyed, the native executor attempts a borrow of its retained parent
+endpoint. A live matching epoch permits model admission. Under that parent
+model lock, the executor consumes the exact numeric observer token and
+matching parent registration while the native completion is still FINISHING.
+This token can be claimed only once and cannot be replaced. Taking it does
+not publish completion, change the winning outcome, or signal a waiter.
+If there is no live parent, publication proceeds without a handler.
+
+The ordinary worker creation machinery behind spawn is now shared by public
+spawn and internal onExit admission. No synthetic caller thread exists. The
+callback receives the original child handle as its one argument and is
+counted as an ordinary parent program worker before its OS thread is
+released. The child executor then publishes the immutable result and
+broadcasts the native condition **while still holding the parent's model
+lock**. Both the callback's worker bootstrap and awakened parent waiters
+must acquire that lock, so neither can run before registration and real
+publication. The completion mutex is released before user code, and the
+child executor never joins the handler.
+
+For example:
+
+```goat
+const child = Process.create(func() { exit(7); });
+child.onExit = func(p) {
+    println(p == child);
+    println(p.exitCode);
+    println(p.wait());
+};
+child.start().wait();
+```
+
+The handler prints true, 7, 7 exactly once. It is an ordinary program thread
+of the parent VM; its captured variables and explicit exit have the parent's
+usual meaning. A successful wait does not join it. Even if the last ordinary
+user thread finishes immediately after wait returns, the counted callback
+worker keeps the live execution present until its own completion. The
+subscription itself never keeps a dead VM alive, and delivery requires no
+explicit wait on the observed child. The callback's return value is ignored,
+not kept as an inaccessible join result.
+
+Parent stop and natural end of the last program thread discard unclaimed
+executable registrations (including their GC roots). A registration already
+claimed by an admitted worker is retained until that worker completes,
+including ordinary exception, exit or cancellation cleanup. The stop check
+inside shared worker admission is the same linearization boundary as
+ordinary spawn; if a stop follows that admission, existing worker lifecycle
+rules apply, and stopped user code cannot resume. A callback cannot deliver
+a stale result into a later REPL execution. If the OS refuses the callback
+worker's launch, the attempted worker and root are rolled back, the event is
+not retried, and the child's real status is published normally. Detailed
+handler exception/launch-failure diagnostics are deliberately left to #1038.
+
+Deterministic tests hold a real callback at a separate filesystem gate until
+a watchdog has observed the parent's wait return; they also prove registration
+before the last ordinary thread ends. The no-wait fixture drops the only user
+handle before releasing the observed child, keeps the parent alive on an
+independent sibling, and verifies callback identity. A separate live-VM
+fixture publishes an old execution's result while a new execution is waiting:
+the old handler does not run, the new one does. Native tests check one
+prepublication token, no result before publication, shared spawn admission,
+actual callback cleanup on return/exception/exit/stop and launch refusal.
+The required-native CLI fixture builds and runs a real module archive and
+runs a legacy source image, each calling a native specialization from both
+the child and the parent's observer worker. Existing Process, endpoint,
+completion, and both native ABI regression suites are retained.
+
+### Русский
+
+После фиксации победившего результата и уничтожения дочерней VM её
+нативный executor пробует временно заимствовать сохранённый endpoint
+родителя. Если эпоха совпадает и родительское исполнение ещё живо, под
+локом модели родителя забираются точный числовой observer token и
+соответствующая регистрация, пока запись завершения находится в FINISHING.
+Токен принимается только один раз, не заменяется повторно. Его принятие
+не публикует результат, не меняет код и не будит wait. Если живого
+родителя нет, результат публикуется без обработчика.
+
+Общий внутренний механизм создания обычного программного треда
+используется как публичным spawn, так и для допуска onExit. Никакого
+фиктивного вызывающего треда нет. Обработчик получает единственный
+аргумент — исходный дескриптор child; новый реальный тред родителя
+учитывается до освобождения его OS-треда. Затем executor ребёнка публикует
+неизменяемый результат и будит ожидающих **до отпускания лока модели
+родителя**. Обработчик и проснувшиеся wait родителя должны получить этот
+лок, поэтому не могут исполняться до регистрации треда и публикации
+результата. Нативный лок записи завершения не удерживается при выполнении
+пользовательского кода. Executor ребёнка не ждёт обработчик.
+
+В примере выше обработчик печатает true, 7, 7 ровно один раз. Это обычный
+программный тред родительской VM с доступом к своим замыканиям; exit в
+обработчике относится к родителю. Wait не ждёт завершения обработчика.
+Даже если последний обычный пользовательский тред завершится сразу после
+wait, уже зарегистрированный обработчик удерживает живое исполнение до
+собственного завершения. Подписка сама по себе не продлевает жизнь
+родителя; наличие wait по наблюдаемому ребёнку не требуется. Возвращаемый
+обработчиком результат игнорируется и не остаётся скрытым корнем join.
+
+При stop родителя или естественном завершении последнего треда удаляются
+непринятые регистрации соответствующих живых исполнений и их корни.
+Регистрация, уже принятая допущенным тредом, удерживается до окончания
+именно этого треда, в том числе при исключении, exit и stop. Проверка stop
+в общем допуске является тем же моментом принятия, что у обычного spawn.
+Если stop пришёл после допуска, применяются существующие правила жизни
+тредов; остановленная VM не воскрешается. Запоздавший результат не
+доставляется в новую эпоху REPL. При отказе ОС в запуске обработчика
+временный тред и корень откатываются, повторного события нет, итог
+ребёнка публикуется без задержки. Подробная диагностическая политика
+исключений/отказов остаётся отдельной задаче #1038.
+
+Детерминированный внешний стенд удерживает реальный обработчик на
+файловом сигнале и наблюдает возврат wait до снятия блокировки. Отдельно
+проверяется завершение последнего обычного треда при уже зарегистрированном
+обработчике. Другой сценарий убирает единственную пользовательскую ссылку
+до завершения наблюдаемого ребёнка, сохраняет живого родителя ожиданием
+независимого соседа и проверяет идентичность пришедшего объекта без wait
+по наблюдаемому ребёнку. Реальные последовательные исполнения той же VM
+доказывают отсутствие вызова старого обработчика во время новой эпохи.
+Нативный стенд проверяет единственный токен стадии FINISHING, общий
+механизм spawn, запуск/отказ, освобождение GC-корней при обычном возврате,
+исключении, exit и stop. Сценарий required native реально строит
+модульный архив и запускает исходник старого ABI, вызывая нативную
+специализацию в ребёнке и родительском треде обработчика.

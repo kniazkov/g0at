@@ -67,6 +67,10 @@ bool publish_process_completion(process_finisher_t *finisher);
  */
 bool register_process_observer(process_completion_t *record, uint64_t observer);
 bool withdraw_process_observer(process_completion_t *record, uint64_t observer);
+/** Consume the pending observer token once while FINISHING, without publishing
+ * the outcome or waking waiters. The parent must register/rollback its worker
+ * before the finisher calls ordinary publication. */
+uint64_t claim_pending_process_observer(process_completion_t *record);
 uint64_t take_process_observer(process_completion_t *record);
 
 /** Running or finishing is not enough: only the published result is externally readable.

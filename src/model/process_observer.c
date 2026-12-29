@@ -16,6 +16,7 @@ struct process_observer_registration_t {
     process_completion_t *record;
     object_t *child; /**< Kept alive by the GC root, including its handler edge. */
     gc_root_handle_t root;
+    uint64_t epoch;
     bool claimed;
 };
 
@@ -72,6 +73,56 @@ void cancel_process_observer(process_t *parent, process_observer_registration_t 
             abort();
     }
     remove_registration(parent, registration);
+}
+
+void bind_process_observer_epoch(process_observer_registration_t *registration, uint64_t epoch) {
+    if (registration) {
+        if (registration->epoch || registration->claimed)
+            abort();
+        registration->epoch = epoch;
+    }
+}
+
+process_observer_registration_t *
+claim_process_observer_for_publication(process_t *parent,
+                                       process_completion_t *record,
+                                       uint64_t epoch,
+                                       object_t **child,
+                                       object_t **callback) {
+    assert(parent && record && child && callback && os_mutex_depth(parent->execution_mutex));
+    *child = *callback = NULL;
+    uint64_t observer = claim_pending_process_observer(record);
+    if (!observer)
+        return NULL;
+    for (process_observer_registration_t *registration = parent->process_observers; registration;
+         registration = registration->next) {
+        if (registration->record != record || registration->root.serial != observer)
+            continue;
+        if (registration->epoch != epoch || !epoch || registration->claimed)
+            abort();
+        registration->claimed = true;
+        *child = registration->child;
+        *callback = created_process_callback(*child);
+        if (!*callback)
+            abort();
+        return registration;
+    }
+    abort(); /* The exact token was installed under this same parent model lock. */
+}
+
+void cancel_pending_process_observers(process_t *parent) {
+    assert(parent && os_mutex_depth(parent->execution_mutex));
+    for (;;) {
+        process_observer_registration_t *registration = parent->process_observers;
+        while (registration && (!registration->epoch || registration->claimed))
+            registration = registration->next;
+        if (!registration)
+            return;
+        /* Removing the root can release an arbitrary captured resource.
+           Restart from the parent list; do not retain another node's address
+           across managed-object destruction. */
+        cancel_process_observer(parent, registration);
+    }
 }
 
 process_observer_registration_t *

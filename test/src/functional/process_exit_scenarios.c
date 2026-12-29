@@ -671,6 +671,117 @@ static void stop_native_child(scenario_run_t *r, config_t *c) {
     REQUIRE(!owner->sizes[1]);
 }
 
+/** The parent must get its wait result while callback code is still gated.
+ * After the last ordinary user thread returns, the already-counted callback
+ * keeps that VM alive until the watchdog releases it. */
+static void observer_wait_handoff(scenario_run_t *r, config_t *c) {
+    const char *root = scenario_work_directory(scenario_run_context(r));
+    const char *script = language_join(r, root, "observer-wait.goat");
+    const char *parent_waited = language_join(r, root, "parent-waited");
+    const char *callback_ready = language_join(r, root, "callback-ready");
+    const char *gate = language_join(r, root, "release-callback");
+    const char code[] =
+        "const args=Process.current().arguments;"
+        "const child=Process.create(func(){exit(7);});const label=\"done\";"
+        "child.onExit=func(p){"
+        "if(p!=child || p.exitCode!=7 || p.wait()!=7)throw \"bad callback\";"
+        "open(args[1],\"wct\").close();while(true){try{open(args[2]).close();break;}catch(e){}}"
+        "println(label);println(p==child);println(p.exitCode);println(p.wait());};"
+        "if(child.start().wait()!=7)throw \"bad wait\";open(args[0],\"wct\").close();";
+    language_write(r, script, code, sizeof(code) - 1);
+    const char *args[] = {c->normal,
+                          "--lang",
+                          "en",
+                          "--native",
+                          "off",
+                          script,
+                          "--",
+                          parent_waited,
+                          callback_ready,
+                          gate,
+                          NULL};
+    owner_t *owner = launch_command(r, c, c->normal, "observer-wait-handoff", parent_waited, args);
+    ready(owner, parent_waited);
+    ready(owner, callback_ready);
+    REQUIRE(poll_owner(owner) && !owner->reaped);
+    language_write(r, gate, "ready", 5);
+    close_native(&owner->input);
+    wait_owner(owner, 15000);
+    REQUIRE(owner->normal && owner->status == 0);
+    capture(owner);
+    const char expected[] = "done\ntrue\n7\n7\n";
+    scenario_require_bytes(r,
+                           "published wait while real callback blocked",
+                           expected,
+                           sizeof(expected) - 1,
+                           owner->bytes[0],
+                           owner->sizes[0],
+                           true);
+    REQUIRE(!owner->sizes[1]);
+}
+
+/** Delivery does not require the parent to call wait on the observed child.
+ * An independent sibling keeps the parent alive until the external watchdog
+ * sees the callback's genuine execution marker. */
+static void observer_without_wait(scenario_run_t *r, config_t *c) {
+    const char *root = scenario_work_directory(scenario_run_context(r));
+    const char *script = language_join(r, root, "observer-no-wait.goat");
+    const char *worker = language_join(r, root, "sibling.goat");
+    const char *observed = language_join(r, root, "observed.goat");
+    const char *dropped = language_join(r, root, "parent-dropped");
+    const char *marker = language_join(r, root, "callback-ran");
+    const char *gate = language_join(r, root, "release-sibling");
+    const char *observed_gate = language_join(r, root, "release-observed");
+    const char leaf[] = "const gate=Process.current().arguments[0];"
+                        "while(true){try{open(gate).close();break;}catch(e){}}";
+    const char child_leaf[] = "const gate=Process.current().arguments[0];"
+                              "while(true){try{open(gate).close();break;}catch(e){}}exit(7);";
+    language_write(r, worker, leaf, sizeof(leaf) - 1);
+    language_write(r, observed, child_leaf, sizeof(child_leaf) - 1);
+    const char code[] =
+        "const args=Process.current().arguments;"
+        "const sibling=Process.create(args[0],args[1]).start();"
+        "var child=Process.create(args[2],args[3]);"
+        "const make=func(c){return func(p){if(p!=c || p.wait()!=7)throw \"bad callback\";"
+        "println(\"callback\");open(args[5],\"wct\").close();};};"
+        "child.onExit=make(child);child.start();child=null;"
+        "open(args[4],\"wct\").close();sibling.wait();";
+    language_write(r, script, code, sizeof(code) - 1);
+    const char *args[] = {c->normal,
+                          "--lang",
+                          "en",
+                          "--native",
+                          "off",
+                          script,
+                          "--",
+                          worker,
+                          gate,
+                          observed,
+                          observed_gate,
+                          dropped,
+                          marker,
+                          NULL};
+    owner_t *owner = launch_command(r, c, c->normal, "observer-without-wait", dropped, args);
+    ready(owner, dropped);
+    language_write(r, observed_gate, "ready", 5);
+    ready(owner, marker);
+    REQUIRE(poll_owner(owner) && !owner->reaped);
+    language_write(r, gate, "ready", 5);
+    close_native(&owner->input);
+    wait_owner(owner, 15000);
+    REQUIRE(owner->normal && owner->status == 0);
+    capture(owner);
+    const char expected[] = "callback\n";
+    scenario_require_bytes(r,
+                           "callback delivery after dropped handle, without child wait",
+                           expected,
+                           sizeof(expected) - 1,
+                           owner->bytes[0],
+                           owner->sizes[0],
+                           true);
+    REQUIRE(!owner->sizes[1]);
+}
+
 static void body(scenario_run_t *r, void *arg) {
     config_t *c = arg;
     const char *kind = c->kind;
@@ -680,6 +791,10 @@ static void body(scenario_run_t *r, void *arg) {
         stop_descendants(r, c);
     } else if (!strcmp(kind, "stop-native-child")) {
         stop_native_child(r, c);
+    } else if (!strcmp(kind, "observer-wait-handoff")) {
+        observer_wait_handoff(r, c);
+    } else if (!strcmp(kind, "observer-without-wait")) {
+        observer_without_wait(r, c);
     } else if (!strcmp(kind, "arbiter") || !strcmp(kind, "unprepared")
                || !strcmp(kind, "prepare-race") || !strcmp(kind, "failed-prepare")
                || !strcmp(kind, "delayed-prepare")) {
@@ -757,7 +872,9 @@ int main(int argc, char **argv) {
                                "race-07",
                                "wait-descendants",
                                "stop-descendants",
-                               "stop-native-child"};
+                               "stop-native-child",
+                               "observer-wait-handoff",
+                               "observer-without-wait"};
 
         enum {
             COUNT = sizeof(names) / sizeof(names[0])
