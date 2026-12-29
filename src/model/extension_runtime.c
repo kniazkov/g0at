@@ -11,6 +11,7 @@
 #include "model/thread.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 struct extension_runtime_t {
@@ -19,6 +20,7 @@ struct extension_runtime_t {
     size_t support_count;
     extension_test_receiver_t receiver;
     void *context;
+    struct process_extension_admission_t *admission; /**< Separate explicit VM-local owner. */
 };
 
 bool configure_process_extension_runtime(process_t *process,
@@ -73,10 +75,35 @@ void inherit_process_extension_runtime(process_t *child, const process_t *parent
                                                   NULL);
 }
 
+struct process_extension_admission_t *get_process_extension_admission(const process_t *process) {
+    return process && process->extension_runtime ? process->extension_runtime->admission : NULL;
+}
+
+bool install_process_extension_admission(process_t *process,
+                                         const goat_native_environment *environment,
+                                         struct process_extension_admission_t *admission) {
+    if (!process || !environment || !admission || get_process_extension_admission(process))
+        return false;
+    // A bare controlled host has no public metadata receiver or advertised
+    // service table. Cold clones continue to inherit facts only.
+    if (!process->extension_runtime
+        && !configure_process_extension_runtime(process, environment, NULL, 0, NULL, NULL))
+        return false;
+    process->extension_runtime->admission = admission;
+    return true;
+}
+
+void clear_process_extension_admission(process_t *process) {
+    if (process && process->extension_runtime)
+        process->extension_runtime->admission = NULL;
+}
+
 void release_process_extension_runtime(process_t *process) {
     struct extension_runtime_t *runtime = process->extension_runtime;
     if (!runtime)
         return;
+    if (runtime->admission)
+        abort(); // Admission slots must be released before metadata.
     FREE(runtime->supported);
     FREE(runtime);
     process->extension_runtime = NULL;

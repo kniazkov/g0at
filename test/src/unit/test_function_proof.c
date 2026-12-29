@@ -3466,7 +3466,12 @@ bool test_external_argument_rejection() {
     parent->current_process.arguments =
         create_read_only_array_object(parent, (object_array_t){&name, 1});
     DECREF(name);
-    ASSERT(configure_resource_cleanup(parent, true, true) && configure_native_vm_exit(parent));
+    /* This fixture checks argument rejection, not final-output flushing. A
+       detached idle lane can retire its launcher record during the global
+       allocation baseline; refuse those unrelated launches deterministically. */
+    exit_flush_platform_t no_lanes = {.launch = fail_process_launch};
+    ASSERT(configure_resource_cleanup(parent, true, true)
+           && configure_native_vm_exit_platform(parent, &no_lanes));
     process_execution_leave(parent);
     ASSERT(!run(parent, code));
     process_execution_enter(parent);
@@ -3565,7 +3570,7 @@ bool test_external_argument_rejection() {
             ASSERT(prepare_process_launch(child, child->module, 0, "/copy/file.goat"));
             process_execution_leave(parent);
             process_execution_enter(child);
-            ASSERT(configure_native_vm_exit(child));
+            ASSERT(configure_native_vm_exit_platform(child, &no_lanes));
             process_execution_leave(child);
             ASSERT(!run(child, other));
             object_t *entry = property(child, child->main_thread->context->data, U"entry");

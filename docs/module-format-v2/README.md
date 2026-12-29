@@ -790,3 +790,47 @@ API, retained and non-retained factory failure, explicit cleanup retry preservin
 the original setup cause, mismatch configuration, and the
 actual checked platform context constructor where supported (still no code
 open). The outer fixture verifies that the constructor sentinel is not written.
+
+## Controlled VM admission (#1315)
+
+The admission host is explicitly configured before execution; it copies its
+facts, revision-1 API prefix, factory and trusted parent path, and registers a
+cleanup-owner obligation even before any delivery is used. It does not install
+or inherit a public receiver. Ordinary CLI metadata and `callable` are
+unchanged. The existing metadata-only fake receiver is still test-only.
+
+Each VM owns an independent slot keyed by its exact declaring delivery,
+node, container and canonical group. Aliases and reexports share that slot;
+other VMs may share immutable delivery/image code, never the VM instance.
+Slot preparation is published once. A rejected reviewed model boundary rolls
+back the provisional slot without caching a false shared failure. A group
+setup rejection keeps its exact owned diagnostic; later image failures use
+#1314's shared setup and image cache. A differing host/table/parent/factory or
+cleanup owner cannot replace the shared configuration.
+
+The reviewed admission boundary roots the actual callable, receiver and
+arguments, publishes the GC participant, installs the stop hook, accounts for
+foreign work, and suspends/restores the exact execution-lock depth. Setup and
+checked mapping occur outside the model and delivery mutexes. A held initializer
+gate or unreviewed extra host frame is rejected without I/O in this controlled
+leaf; actual initializer execution policy remains for #1149. Stop publishes
+first, then marks all VM slots, cancels waiting tickets and stops ready images
+under short metadata locks. It does not wait for foreign setup or mapping.
+A late successful setup may remain shared, but a stopped VM gets no instance
+or code-use pin. A result is rechecked after restoration and at pin release;
+foreign-VM/thread pins cannot be consumed. VM teardown releases all slots before
+module files and snapshot delivery references, transferring failed final cleanup
+only through the #1309 host owner. No platform activation scope, SDK entry,
+state initialization or disposal is performed by this leaf.
+
+The signal-driven scheduler test uses actual two-worker CALL/operator aliases
+reexported from a separate source file, explicitly installed controlled test
+receiver, GC collection while both workers are published, exact depth,
+initializer-gate and unreviewed-depth rejection, setup/late-opener cancellation,
+open-waiter cancellation, cached setup/open errors, and zero result resurrection.
+The checked Linux/Windows platform fixture uses actual VM snapshots, a shared
+mapping with separate VM instances, a separate group, incompatible facts and
+foreign pin rejection. It only maps and validates code through the existing
+checked receiver and keeps the state COLD. It does not invoke SDK callbacks or
+unrelated loader paths. Public actual readiness/call behavior remains #1306,
+#1307, #1280 and #1149.

@@ -10,7 +10,11 @@
 #undef GOAT_NATIVE_OK
 #include "lib/files/file_system.h"
 #include "lib/memory/allocate.h"
+#include "lib/process/child_process.h"
+#include "lib/process/process_registry.h"
+#include "lib/threads/os_thread.h"
 #include "model/array.h"
+#include "model/extension_admission.h"
 #include "model/extension_function.h"
 #include "model/extension_runtime.h"
 #include "model/function_code.h"
@@ -21,6 +25,7 @@
 #include "test_macro.h"
 #include "vm/cold_child.h"
 #include "vm/gc.h"
+#include "vm/gc_protocol.h"
 #include "vm/vm.h"
 
 #include <stdio.h>
@@ -352,6 +357,392 @@ static bool check_fake_call(process_t *process, object_t *function, object_t *re
     return true;
 }
 
+typedef struct {
+    process_t *process;
+    module_file_t *file;
+    os_mutex_t *mutex;
+    os_condition_t *changed;
+    size_t setups, opens, image_waiters, closes, successes, stopped, failures, gate_refusals;
+    bool setup_release, open_release, reject, reject_setup;
+    int result;
+} controlled_admission_fixture;
+
+#define ADMISSION_CHECK(x)                                                                         \
+    do {                                                                                           \
+        if (!(x)) {                                                                                \
+            fprintf(stderr, "controlled admission assertion at %d: %s\n", __LINE__, #x);           \
+            abort();                                                                               \
+        }                                                                                          \
+    } while (0)
+
+static void admission_lock(controlled_admission_fixture *f) {
+    ADMISSION_CHECK(lock_os_mutex(f->mutex) == OS_THREAD_OK);
+}
+
+static void admission_unlock(controlled_admission_fixture *f) {
+    ADMISSION_CHECK(unlock_os_mutex(f->mutex) == OS_THREAD_OK);
+}
+
+static void admission_signal(controlled_admission_fixture *f) {
+    ADMISSION_CHECK(broadcast_os_condition(f->changed) == OS_THREAD_OK);
+}
+
+static void admission_wait_count(controlled_admission_fixture *f, const size_t *count, size_t n) {
+    uint64_t deadline = child_monotonic_ms() + 10000;
+    while (*count < n)
+        ADMISSION_CHECK(wait_os_condition_until(f->changed, f->mutex, deadline) == OS_THREAD_OK);
+}
+
+static void admission_wait_flag(controlled_admission_fixture *f, const bool *flag) {
+    uint64_t deadline = child_monotonic_ms() + 10000;
+    while (!*flag)
+        ADMISSION_CHECK(wait_os_condition_until(f->changed, f->mutex, deadline) == OS_THREAD_OK);
+}
+
+static char *admission_message(const char *message) {
+    char *out = ALLOC(strlen(message) + 1);
+    strcpy(out, message);
+    return out;
+}
+
+static goat_extension_open_result admission_open(void *opaque, const goat_extension_lease *lease) {
+    controlled_admission_fixture *f = opaque;
+    ADMISSION_CHECK(!os_mutex_depth(f->process->execution_mutex));
+    void *bytes = NULL;
+    size_t size = 0;
+    const char *primary = goat_extension_lease_primary(lease);
+    ADMISSION_CHECK(primary && read_fs_regular_file(primary, 1024, &bytes, &size, NULL));
+    ADMISSION_CHECK(size == strlen("never native code")
+                    && !memcmp(bytes, "never native code", size));
+    FREE(bytes);
+    admission_lock(f);
+    ++f->opens;
+    admission_signal(f);
+    admission_wait_flag(f, &f->open_release);
+    bool reject = f->reject;
+    admission_unlock(f);
+    return (goat_extension_open_result){reject ? NULL : f,
+                                        !reject,
+                                        reject ? admission_message("controlled open failure")
+                                               : NULL};
+}
+
+static bool admission_close(void *opaque, void *handle, char **diagnostic) {
+    controlled_admission_fixture *f = opaque;
+    ADMISSION_CHECK(handle == f); // The VM may already be destroyed by snapshot teardown.
+    *diagnostic = NULL;
+    ++f->closes;
+    return true;
+}
+
+static void admission_image_wait(void *opaque) {
+    controlled_admission_fixture *f = opaque;
+    admission_lock(f);
+    ++f->image_waiters;
+    admission_signal(f);
+    admission_unlock(f);
+}
+
+static bool admission_create(void *opaque,
+                             const goat_module_container *container,
+                             const goat_extension_api_v1 *api,
+                             void **owner,
+                             goat_extension_image_receiver *receiver,
+                             char **diagnostic) {
+    controlled_admission_fixture *f = opaque;
+    ADMISSION_CHECK(container && api->argc && api->state && !*owner
+                    && !os_mutex_depth(f->process->execution_mutex));
+    admission_lock(f);
+    ++f->setups;
+    admission_signal(f);
+    admission_wait_flag(f, &f->setup_release);
+    bool reject = f->reject_setup;
+    admission_unlock(f);
+    if (reject) {
+        *diagnostic = admission_message("controlled setup failure");
+        return false;
+    }
+    *owner = f;
+    *diagnostic = NULL;
+    *receiver = (goat_extension_image_receiver){admission_open,
+                                                admission_close,
+                                                admission_image_wait,
+                                                f,
+                                                NULL};
+    return true;
+}
+
+static bool admission_destroy(void *opaque, void **owner, char **diagnostic) {
+    ADMISSION_CHECK(*owner == opaque);
+    *owner = NULL;
+    *diagnostic = NULL;
+    return true;
+}
+
+static uint32_t GOAT_MODULE_CALL admission_no_argc(goat_extension_call_v1 *call) {
+    (void)call;
+    abort();
+}
+
+static void *GOAT_MODULE_CALL admission_no_state(goat_extension_call_v1 *call) {
+    (void)call;
+    abort();
+}
+
+static operation_result_t admission_test_receiver(const extension_function_binding_t *binding,
+                                                  const goat_extension_selection *selection,
+                                                  object_t *const *args,
+                                                  uint16_t count,
+                                                  thread_t *thread,
+                                                  void *opaque) {
+    (void)selection;
+    controlled_admission_fixture *f = opaque;
+    size_t depth = os_mutex_depth(thread->process->execution_mutex),
+           roots = thread->process->gc_roots_size;
+    ADMISSION_CHECK(depth && roots && count == 2 && !strcmp(binding->group, "ok"));
+    bool gate = os_mutex_depth(thread->process->initialization_mutex) != 0;
+    goat_extension_code_use *pin = NULL;
+    goat_extension_image_error error = {0};
+    goat_extension_image_status status = admit_process_extension(thread, binding, &pin, &error);
+    ADMISSION_CHECK(os_mutex_depth(thread->process->execution_mutex) == depth
+                    && thread->process->gc_roots_size >= 4);
+    if (!gate) {
+        gc_participant_t *participant = thread->gc_call_participant;
+        ADMISSION_CHECK(participant && participant->blocked == 1 && !participant->published);
+        ADMISSION_CHECK(get_object_integer_value(args[0]).value == 2000
+                        && get_object_integer_value(args[1]).value == 2200);
+    }
+    // End the pin before taking the fixture mutex (wait observer takes image
+    // mutex then fixture mutex, never invert that order).
+    if (status == GOAT_IMAGE_OK) {
+        bool accepted = false;
+        ADMISSION_CHECK(pin && goat_extension_code_use_handle(pin) == f
+                        && end_process_extension_admission(thread, &pin, &accepted) == GOAT_IMAGE_OK
+                        && accepted && !pin);
+    }
+    admission_lock(f);
+    if (gate) {
+        ADMISSION_CHECK(status == GOAT_IMAGE_UNAVAILABLE && !pin && !f->setups);
+        ++f->gate_refusals;
+    } else if (status == GOAT_IMAGE_OK) {
+        ++f->successes;
+    } else if (status == GOAT_IMAGE_STOPPED) {
+        ADMISSION_CHECK(!pin);
+        ++f->stopped;
+    } else {
+        ADMISSION_CHECK(
+            !pin && error.open_diagnostic
+            && (f->reject_setup
+                    ? status == GOAT_IMAGE_UNAVAILABLE
+                          && !strcmp(error.open_diagnostic, "controlled setup failure")
+                    : status == GOAT_IMAGE_OPEN_FAILED
+                          && !strcmp(error.open_diagnostic, "controlled open failure")));
+        ++f->failures;
+    }
+    admission_signal(f);
+    admission_unlock(f);
+    goat_extension_image_clear_error(&error);
+    return status == GOAT_IMAGE_OK ? operation_success(create_integer_object(thread->process, 4200))
+                                   : operation_exception(get_exception_invalid_operation());
+}
+
+static void *run_admission_fixture(void *opaque) {
+    controlled_admission_fixture *f = opaque;
+    f->result = run_module_file(f->process, f->file);
+    return NULL;
+}
+
+static bool check_controlled_admissions(const void *archive,
+                                        size_t bytes,
+                                        const char *descriptor,
+                                        module_search_t *search,
+                                        const char *dir,
+                                        const goat_native_environment *host) {
+    for (size_t mode = 0; mode < 5; ++mode) {
+        module_snapshot_t *snapshot = NULL;
+        ASSERT(!load_module_snapshot_memory(archive,
+                                            bytes,
+                                            descriptor,
+                                            search,
+                                            NULL,
+                                            &snapshot,
+                                            NULL));
+        process_t *process = module_snapshot_process(snapshot);
+        module_files_t *files = module_snapshot_files(snapshot, 0);
+        controlled_admission_fixture f = {.process = process,
+                                          .file = module_files_main(files),
+                                          .reject = mode == 3,
+                                          .reject_setup = mode == 4};
+        ASSERT(create_os_mutex(&f.mutex) == OS_THREAD_OK
+               && create_os_condition(&f.changed) == OS_THREAD_OK);
+        goat_extension_cleanup_owner *owner = NULL;
+        ASSERT(goat_extension_cleanup_owner_create(&owner));
+        goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, 1};
+        goat_extension_api_v1 api = {sizeof(api), 1, admission_no_argc, admission_no_state};
+        goat_extension_delivery_factory factory = {admission_create, admission_destroy, &f};
+        ASSERT(configure_process_extension_runtime(process,
+                                                   host,
+                                                   &support,
+                                                   1,
+                                                   admission_test_receiver,
+                                                   &f));
+        ASSERT(configure_process_extension_admission(process,
+                                                     owner,
+                                                     host,
+                                                     &support,
+                                                     1,
+                                                     dir,
+                                                     &api,
+                                                     &factory));
+        ASSERT(goat_extension_cleanup_owner_destroy(&owner) == GOAT_IMAGE_BUSY);
+        if (mode == 0) {
+            module_snapshot_t *clone = NULL;
+            ASSERT(!clone_module_snapshot_cold(snapshot, module_search_root(search), &clone));
+            ASSERT(module_snapshot_extension_delivery(clone)
+                       == module_snapshot_extension_delivery(snapshot)
+                   && !process_has_extension_admission(module_snapshot_process(clone)));
+            free_module_snapshot(clone);
+        }
+        process_registration_t registration = {0};
+        process_registry_t *registry = create_process_registry(&registration);
+        ASSERT(registry);
+        process_execution_enter(process);
+        ASSERT(configure_process_host_registration(process, &registration));
+        ASSERT(configure_gc_boundaries(process, true, true));
+        // Direct entry initializers do not necessarily own the initializer gate.
+        // Explicitly exercise a genuinely held gate before running the scheduler.
+        object_t *cold_fn = create_extension_function_object(process,
+                                                             module_files_identity(files),
+                                                             module_file_id(f.file),
+                                                             "ok",
+                                                             2);
+        ASSERT(cold_fn && lock_os_mutex(process->initialization_mutex) == OS_THREAD_OK);
+        goat_extension_code_use *refused = NULL;
+        ASSERT(admit_process_extension(process->main_thread,
+                                       get_extension_function_binding(cold_fn),
+                                       &refused,
+                                       NULL)
+                   == GOAT_IMAGE_UNAVAILABLE
+               && !refused && !f.setups);
+        ASSERT(unlock_os_mutex(process->initialization_mutex) == OS_THREAD_OK);
+        // An unreviewed extra host frame is not permission to suspend. The
+        // provisional slot rolls back and the legitimate scheduler can retry.
+        process_execution_enter(process);
+        ASSERT(os_mutex_depth(process->execution_mutex) == 2);
+        ASSERT(admit_process_extension(process->main_thread,
+                                       get_extension_function_binding(cold_fn),
+                                       &refused,
+                                       NULL)
+                   == GOAT_IMAGE_UNAVAILABLE
+               && !refused && !f.setups);
+        process_extension_admission_statistics rollback;
+        ASSERT(read_process_extension_admission(process,
+                                                get_extension_function_binding(cold_fn),
+                                                &rollback)
+               && !rollback.instance && !rollback.preparing && !rollback.ready
+               && os_mutex_depth(process->execution_mutex) == 2);
+        process_execution_leave(process);
+        DECREF(cold_fn);
+        object_t *flag = get_integer_zero();
+        process->current_process.arguments =
+            create_read_only_array_object(process, (object_array_t){&flag, 1});
+        process_execution_leave(process);
+        os_thread_t *runner = NULL;
+        ASSERT(create_os_thread(&runner, run_admission_fixture, &f, 0) == OS_THREAD_OK);
+        admission_lock(&f);
+        admission_wait_count(&f, &f.setups, 1);
+        admission_unlock(&f);
+        process_execution_enter(process);
+        object_t *scope = module_file_scope(f.file);
+        const extension_function_binding_t *binding =
+            get_extension_function_binding(property(process, scope, U"ok"));
+        ASSERT(binding && binding->file_id != module_file_id(f.file));
+        process_extension_admission_statistics info;
+        uint64_t deadline = child_monotonic_ms() + 10000;
+        do {
+            ASSERT(read_process_extension_admission(process, binding, &info));
+            if (info.waiters == 1 && process->active_threads == 2 && !process->initialization_count)
+                break;
+            os_thread_status_t waited = wait_os_condition_until(process->threads_changed,
+                                                                process->execution_mutex,
+                                                                deadline);
+            if (waited != OS_THREAD_OK)
+                fprintf(stderr,
+                        "admission watchdog: mode=%zu waiters=%zu active=%zu init=%zu foreign=%zu "
+                        "ready=%d preparing=%d gate=%zu success=%zu failures=%zu stopped=%zu\n",
+                        mode,
+                        info.waiters,
+                        process->active_threads,
+                        process->initialization_count,
+                        process->foreign_activations,
+                        info.ready,
+                        info.preparing,
+                        f.gate_refusals,
+                        f.successes,
+                        f.failures,
+                        f.stopped);
+            ASSERT(waited == OS_THREAD_OK);
+        } while (true);
+        ASSERT(info.preparing && !info.instance && process->foreign_activations == 1
+               && process->gc_roots_size);
+        gc_session_t *gc = process->gc_session;
+        ASSERT(gc && gc_session_request(gc) && gc_session_poll(gc) == GC_COLLECTED);
+        process_execution_leave(process);
+        if (mode == 1) {
+            ASSERT(request_process_stop(process, 42));
+            admission_lock(&f);
+            admission_wait_count(&f, &f.stopped, 1);
+            admission_unlock(&f);
+        }
+        admission_lock(&f);
+        f.setup_release = true;
+        admission_signal(&f);
+        admission_unlock(&f);
+        if (mode != 1 && mode != 4) {
+            admission_lock(&f);
+            admission_wait_count(&f, &f.opens, 1);
+            admission_wait_count(&f, &f.image_waiters, 1);
+            admission_unlock(&f);
+            if (mode == 2) {
+                ASSERT(request_process_stop(process, 42));
+                admission_lock(&f);
+                admission_wait_count(&f, &f.stopped, 1);
+                admission_unlock(&f);
+            }
+            admission_lock(&f);
+            f.open_release = true;
+            admission_signal(&f);
+            admission_unlock(&f);
+        }
+        ASSERT(join_os_thread(runner, NULL) == OS_THREAD_OK
+               && destroy_os_thread(runner) == OS_THREAD_OK);
+        ASSERT(f.setups == 1 && !f.gate_refusals && !process->foreign_activations
+               && !process->stop_waits);
+        ASSERT(f.opens == (mode == 1 || mode == 4 ? 0 : 1));
+        ASSERT(f.successes == (mode == 0 ? 2 : 0) && f.stopped == ((mode == 1 || mode == 2) ? 2 : 0)
+               && f.failures == ((mode == 3 || mode == 4) ? 2 : 0));
+        ASSERT(f.result == ((mode == 1 || mode == 2) ? 42 : 0));
+        process_execution_enter(process);
+        ASSERT(!process->gc_roots_size && !process->gc_session);
+        ASSERT(get_object_integer_value(property(process, scope, U"firstDone")).value
+                   == (mode == 0 ? 4200 : 0)
+               && get_object_integer_value(property(process, scope, U"secondDone")).value
+                      == (mode == 0 ? 4200 : 0));
+        process_execution_leave(process);
+        free_module_snapshot(snapshot);
+        ASSERT(f.closes == (mode == 0 || mode == 2 ? 1 : 0));
+        ASSERT(goat_extension_cleanup_owner_destroy(&owner) == GOAT_IMAGE_OK);
+        ASSERT(retire_process_registration(&registration, (uint8_t)f.result));
+        ASSERT(wait_process_registry(registry) == (uint8_t)f.result);
+        destroy_process_registry(registry);
+        ASSERT(destroy_os_condition(f.changed) == OS_THREAD_OK
+               && destroy_os_mutex(f.mutex) == OS_THREAD_OK);
+    }
+    return true;
+}
+
+#undef ADMISSION_CHECK
+
 bool test_extension_availability(void) {
     char *tmp = temporary_fs_directory(NULL);
     ASSERT(tmp);
@@ -361,19 +752,25 @@ bool test_extension_availability(void) {
     FREE(tmp);
     ASSERT(dir);
     char *source = join_fs_path(dir, "main.goat", NULL);
+    char *origin = join_fs_path(dir, "extension-owner.goat", NULL);
     char *descriptor = join_fs_path(dir, "module.gmod", NULL);
     char *so = join_fs_path(dir, "stub.so", NULL);
     char *dll = join_fs_path(dir, "stub.dll", NULL);
-    ASSERT(source && descriptor && so && dll);
+    ASSERT(source && origin && descriptor && so && dll);
+    ASSERT(write_text(origin, "external ok=native(\"ok\");"));
     ASSERT(write_text(so, "never native code") && write_text(dll, "never native code"));
     ASSERT(
         write_text(source,
-                   "external ok=native(\"ok\");external newer=native(\"newer\");"
+                   "const owner=include \"extension-owner.goat\";external ok=owner.ok;external "
+                   "newer=native(\"newer\");"
                    "external ambiguous=native(\"ambiguous\");external foreign=native(\"foreign\");"
                    "external unknown=native(\"unknown\");"
                    "external holder={};holder[\"()\"]=ok;"
-                   "external var observed=0;"
-                   "if(callable(holder)){observed=holder(2000,2200)+ok(2000,2200);}"));
+                   "external var observed=0;external var firstDone=0;external var secondDone=0;"
+                   "if(Process.current().arguments.length){"
+                   "spawn(func(){try{firstDone=ok(2000,2200);}catch(e){}});"
+                   "spawn(func(){try{secondDone=holder(2000,2200);}catch(e){}});"
+                   "}else if(callable(holder)){observed=holder(2000,2200)+ok(2000,2200);}"));
     // The repeated declaration shape is intentional: only variant facts differ.
     const char *descriptor_text = "{\n"
                                   "  \"formatVersion\": 2,\n"
@@ -533,7 +930,7 @@ bool test_extension_availability(void) {
         ASSERT(availability.status == expected);
         ASSERT(is_callable_object(get_function_access(ok), ok)
                == (expected == EXTENSION_AVAILABLE));
-        ASSERT(is_callable_object(get_function_access(ok), holder)
+        ASSERT(is_callable_object(get_function_access(newer), holder)
                == (expected == EXTENSION_AVAILABLE));
         // The actual Goat CALL path executes each available receiver exactly
         // once; callable and denied/pending cases never invoke it.
@@ -615,12 +1012,14 @@ bool test_extension_availability(void) {
         process_execution_leave(process);
         free_module_snapshot(snapshot);
     }
+    ASSERT(check_controlled_admissions(archive, bytes, descriptor, search, dir, &host));
     free_module_writer_bytes(archive);
     free_module_search(search);
-    ASSERT(remove_fs_entry(source, NULL) && remove_fs_entry(descriptor, NULL)
-           && remove_fs_entry(so, NULL) && remove_fs_entry(dll, NULL)
-           && remove_fs_entry(dir, NULL));
+    ASSERT(remove_fs_entry(source, NULL) && remove_fs_entry(origin, NULL)
+           && remove_fs_entry(descriptor, NULL) && remove_fs_entry(so, NULL)
+           && remove_fs_entry(dll, NULL) && remove_fs_entry(dir, NULL));
     FREE(source);
+    FREE(origin);
     FREE(descriptor);
     FREE(so);
     FREE(dll);

@@ -59,6 +59,14 @@ void prepare_process_extension_host(process_t *process);
  */
 void inherit_process_extension_runtime(process_t *child, const process_t *parent);
 
+/** Internal separate admission-owner storage. No controlled receiver or slot
+ * is inherited or installed by ordinary metadata preparation. */
+struct process_extension_admission_t *get_process_extension_admission(const process_t *process);
+bool install_process_extension_admission(process_t *process,
+                                         const goat_native_environment *environment,
+                                         struct process_extension_admission_t *admission);
+void clear_process_extension_admission(process_t *process);
+
 /** Free owned config after all managed values have been released. */
 void release_process_extension_runtime(process_t *process);
 

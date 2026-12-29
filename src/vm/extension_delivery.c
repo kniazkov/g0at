@@ -78,6 +78,20 @@ static void drop_host_obligation(goat_extension_cleanup_owner *owner) {
     host_unlock(owner);
 }
 
+bool goat_extension_cleanup_owner_hold_config(goat_extension_cleanup_owner *owner) {
+    if (!owner || lock_os_mutex(owner->mutex) != OS_THREAD_OK)
+        return false;
+    bool ok = owner->deliveries != SIZE_MAX;
+    if (ok)
+        ++owner->deliveries;
+    host_unlock(owner);
+    return ok;
+}
+
+void goat_extension_cleanup_owner_release_config(goat_extension_cleanup_owner *owner) {
+    drop_host_obligation(owner);
+}
+
 bool goat_extension_cleanup_owner_create(goat_extension_cleanup_owner **out) {
     if (!out)
         return false;

@@ -19,6 +19,7 @@
 #include "module_native.h"
 #include "native_library.h"
 #define GOAT_NATIVE_OK GOAT_MODULE_NATIVE_OK
+#include "extension_admission.h"
 #include "extension_runtime.h"
 #undef GOAT_NATIVE_OK
 #include "native_services.h"
@@ -979,7 +980,9 @@ static bool extension_call(object_t *object, uint16_t count, object_t *receiver,
         DECREF(args[i]);
     FREE(args);
     leave_gc_root_scope(&call_root);
-    if (thread->process->explicit_vm_exit) {
+    if (thread->process->explicit_vm_exit
+        || (process_has_extension_admission(thread->process)
+            && process_stop_requested(thread->process))) {
         release_exception_trace(trace);
         DECREF(result.value);
         return false;
@@ -1319,6 +1322,8 @@ bool matches_native_local_helper(const object_t *function,
 }
 
 bool function_accepts_gc_participant(const object_t *function) {
+    if (function->vtbl == &extension_vtbl)
+        return process_has_extension_admission(function->process);
     if (function->vtbl == &dynamic_vtbl)
         return true;
     if (function->vtbl != &static_vtbl)
