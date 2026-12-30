@@ -5,6 +5,7 @@
 #pragma once
 #include "lib/collections/vector.h"
 #include "lib/process/process_registry.h"
+#include "model/extension_host.h"
 #include "vm/gc.h"
 
 typedef struct {
@@ -17,7 +18,8 @@ typedef struct {
 bool configure_cli_execution(process_t *process,
                              const vector_t *arguments,
                              process_registration_t *registration,
-                             native_execution_mode_t child_native_mode);
+                             native_execution_mode_t child_native_mode,
+                             extension_host_t *extension_host);
 /** Restore the session frame and finish cleanup before the next VM entry.
  * The previous run has returned and all its workers have joined. */
 void prepare_interactive_line(process_t *process,

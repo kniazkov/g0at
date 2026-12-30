@@ -834,3 +834,29 @@ foreign pin rejection. It only maps and validates code through the existing
 checked receiver and keeps the state COLD. It does not invoke SDK callbacks or
 unrelated loader paths. Public actual readiness/call behavior remains #1306,
 #1307, #1280 and #1149.
+
+## Actual host ownership and lazy root (#1322)
+
+The CLI supervisor owns the host capability and residual cleanup owner across
+all registered executors. Actual supported OS/CPU/bitness/runtime facts and the
+real immutable revision-1 service table are selected once; unsupported targets
+remain unavailable. In this leaf the real host is inherited by new eligible
+cold VMs, without copying controlled receivers or admission slots. The public
+`callable` result remains false and pending execution does not load a group.
+Policy denial and missing or ambiguous requirements win before any root request.
+
+Only an explicitly reviewed internal compatible request may prepare the root.
+The host creates one private temporary directory under the existing trusted
+OS/user temporary parent, checks its identity, and retains it until the last
+VM, preparation ticket and delivery cleanup obligation have retired. Linux
+uses the existing private-directory permissions; Windows uses the existing
+temporary parent's inherited access control. This is not isolation against
+hostile code running under the same account or an untrusted temporary parent.
+A stopped waiter is released independently; a late stopped creator may publish
+the actual directory to a live waiter but receives no path. Failure is cached
+and a replaced path is refused rather than removed. Explicit cleanup retries
+preserve the cause and the retained obligation. At a terminal OS exit boundary
+the CLI does not force-unload or overwrite the explicit Goat exit status.
+
+There is no group setup, payload extraction, activation, state initialization or
+SDK entry in this leaf. Actual readiness remains #1323 and invocation #1149.

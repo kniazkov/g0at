@@ -172,7 +172,8 @@ cold_child_status_t prepare_cold_child(process_t *parent,
     }
     // Inherit at construction, before the cold VM can escape to its handle.
     // The executor and graph attachments must never reset this restriction.
-    inherit_process_extension_runtime(child->process, parent);
+    if (!inherit_process_extension_runtime(child->process, parent))
+        goto failed;
     if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_VM_READY))
         goto cancelled;
 
@@ -253,7 +254,8 @@ cold_child_status_t prepare_cold_file_child(process_t *parent,
     child->process = create_process();
     if (!child->process)
         goto failed;
-    inherit_process_extension_runtime(child->process, parent);
+    if (!inherit_process_extension_runtime(child->process, parent))
+        goto failed;
     if (!allowed(checkpoint, checkpoint_context, COLD_CHILD_VM_READY)
         || !allowed(checkpoint, checkpoint_context, COLD_CHILD_ENTRY_READY)
         || !allowed(checkpoint, checkpoint_context, COLD_CHILD_ROOT_READY))

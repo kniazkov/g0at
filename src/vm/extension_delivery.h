@@ -28,6 +28,9 @@ typedef struct {
 
 /** Explicit checked OS factory. Unsupported platforms fail closed; no raw
  * receiver or ordinary dlopen fallback. Caller supplies actual host table. */
+/** Pure capability of the compiled checked loader for these actual host facts.
+ * Does not construct a context or inspect any extension file. */
+bool goat_extension_delivery_platform_available(const goat_native_environment *host);
 goat_extension_delivery_factory goat_extension_delivery_platform_factory(void);
 
 /** Separate shared owner of one exact verified graph. No file access, loader
