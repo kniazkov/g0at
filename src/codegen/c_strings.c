@@ -74,7 +74,7 @@ c_generated_expression_t c_string_call(const node_t *node, c_generation_context_
             c_emit_prelude(arg.prelude, prelude, 0);
             captured = format_string(U"g_t%zu", context->temporary_count++);
             if (context->managed_frame)
-                c_emit_owned_slot(context, prelude, 0, C_VALUE_STRING, captured.data);
+                c_emit_temp_slot(context, prelude, 0, C_VALUE_STRING, captured.data);
             else
                 add_source(prelude, 0, U"native_string_t %s;", captured.data);
             string_value_t target = format_string(U"&%s", captured.data);

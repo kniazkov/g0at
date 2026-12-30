@@ -835,6 +835,58 @@ for mode in absent present; do
     done
 done
 ok
+current='full-expression cleanup releases consumed and discarded owners before later callbacks'
+owned_expressions="$output_dir/owned_string_expressions.goat"
+cp "$repo_root/test/data/functional/native_abi/owned_string_expressions.goat" "$owned_expressions"
+"$interpreter" --save-c "$owned_expressions"
+test "$(grep -c 'Goat function:' "${owned_expressions%.goat}.c")" = 7
+test "$(grep -c 'g_cleanup:;' "${owned_expressions%.goat}.c")" = 7
+# The driver observes exact references and frees during output callbacks.
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+    "${owned_expressions%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_expressions_driver.c" \
+    "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+    "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm -o "$output_dir/owned-expressions.exe"
+"$output_dir/owned-expressions.exe"
+if [[ $(uname -s) == Linux && ${#compiler_flags[@]} -eq 0 ]]; then
+    compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+        "${owned_expressions%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_expressions_driver.c" \
+        "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+        "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm \
+        -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie -no-pie \
+        -o "$output_dir/owned-expressions-asan.exe"
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        "$output_dir/owned-expressions-asan.exe" --typed-only
+fi
+"$interpreter" --compile --native required --optimize all "$owned_expressions"
+mkdir -p "$output_dir/owned-expressions-module"
+cp "$owned_expressions" "$output_dir/owned-expressions-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"ownedexpressions","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/owned-expressions-module/program.gmod"
+for mode in absent present; do
+    extra=()
+    if [[ "$mode" == present ]]; then extra=(present); fi
+    "$interpreter" --native off --optimize none "$owned_expressions" "${extra[@]}" > "$output_dir/expressions-$mode.vm"
+    if [[ "$mode" == present ]]; then
+        printf '10\n20\nbc\n4\n30\nabcd\n40\nab\n50\nab\n60\n70\nabcd\n80\n2\n80\ntrue\n' > "$output_dir/expressions-$mode.expected"
+    else
+        printf '10\n20\nbc\n4\n30\nabcd\n40\nab\n50\nab\n60\n71\ncdab\n80\n2\n80\ntrue\n' > "$output_dir/expressions-$mode.expected"
+    fi
+    diff -b --strip-trailing-cr "$output_dir/expressions-$mode.expected" "$output_dir/expressions-$mode.vm"
+    for kind in source gbin module; do
+        case "$kind" in
+            source) args=("$owned_expressions");;
+            gbin) args=(--run --cc goat-missing-compiler-for-test "${owned_expressions%.goat}.gbin");;
+            module) args=("$output_dir/owned-expressions-module/program.gmod");;
+        esac
+        report="$output_dir/expressions-$mode-$kind.report"
+        "$interpreter" --native required --save-native "$report" "${args[@]}" "${extra[@]}" > "$output_dir/expressions-$mode-$kind.out"
+        diff -b --strip-trailing-cr "$output_dir/expressions-$mode.vm" "$output_dir/expressions-$mode-$kind.out"
+        tr -d '\r' < "$report" | grep -qx 'bound=7'
+        tr -d '\r' < "$report" | grep -qx 'attempts=7'
+        tr -d '\r' < "$report" | grep -qx 'succeeded=6'
+        tr -d '\r' < "$report" | grep -qx 'retries=0'
+    done
+done
+ok
 current='owning frame slot bound preserves previous native eligibility'
 large_frame="$output_dir/large_frame.goat"
 {

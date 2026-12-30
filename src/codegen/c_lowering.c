@@ -192,12 +192,50 @@ void c_emit_owned_slot(c_generation_context_t *context,
                name);
 }
 
+void c_emit_temp_slot(c_generation_context_t *context,
+                      source_builder_t *builder,
+                      size_t indent,
+                      c_value_type_t type,
+                      const gchar_t *name) {
+    c_emit_owned_slot(context, builder, indent, type, name);
+    if (!context->managed_frame || !c_is_owned_string(type))
+        return;
+    c_owned_temporary_t *temporary = ALLOC(sizeof(*temporary));
+    *temporary = (c_owned_temporary_t){.type = type, .name = format_string(U"%s", name)};
+    append_to_vector(context->owned_temporaries, temporary);
+}
+
+size_t c_temp_mark(const c_generation_context_t *context) {
+    return context->owned_temporaries ? context->owned_temporaries->size : 0;
+}
+
+void c_emit_temp_cleanup(source_builder_t *builder,
+                         const c_generation_context_t *context,
+                         size_t indent,
+                         size_t mark) {
+    size_t end = c_temp_mark(context);
+    if (end == mark)
+        return;
+    /* Result consumers run before the drops. Unselected branches and moved
+       sources are zero slots; the epilogue also safely sees those zeros. */
+    for (size_t i = end; i > mark; --i) {
+        const c_owned_temporary_t *temporary = context->owned_temporaries->data[i - 1];
+        add_source(
+            builder,
+            indent,
+            U"g_status = g_cleanup_status(g_status, goat_native_%sstring_drop(g_context, &%s));",
+            temporary->type == C_VALUE_NULLABLE_STRING ? U"nullable_" : U"",
+            temporary->name.data);
+    }
+    c_emit_status_check_at(builder, context, indent, 0);
+}
+
 void c_emit_output_slot(c_generation_context_t *context,
                         source_builder_t *builder,
                         size_t indent,
                         c_value_type_t type,
                         const gchar_t *name) {
-    c_emit_owned_slot(context, builder, indent, type, name);
+    c_emit_temp_slot(context, builder, indent, type, name);
     if (context->managed_frame && context->in_loop && c_is_owned_string(type)) {
         /* All actuals/receivers are pinned before an old producer result is
            retired. A failed producer still leaves the hoisted slot empty. */
@@ -322,6 +360,7 @@ bool c_emit_return(const node_t *node,
         emit_null_return(context, builder, indent);
         return true;
     }
+    size_t mark = c_temp_mark(context);
     c_generated_expression_t expression = generate_c_code_from_node(value, context);
     if (!expression.success)
         return false;
@@ -338,6 +377,7 @@ bool c_emit_return(const node_t *node,
                                             false);
         if (valid && context->managed_frame) {
             add_static_source(builder, indent, U"g_status = GOAT_NATIVE_OK;");
+            c_emit_temp_cleanup(builder, context, indent, mark);
             add_static_source(builder, indent, U"goto g_cleanup;");
         } else if (valid) {
             add_static_source(builder, indent, U"g_guard_leave();");
@@ -368,10 +408,12 @@ bool c_emit_return(const node_t *node,
     if (valid) {
         c_emit_prelude(expression.prelude, builder, indent);
         if (expression.type == C_VALUE_NULL) {
+            c_emit_temp_cleanup(builder, context, indent, mark);
             emit_null_return(context, builder, indent);
         } else if (context->managed_frame) {
             add_source(builder, indent, U"g_result = %s;", expression.value.data);
             add_static_source(builder, indent, U"g_status = GOAT_NATIVE_OK;");
+            c_emit_temp_cleanup(builder, context, indent, mark);
             add_static_source(builder, indent, U"goto g_cleanup;");
         } else if (context->module_definition) {
             add_source(builder, indent, U"*g_out = %s;", expression.value.data);
@@ -503,6 +545,7 @@ bool c_emit_function(const node_t *node,
     if (context->managed_frame) {
         context->frame_declarations = create_source_builder();
         context->frame_cleanup = create_source_builder();
+        context->owned_temporaries = create_vector();
         for (size_t i = 0; i < count; ++i) {
             if (c_is_owned_string(bindings[i].type)) {
                 string_value_t owned = format_string(U"g_o%zu", i);
@@ -550,6 +593,13 @@ bool c_emit_function(const node_t *node,
         destroy_source_builder(body);
         destroy_source_builder(context->frame_declarations);
         destroy_source_builder(context->frame_cleanup);
+        for (size_t i = 0; i < context->owned_temporaries->size; ++i) {
+            c_owned_temporary_t *temporary = context->owned_temporaries->data[i];
+            FREE_STRING(temporary->name);
+            FREE(temporary);
+        }
+        destroy_vector(context->owned_temporaries);
+        context->owned_temporaries = NULL;
     }
     if (success)
         add_static_source(builder, indent, U"}");

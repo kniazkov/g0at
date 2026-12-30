@@ -216,12 +216,14 @@ bool c_emit_statement(const node_t *node,
     }
     if (replacement_original(child)->vtbl->type == NODE_STATEMENT_LIST)
         return generate_indented_c_code_from_node(child, context, builder, indent);
+    size_t mark = c_temp_mark(context);
     c_generated_expression_t expression = generate_c_code_from_node(child, context);
     if (!expression.success)
         return false;
     c_emit_prelude(expression.prelude, builder, indent);
     if (expression.type != C_VALUE_NULL)
         add_source(builder, indent, U"(void)(%s);", expression.value.data);
+    c_emit_temp_cleanup(builder, context, indent, mark);
     destroy_c_expression(&expression);
     return true;
 }

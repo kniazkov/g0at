@@ -47,6 +47,12 @@ enum {
     C_HELPER_INTEGER = C_HELPER_I64_ADD | C_HELPER_I64_SUB | C_HELPER_I64_MUL | C_HELPER_I64_NEG
 };
 
+/** @brief One owning expression temporary, distinct from lexical/formal storage. */
+typedef struct {
+    c_value_type_t type;
+    string_value_t name;
+} c_owned_temporary_t;
+
 /** @brief One generation attempt; all input records are borrowed and immutable. */
 typedef struct c_generation_context_t {
     const function_summary_t *summary;
@@ -60,11 +66,12 @@ typedef struct c_generation_context_t {
     bool managed_frame;     /**< Typed string frame with proof of distinct bounded syntax slots. */
     source_builder_t *frame_declarations;
     source_builder_t *frame_cleanup;
-    bool terminates;        /**< Whether the last emitted statement returns on every path. */
-    size_t local_count;     /**< Unique local names across nested scopes. */
-    size_t loop_id;         /**< Current native loop label pair. */
-    bool in_loop;           /**< A lexical loop target is active. */
-    size_t temporary_count; /**< Unique within one emitted function. */
+    vector_t *owned_temporaries; /**< Typed static sites in generation order. */
+    bool terminates;             /**< Whether the last emitted statement returns on every path. */
+    size_t local_count;          /**< Unique local names across nested scopes. */
+    size_t loop_id;              /**< Current native loop label pair. */
+    bool in_loop;                /**< A lexical loop target is active. */
+    size_t temporary_count;      /**< Unique within one emitted function. */
     c_generation_status_t status;
     const node_t *failed_node; /**< First failure, retained while unwinding. */
 } c_generation_context_t;

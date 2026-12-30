@@ -25,7 +25,7 @@ string_value_t c_capture_operand(source_builder_t *prelude,
     }
     string_value_t name = format_string(U"g_t%zu", context->temporary_count++);
     if (context->managed_frame && c_is_owned_string(type)) {
-        c_emit_owned_slot(context, prelude, 0, type, name.data);
+        c_emit_temp_slot(context, prelude, 0, type, name.data);
         string_value_t target = format_string(U"&%s", name.data);
         bool valid = c_emit_string_transfer(prelude,
                                             context,
