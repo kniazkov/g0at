@@ -860,3 +860,34 @@ the CLI does not force-unload or overwrite the explicit Goat exit status.
 
 There is no group setup, payload extraction, activation, state initialization or
 SDK entry in this leaf. Actual readiness remains #1323 and invocation #1149.
+
+## Actual internal host-backed admission (#1327)
+
+A qualified CLI host now installs one immutable real admission configuration in
+each eligible VM. Cold descendants retain the same host but get independent
+configuration and slots; a controlled test receiver cannot replace the actual
+host. The configuration retains its cleanup-owner obligation even before a
+root exists. It copies the actual service table and checked platform factory,
+not injected callbacks. The ordinary public dispatch is still metadata-only;
+`callable` stays false and no import, query or default extension call loads or
+extracts anything.
+
+Explicit internal admission first checks policy, exact binding, the actual
+variant and cached host/group status. The root is obtained via the existing
+reviewed cancellable boundary, then its exact immutable path is published under
+the restored VM lock. A refused boundary, policy denial or absent compatible
+variant cannot create the root or poison a group. The purely observational
+readiness query reports root and exact delivery image phases independently,
+including COLD/OPENING/READY/FAILED/CLOSING, and owns copies of cached errors.
+Root failure is host-wide; checked image failure is group-local. No lock waits
+for foreign loader work. Waiters and stopped creators use the existing host and
+delivery stop hooks; a late shared outcome never yields a pin to the stopped VM.
+
+The actual checked receiver validates the descriptor and every declared export
+before READY, rejecting a missing dependency or export permanently for that
+group. Pins and snapshots preserve exact ownership. The signal-controlled
+malformed-image fixture exercises two stopped root requests and a live alias;
+the existing checked-platform fixture observes separate VM instances sharing
+one mapping, independent image deliveries and groups, and cached failed
+dependency/export. Neither enters an SDK function or initializes/disposes
+state. The scope guard and public gate remain #1328 and #1329.

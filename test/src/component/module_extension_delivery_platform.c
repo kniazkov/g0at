@@ -182,13 +182,146 @@ static void test_vm_delivery_admission(module_graph_t *graph,
          "and no entry");
 }
 
+/* Real host config, no supplied receiver/table/facts. These tests only hold
+ * checked pins, validate ownership and inspect failure; no SDK entry or state. */
+static void test_actual_host_delivery(module_graph_t *first,
+                                      module_graph_t *same,
+                                      module_graph_t *broken,
+                                      module_graph_t *missing) {
+    extension_host_t *host = NULL;
+    assert(create_extension_host(&host));
+    const goat_native_environment *facts = extension_host_environment(host);
+    module_graph_t *graphs[] = {first, first, same, broken, missing};
+    process_t *vms[5] = {0};
+    module_snapshot_t *snapshots[5] = {0};
+    object_t *functions[5] = {0};
+    goat_extension_code_use *pins[5] = {0};
+    for (size_t i = 0; i < 5; ++i) {
+        vms[i] = create_process();
+        assert(vms[i]);
+        assert(i == 1 ? !attach_module_snapshot_cold(vms[i], snapshots[0], snapshots + i)
+                      : !attach_module_graph_cold(vms[i], graphs[i], snapshots + i));
+        assert(prepare_process_extension_host(vms[i], host));
+        functions[i] = bound_function(vms[i], snapshots[i], "journal");
+    }
+    process_extension_readiness readiness;
+    goat_extension_image_error error = {0};
+    const extension_function_binding_t *binding = get_extension_function_binding(functions[0]);
+    goat_extension_image_status selected =
+        query_process_extension_readiness(vms[0], binding, &readiness, &error);
+    if (extension_host_api(host) && facts->os_version.known && facts->runtime_version.known)
+        assert(selected == GOAT_IMAGE_OK);
+    if (selected != GOAT_IMAGE_OK) {
+        // Unsupported actual OS/runtime or unknown requirements: fail closed.
+        for (size_t i = 0; i < 5; ++i) {
+            assert(!is_callable_object(get_function_access(functions[i]), functions[i]));
+            DECREF(functions[i]);
+            destroy_process(vms[i]);
+        }
+        extension_host_statistics_t hs;
+        assert(read_extension_host(host, &hs) && hs.phase == EXT_HOST_COLD && !hs.attempts);
+        assert(destroy_extension_host(&host, NULL) == GOAT_IMAGE_OK && !host);
+        goat_extension_image_clear_error(&error);
+        return;
+    }
+    assert(readiness.host.phase == EXT_HOST_COLD && readiness.image.phase == GOAT_IMAGE_COLD);
+    for (size_t i = 0; i < 3; ++i) {
+        process_execution_enter(vms[i]);
+        const extension_function_binding_t *bound = get_extension_function_binding(functions[i]);
+        assert(query_process_extension_readiness(vms[i], bound, &readiness, &error) == GOAT_IMAGE_OK
+               && readiness.image.phase == (i == 1 ? GOAT_IMAGE_READY : GOAT_IMAGE_COLD));
+        assert(!is_callable_object(get_function_access(functions[i]), functions[i]));
+        assert(admit_process_extension(vms[i]->main_thread, bound, pins + i, &error)
+                   == GOAT_IMAGE_OK
+               && pins[i]);
+        assert(query_process_extension_readiness(vms[i], bound, &readiness, &error) == GOAT_IMAGE_OK
+               && readiness.host.phase == EXT_HOST_READY && readiness.host.attempts == 1
+               && readiness.image.phase == GOAT_IMAGE_READY && readiness.image.open_attempts == 1);
+        process_extension_admission_statistics slot;
+        goat_extension_state_statistics state;
+        assert(read_process_extension_admission(vms[i], bound, &slot) && slot.instance
+               && goat_extension_instance_state_statistics((goat_extension_instance *)slot.instance,
+                                                           &state)
+               && state.phase == GOAT_INSTANCE_STATE_COLD);
+        process_execution_leave(vms[i]);
+    }
+    assert(goat_extension_code_use_handle(pins[0]) == goat_extension_code_use_handle(pins[1])
+           && goat_extension_code_use_handle(pins[0]) != goat_extension_code_use_handle(pins[2]));
+    for (size_t i = 3; i < 5; ++i) {
+        process_execution_enter(vms[i]);
+        const extension_function_binding_t *bound = get_extension_function_binding(functions[i]);
+        assert(admit_process_extension(vms[i]->main_thread, bound, pins + i, &error)
+                   == GOAT_IMAGE_OPEN_FAILED
+               && !pins[i] && error.open_diagnostic);
+        if (i == 3)
+            assert(strstr(error.open_diagnostic, "absent"));
+        goat_extension_image_error original = {0};
+        goat_extension_image_copy_error(&original, &error);
+        object_t *alias = bound_function(vms[i], snapshots[i], i == 3 ? "aaa" : "journal");
+        assert(query_process_extension_readiness(vms[i],
+                                                 get_extension_function_binding(alias),
+                                                 &readiness,
+                                                 &error)
+                   == GOAT_IMAGE_OPEN_FAILED
+               && readiness.image.phase == GOAT_IMAGE_FAILED && readiness.image.open_attempts == 1
+               && error.open_diagnostic
+               && !strcmp(error.open_diagnostic, original.open_diagnostic));
+        assert(admit_process_extension(vms[i]->main_thread,
+                                       get_extension_function_binding(alias),
+                                       pins + i,
+                                       &error)
+                   == GOAT_IMAGE_OPEN_FAILED
+               && !pins[i] && !strcmp(error.open_diagnostic, original.open_diagnostic));
+        goat_extension_image_clear_error(&original);
+        object_t *extra = bound_function(vms[i], snapshots[i], "extra");
+        assert(query_process_extension_readiness(vms[i],
+                                                 get_extension_function_binding(extra),
+                                                 &readiness,
+                                                 &error)
+                   == GOAT_IMAGE_OK
+               && readiness.image.phase == GOAT_IMAGE_COLD);
+        assert(admit_process_extension(vms[i]->main_thread,
+                                       get_extension_function_binding(extra),
+                                       pins + i,
+                                       &error)
+                   == GOAT_IMAGE_OK
+               && pins[i]);
+        bool accepted = false;
+        assert(end_process_extension_admission(vms[i]->main_thread, pins + i, &accepted)
+                   == GOAT_IMAGE_OK
+               && accepted);
+        DECREF(extra);
+        DECREF(alias);
+        process_execution_leave(vms[i]);
+    }
+    assert(request_process_stop(vms[0], 42));
+    for (size_t i = 0; i < 5; ++i) {
+        process_execution_enter(vms[i]);
+        if (pins[i]) {
+            bool accepted = false;
+            assert(end_process_extension_admission(vms[i]->main_thread, pins + i, &accepted)
+                       == GOAT_IMAGE_OK
+                   && accepted == (i != 0) && !pins[i]);
+        }
+        DECREF(functions[i]);
+        process_execution_leave(vms[i]);
+        destroy_process(vms[i]);
+    }
+    assert(destroy_extension_host(&host, &error) == GOAT_IMAGE_OK && !host);
+    goat_extension_image_clear_error(&error);
+    puts("Actual host admission: checked mappings, missing export/dependency cached, independent "
+         "groups");
+}
+
 void test_extension_delivery_platform(module_graph_t *first,
                                       module_graph_t *same,
                                       module_graph_t *broken,
+                                      module_graph_t *missing,
                                       const char *parent,
                                       const goat_native_environment *host,
                                       const goat_extension_api_v1 *api) {
-    assert(first && same && broken && first != same);
+    assert(first && same && broken && missing && first != same);
+    test_actual_host_delivery(first, same, broken, missing);
     test_vm_delivery_admission(first, parent, host, api);
     const goat_module_container *a = container(first), *b = container(same);
     goat_extension_delivery *one = owner(first, parent, host, api);

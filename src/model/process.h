@@ -189,6 +189,8 @@ process_t *create_process();
 bool process_extensions_allowed(const process_t *process);
 /** Explicit controlled admission is private, never inferred from host facts. */
 bool process_has_extension_admission(const process_t *process);
+/** The pre-public dispatcher recognizes only the existing controlled receiver. */
+bool process_has_controlled_extension_admission(const process_t *process);
 
 /** @brief Permanently deny extension extraction/loading for this VM.
  * Exclusive host preparation before executing any Goat code. Never changes

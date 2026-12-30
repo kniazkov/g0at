@@ -50,11 +50,12 @@ bool configure_process_extension_runtime(process_t *process,
 
 /** Attach the actual CLI-owned host and immutable capability before execution.
  * A NULL host retains the previous metadata-only behavior for direct users.
- * No public receiver is installed, and no extraction root is prepared. */
+ * Real internal admission is installed only for qualified hosts. No public
+ * receiver is installed, and no extraction root is prepared. */
 bool prepare_process_extension_host(process_t *process, extension_host_t *host);
 
 /** Inherit the independent production capability/owner only, never another
- * VM's controlled test receiver or admission. Both VMs are exclusively
+ * VM's controlled test receiver or slots. Real config is separately owned. Both VMs are exclusively
  * accessible or the parent is protected by its execution lock. */
 bool inherit_process_extension_runtime(process_t *child, const process_t *parent);
 

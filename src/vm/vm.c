@@ -861,7 +861,7 @@ static bool finish_call(runtime_t *runtime, thread_t *thread, bool result) {
     }
     /* A controlled extension's cancelled admission likewise has no result or
        exception. Its reviewed boundary already discarded the late pin. */
-    if (!result && process_has_extension_admission(thread->process)
+    if (!result && process_has_controlled_extension_admission(thread->process)
         && process_stop_requested(thread->process))
         return false;
     /* An accepted native VM exit has no result and no language exception.

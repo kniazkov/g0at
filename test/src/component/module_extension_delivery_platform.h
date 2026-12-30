@@ -13,6 +13,7 @@ void test_extension_delivery_graph_free(module_graph_t *graph);
 void test_extension_delivery_platform(module_graph_t *first,
                                       module_graph_t *same,
                                       module_graph_t *broken,
+                                      module_graph_t *missing,
                                       const char *parent,
                                       const goat_native_environment *host,
                                       const goat_extension_api_v1 *api);

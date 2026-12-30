@@ -34,6 +34,11 @@ void release_extension_host_vm(extension_host_t *host);
 
 /** Pure observation of root preparation, without a path or loader operation. */
 bool read_extension_host(extension_host_t *host, extension_host_statistics_t *out);
+/** Pure host-root snapshot including an independently owned cached setup
+ * cause. Root failure is host-wide, not a failed delivery group's image. */
+bool query_extension_host_root(extension_host_t *host,
+                               extension_host_statistics_t *out,
+                               goat_extension_image_error *error);
 
 /** Test observation only: called once outside locks before actual directory
  * creation. Install before VM attachments/tickets. Never replaces filesystem
@@ -49,6 +54,8 @@ void cancel_extension_host_ticket(extension_host_ticket_t *ticket);
 void destroy_extension_host_ticket(extension_host_ticket_t **ticket);
 /** Observe an actual wait episode (deadline is a watchdog only). */
 bool wait_extension_host_ticket_observed(extension_host_ticket_t *ticket, uint64_t deadline);
+/** Test/diagnostic observation of registered root waiters. No polling or I/O. */
+bool wait_extension_host_waiters(extension_host_t *host, size_t count, uint64_t deadline);
 
 /** Request the shared private root on an allowed and reviewed path, outside
  * any VM/model lock. A stopped waiter returns promptly; a stopped creator may
