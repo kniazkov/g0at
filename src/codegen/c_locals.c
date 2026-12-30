@@ -124,6 +124,7 @@ bool c_emit_declarator(const node_t *node,
     const node_t *initial = get_node_child(node, 0);
     if (!binding || !initial)
         return fail_c_generation(context, node, C_GENERATION_NOT_PROVEN);
+    size_t mark = c_temp_mark(context);
     c_generated_expression_t value = generate_c_code_from_node(initial, context);
     if (!value.success)
         return false;
@@ -149,6 +150,8 @@ bool c_emit_declarator(const node_t *node,
         } else {
             add_source(builder, indent, U"%s = %s;", binding->name.data, value.value.data);
         }
+        if (valid)
+            c_emit_temp_cleanup(builder, context, indent, mark);
     }
     destroy_c_expression(&value);
     context->terminates = false;

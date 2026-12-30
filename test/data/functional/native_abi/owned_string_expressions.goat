@@ -1,0 +1,46 @@
+const first = func(s) { return s.substring(1,3); };
+const calculate = func(a,b) {
+    var full = a+b;
+    var part = first(full);
+    println(10);
+    (a+b).substring(0,1);
+    println(20);
+    return part;
+};
+const independent = func(a,b) {
+    var x = a+b;
+    var y = a+b;
+    println(x.length);
+    println(30);
+    return y;
+};
+const borrowed = func(s) {
+    str(s+"x");
+    println(40);
+    return s;
+};
+const capture = func(s) {
+    var x = " "+s+" ";
+    x = x.trim(x="z");
+    println(50);
+    return x;
+};
+const conditional = func(a,b,flag) {
+    var x = flag ? a+b : b+a;
+    println(60);
+    var yes = flag && (x+"?").length > 0;
+    println(yes ? 70 : 71);
+    return x;
+};
+const failing = func(s,n) {
+    var x = s+"x";
+    println(80);
+    return x.length/n;
+};
+println(calculate("ab","cd"));
+println(independent("ab","cd"));
+println(borrowed("ab"));
+println(capture("ab"));
+println(conditional("ab","cd",Process.current().arguments.length>0));
+println(failing("abc",2));
+try { println(failing("abc",0)); } catch(e) { println(e==Exceptions.DIVISION_BY_ZERO); }

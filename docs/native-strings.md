@@ -498,3 +498,40 @@ admitted C graph shapes. Live allocation count is bounded by static
 sites and nested calls rather than iteration count; value sizes still
 depend on the program. Earlier lexical/full-expression release beyond
 site reuse remains #1313.
+
+
+## Временные значения полного выражения / Full-expression temporaries (#1324)
+
+Генератор регистрирует типизированные временные ячейки отдельно от
+лексических владельцев и ячеек присваиваемых формальных параметров.
+Перед полным выражением (выражение-оператор, initializer, return)
+запоминается граница списка. После вычисления и использования результата
+все созданные им owning temporaries освобождаются в обратном порядке.
+Локальная переменная или private return уже получили свою ссылку;
+захваченный операнд не освобождается до завершения выражения.
+
+В условных выражениях и short-circuit регистрируются оба возможных
+пути, но исполняется только выбранный; пропущенные ячейки остаются
+нулевыми. При ошибке до конца полного выражения общий epilogue
+освобождает оставшиеся владельческие ячейки, не читая результат.
+Ошибки cleanup терминальны, после успешного private transfer результат
+публикуется только после всех освобождений. Наблюдаемый callback следующего
+выражения видит уже уменьшенные refcounts и освобождённые буферы.
+Освобождение управляющих условий/switch и выходящих lexical locals
+остаётся #1325/#1326.
+
+The emitter records typed temporary cells separately from lexical
+owners and mutable-formal assignment cells. A mark precedes each full
+expression (expression statement, initializer or return). After evaluation
+and result consumption, its owning temporaries are dropped in reverse
+order. A local or private return already owns its reference; captured
+operands remain alive until the expression has finished.
+
+Conditional and short-circuit paths register all possible sites, but
+only the chosen path executes; unexecuted cells remain zero. A failure
+before the boundary uses the same epilogue for remaining owned cells,
+without reading a failed result. Cleanup failures are terminal, and
+a successful private transfer is published only after cleanup. An
+observable callback in the next expression sees the exact reduced
+reference counts and freed buffers. Earlier release of controlling
+conditions/switch and exited lexical locals remains #1325/#1326.

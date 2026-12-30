@@ -19,6 +19,19 @@ void c_emit_owned_slot(c_generation_context_t *context,
                        size_t indent,
                        c_value_type_t type,
                        const gchar_t *name);
+/** @brief Register an owning temporary (not a local or formal assignment cell). */
+void c_emit_temp_slot(c_generation_context_t *context,
+                      source_builder_t *builder,
+                      size_t indent,
+                      c_value_type_t type,
+                      const gchar_t *name);
+/** @brief Mark the start of a full expression's owning temporary sites. */
+size_t c_temp_mark(const c_generation_context_t *context);
+/** @brief Release sites created by a completed, consumed full expression. */
+void c_emit_temp_cleanup(source_builder_t *builder,
+                         const c_generation_context_t *context,
+                         size_t indent,
+                         size_t mark);
 /** @brief Declare an output slot and clear its old result immediately before a repeated producer.
  */
 void c_emit_output_slot(c_generation_context_t *context,

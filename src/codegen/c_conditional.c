@@ -46,7 +46,7 @@ c_generated_expression_t c_conditional(const node_t *node, c_generation_context_
     c_emit_prelude(parts[0].prelude, prelude, 0);
     string_value_t value = format_string(U"g_t%zu", context->temporary_count++);
     if (context->managed_frame && c_is_owned_string(type))
-        c_emit_owned_slot(context, prelude, 0, type, value.data);
+        c_emit_temp_slot(context, prelude, 0, type, value.data);
     else
         add_source(prelude, 0, U"%s %s;", c_type_name(type), value.data);
     add_source(prelude,
