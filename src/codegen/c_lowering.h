@@ -32,6 +32,12 @@ void c_emit_temp_cleanup(source_builder_t *builder,
                          const c_generation_context_t *context,
                          size_t indent,
                          size_t mark);
+/** @brief Release only the temporary sites in a previously delimited range. */
+void c_emit_temp_cleanup_range(source_builder_t *builder,
+                               const c_generation_context_t *context,
+                               size_t indent,
+                               size_t mark,
+                               size_t end);
 /** @brief Declare an output slot and clear its old result immediately before a repeated producer.
  */
 void c_emit_output_slot(c_generation_context_t *context,
