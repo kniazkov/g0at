@@ -136,13 +136,22 @@ void release_extension_host_vm(extension_host_t *h) {
     unlock(h);
 }
 
-bool read_extension_host(extension_host_t *h, extension_host_statistics_t *out) {
+bool query_extension_host_root(extension_host_t *h,
+                               extension_host_statistics_t *out,
+                               goat_extension_image_error *error) {
+    goat_extension_image_clear_error(error);
     if (!h || !out)
         return false;
     lock(h);
     *out = h->state;
+    if (h->state.phase == EXT_HOST_FAILED)
+        goat_extension_image_copy_error(error, &h->failure);
     unlock(h);
     return true;
+}
+
+bool read_extension_host(extension_host_t *h, extension_host_statistics_t *out) {
+    return query_extension_host_root(h, out, NULL);
 }
 
 bool observe_extension_host_creation(extension_host_t *h, void (*started)(void *), void *context) {
@@ -209,6 +218,19 @@ bool wait_extension_host_ticket_observed(extension_host_ticket_t *ticket, uint64
             break;
     }
     bool observed = ticket->waiting;
+    unlock(h);
+    return observed;
+}
+
+bool wait_extension_host_waiters(extension_host_t *h, size_t count, uint64_t deadline) {
+    if (!h)
+        return false;
+    lock(h);
+    while (h->state.phase == EXT_HOST_CREATING && h->state.waiters < count) {
+        if (wait_os_condition_until(h->changed, h->mutex, deadline) != OS_THREAD_OK)
+            break;
+    }
+    bool observed = h->state.waiters >= count;
     unlock(h);
     return observed;
 }

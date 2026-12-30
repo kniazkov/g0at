@@ -981,7 +981,7 @@ static bool extension_call(object_t *object, uint16_t count, object_t *receiver,
     FREE(args);
     leave_gc_root_scope(&call_root);
     if (thread->process->explicit_vm_exit
-        || (process_has_extension_admission(thread->process)
+        || (process_has_controlled_extension_admission(thread->process)
             && process_stop_requested(thread->process))) {
         release_exception_trace(trace);
         DECREF(result.value);
@@ -1323,7 +1323,7 @@ bool matches_native_local_helper(const object_t *function,
 
 bool function_accepts_gc_participant(const object_t *function) {
     if (function->vtbl == &extension_vtbl)
-        return process_has_extension_admission(function->process);
+        return process_has_controlled_extension_admission(function->process);
     if (function->vtbl == &dynamic_vtbl)
         return true;
     if (function->vtbl != &static_vtbl)

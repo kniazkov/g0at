@@ -4,6 +4,7 @@
  */
 #include "extension_runtime.h"
 
+#include "extension_admission.h"
 #include "lib/memory/allocate.h"
 #include "lib/strings/string_ext.h"
 #include "model/module_files.h"
@@ -80,6 +81,10 @@ bool prepare_process_extension_host(process_t *process, extension_host_t *host) 
         return false;
     }
     process->extension_runtime->host = host;
+    if (api && !configure_real_extension_admission(process, host)) {
+        release_process_extension_runtime(process);
+        return false;
+    }
     return true;
 }
 

@@ -44,6 +44,7 @@ typedef struct admission_pin {
 
 struct process_extension_admission_t {
     goat_extension_cleanup_owner *owner;
+    extension_host_t *host; /**< Borrowed from this VM's retained real runtime. */
     goat_native_environment environment;
     goat_extension_abi_support support;
     goat_extension_api_v1 api;
@@ -75,33 +76,38 @@ static goat_extension_image_status result(goat_extension_image_error *error,
     return status;
 }
 
-bool configure_process_extension_admission(process_t *process,
-                                           goat_extension_cleanup_owner *owner,
-                                           const goat_native_environment *environment,
-                                           const goat_extension_abi_support *supported,
-                                           size_t support_count,
-                                           const char *parent,
-                                           const goat_extension_api_v1 *api,
-                                           const goat_extension_delivery_factory *factory) {
+static bool configure_admission(process_t *process,
+                                goat_extension_cleanup_owner *owner,
+                                const goat_native_environment *environment,
+                                const goat_extension_abi_support *supported,
+                                size_t support_count,
+                                const char *parent,
+                                const goat_extension_api_v1 *api,
+                                const goat_extension_delivery_factory *factory,
+                                extension_host_t *host) {
     if (!process || !owner || !environment || !supported || support_count != 1
         || supported->abi_version != GOAT_EXTENSION_ABI_V1
-        || supported->api_revision != GOAT_EXTENSION_API_REVISION_V1 || !parent || !*parent || !api
-        || api->struct_size != sizeof(*api) || api->api_revision != supported->api_revision
-        || !api->argc || !api->state || !factory || !factory->create || !factory->destroy
-        || get_process_extension_admission(process) || process->execution || process->active_threads
-        || process->destroying || process_stop_requested(process)
-        || !process_extensions_allowed(process))
+        || supported->api_revision != GOAT_EXTENSION_API_REVISION_V1
+        || (!host && (!parent || !*parent)) || (host && parent)
+        || get_process_extension_host(process) != host || !api || api->struct_size != sizeof(*api)
+        || api->api_revision != supported->api_revision || !api->argc || !api->state || !factory
+        || !factory->create || !factory->destroy || get_process_extension_admission(process)
+        || process->execution || process->active_threads || process->destroying
+        || process_stop_requested(process) || !process_extensions_allowed(process))
         return false;
     if (!goat_extension_cleanup_owner_hold_config(owner))
         return false;
     struct process_extension_admission_t *config = CALLOC(sizeof(*config));
     config->owner = owner;
+    config->host = host;
     config->environment = *environment;
     config->support = *supported;
     config->api = *api;
     config->factory = *factory;
-    config->parent = ALLOC(strlen(parent) + 1);
-    strcpy(config->parent, parent);
+    if (parent) {
+        config->parent = ALLOC(strlen(parent) + 1);
+        strcpy(config->parent, parent);
+    }
     if (!install_process_extension_admission(process, environment, config)) {
         goat_extension_cleanup_owner_release_config(owner);
         FREE(config->parent);
@@ -111,8 +117,48 @@ bool configure_process_extension_admission(process_t *process,
     return true;
 }
 
+bool configure_process_extension_admission(process_t *process,
+                                           goat_extension_cleanup_owner *owner,
+                                           const goat_native_environment *environment,
+                                           const goat_extension_abi_support *supported,
+                                           size_t support_count,
+                                           const char *parent,
+                                           const goat_extension_api_v1 *api,
+                                           const goat_extension_delivery_factory *factory) {
+    return configure_admission(process,
+                               owner,
+                               environment,
+                               supported,
+                               support_count,
+                               parent,
+                               api,
+                               factory,
+                               NULL);
+}
+
+bool configure_real_extension_admission(process_t *process, extension_host_t *host) {
+    if (!host)
+        return false;
+    goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1, GOAT_EXTENSION_API_REVISION_V1};
+    goat_extension_delivery_factory factory = goat_extension_delivery_platform_factory();
+    return configure_admission(process,
+                               extension_host_cleanup_owner(host),
+                               extension_host_environment(host),
+                               &support,
+                               1,
+                               NULL,
+                               extension_host_api(host),
+                               &factory,
+                               host);
+}
+
 bool process_has_extension_admission(const process_t *process) {
     return get_process_extension_admission(process) != NULL;
+}
+
+bool process_has_controlled_extension_admission(const process_t *process) {
+    const struct process_extension_admission_t *config = get_process_extension_admission(process);
+    return config && !config->host;
 }
 
 static admission_slot *find_slot(struct process_extension_admission_t *config,
@@ -279,6 +325,86 @@ static bool validate_binding(process_t *process,
     return *delivery != NULL;
 }
 
+goat_extension_image_status
+query_process_extension_readiness(process_t *process,
+                                  const extension_function_binding_t *binding,
+                                  process_extension_readiness *out,
+                                  goat_extension_image_error *error) {
+    goat_extension_image_clear_error(error);
+    if (out)
+        *out = (process_extension_readiness){0};
+    if (!process || !out)
+        return result(error, GOAT_IMAGE_ARGUMENT);
+    out->availability = query_extension_host_availability(process, binding);
+    if (out->availability.status != EXTENSION_AVAILABLE)
+        return result(error,
+                      out->availability.status == EXTENSION_DENIED ? GOAT_IMAGE_DENIED
+                      : out->availability.status == EXTENSION_INVALID_BINDING
+                          ? GOAT_IMAGE_ARGUMENT
+                          : GOAT_IMAGE_UNAVAILABLE);
+    if (process_stop_requested(process))
+        return result(error, GOAT_IMAGE_STOPPED);
+    struct process_extension_admission_t *config = get_process_extension_admission(process);
+    goat_extension_delivery *delivery = NULL;
+    size_t node = SIZE_MAX;
+    if (!config || !config->host || !validate_binding(process, binding, &delivery, &node))
+        return result(error, GOAT_IMAGE_UNAVAILABLE);
+    goat_extension_image_error host_error = {0}, image_error = {0};
+    if (!query_extension_host_root(config->host, &out->host, &host_error))
+        return result(error, GOAT_IMAGE_SYNC);
+    bool read = goat_extension_delivery_query(delivery,
+                                              node,
+                                              binding->container,
+                                              binding->group,
+                                              &out->image,
+                                              &image_error);
+    goat_extension_image_status status = GOAT_IMAGE_OK;
+    if (out->host.phase == EXT_HOST_FAILED) {
+        goat_extension_image_copy_error(error, &host_error);
+        status = GOAT_IMAGE_BUNDLE_FAILED;
+    } else if (!read) {
+        status = GOAT_IMAGE_ARGUMENT;
+    } else if (out->image.phase == GOAT_IMAGE_FAILED) {
+        goat_extension_image_copy_error(error, &image_error);
+        status = image_error.status ? image_error.status : GOAT_IMAGE_UNAVAILABLE;
+    } else if (out->image.phase == GOAT_IMAGE_CLOSING) {
+        // Closing a failed image must not erase its original diagnostic.
+        goat_extension_image_copy_error(error, &image_error);
+        status = GOAT_IMAGE_BUSY;
+    }
+    goat_extension_image_clear_error(&host_error);
+    goat_extension_image_clear_error(&image_error);
+    return result(error, status);
+}
+
+static goat_extension_image_status
+prepare_actual_parent(thread_t *thread,
+                      const extension_function_binding_t *binding,
+                      struct process_extension_admission_t *config,
+                      goat_extension_image_error *error) {
+    process_extension_readiness readiness;
+    goat_extension_image_status status =
+        query_process_extension_readiness(thread->process, binding, &readiness, error);
+    if (status)
+        return status;
+    const char *root = NULL;
+    status = prepare_process_extension_host_root(thread, binding, &root, error);
+    if (status)
+        return status;
+    if (!root)
+        return result(error, GOAT_IMAGE_UNAVAILABLE);
+    // The VM mutex has been restored. Concurrent aliases publish the same
+    // immutable host parent; neither can replace a previously bound root.
+    if (config->parent) {
+        if (strcmp(config->parent, root))
+            return result(error, GOAT_IMAGE_UNAVAILABLE);
+    } else {
+        config->parent = ALLOC(strlen(root) + 1);
+        strcpy(config->parent, root);
+    }
+    return GOAT_IMAGE_OK;
+}
+
 goat_extension_image_status admit_process_extension(thread_t *thread,
                                                     const extension_function_binding_t *binding,
                                                     goat_extension_code_use **out,
@@ -301,6 +427,11 @@ goat_extension_image_status admit_process_extension(thread_t *thread,
     size_t node = SIZE_MAX;
     if (!validate_binding(process, binding, &delivery, &node))
         return result(error, GOAT_IMAGE_ARGUMENT);
+    if (config->host) {
+        goat_extension_image_status status = prepare_actual_parent(thread, binding, config, error);
+        if (status)
+            return status;
+    }
     admission_slot *slot = find_slot(config, delivery, node, binding);
     if (!slot) {
         if (!goat_extension_delivery_bind_cleanup_owner(delivery, config->owner)

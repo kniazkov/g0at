@@ -41,7 +41,7 @@ typedef struct {
 
 typedef struct {
     library primary, badge, ink, extra;
-    bool second_export;
+    bool second_export, omit_ink;
 } kit;
 
 static library read_library(const char *dir, const char *name) {
@@ -56,6 +56,7 @@ static kit read_kit(const char *dir) {
                  read_library(dir, "libbadge.so"),
                  read_library(dir, "libink.so"),
                  read_library(dir, "libextra.so"),
+                 false,
                  false};
 }
 
@@ -95,15 +96,15 @@ static void entry(yyjson_mut_doc *d,
     format_zip_entry_init(zip, path, file->data, file->size, true);
 }
 
-static void group(yyjson_mut_doc *d,
-                  yyjson_mut_val *extensions,
-                  const char *name,
-                  const library *main,
-                  const library *badge,
-                  const library *ink,
-                  format_zip_entry_t *entries,
-                  char paths[3][256],
-                  bool second_export) {
+static size_t group(yyjson_mut_doc *d,
+                    yyjson_mut_val *extensions,
+                    const char *name,
+                    const library *main,
+                    const library *badge,
+                    const library *ink,
+                    format_zip_entry_t *entries,
+                    char paths[3][256],
+                    bool second_export) {
     const char *profile =
 #    if defined(__aarch64__)
         "linux-aarch64-gnu";
@@ -131,7 +132,11 @@ static void group(yyjson_mut_doc *d,
     entry(d, library, name, profile, main, entries, paths[0]);
     yyjson_mut_val *deps = yyjson_mut_obj_add_arr(d, variant, "bundledLibraries");
     entry(d, yyjson_mut_arr_add_obj(d, deps), name, profile, badge, entries + 1, paths[1]);
-    entry(d, yyjson_mut_arr_add_obj(d, deps), name, profile, ink, entries + 2, paths[2]);
+    if (ink) {
+        entry(d, yyjson_mut_arr_add_obj(d, deps), name, profile, ink, entries + 2, paths[2]);
+        return 3;
+    }
+    return 2;
 }
 
 static goat_module_container *container_graph(const char *module,
@@ -160,25 +165,26 @@ static goat_module_container *container_graph(const char *module,
     yyjson_mut_val *extensions = yyjson_mut_obj_get(root, "extensions");
     format_zip_entry_t entries[8];
     char paths[2][3][256];
-    group(d,
-          extensions,
-          "journal",
-          &a->primary,
-          &a->badge,
-          &a->ink,
-          entries + 2,
-          paths[0],
-          a->second_export);
+    size_t count = 2
+                   + group(d,
+                           extensions,
+                           "journal",
+                           &a->primary,
+                           &a->badge,
+                           a->omit_ink ? NULL : &a->ink,
+                           entries + 2,
+                           paths[0],
+                           a->second_export);
     if (second)
-        group(d,
-              extensions,
-              "extra",
-              &second->extra,
-              &second->badge,
-              &second->ink,
-              entries + 5,
-              paths[1],
-              second->second_export);
+        count += group(d,
+                       extensions,
+                       "extra",
+                       &second->extra,
+                       &second->badge,
+                       second->omit_ink ? NULL : &second->ink,
+                       entries + count,
+                       paths[1],
+                       second->second_export);
     char hash[65];
     // The legacy oracle normalizes v1 metadata only. Construct the documented
     // v2 common projection independently and hash the exact length framing.
@@ -217,14 +223,8 @@ static goat_module_container *container_graph(const char *module,
     format_zip_entry_init(entries, "module.json", json, json_size, true);
     format_zip_entry_init(entries + 1, "bytecode.bin", bytecode, bytes, true);
     size_t archive_size;
-    unsigned char *zip = format_zip_build(entries,
-                                          second ? 8 : 5,
-                                          NULL,
-                                          0,
-                                          false,
-                                          &archive_size,
-                                          diag,
-                                          sizeof(diag));
+    unsigned char *zip =
+        format_zip_build(entries, count, NULL, 0, false, &archive_size, diag, sizeof(diag));
     assert(zip);
     goat_module_container *result = NULL;
     goat_container_error error;
@@ -948,7 +948,8 @@ int main(int argc, char **argv) {
     goat_module_container *both = container("both", &a, &a, argv[5], argv[6]);
     goat_module_container *clash = container("clash", &a, &b, argv[5], argv[6]);
     goat_module_container *sys = container("system", &system, NULL, argv[5], argv[6]);
-    module_graph_t *delivery = NULL, *equal_delivery = NULL, *broken_delivery = NULL;
+    module_graph_t *delivery = NULL, *equal_delivery = NULL, *broken_delivery = NULL,
+                   *missing_delivery = NULL;
     goat_module_container *tmp = container_graph("delivery", &a, &a, argv[5], argv[6], &delivery);
     goat_module_container_free(tmp);
     tmp = container_graph("delivery", &a, &a, argv[5], argv[6], &equal_delivery);
@@ -957,16 +958,27 @@ int main(int argc, char **argv) {
     broken_group.second_export = true;
     tmp = container_graph("broken-delivery", &broken_group, &a, argv[5], argv[6], &broken_delivery);
     goat_module_container_free(tmp);
+    kit missing_group = a;
+    missing_group.omit_ink = true;
+    tmp = container_graph("missing-delivery",
+                          &missing_group,
+                          &a,
+                          argv[5],
+                          argv[6],
+                          &missing_delivery);
+    goat_module_container_free(tmp);
     goat_native_environment facts = host();
     test_extension_delivery_platform(delivery,
                                      equal_delivery,
                                      broken_delivery,
+                                     missing_delivery,
                                      argv[4],
                                      &facts,
                                      &api);
     test_extension_delivery_graph_free(delivery);
     test_extension_delivery_graph_free(equal_delivery);
     test_extension_delivery_graph_free(broken_delivery);
+    test_extension_delivery_graph_free(missing_delivery);
 
     if (delivery_only)
         goto cleanup_delivery_fixture;

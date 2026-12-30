@@ -12,6 +12,7 @@
 #include "lib/memory/allocate.h"
 #include "lib/process/child_process.h"
 #include "lib/threads/os_thread.h"
+#include "model/extension_admission.h"
 #include "model/extension_call.h"
 #include "model/extension_runtime.h"
 #include "model/operator.h"
@@ -205,6 +206,12 @@ static void check_roots(void) {
     write_text(sentinel, "must survive");
     assert(!prepare_once(host, true, GOAT_IMAGE_BUNDLE_FAILED, &error));
     assert(error.bundle.filesystem.status == FS_CHANGED);
+    goat_extension_image_error cached = {0};
+    assert(query_extension_host_root(host, &state, &cached) && state.phase == EXT_HOST_FAILED
+           && cached.status == GOAT_IMAGE_BUNDLE_FAILED
+           && cached.bundle.filesystem.status == FS_CHANGED && cached.bundle.filesystem.path
+           && !strcmp(cached.bundle.filesystem.path, root));
+    goat_extension_image_clear_error(&cached);
     assert(destroy_extension_host(&host, &error) == GOAT_IMAGE_BUSY && host);
     goat_extension_cleanup_owner_release_config(owner);
     assert(destroy_extension_host(&host, &error) == GOAT_IMAGE_CLEANUP_FAILED && host);
@@ -295,7 +302,165 @@ static object_t *property(process_t *process, object_t *scope, const gchar_t *na
     return value;
 }
 
-static void check_vm(void) {
+typedef struct {
+    process_t *vm;
+    object_t *function;
+    goat_extension_image_status status;
+    goat_extension_image_error error;
+    goat_extension_code_use *pin;
+} vm_work_t;
+
+static void *admit_vm(void *opaque) {
+    vm_work_t *work = opaque;
+    process_execution_enter(work->vm);
+    work->status = admit_process_extension(work->vm->main_thread,
+                                           get_extension_function_binding(work->function),
+                                           &work->pin,
+                                           &work->error);
+    assert(os_mutex_depth(work->vm->execution_mutex) == 1);
+    process_execution_leave(work->vm);
+    return NULL;
+}
+
+static object_t *cold_bound(module_snapshot_t *snapshot, const char *key) {
+    module_files_t *files = module_snapshot_files(snapshot, 0);
+    object_t *fn = create_extension_function_object(module_snapshot_process(snapshot),
+                                                    module_files_identity(files),
+                                                    module_file_id(module_files_main(files)),
+                                                    key,
+                                                    strlen(key));
+    assert(fn && get_extension_function_binding(fn));
+    return fn;
+}
+
+/* Actual host integration with malformed, explicitly non-executable payloads.
+ * The existing checked receiver rejects before mapping. The root creator and
+ * one waiter stop; a live VM shares the successful host-root publication. */
+static void check_admission(extension_host_t *host,
+                            gate_t *gate,
+                            module_snapshot_t *snapshot,
+                            module_snapshot_t *clone,
+                            module_snapshot_t *live,
+                            module_snapshot_t *independent) {
+    module_snapshot_t *snapshots[] = {snapshot, clone, live};
+    vm_work_t work[3] = {0};
+    os_thread_t *threads[3] = {0};
+    for (size_t i = 0; i < 3; ++i) {
+        work[i].vm = module_snapshot_process(snapshots[i]);
+        work[i].function = cold_bound(snapshots[i], "a");
+        assert(process_has_extension_admission(work[i].vm));
+    }
+    process_extension_readiness ready;
+    goat_extension_image_error error = {0};
+    const extension_function_binding_t *binding = get_extension_function_binding(work[0].function);
+    process_execution_enter(work[0].vm);
+    assert(query_process_extension_readiness(work[0].vm, binding, &ready, &error) == GOAT_IMAGE_OK
+           && ready.host.phase == EXT_HOST_COLD && ready.image.phase == GOAT_IMAGE_COLD);
+    // Refused model boundaries never prepare the host root or bind delivery.
+    assert(lock_os_mutex(work[0].vm->initialization_mutex) == OS_THREAD_OK);
+    assert(admit_process_extension(work[0].vm->main_thread, binding, &work[0].pin, &error)
+               == GOAT_IMAGE_UNAVAILABLE
+           && !work[0].pin);
+    assert(unlock_os_mutex(work[0].vm->initialization_mutex) == OS_THREAD_OK);
+    process_execution_enter(work[0].vm);
+    assert(admit_process_extension(work[0].vm->main_thread, binding, &work[0].pin, &error)
+               == GOAT_IMAGE_UNAVAILABLE
+           && !work[0].pin);
+    process_execution_leave(work[0].vm);
+    assert_cold(host, 4);
+    process_execution_leave(work[0].vm);
+    assert(create_os_thread(&threads[0], admit_vm, work, 0) == OS_THREAD_OK);
+    lock(gate);
+    wait_flag(gate, &gate->entered);
+    unlock(gate);
+    for (size_t i = 1; i < 3; ++i)
+        assert(create_os_thread(&threads[i], admit_vm, work + i, 0) == OS_THREAD_OK);
+    assert(wait_extension_host_waiters(host, 2, child_monotonic_ms() + 10000));
+    process_execution_enter(work[2].vm);
+    const extension_function_binding_t *active = get_extension_function_binding(work[2].function);
+    assert(query_process_extension_readiness(work[2].vm, active, &ready, &error) == GOAT_IMAGE_OK
+           && ready.host.phase == EXT_HOST_CREATING && ready.host.waiters == 2
+           && ready.image.phase == GOAT_IMAGE_COLD && !ready.image.open_attempts);
+    assert(!is_callable_object(get_function_access(work[2].function), work[2].function));
+    process_execution_leave(work[2].vm);
+    assert(request_process_stop(work[1].vm, 42));
+    join(threads[1]);
+    assert(work[1].status == GOAT_IMAGE_STOPPED && !work[1].pin);
+    assert(request_process_stop(work[0].vm, 43));
+    lock(gate);
+    gate->resume = true;
+    notify_gate(gate);
+    unlock(gate);
+    join(threads[0]);
+    join(threads[2]);
+    assert(work[0].status == GOAT_IMAGE_STOPPED && !work[0].pin);
+    assert(work[2].status == GOAT_IMAGE_OPEN_FAILED && !work[2].pin
+           && work[2].error.open_diagnostic);
+    process_execution_enter(work[2].vm);
+    assert(query_process_extension_readiness(work[2].vm, active, &ready, &error)
+               == GOAT_IMAGE_OPEN_FAILED
+           && ready.host.phase == EXT_HOST_READY && ready.host.attempts == 1
+           && ready.image.phase == GOAT_IMAGE_FAILED && ready.image.open_attempts == 1
+           && error.open_diagnostic
+           && !strcmp(error.open_diagnostic, work[2].error.open_diagnostic));
+    object_t *alias = cold_bound(live, "a");
+    object_t *other = cold_bound(live, "b");
+    object_t *unknown = cold_bound(live, "c");
+    assert(admit_process_extension(work[2].vm->main_thread,
+                                   get_extension_function_binding(alias),
+                                   &work[2].pin,
+                                   &error)
+               == GOAT_IMAGE_OPEN_FAILED
+           && !work[2].pin && !strcmp(error.open_diagnostic, work[2].error.open_diagnostic));
+    assert(query_process_extension_readiness(work[2].vm,
+                                             get_extension_function_binding(other),
+                                             &ready,
+                                             &error)
+               == GOAT_IMAGE_OK
+           && ready.image.phase == GOAT_IMAGE_COLD && !ready.image.open_attempts);
+    assert(query_process_extension_readiness(work[2].vm,
+                                             get_extension_function_binding(unknown),
+                                             &ready,
+                                             &error)
+               == GOAT_IMAGE_UNAVAILABLE
+           && !ready.image.open_attempts);
+    DECREF(unknown);
+    DECREF(other);
+    DECREF(alias);
+    process_execution_leave(work[2].vm);
+
+    process_t *other_vm = module_snapshot_process(independent);
+    process_execution_enter(other_vm);
+    object_t *separate = cold_bound(independent, "a");
+    assert(query_process_extension_readiness(other_vm,
+                                             get_extension_function_binding(separate),
+                                             &ready,
+                                             &error)
+               == GOAT_IMAGE_OK
+           && ready.host.phase == EXT_HOST_READY && ready.image.phase == GOAT_IMAGE_COLD
+           && !ready.image.open_attempts);
+    assert(admit_process_extension(other_vm->main_thread,
+                                   get_extension_function_binding(separate),
+                                   &work[2].pin,
+                                   &error)
+               == GOAT_IMAGE_OPEN_FAILED
+           && !work[2].pin);
+    assert(query_process_extension_readiness(other_vm,
+                                             get_extension_function_binding(separate),
+                                             &ready,
+                                             &error)
+               == GOAT_IMAGE_OPEN_FAILED
+           && ready.image.open_attempts == 1);
+    DECREF(separate);
+    process_execution_leave(other_vm);
+    for (size_t i = 0; i < 3; ++i) {
+        DECREF(work[i].function);
+        goat_extension_image_clear_error(&work[i].error);
+    }
+    goat_extension_image_clear_error(&error);
+}
+
+static void check_vm(bool admission) {
     extension_host_t *host = NULL;
     assert(create_extension_host(&host));
     process_registration_t registration = {0};
@@ -303,7 +468,22 @@ static void check_vm(void) {
     process_t *plain = create_process();
     assert(registry && plain
            && configure_cli_execution(plain, NULL, &registration, NATIVE_OFF, host));
-    assert(get_process_extension_host(plain) == host && !process_has_extension_admission(plain));
+    assert(get_process_extension_host(plain) == host
+           && process_has_extension_admission(plain) == (extension_host_api(host) != NULL)
+           && !process_has_controlled_extension_admission(plain));
+    if (extension_host_api(host)) {
+        goat_extension_abi_support support = {GOAT_EXTENSION_ABI_V1,
+                                              GOAT_EXTENSION_API_REVISION_V1};
+        goat_extension_delivery_factory factory = goat_extension_delivery_platform_factory();
+        assert(!configure_process_extension_admission(plain,
+                                                      extension_host_cleanup_owner(host),
+                                                      extension_host_environment(host),
+                                                      &support,
+                                                      1,
+                                                      "not-used",
+                                                      extension_host_api(host),
+                                                      &factory));
+    }
     assert_cold(host, 1);
     process_t *child = create_process();
     assert(child && inherit_process_extension_runtime(child, plain));
@@ -320,11 +500,21 @@ static void check_vm(void) {
     assert(finish_process_registry_host(registry) == 0);
     destroy_process_registry(registry);
     assert_cold(host, 0);
+    gate_t gate = {0};
+    if (admission) {
+        assert(create_os_mutex(&gate.mutex) == OS_THREAD_OK
+               && create_os_condition(&gate.changed) == OS_THREAD_OK);
+        assert(observe_extension_host_creation(host, creation_observed, &gate));
+    }
 
     const goat_native_environment *facts = extension_host_environment(host);
     const char *target = profile(facts);
     if (!target) {
         assert(destroy_extension_host(&host, NULL) == GOAT_IMAGE_OK);
+        if (admission) {
+            assert(destroy_os_condition(gate.changed) == OS_THREAD_OK);
+            assert(destroy_os_mutex(gate.mutex) == OS_THREAD_OK);
+        }
         return;
     }
     char *temp = temporary_fs_directory(NULL),
@@ -409,6 +599,12 @@ static void check_vm(void) {
         assert(selected.status == EXTENSION_AVAILABLE);
     assert(query_extension_host_availability(vm, unknown).status != EXTENSION_AVAILABLE);
     assert_cold(host, 3);
+    module_snapshot_t *live = NULL;
+    if (admission && selected.status == EXTENSION_AVAILABLE) {
+        assert(!clone_module_snapshot_cold(snapshot, descriptor, &live));
+        check_admission(host, &gate, snapshot, clone, live, independent);
+        goto cleanup;
+    }
     goat_extension_image_error error = {0};
     const char *root = NULL;
     process_execution_enter(vm);
@@ -438,14 +634,21 @@ static void check_vm(void) {
     assert(
         goat_extension_delivery_query(delivery, 0, binding->container, binding->group, &image, NULL)
         && image.phase == GOAT_IMAGE_COLD && !image.open_attempts);
-    assert(!is_callable_object(get_function_access(a), a) && !process_has_extension_admission(vm));
+    assert(!is_callable_object(get_function_access(a), a)
+           && process_has_extension_admission(vm) == (extension_host_api(host) != NULL));
     assert(destroy_extension_host(&host, &error) == GOAT_IMAGE_BUSY && host);
+    goat_extension_image_clear_error(&error);
+cleanup:
+    free_module_snapshot(live);
     free_module_snapshot(snapshot);
     free_module_snapshot(independent);
     free_module_snapshot(clone);
     free_module_search(search);
-    assert(destroy_extension_host(&host, &error) == GOAT_IMAGE_OK && !host);
-    goat_extension_image_clear_error(&error);
+    assert(destroy_extension_host(&host, NULL) == GOAT_IMAGE_OK && !host);
+    if (admission) {
+        assert(destroy_os_condition(gate.changed) == OS_THREAD_OK);
+        assert(destroy_os_mutex(gate.mutex) == OS_THREAD_OK);
+    }
     assert(remove_fs_owned_tree(dir, &fixture_identity, NULL));
     FREE(payload);
     FREE(descriptor);
@@ -453,10 +656,13 @@ static void check_vm(void) {
     FREE(dir);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     size_t before = get_allocated_memory_size();
-    check_roots();
-    check_vm();
+    bool admission = argc == 2 && !strcmp(argv[1], "admission");
+    assert(argc == 1 || admission);
+    if (!admission)
+        check_roots();
+    check_vm(admission);
     assert(get_allocated_memory_size() == before);
     puts("Extension host: real capability, shared CLI/cold lifetime, cancellable lazy root and "
          "checked cleanup");

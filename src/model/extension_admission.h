@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "extension_function.h"
+#include "extension_runtime.h"
 #include "vm/extension_delivery.h"
 
 /** Install an explicit controlled admission host before execution. This is
@@ -19,10 +20,31 @@ bool configure_process_extension_admission(process_t *process,
                                            const goat_extension_api_v1 *api,
                                            const goat_extension_delivery_factory *factory);
 
+/** Attach the real immutable host configuration once, with no root or group
+ * creation. Only called by prepare_process_extension_host; never accepts
+ * injected facts, tables, factories or receiver callbacks. */
+bool configure_real_extension_admission(process_t *process, extension_host_t *host);
+
+/** Pure actual-host readiness, not yet public callable. The two phases are
+ * distinct: a root failure is host-wide, while a checked-image failure is
+ * group-local. Caller holds the VM lock or exclusive access. Error output
+ * owns copies; no filesystem/loader calls. */
+typedef struct {
+    extension_availability_t availability;
+    extension_host_statistics_t host;
+    goat_extension_image_statistics image;
+} process_extension_readiness;
+
+goat_extension_image_status
+query_process_extension_readiness(process_t *process,
+                                  const extension_function_binding_t *binding,
+                                  process_extension_readiness *out,
+                                  goat_extension_image_error *error);
+
 /** Only explicitly reviewed extension CALL paths may publish GC roots. */
 bool process_has_extension_admission(const process_t *process);
 
-/** Controlled internal call admission: exact declaring binding, one VM-local
+/** Internal controlled or actual host-backed call admission: exact declaring binding, one VM-local
  * instance per group, cancellable setup and first checked code pin. Caller
  * holds execution lock and owns managed roots. No entry/activation/init.
  * On success caller must consume pin before return; on stop a late pin is
