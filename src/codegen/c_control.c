@@ -145,6 +145,21 @@ c_generated_expression_t c_boolean(const node_t *node, c_generation_context_t *c
         .value = node->vtbl->type == NODE_TRUE ? STATIC_STRING(U"true") : STATIC_STRING(U"false")};
 }
 
+/* Consume the scalar before retiring any owning producers it reads. */
+static string_value_t consume_truth(source_builder_t *builder,
+                                    c_generation_context_t *context,
+                                    size_t indent,
+                                    size_t mark,
+                                    string_value_t truth) {
+    if (mark == c_temp_mark(context))
+        return truth;
+    string_value_t value = format_string(U"g_t%zu", context->temporary_count++);
+    add_source(builder, indent, U"bool %s = !!(%s);", value.data, truth.data);
+    FREE_STRING(truth);
+    c_emit_temp_cleanup(builder, context, indent, mark);
+    return value;
+}
+
 bool c_emit_if(const node_t *node,
                c_generation_context_t *context,
                source_builder_t *builder,
@@ -155,6 +170,7 @@ bool c_emit_if(const node_t *node,
         const node_t *chosen = get_node_child(node, proven == ABSTRACT_TRUE ? 1 : 2);
         return !chosen || generate_indented_c_code_from_node(chosen, context, builder, indent);
     }
+    size_t mark = c_temp_mark(context);
     c_generated_expression_t condition =
         generate_c_code_from_node(get_node_child(node, 0), context);
     if (!condition.success)
@@ -167,13 +183,17 @@ bool c_emit_if(const node_t *node,
     abstract_truth_t truth = condition.literal_truth;
     if (truth == ABSTRACT_TRUE || truth == ABSTRACT_FALSE) {
         add_source(builder, indent, U"(void)(%s);", condition.value.data);
+        c_emit_temp_cleanup(builder, context, indent, mark);
         destroy_c_expression(&condition);
         context->terminates = false;
         const node_t *chosen = get_node_child(node, truth == ABSTRACT_TRUE ? 1 : 2);
         return !chosen || generate_indented_c_code_from_node(chosen, context, builder, indent);
     }
     /* Goat and C both consider NaN true and either signed zero false. */
-    add_source(builder, indent, U"if (%s) {", condition.value.data);
+    string_value_t value =
+        consume_truth(builder, context, indent, mark, format_string(U"%s", condition.value.data));
+    add_source(builder, indent, U"if (%s) {", value.data);
+    FREE_STRING(value);
     destroy_c_expression(&condition);
     context->terminates = false;
     if (!generate_indented_c_code_from_node(get_node_child(node, 1), context, builder, indent + 1))
@@ -264,6 +284,7 @@ bool c_emit_for(const node_t *node,
                                                          indent + 1);
     bool body_stops = false;
     c_generated_expression_t condition = {0};
+    size_t condition_mark = c_temp_mark(context);
     if (success && !post) {
         condition = generate_c_code_from_node(get_node_child(node, 1), context);
         success = condition.success;
@@ -273,6 +294,7 @@ bool c_emit_for(const node_t *node,
         add_static_source(builder, indent + 1, U"for (;;) {");
         if (!post) {
             c_emit_prelude(condition.prelude, builder, indent + 2);
+            truth = consume_truth(builder, context, indent + 2, condition_mark, truth);
             add_source(builder, indent + 2, U"if (!(%s)) goto g_loop_%zu_end;", truth.data, id);
         }
         context->terminates = false;
@@ -291,11 +313,13 @@ bool c_emit_for(const node_t *node,
                                                          builder,
                                                          indent + 2);
         if (success && post && reaches_step) {
+            condition_mark = c_temp_mark(context);
             condition = generate_c_code_from_node(get_node_child(node, 1), context);
             success = condition.success;
             if (success) {
                 truth = truth_value(&condition);
                 c_emit_prelude(condition.prelude, builder, indent + 2);
+                truth = consume_truth(builder, context, indent + 2, condition_mark, truth);
                 add_source(builder, indent + 2, U"if (!(%s)) goto g_loop_%zu_end;", truth.data, id);
             }
         }

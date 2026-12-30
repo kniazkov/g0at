@@ -1,0 +1,51 @@
+// Owning producers are consumed before leaving each controlling expression.
+const branch = func(s,n) {
+    if ((s+"x").length > n) println(10); else println(11);
+    return n;
+};
+const label = func(s,n) { println(n); return s+"z"; };
+const choose = func(s,n) {
+    var x = s+"x";
+    switch (x+"z") {
+        case label(x=s+"?",20): println(21);
+        case label(n==0 ? s+"q" : s+"x",30): println(31);
+        default: println(32);
+    }
+    switch (x+"z") {
+        case label(s+"x",40): println(41);
+        case label(s+"q",50+n): println(51);
+    }
+    println(52);
+    return x;
+};
+const loops = func(s,n) {
+    var i=0;
+    while ((s+"w").length>0 && i<n) {
+        println(60);
+        i++;
+        if (i==1) continue;
+    }
+    for (var j=0; (s+"f").length>0 && j<n; str(s+"t")) {
+        println(70);
+        j++;
+        if (j==n) break;
+    }
+    do {
+        println(80);
+        i--;
+        if (i>0) continue;
+    } while ((s+"d").length>0 && i>0);
+    return i;
+};
+const failure = func(s,n) {
+    println(90);
+    if ((s+"x").substring(n,n+1).length>0) println(91);
+    return n;
+};
+println(branch("a",0)); println(branch("a",9));
+println(choose("a",1)); println(choose("a",0));
+println(loops("a",4)); println(loops("a",0));
+println(failure("a",0));
+if (Process.current().arguments.length>0) {
+    try { println(failure("a",99)); } catch(e) { println(e); }
+}

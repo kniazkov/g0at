@@ -517,8 +517,8 @@ site reuse remains #1313.
 Ошибки cleanup терминальны, после успешного private transfer результат
 публикуется только после всех освобождений. Наблюдаемый callback следующего
 выражения видит уже уменьшенные refcounts и освобождённые буферы.
-Освобождение управляющих условий/switch и выходящих lexical locals
-остаётся #1325/#1326.
+Освобождение управляющих условий/switch описано ниже; выходящие lexical
+locals относятся к #1326.
 
 The emitter records typed temporary cells separately from lexical
 owners and mutable-formal assignment cells. A mark precedes each full
@@ -533,5 +533,40 @@ before the boundary uses the same epilogue for remaining owned cells,
 without reading a failed result. Cleanup failures are terminal, and
 a successful private transfer is published only after cleanup. An
 observable callback in the next expression sees the exact reduced
-reference counts and freed buffers. Earlier release of controlling
-conditions/switch and exited lexical locals remains #1325/#1326.
+reference counts and freed buffers. Release of controlling conditions/switch is described below;
+earlier release of exited lexical locals remains #1326.
+
+## Управляющие выражения / Controlling expressions (#1325)
+
+Условие if/while/for/do сначала вычисляет скалярную истинность, затем
+освобождает свои owning temporaries перед выбранной ветвью, телом цикла
+или выходом. Инкремент/step использует обычную границу полного выражения;
+continue и back-edge poll не удерживают уже использованное временное
+значение. Ошибка при вычислении или освобождении идёт в общий epilogue.
+
+Switch сохраняет захваченный selector до окончания упорядоченного
+сравнения: вычисление label может присвоить новое значение исходной
+переменной, но не изменяет сохранённый owner. После чтения скалярного
+сравнения освобождаются только временные ячейки данного label. Отдельный
+диапазон selector освобождается перед входом в выбранную ветвь (в том
+числе default) или при отсутствии совпадения. Лексические переменные
+остаются живыми по правилам существующего кадра; их более раннее
+освобождение относится к #1326.
+
+An if/while/for/do condition first materializes scalar truth, then drops
+its owning temporaries before the selected branch, loop body or exit.
+The step uses the usual full-expression boundary; continue and the
+back-edge poll do not retain an already consumed temporary. Evaluation
+or cleanup errors converge on the existing epilogue.
+
+Switch keeps the captured selector alive across ordered comparisons:
+label evaluation can reassign the original binding without replacing
+the pinned owner. Once the scalar comparison consumes its label, only
+that label's temporary range is dropped. A separate selector range is
+dropped on entry to a selected branch (including default) or when no
+label matches. Lexical locals retain their existing frame lifetime;
+earlier lexical release belongs to #1326. No new native admission or
+ABI/status mapping is introduced, and paths without owning temporaries
+retain the ordinary numeric C output. The existing invalid-substring
+native failure remains terminal after entry rather than replaying the
+VM's catchable INVALID_ARGUMENT.

@@ -887,6 +887,65 @@ for mode in absent present; do
     done
 done
 ok
+current='owning controlling expressions release before branch, label transition and poll'
+owned_control="$output_dir/owned_string_control.goat"
+cp "$repo_root/test/data/functional/native_abi/owned_string_control.goat" "$owned_control"
+"$interpreter" --save-c "$owned_control"
+test "$(grep -c 'Goat function:' "${owned_control%.goat}.c")" = 5
+test "$(grep -c 'g_cleanup:;' "${owned_control%.goat}.c")" = 5
+compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+    "${owned_control%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_control_driver.c" \
+    "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+    "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm -o "$output_dir/owned-control.exe"
+"$output_dir/owned-control.exe"
+if [[ $(uname -s) == Linux && ${#compiler_flags[@]} -eq 0 ]]; then
+    compile -DMEMORY_DEBUG -I"$repo_root" -I"$repo_root/src" "${host_sources[@]}" \
+        "${owned_control%.goat}.c" "$repo_root/test/src/functional/native_abi/owned_string_control_driver.c" \
+        "$repo_root/src/native/shared.c" "$repo_root/src/native/strings.c" "$repo_root/src/native/str.c" \
+        "$repo_root/lib/numbers/number_format.c" "${thread_flags[@]}" -lm \
+        -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie -no-pie \
+        -o "$output_dir/owned-control-asan.exe"
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        "$output_dir/owned-control-asan.exe" --typed-only
+fi
+"$interpreter" --compile --native required --optimize all "$owned_control"
+mkdir -p "$output_dir/owned-control-module"
+cp "$owned_control" "$output_dir/owned-control-module/main.goat"
+printf '%s\n' '{"formatVersion":1,"name":"ownedcontrol","version":"1","main":"main.goat","native":{"mode":"required"}}' > "$output_dir/owned-control-module/program.gmod"
+printf '10\n0\n11\n9\n20\n30\n31\n40\n51\n52\na?\n20\n30\n32\n40\n50\n52\na?\n60\n60\n60\n60\n70\n70\n70\n70\n80\n80\n80\n80\n0\n80\n-1\n90\n91\n0\n' > "$output_dir/control.expected"
+"$interpreter" --native off --optimize none "$owned_control" > "$output_dir/control.vm"
+diff -b --strip-trailing-cr "$output_dir/control.expected" "$output_dir/control.vm"
+# The pre-existing substring adapter maps invalid ranges to a terminal resource
+# error after entry, not a replay into the VM's catchable INVALID_ARGUMENT.
+{ cat "$output_dir/control.expected"; printf '90\nINVALID_ARGUMENT\n'; } > "$output_dir/control-error-vm.expected"
+{ cat "$output_dir/control.expected"; printf '90\n'; } > "$output_dir/control-error-native.expected"
+"$interpreter" --lang en --native off --optimize none "$owned_control" failure > "$output_dir/control-error.vm"
+diff -b --strip-trailing-cr "$output_dir/control-error-vm.expected" "$output_dir/control-error.vm"
+for kind in source gbin module; do
+    case "$kind" in
+        source) args=("$owned_control");;
+        gbin) args=(--run --cc goat-missing-compiler-for-test "${owned_control%.goat}.gbin");;
+        module) args=("$output_dir/owned-control-module/program.gmod");;
+    esac
+    report="$output_dir/control-$kind.report"
+    "$interpreter" --native required --save-native "$report" "${args[@]}" > "$output_dir/control-$kind.out"
+    diff -b --strip-trailing-cr "$output_dir/control.vm" "$output_dir/control-$kind.out"
+    tr -d '\r' < "$report" | grep -qx 'bound=5'
+    tr -d '\r' < "$report" | grep -qx 'attempts=7'
+    tr -d '\r' < "$report" | grep -qx 'succeeded=7'
+    tr -d '\r' < "$report" | grep -qx 'retries=0'
+    report="$output_dir/control-error-$kind.report"
+    status=0
+    "$interpreter" --lang en --native required --save-native "$report" "${args[@]}" failure > "$output_dir/control-error-$kind.out" 2> "$output_dir/control-error-$kind.err" || status=$?
+    test "$status" -ne 0
+    diff -b --strip-trailing-cr "$output_dir/control-error-native.expected" "$output_dir/control-error-$kind.out"
+    grep -Fq 'VM replay is forbidden' "$output_dir/control-error-$kind.err"
+    tr -d '\r' < "$report" | grep -qx 'bound=5'
+    tr -d '\r' < "$report" | grep -qx 'attempts=8'
+    tr -d '\r' < "$report" | grep -qx 'succeeded=7'
+    tr -d '\r' < "$report" | grep -qx 'retries=0'
+done
+ok
 current='owning frame slot bound preserves previous native eligibility'
 large_frame="$output_dir/large_frame.goat"
 {

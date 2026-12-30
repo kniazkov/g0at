@@ -213,7 +213,14 @@ void c_emit_temp_cleanup(source_builder_t *builder,
                          const c_generation_context_t *context,
                          size_t indent,
                          size_t mark) {
-    size_t end = c_temp_mark(context);
+    c_emit_temp_cleanup_range(builder, context, indent, mark, c_temp_mark(context));
+}
+
+void c_emit_temp_cleanup_range(source_builder_t *builder,
+                               const c_generation_context_t *context,
+                               size_t indent,
+                               size_t mark,
+                               size_t end) {
     if (end == mark)
         return;
     /* Result consumers run before the drops. Unselected branches and moved

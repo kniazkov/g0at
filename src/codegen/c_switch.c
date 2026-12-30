@@ -103,6 +103,7 @@ bool c_emit_switch(const node_t *node,
                    source_builder_t *builder,
                    size_t indent) {
     c_expression_context_t proofs = {.head = context->summary->c_expressions};
+    size_t selector_mark = c_temp_mark(context);
     c_generated_expression_t selector = generate_c_code_from_node(get_node_child(node, 0), context);
     if (!selector.success)
         return false;
@@ -111,6 +112,7 @@ bool c_emit_switch(const node_t *node,
     c_emit_prelude(prelude, builder, indent);
     destroy_source_builder(prelude);
     add_source(builder, indent, U"(void)%s;", saved.data);
+    size_t selector_end = c_temp_mark(context);
     size_t id = context->temporary_count++;
     bool pending = true, success = true, can_finish = false;
     for (size_t i = 0; i < switch_branch_count(node) && pending && success; i++) {
@@ -119,6 +121,7 @@ bool c_emit_switch(const node_t *node,
         if (!branch->count)
             pending = false;
         for (size_t j = 0; j < branch->count && pending && success; j++) {
+            size_t label_mark = c_temp_mark(context);
             c_generated_expression_t label = generate_c_code_from_node(branch->labels[j], context);
             if (!label.success) {
                 success = false;
@@ -131,11 +134,20 @@ bool c_emit_switch(const node_t *node,
             add_source(builder, indent, U"(void)%s;", value.data);
             abstract_truth_t truth = match(get_node_child(node, 0), branch->labels[j], &proofs);
             if (truth == ABSTRACT_TRUE) {
+                c_emit_temp_cleanup(builder, context, indent, label_mark);
                 add_source(builder, indent, U"goto g_switch_%zu_case_%zu;", id, i);
                 selected = true;
                 pending = false;
             } else if (truth != ABSTRACT_FALSE) {
                 string_value_t test = equality(context, selector.type, label.type, saved, value);
+                if (label_mark != c_temp_mark(context)) {
+                    /* The comparison consumes the label, not the pinned selector. */
+                    string_value_t result = format_string(U"g_t%zu", context->temporary_count++);
+                    add_source(builder, indent, U"bool %s = %s;", result.data, test.data);
+                    FREE_STRING(test);
+                    test = result;
+                    c_emit_temp_cleanup(builder, context, indent, label_mark);
+                }
                 add_source(builder,
                            indent,
                            U"if (%s) goto g_switch_%zu_case_%zu;",
@@ -144,6 +156,8 @@ bool c_emit_switch(const node_t *node,
                            i);
                 FREE_STRING(test);
                 selected = true;
+            } else {
+                c_emit_temp_cleanup(builder, context, indent, label_mark);
             }
             FREE_STRING(value);
             destroy_c_expression(&label);
@@ -153,6 +167,8 @@ bool c_emit_switch(const node_t *node,
                 add_source(builder, indent, U"goto g_switch_%zu_next_%zu;", id, i);
             if (branch->count)
                 add_source(builder, indent, U"g_switch_%zu_case_%zu:;", id, i);
+            /* Every selected case, including default, has consumed the selector. */
+            c_emit_temp_cleanup_range(builder, context, indent, selector_mark, selector_end);
             context->terminates = false;
             success = generate_indented_c_code_from_node(branch->body, context, builder, indent);
             can_finish |= !context->terminates;
@@ -161,6 +177,8 @@ bool c_emit_switch(const node_t *node,
                 add_source(builder, indent, U"g_switch_%zu_next_%zu:;", id, i);
         }
     }
+    if (pending)
+        c_emit_temp_cleanup_range(builder, context, indent, selector_mark, selector_end);
     add_source(builder, indent, U"goto g_switch_%zu_end;", id);
     add_source(builder, indent, U"g_switch_%zu_end:;", id);
     context->terminates = !pending && !can_finish;
